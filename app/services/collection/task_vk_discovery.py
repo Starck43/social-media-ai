@@ -95,18 +95,46 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
                 output[tuple(position)] = ref
             return True
 
+        async def search_posts():
+            # Public post search also works when VK restricts people/community
+            # search to personal access. The collection path expands post comments
+            # and evaluates each resulting thread under the same phrase filter.
+            lane = "vk_post_search"
+            searched = 0
+            for phrase in intent.queries:
+                if await read_feed("search", SourceType.SEARCH, query=phrase):
+                    searched += 1
+            if intent.queries:
+                coverage.append(
+                    {
+                        "source_id": source.id,
+                        "lane": lane,
+                        "status": "done" if searched == len(intent.queries) else "unavailable",
+                        "count": searched,
+                    }
+                )
+
+        # In a bounded run a directory alone can spend every request. Keep
+        # completed phrase feeds in the checkpoint while directory pages resume.
+        if batch:
+            await search_posts()
+
         for kind, enabled, source_type in (
             ("person", discovery.people, SourceType.USER),
             ("community", discovery.communities, SourceType.GROUP),
         ):
             if not enabled or (batch and batch.reason):
                 continue
-            if batch:
-                batch.discovery_key = f"{step.name}:{source.id}"
             lane = f"vk_{kind}_search"
             if pin.mode != "user":
                 coverage.append({"source_id": source.id, "lane": lane, "status": "unavailable"})
                 continue
+            if batch:
+                if any(not batch.left(key) for key in ("requests", "scanned", "saved")):
+                    batch.reason = "more"
+                    coverage.append({"source_id": source.id, "lane": lane, "status": "pending"})
+                    break
+                batch.discovery_key = f"{step.name}:{source.id}"
             city = discovery.city
             try:
                 with vk_task_access_scope(
@@ -123,6 +151,13 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
                         city_id=city.id if city else None,
                         limit=_WALL_SEARCH_PAGE,
                     )
+            except TaskStepUnavailable as error:
+                # Only a known paging boundary preserves the earlier feeds.
+                # Auth, policy and provider failures still fail the step.
+                if not batch or batch.reason not in ("more", "unknown") or str(error) != "social_collection_limit":
+                    raise
+                coverage.append({"source_id": source.id, "lane": lane, "status": "pending"})
+                break
             except PopulationError as error:
                 if getattr(context, "scheduled_task_id", None) is not None:
                     code = "social_collection_unavailable"
@@ -159,23 +194,8 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
                 }
             )
 
-        # Public post search also works when VK restricts people/community
-        # search to personal access. The collection path expands post comments
-        # and evaluates each resulting thread under the same phrase filter.
-        lane = "vk_post_search"
-        searched = 0
-        for phrase in intent.queries:
-            if await read_feed("search", SourceType.SEARCH, query=phrase):
-                searched += 1
-        if intent.queries:
-            coverage.append(
-                {
-                    "source_id": source.id,
-                    "lane": lane,
-                    "status": "done" if searched == len(intent.queries) else "unavailable",
-                    "count": searched,
-                }
-            )
+        if not batch:
+            await search_posts()
 
     return StepOutput(
         [list(position) for position in output],

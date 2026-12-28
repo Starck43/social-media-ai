@@ -846,6 +846,13 @@ async def read_posts(session, context, step, inputs, resources):
             )
             if set(locked) != ids:
                 raise TaskStepUnavailable("collected_content_unavailable")
+    from app.services.task_search_batches import current_batch
+
+    batch = current_batch.get()
+    if batch and batch.reason:
+        # No contiguous time range is proven by a partial page. In particular,
+        # project_job_status must not advance a paused schedule past that page.
+        return result
     marker = {
         "lane": "scheduled_search",
         "status": "pending" if end < target else "done",

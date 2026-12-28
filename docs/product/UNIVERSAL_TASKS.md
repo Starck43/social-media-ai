@@ -48,7 +48,7 @@ Reuse planner recurrence, reminders, messages, analytics, calendar events, provi
 
 ## Collaborator access and model charges
 
-[Owner decision, 2026-12-28](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd). Apply this rule to shared tasks across all interfaces, including private VK search. [P22-T164](../tasks/p22-t164.md) tracks implementation and verification.
+[Owner decision, 2026-12-28](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd). Apply this rule to shared tasks across all interfaces, including private VK search. [P22-T164](../audit/p22/p22-t164.md) tracks implementation and verification.
 
 | Action on Ivan's task | Maria as an invited collaborator |
 | --- | --- |

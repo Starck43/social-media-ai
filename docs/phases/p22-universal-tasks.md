@@ -210,6 +210,6 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 160. [P22-T160 — Task note replies, edits and deletion](../audit/p22/p22-t160.md) — DONE 2026-12-28 MSK, merged via #769 at `df34cf4b`. [Archived card](../archive/tasks/p22-t160.md).
 162. [P22-T162](../audit/p22/p22-t162.md) — Platform-aware wizard and collection sidebar, DONE 2026-12-27.
 163. [P22-T163](../audit/p22/p22-t163.md) — DONE 2026-12-27. Verified cloud folders and explicit rebinding for document tasks at `19733ba2c`. [Archived card](../archive/tasks/p22-t163.md).
-164. [P22-T164](../tasks/p22-t164.md) — Task-level run and edit permissions with account-owner model billing.
+164. [P22-T164](../audit/p22/p22-t164.md) — DONE 2026-12-28. Task grants and account-owner model billing at `6fe3757d3`, migration 0004.
 165. [P22-T165](../audit/p22/p22-t165.md) — DONE 2026-12-28. Scheduled search holds, scoped notices and bounded VK recovery at `5c26ce41e`. Migration 0003.
 166. [P22-T166](../tasks/p22-t166.md) — Plan-aware social search budgets, incomplete results and continuation.

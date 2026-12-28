@@ -28,32 +28,36 @@
 
 ## Remaining allowance activation gates
 
-**Resolved 2026-11-14 by the owner.** The four gates below are answered; the
+**Resolved 2026-11-14, updated 2026-12-28 for T172.** The four gates below are answered; the
 answers are the operational policy for P21-T15/T16, and a consumer that still
 treats them as open is stale. Counting/period/package choices were commercial and
 security decisions, so they are recorded here rather than inferred from code.
 
-- **Token unit/counting — all provider-reported billable usage.** One unit: prompt
+- **Raw usage** includes prompt
   input including the cache read and cache write buckets as reported, completion
   output, reasoning and media tokens when the provider reports them. A failed or
   partially charged attempt counts the usage the provider reports for it. When no
   usage is reported, the reserved worst-case ceiling is charged and only
   provider-reported usage for that same attempt may correct it — never a silent
   free call and never a conversion from USD or capability counts.
+- **Managed allowance** uses [AI credits](../platform/SERVICE_PLANS.md#managed-model-usage).
+  One credit equals 1,000 weighted tokens. Freeze the effort rate at admission
+  and apply it once to the raw reservation and once to the actual replacement
+  amount. The USD ledger always uses unweighted evidence.
 - **Period — anchored rolling 30-day cycles per holder.** The first consumption
   starts the cycle; it ends 30 days after that instant; the next consumption after
   expiry starts the next cycle. No accumulation, no rollover, no proration. A plan
   change applies the new limit to the already consumed total of the active cycle
   and never resets it. A reservation binds the cycle snapshot taken at admission,
   so an attempt admitted in one cycle settles against that cycle.
-- **Packages and overage — finite, hard stop.** Starter 1 000 000 tokens, Pro
-  10 000 000, Business explicitly unlimited (`token_limit = NULL`; a missing
+- **Packages and overage — finite, hard stop.** Starter 1,000 credits, Pro
+  10,000 credits, Business explicitly unlimited (`token_limit = NULL`; a missing
   policy or row denies). Exhausting the allowance denies new token-governed
   dispatch until the cycle rolls; there is no paid top-up and no automatic
   downgrade to a cheaper model. Paid overage needs checkout and a billing cycle
   that do not exist, so it remains a separate, unregistered commercial decision.
 - **BYOK and delegated use — distinct.** Managed (platform-credential) dispatch
-  and host-sponsored invitee dispatch consume the holder's pool. Personal BYOK
+  including host-sponsored invitee dispatch consumes the holder's pool. Personal BYOK
   dispatch is recorded as attribution and does not consume it, because it meters
   the holder's own provider cost. Token allowance, USD payer consent and
   credential custody stay separate facts; consenting to a payer is not consenting

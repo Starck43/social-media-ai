@@ -76,6 +76,7 @@ Reuse these templates before creating any new markup:
 
 | File | Exports / Purpose | When to use |
 | --- | --- | --- |
+| `web/_ui_components.html` | `credit_balance(plan)` | Account settings and model picker. Show settled and reserved AI credits separately. Use the native progress bar only for a known positive limit. |
 | `web/_ui_components.html` | `status_chip(label, tone='accent', icon_name=none, title='', extra_class='', data_attrs=none)` | Theme-safe semantic status tags (`accent`, `success`, `warning`, `danger`, `muted`). |
 | `web/_ui_components.html` | `circular_chevron(extra_class='')` | Original 28px outlined chevron for collected content and analysis option disclosures. Keep a full-row summary or a transparent `.ui-circular-disclosure` button as the 38/44px target; the glyph is decorative. |
 | `web/_ui_components.html` | `disclosure(summary, open=false, data_attrs=none, extra_class='')` (`{% call %}`) | Quiet collapsible secondary options (e.g. boundary filters & source matrix on empty pages). |

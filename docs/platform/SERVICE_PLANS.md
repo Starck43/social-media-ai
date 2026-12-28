@@ -100,20 +100,25 @@ data or sponsorship refuses downgrade. Follow [database safeguards](../process/C
 for any separately authorized apply/rollback. Derive revision IDs and live Alembic
 head from migration files, not a stored deployment assumption.
 
-## Allowance activation policy (resolved 2026-11-14)
+## Allowance activation policy (updated 2026-12-28)
 
-Owner answers, authoritative copy in [P2](../phases/p2-usage-spend.md#remaining-allowance-activation-gates):
+Owner decisions and T172 implementation defaults in [P2](../phases/p2-usage-spend.md#remaining-allowance-activation-gates):
 
-- **Unit** — all provider-reported billable tokens of one attempt: prompt input
+- **Raw evidence** — all provider-reported billable tokens of one attempt: prompt input
   including reported cache read/write, completion output, reasoning and media.
   Partially charged failures count reported usage; unreported usage is charged at
   the reserved worst-case ceiling and corrected only by provider-reported usage
   for the same attempt.
+- **Managed unit** — an AI credit (`ИИ-кредит`) contains 1,000 weighted tokens.
+  The plan's `token_limit` and managed cycle counters count thousandths of
+  a credit. The reservation stores a raw ceiling and an immutable integer
+  multiplier. Actual provider tokens and monetary amounts remain separate.
+  [Rates and display](#managed-model-usage) explain the conversion.
 - **Period** — anchored rolling 30-day cycles per holder. First consumption starts
   the cycle, expiry starts the next one, no rollover and no proration; a plan
   change applies to the consumed total of the active cycle and never resets it.
   A reservation settles against the cycle snapshot bound at admission.
-- **Packages** — Starter 1 000 000, Pro 10 000 000, Business explicitly unlimited
+- **Packages** — Starter 1,000 credits, Pro 10,000 credits, Business explicitly unlimited
   (`token_limit = NULL`). Exhaustion is a hard stop with no paid overage and no
   automatic cheaper-model downgrade; missing policy or row denies.
 - **Scope** — managed and host-sponsored invitee dispatch consume the holder's
@@ -121,3 +126,28 @@ Owner answers, authoritative copy in [P2](../phases/p2-usage-spend.md#remaining-
 
 Storage definitions and holder interfaces remain accepted; activation still
 requires P21-T15/T16 controls and an explicit cutover decision.
+
+
+## Managed model usage
+
+The price of an attempt uses the effective reasoning level at admission.
+The source of the rates is `app/services/ai/plan_credits.py`. The initial scale
+is ×1 for default, none, instant, minimal and low, ×2 for medium, ×3 for high,
+×4 for xhigh and ×5 for max. Chat uses the supported level sent on that
+attempt. Scenario analysis uses its pinned depth, including prompt strategies.
+Example: 1,250 reported tokens at high consume 3.75 credits. A personal key
+consumes no managed credits for the same call. Its provider may charge money.
+
+The preflight reserves the weighted upper bound. It can refuse an attempt
+before the displayed balance reaches zero if the remaining allowance cannot
+cover that bound. The progress bar includes reservations. Only confirmed
+consumption triggers alerts. Unknown evidence keeps the hold. The holder
+can inspect the whole pool and their own model breakdown. A collaborator
+cannot see the holder's private balance. Personal-model usage is a separate
+30-day view of reported tokens in the active workspace. Missing evidence
+does not imply free use or a known provider balance.
+
+Rollout requires both service plans and the strict dispatch path. Neither
+flag is changed here. Existing attempts retain their original pool and a
+rate of one. Downgrade is refused after weighted reservations exist. Stop
+new calls and reconcile retained evidence before any rollback decision.

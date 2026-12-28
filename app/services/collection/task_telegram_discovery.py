@@ -115,7 +115,7 @@ async def collect_telegram_discovery(session, context, step, inputs, resources, 
                 matches = await preview_population(
                     tenant_id=context.tenant_id,
                     platform_key="telegram",
-                    owner_user_id=context.principal_id,
+                    owner_user_id=resource.actor_id,
                     grant_id=_pin.grant_id,
                     authorization_revision=_pin.authorization_revision,
                     kinds=[kind],

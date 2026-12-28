@@ -53,7 +53,7 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
             task_service.visibility(user_id, identity[2]),
             Task.paused_at.is_(None),
             Task.status.not_in(("done", "cancelled")),
-            TaskTrigger.principal_id == user_id,
+            Task.owner_user_id == user_id,
             TaskTrigger.revision == latest,
             TaskTrigger.enabled.is_(False),
             TaskTrigger.search_hold.is_not(None),
@@ -191,6 +191,14 @@ async def _vk_sessions(session, principal_id, pins, *, lock=False):
     return result
 
 
+async def _connection_owner(session, trigger):
+    from app.models.planner import Task
+
+    return await session.scalar(
+        select(Task.owner_user_id).where(Task.tenant_id == trigger.tenant_id, Task.id == trigger.task_id)
+    )
+
+
 async def search_snapshot(session, trigger, plan, occurrence, *, admission=False, reconnect=None):
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_run_social import scheduled_search_start
@@ -198,7 +206,7 @@ async def search_snapshot(session, trigger, plan, occurrence, *, admission=False
     pins = _vk_pins(plan)
     # Hold only the final metadata snapshot through receipt commit. A VK
     # refresh restarts this entire transaction before any outbound request.
-    live = await _vk_sessions(session, trigger.principal_id, pins, lock=admission)
+    live = await _vk_sessions(session, await _connection_owner(session, trigger), pins, lock=admission)
     if admission and set(live) != {str(pin) for pin in pins}:
         raise ExecutionPlanError("resource_unavailable")
     if reconnect is not None:
@@ -218,13 +226,13 @@ async def worker_binding_current(session, run, task, search):
         task.paused_at
         or stored is None
         or stored.revision != run.revision
-        or stored.scheduled_principal_id != run.principal_id
+        or stored.scheduled_principal_id not in (run.principal_id, task.owner_user_id)
     ):
         return False
     if await session.scalar(_run_trigger(run).with_only_columns(TaskTrigger.id)) is None:
         return False
     pins = search["vk"]
-    live = await _vk_sessions(session, run.principal_id, [int(pin) for pin in pins])
+    live = await _vk_sessions(session, task.owner_user_id, [int(pin) for pin in pins])
     return all(live.get(pin, {}).get("subject") == value["subject"] for pin, value in pins.items())
 
 
@@ -246,7 +254,7 @@ async def hold_search(session, trigger, plan, occurrence, error, *, search=None,
         hold["reason"] = "limit"
     elif provider == "vk" and not unsafe:
         pin = getattr(error, "connection_id", None) or (next(iter(pins)) if len(pins) == 1 else None)
-        live = await _vk_sessions(session, trigger.principal_id, pins)
+        live = await _vk_sessions(session, await _connection_owner(session, trigger), pins)
         if pin is None:
             expired = [int(key) for key, value in live.items() if value["expired"]]
             pin = expired[0] if len(expired) == 1 else None
@@ -288,7 +296,7 @@ async def verified_reconnect(session, trigger, plan):
         or trigger.search_from is None
     ):
         return None
-    live = (await _vk_sessions(session, trigger.principal_id, [pin])).get(str(pin))
+    live = (await _vk_sessions(session, await _connection_owner(session, trigger), [pin])).get(str(pin))
     if (
         not live
         or live["expired"]

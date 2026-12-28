@@ -6,7 +6,7 @@ from alembic import op
 from app.core.config import settings
 
 revision = "p22t166_search_batches"
-down_revision = "0003"
+down_revision = "p22t164_collaborator_rights"
 branch_labels = None
 depends_on = None
 

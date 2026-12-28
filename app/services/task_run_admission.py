@@ -153,10 +153,7 @@ async def authorize_task_run(session, task_id: int, *, lock: bool = False, membe
         get_current_user(), "plannertask", ActionType.UPDATE
     ):
         raise PermissionError("task_run_denied")
-    task = await task_service._task(session, task_id, identity, lock=lock)
-    if not lock and not await task_service._can_edit(session, task, identity):
-        raise PermissionError("task_run_denied")
-    return task
+    return await task_service.execution_task(session, task_id, identity, lock=lock)
 
 
 def validate_admissible_plan(plan):
@@ -259,7 +256,7 @@ async def _insert_run(
                 tuple(admitted.resources),
             ),
             will_execute=active_run_id is None and not plan.dry_run,
-            eligible={(task.tenant_id, principal_id, pin) for pin in pins},
+            eligible={(task.tenant_id, task.owner_user_id, pin) for pin in pins},
         )
     run = TaskRun(
         tenant_id=task.tenant_id,
@@ -771,10 +768,13 @@ class TaskRunService:
         run = await session.scalar(select(TaskRun).where(TaskRun.id == run_id, TaskRun.tenant_id == identity[0]))
         if run is None:
             raise TaskRunAdmissionError("run_unavailable")
-        await task_service._task(session, run.task_id, identity)
+        task = await task_service._task(session, run.task_id, identity)
+        shared = await task_service.shares_results(session, task, identity)
         if not run.admitted_inputs_encrypted:
             return {"run_id": run.id, "items": [], "sources": [], "expired": True}
-        items = await visible_artifacts(session, run, identity) + await visible_message_groups(session, run, identity)
+        items = await visible_artifacts(session, run, identity, shared=shared) + await visible_message_groups(
+            session, run, identity
+        )
         payload = {
             "run_id": run.id,
             "items": items,

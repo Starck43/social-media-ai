@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictBool, StrictInt
 from sqlalchemy import and_, delete, or_, select
 
 from app.core.access_catalog import workspace_grants
@@ -31,7 +31,9 @@ class UpdateParticipation(BusinessSchema):
     expected_version: StrictInt = Field(gt=0)
     user_id: StrictInt = Field(gt=0)
     role: Literal["collaborator", "watcher"]
-    enabled: bool
+    enabled: StrictBool
+    can_run: StrictBool = False
+    can_edit_queries: StrictBool = False
 
 
 class CanonicalTaskOut(TaskOut):
@@ -150,15 +152,60 @@ class CanonicalTaskService(PlannerService):
         return row.owner_user_id == identity[1] or (row.visibility != "private" and identity[2] in MANAGERS)
 
     async def _can_edit(self, session, row, identity):
-        if self._can_share(row, identity) or row.assignee_id == identity[1]:
+        # General changes can replace the model, resource scope, schedule and
+        # sharing policy. Query editors use a narrower revision command.
+        return self._can_share(row, identity) or row.assignee_id == identity[1]
+
+    async def _granted(self, session, row, identity, field):
+        tenant_id, user_id, _ = identity
+        if row.tenant_id != tenant_id or not self.action_allowed(identity, ActionType.UPDATE):
+            return False
+        if row.owner_user_id == user_id:
             return True
+        if row.visibility == "private":
+            return False
         return bool(
             await session.scalar(
-                select(_collaborates(identity[1]))
-                .select_from(Task)
-                .where(Task.id == row.id, Task.tenant_id == row.tenant_id)
+                select(field).where(
+                    TaskParticipant.tenant_id == tenant_id,
+                    TaskParticipant.task_id == row.id,
+                    TaskParticipant.user_id == user_id,
+                    TaskParticipant.role == "collaborator",
+                )
             )
         )
+
+    async def shares_results(self, session, row, identity):
+        if row.tenant_id != identity[0] or row.visibility == "private" or row.owner_user_id == identity[1]:
+            return False
+        return bool(
+            await session.scalar(
+                select(TaskParticipant.user_id).where(
+                    TaskParticipant.tenant_id == identity[0],
+                    TaskParticipant.task_id == row.id,
+                    TaskParticipant.user_id == identity[1],
+                    TaskParticipant.role == "collaborator",
+                )
+            )
+        )
+
+    async def can_run(self, session, row, identity):
+        return await self._granted(session, row, identity, TaskParticipant.can_run)
+
+    async def can_edit_queries(self, session, row, identity):
+        return await self._granted(session, row, identity, TaskParticipant.can_edit_queries)
+
+    async def execution_task(self, session, task_id, identity, *, lock=True):
+        row = await super()._task(session, task_id, identity, lock=lock)
+        if not await self.can_run(session, row, identity):
+            raise PermissionError("task_run_denied")
+        return row
+
+    async def query_edit_task(self, session, task_id, identity):
+        row = await super()._task(session, task_id, identity, lock=True)
+        if not await self.can_edit_queries(session, row, identity):
+            raise PermissionError("task_query_edit_denied")
+        return row
 
     async def check_edit_fields(self, session, row, identity, changes):
         if {"visibility", "assignee_id"} & changes.keys() and not self._can_share(row, identity):
@@ -342,9 +389,11 @@ class CanonicalTaskService(PlannerService):
         identity = await self._actor(session, ActionType.UPDATE)
         row = await super()._task(session, task_id, identity, lock=True)
         self._editable(row, request.expected_version)
-        if request.role == "collaborator" and (not self._can_share(row, identity) or row.visibility == "private"):
+        if request.role == "collaborator" and (row.owner_user_id != identity[1] or row.visibility == "private"):
             raise PermissionError("task_share_denied")
-        if request.role == "watcher" and identity[1] != request.user_id:
+        if request.role == "watcher" and (
+            identity[1] != request.user_id or request.can_run or request.can_edit_queries
+        ):
             raise PermissionError("task_watch_denied")
         if request.enabled:
             member = await session.scalar(
@@ -363,7 +412,22 @@ class CanonicalTaskService(PlannerService):
         key = (identity[0], task_id, request.user_id, request.role)
         existing = await session.get(TaskParticipant, key)
         if request.enabled and existing is None:
-            session.add(TaskParticipant(tenant_id=key[0], task_id=key[1], user_id=key[2], role=key[3]))
+            session.add(
+                TaskParticipant(
+                    tenant_id=key[0],
+                    task_id=key[1],
+                    user_id=key[2],
+                    role=key[3],
+                    can_run=request.can_run,
+                    can_edit_queries=request.can_edit_queries,
+                )
+            )
+            row.version += 1
+        elif request.enabled and (existing.can_run, existing.can_edit_queries) != (
+            request.can_run,
+            request.can_edit_queries,
+        ):
+            existing.can_run, existing.can_edit_queries = request.can_run, request.can_edit_queries
             row.version += 1
         elif not request.enabled and existing is not None:
             await session.delete(existing)

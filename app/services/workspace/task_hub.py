@@ -283,6 +283,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
         ],
     )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
+    runnable = {row.id for row in rows if await task_service.can_run(session, row, identity)}
     from app.services.task_editor_drafts import setup_draft_affordances
 
     # _task_scenarios keys include collect-only and unreadable saved revisions.
@@ -309,10 +310,11 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
             "schedule_cron": triggers.get(item.id, {}).get("schedule_cron", ""),
             "schedule_enabled": triggers.get(item.id, {}).get("schedule_enabled", False),
             "schedule_label": triggers.get(item.id, {}).get("schedule_label", ""),
-            "delegable": item.id in delegable,
+            "delegable": item.id in delegable and item.id in runnable,
             "setup_draft": item.id in drafts,
             "can_resume_setup": item.id in drafts and chat_available,
             "editable": item.id in editable,
+            "can_run": item.id in runnable,
             "is_commitment": item.id in commitment_ids,
             "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),
             "scenario_name": scenarios.get(item.id, {}).get("scenario_name", ""),
@@ -507,6 +509,7 @@ async def sync_collaborators(
     task_id: int,
     collaborator_ids: list[int],
     *,
+    grants: dict[int, tuple[bool, bool]] | None = None,
     expected_version: int,
     session=None,
 ) -> int:
@@ -520,12 +523,15 @@ async def sync_collaborators(
     if session is None:
         async with async_session_maker() as owned_session, owned_session.begin():
             return await sync_collaborators(
-                task_id, collaborator_ids, expected_version=expected_version, session=owned_session
+                task_id, collaborator_ids, grants=grants, expected_version=expected_version, session=owned_session
             )
 
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     row = await task_service._task(session, task_id, identity, lock=True)
-    desired = {uid for uid in collaborator_ids if isinstance(uid, int) and uid > 0 and uid != row.assignee_id}
+    if identity[1] != row.owner_user_id:
+        raise PermissionError("task_share_denied")
+    task_service._editable(row, expected_version)
+    desired = {uid for uid in collaborator_ids if type(uid) is int and uid > 0 and uid != row.owner_user_id}
     if desired and row.visibility == "private":
         raise ValueError("collaborators_require_shared_visibility")
     if desired:
@@ -562,10 +568,18 @@ async def sync_collaborators(
             session=session,
         )
         version = updated.version
-    for uid in sorted(desired - existing):
+    for uid in sorted(desired if grants is not None else desired - existing):
+        run, edit = (grants or {}).get(uid, (False, False))
         updated = await task_service.set_participant(
             task_id,
-            UpdateParticipation(expected_version=version, user_id=uid, role="collaborator", enabled=True),
+            UpdateParticipation(
+                expected_version=version,
+                user_id=uid,
+                role="collaborator",
+                enabled=True,
+                can_run=run,
+                can_edit_queries=edit,
+            ),
             session=session,
         )
         version = updated.version
@@ -644,7 +658,7 @@ async def may_edit_plan(session, row, identity) -> bool:
         row.recurrence_source == "planner"
         and task_service.action_allowed(identity, ActionType.UPDATE)
         and has_permission(get_current_user(), "source", ActionType.VIEW)
-        and await task_service._can_edit(session, row, identity)
+        and row.owner_user_id == identity[1]
     )
 
 
@@ -675,12 +689,26 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         )
         participants = list(
             await session.execute(
-                select(User.id, User.username, TaskParticipant.role)
+                select(
+                    User.id,
+                    User.username,
+                    TaskParticipant.role,
+                    TaskParticipant.can_run,
+                    TaskParticipant.can_edit_queries,
+                )
                 .join(TaskParticipant, TaskParticipant.user_id == User.id)
                 .where(TaskParticipant.tenant_id == row.tenant_id, TaskParticipant.task_id == row.id)
                 .order_by(TaskParticipant.role, User.id)
             )
         )
+        query_fields = []
+        if row.owner_user_id != identity[1] and await task_service.can_edit_queries(session, row, identity):
+            from app.services.task_execution_plans import execution_plan_service
+            from app.services.task_query_edit import editable_queries
+
+            stored = await execution_plan_service._revision(session, row)
+            if stored is not None:
+                query_fields = editable_queries(stored)
         scenarios = await _task_scenarios(session, identity, [item.id])
         sc_info = scenarios.get(item.id, {})
         from app.web.task_editor import PLATFORMS, read_editor_plan
@@ -734,7 +762,8 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "has_notes": has_notes,
             "search_preview": search_preview,
             "href": f"/web/tasks/{item.id}",
-            "can_share": task_service._can_share(row, identity),
+            "can_share": row.owner_user_id == identity[1],
+            "query_fields": query_fields,
             "has_scenario": sc_info.get("has_scenario", False),
             "scenario_name": sc_info.get("scenario_name", ""),
             "run_revision": sc_info.get("run_revision"),
@@ -760,7 +789,8 @@ async def card(task_id, *, perms=None, boundary="cloud"):
                 else None
             ),
             "participants": [
-                {"user_id": user_id, "username": username, "role": role} for user_id, username, role in participants
+                {"user_id": user_id, "username": username, "role": role, "can_run": run, "can_edit_queries": edit}
+                for user_id, username, role, run, edit in participants
             ],
             **_deadline_fields(item),
         }
@@ -895,7 +925,7 @@ async def _can_cancel_run(session, row, identity) -> bool:
     return (
         ("plannertask", ActionType.UPDATE) in workspace_grants(identity[2])
         and has_permission(get_current_user(), "plannertask", ActionType.UPDATE)
-        and await task_service._can_edit(session, row, identity)
+        and await task_service.can_run(session, row, identity)
     )
 
 

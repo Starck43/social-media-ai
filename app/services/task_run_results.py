@@ -42,7 +42,7 @@ def may_read_work_artifact(run, identity, kind):
     return kind == "work_calendar_snapshot" and run.tenant_id == identity[0]
 
 
-async def visible_artifacts(session, run, identity):
+async def visible_artifacts(session, run, identity, *, shared=False):
     if run.tenant_id != identity[0]:
         return []
     can_view_sources = _permits(identity, "source", ActionType.VIEW)
@@ -53,14 +53,14 @@ async def visible_artifacts(session, run, identity):
         for binding in plan.bindings:
             if binding.selection().kind != ResourceKind.SOCIAL_SOURCE:
                 continue
-            resolved = await _resolve(session, identity, binding.capability, binding.selection())
+            resolved = None if shared else await _resolve(session, identity, binding.capability, binding.selection())
             if not isinstance(resolved, ResolutionIssue):
                 allowed.add(binding.resource_id)
         for item in snapshot.get("resources", []):
             selection = admitted_selection(item["selection"])
             if selection.kind.value != "social_source":
                 continue
-            resolved = await _resolve(session, identity, item["capability_id"], selection)
+            resolved = None if shared else await _resolve(session, identity, item["capability_id"], selection)
             if not isinstance(resolved, ResolutionIssue):
                 allowed.add(selection.resource_id)
     result = []

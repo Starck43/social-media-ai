@@ -1,0 +1,197 @@
+"""Offline task delegation. Every launch uses persisted principals, never HTTP clients."""
+
+import json
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+from starlette.middleware.sessions import SessionMiddleware
+
+from app.api.v2 import tasks as api
+from app.core.access_catalog import workspace_grants
+from app.core.database import async_session_maker
+from app.core.permissions import permission_scope
+from app.core.tenant_context import tenant_scope
+from app.models import Source, TenantUser, WorkspaceRole
+from app.models.planner import TaskRun
+from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, task_service
+from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+from app.services.task_execution_plans import execution_plan_service
+from app.services.task_query_edit import QueryEdit
+from app.services.task_run_admission import task_run_service
+from app.services.task_run_worker import _authorize_step, _snapshot
+from app.services.workspace.task_hub import sync_collaborators
+from app.web.task_surface import router
+from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@contextmanager
+def guest(workspace):
+    with (
+        tenant_scope(workspace.tenants[0].id),
+        permission_scope(workspace.other_user, member_grants=workspace_grants("analyst")),
+    ):
+        yield
+
+
+@pytest.fixture
+async def shared(workspace, vk_sources):
+    async with async_session_maker() as db, db.begin():
+        member = await db.scalar(select(TenantUser).where(TenantUser.user_id == workspace.other_user.id))
+        member.role_id = await db.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "analyst"))
+        (await db.get(Source, vk_sources[0])).owner_user_id = workspace.user.id
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Review synthetic posts", visibility="shared"))
+        draft = json.loads(_vk_collect(vk_sources[0]))
+        draft["social_plan"]["collection"] = {"queries": ["first"]}
+        await execution_plan_service.publish(task.id, task.version, json.dumps(draft))
+        return await task_service.get(task.id)
+
+
+async def grant(workspace, task, run=False, edit=False, enabled=True):
+    with workspace.scope():
+        return await api.set_participant(
+            UpdateParticipation(
+                expected_version=task.version,
+                user_id=workspace.other_user.id,
+                role="collaborator",
+                enabled=enabled,
+                can_run=run,
+                can_edit_queries=edit,
+            ),
+            task.id,
+        )
+
+
+@pytest.mark.parametrize(("run", "edit"), [(False, False), (False, True), (True, False), (True, True)])
+async def test_matrix(workspace, shared, run, edit):
+    current = await grant(workspace, shared, run, edit)
+    uid = workspace.other_user.id
+    with workspace.scope(), pytest.raises(PlannerConflict):
+        await sync_collaborators(current.id, [uid], expected_version=shared.version, grants={uid: (True, True)})
+    with guest(workspace):
+        assert (await task_service.get(current.id)).id == current.id
+        assert "vk_access" not in json.dumps(await api.get_plan(current.id, revision=None))
+        assert (await api.run_results((await _owner_receipt(workspace, current)).run_id))["items"] == []
+        with pytest.raises(PermissionError):
+            await execution_plan_service.publish(current.id, current.version, "{}")
+        with pytest.raises(HTTPException) as exc:
+            await api.set_participant(
+                UpdateParticipation(
+                    expected_version=current.version, user_id=uid, role="collaborator", enabled=True, can_run=True
+                ),
+                current.id,
+            )
+        assert exc.value.status_code == 403
+        request = QueryEdit(expected_version=current.version, step="read_posts", queries=["second"])
+        if edit:
+            ref = await api.update_queries(request, current.id)
+            assert ref.revision == 2
+            with pytest.raises(HTTPException) as exc:
+                await api.update_queries(request, current.id)
+            assert exc.value.status_code == 409
+        else:
+            with pytest.raises(HTTPException) as exc:
+                await api.update_queries(request, current.id)
+            assert exc.value.status_code == 403
+        if run:
+            receipt = await api.run_task(current.id, idempotency_key="delegated", expected_revision=2 if edit else 1)
+            async with async_session_maker() as db:
+                actual = await db.get(TaskRun, receipt.run_id)
+                assert actual.principal_id == uid
+                plan, _ = _snapshot(actual)
+                assert plan.social_plan["collection"]["queries"] == (["second"] if edit else ["first"])
+                assert (await _authorize_step(db, actual, plan, plan.steps[0], {}))[3][0].actor_id == workspace.user.id
+        else:
+            with pytest.raises(HTTPException) as exc:
+                await api.run_task(current.id, idempotency_key="denied", expected_revision=2 if edit else 1)
+            assert exc.value.status_code == 403
+
+
+async def _owner_receipt(workspace, current):
+    with workspace.scope():
+        receipt = await task_run_service.admit_manual(current.id, expected_revision=1, request_key="owner")
+        await task_run_service.cancel_run(current.id, receipt.run_id)
+        return receipt
+
+
+async def test_revoked_grant_membership_and_other_tasks(workspace, shared):
+    granted = await grant(workspace, shared, True, True)
+    with workspace.scope():
+        unrelated = await task_service.create(CreateTask(title="Unrelated"))
+    with guest(workspace):
+        receipt = await task_run_service.admit_manual(shared.id, expected_revision=1, request_key="queue")
+        with pytest.raises(PlannerUnavailable):
+            await task_service.get(unrelated.id)
+    with workspace.scope(index=1), pytest.raises(PlannerUnavailable):
+        await task_service.get(shared.id)
+    viewer = await grant(workspace, granted)
+    with guest(workspace):
+        assert (await task_run_service.get_receipt(receipt.run_id)).task_id == shared.id
+        with pytest.raises(PermissionError):
+            await task_run_service.admit_manual(shared.id, expected_revision=1, request_key="queue")
+    async with async_session_maker() as db, db.begin(), pytest.raises(PermissionError):
+        with tenant_scope(workspace.tenants[0].id):
+            actual = await db.get(TaskRun, receipt.run_id)
+            plan, _ = _snapshot(actual)
+            await _authorize_step(db, actual, plan, plan.steps[0], {})
+    await grant(workspace, viewer, enabled=False)
+    with guest(workspace), pytest.raises(PlannerUnavailable):
+        await task_service.get(shared.id)
+    async with async_session_maker() as db, db.begin():
+        member = await db.scalar(select(TenantUser).where(TenantUser.user_id == workspace.other_user.id))
+        member.is_active = False
+    with guest(workspace), pytest.raises(PermissionError):
+        await task_service.get(shared.id)
+
+
+async def test_web_invitation_then_settings(workspace, shared):
+    server = FastAPI()
+    server.add_middleware(SessionMiddleware, secret_key="synthetic")
+    server.mount("/static", StaticFiles(directory="app/static"), name="static")
+    server.state.csrf_manager = SimpleNamespace(
+        generate_token=lambda: "test", verify_token=lambda token: token == "test"
+    )
+    server.include_router(router, prefix="/web")
+    uid = workspace.other_user.id
+    async with AsyncClient(transport=ASGITransport(app=server), base_url="http://test") as client:
+        with workspace.scope():
+            response = await client.post(
+                "/web/tasks/new",
+                data={
+                    "_csrf": "test",
+                    "title": "Invitation",
+                    "intent": "save",
+                    "visibility": "shared",
+                    "collaborator_ids": str(uid),
+                    "grants_present": "1",
+                    f"can_run_{uid}": "1",
+                },
+            )
+            assert response.status_code == 303
+            task_id = int(response.headers["location"].split("?")[0].split("#")[0].split("/")[-1])
+            card = await client.get(f"/web/tasks/{task_id}")
+            assert card.status_code == 200 and f'name="can_run_{uid}" value="1" checked' in card.text
+            form = {
+                "_csrf": "test",
+                "title": shared.title,
+                "visibility": "shared",
+                "expected_version": str(shared.version),
+                "collaborator_ids": str(uid),
+                "grants_present": "1",
+                f"can_edit_queries_{uid}": "1",
+            }
+            assert (await client.post(f"/web/tasks/{shared.id}/edit", data=form)).status_code == 303
+        with guest(workspace):
+            card = await client.get(f"/web/tasks/{shared.id}")
+            assert card.status_code == 200
+            assert f'action="/web/tasks/{shared.id}/queries' in card.text
+            assert f'action="/web/tasks/{shared.id}/run"' not in card.text
+            assert (await client.post(f"/web/tasks/{shared.id}/edit", data=form)).status_code == 403

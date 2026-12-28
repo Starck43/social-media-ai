@@ -213,7 +213,7 @@ async def _open_task_chat(session: AsyncSession, task_id: int) -> TaskChatAction
             open_work,
             task.id,
             title,
-            delegation=open_work and attached,
+            delegation=open_work and attached and await task_service.can_run(session, task, identity),
             work_status=str(task.status or ""),
             scenario_id=scenario_id,
             scenario_name=scenario_name,

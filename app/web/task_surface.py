@@ -52,7 +52,7 @@ _RUN_ADMISSION_MESSAGES = {
     "resource_unavailable": "Привязанный к сценарию источник больше не разрешается.",
     "plan_revision_unavailable": "Опубликованный план больше не совпадает с открытой страницей.",
     "task_closed": "Закрытая задача не принимает новые запуски.",
-    "task_run_denied": "Запуск требует права изменения задачи.",
+    "task_run_denied": "Владелец задачи не предоставил право запуска.",
     "task_view_denied": "Задача недоступна этому пользователю.",
     "retry_unavailable": "Предыдущий запуск уже начался или изменился.",
     "retry_requires_review": "У предыдущей попытки уже есть результат или контрольная точка.",
@@ -166,6 +166,18 @@ def _parse_collaborator_ids(form) -> list[int]:
         if val not in ids:
             ids.append(val)
     return ids
+
+
+def _parse_grants(form, collaborator_ids):
+    if "grants_present" not in form:
+        return None
+    grants = {}
+    for uid in collaborator_ids:
+        fields = (form.get(f"can_run_{uid}"), form.get(f"can_edit_queries_{uid}"))
+        if any(value not in (None, "1") for value in fields):
+            raise ValueError("invalid_collaborator")
+        grants[uid] = fields[0] == "1", fields[1] == "1"
+    return grants
 
 
 def _deadline(due_date: str, due_time: str, timezone_name: str):
@@ -688,6 +700,31 @@ async def task_event(
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+@router.post("/tasks/{task_id}/queries")
+async def update_task_queries(request: Request, task_id: int = Path(gt=0)):
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_query_edit import QueryEdit, edit_queries
+
+    form = await request.form()
+    _form_checked(request, form)
+    try:
+        change = QueryEdit(
+            expected_version=int(form.get("expected_version", "")),
+            step=form.get("step", ""),
+            queries=form.get("queries", "").splitlines(),
+        )
+        await edit_queries(task_id, change)
+    except PermissionError:
+        raise HTTPException(403, "Нет права изменять запросы") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Задача недоступна") from None
+    except PlannerConflict:
+        raise HTTPException(409, "Обновите карточку задачи") from None
+    except (ValueError, ExecutionPlanError):
+        raise HTTPException(422, "Проверьте поисковые запросы") from None
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
+
+
 @router.post("/tasks/{task_id}/edit")
 async def task_hub_edit(
     request: Request,
@@ -768,7 +805,11 @@ async def task_hub_edit(
                     version = rescheduled.version
             if "collaborators_present" in form or "collaborator_ids" in form:
                 version = await hub.sync_collaborators(
-                    task_id, collaborator_ids, expected_version=version, session=session
+                    task_id,
+                    collaborator_ids,
+                    grants=_parse_grants(form, collaborator_ids),
+                    expected_version=version,
+                    session=session,
                 )
             if form.get("has_inline_plan") == "1":
                 await save_inline_plan_if_changed(session, task_id, form)
@@ -2101,7 +2142,11 @@ async def task_quick_create_post(
                 task = await hub.create_task(**creation, session=session)
                 if collaborator_ids:
                     version = await hub.sync_collaborators(
-                        task.id, collaborator_ids, expected_version=task.version, session=session
+                        task.id,
+                        collaborator_ids,
+                        grants=_parse_grants(form, collaborator_ids),
+                        expected_version=task.version,
+                        session=session,
                     )
                     task = task.model_copy(update={"version": version})
                 preview = await prepare_plan(session, task, form, direct_publish=(intent == "publish"))
@@ -2121,7 +2166,11 @@ async def task_quick_create_post(
             task = await hub.create_task(**creation, session=session)
             if collaborator_ids:
                 version = await hub.sync_collaborators(
-                    task.id, collaborator_ids, expected_version=task.version, session=session
+                    task.id,
+                    collaborator_ids,
+                    grants=_parse_grants(form, collaborator_ids),
+                    expected_version=task.version,
+                    session=session,
                 )
                 task = task.model_copy(update={"version": version})
     except PermissionError:

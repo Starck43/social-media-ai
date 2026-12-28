@@ -298,6 +298,19 @@ class AtomicLLMAdmissionService:
                     or fresh_plan.actor_user_id != context.actor_user_id
                 ):
                     raise BudgetAdmissionDenied("Holder policy changed before reservation")
+                from app.core.permissions import get_current_user
+                from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
+                from app.models.managers.personal_llm_billing_manager import _check_task_dispatch
+
+                actor = get_current_user()
+                try:
+                    owner = await _check_task_dispatch(
+                        session, context.tenant_id, getattr(actor, "id", None), execution
+                    )
+                except PersonalBillingUnavailable as exc:
+                    raise BudgetAdmissionDenied("Task authorization lost") from exc
+                if owner is not None and (context.actor_user_id != actor.id or owner != context.plan_holder_user_id):
+                    raise BudgetAdmissionDenied("Task payer or actor changed")
                 token_policy = fresh_plan.policy.token_policy
                 if token_policy is None or token_policy.unit != "token":
                     raise BudgetAdmissionUnavailable("Token allowance policy is unconfigured")

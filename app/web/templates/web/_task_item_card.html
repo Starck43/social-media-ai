@@ -56,7 +56,7 @@
                     <span class="task-hub-pill task-hub-pill--run-failed" data-task-run-failed title="{{ _run_hint }}">
                         {{ icon('alert') }}<span>Последний запуск не выполнен</span>
                     </span>
-                    {% if item.get('run_revision') and item.status in ('todo', 'in_progress') and not item.get('active_run') %}
+                    {% if item.get('can_run', true) and item.get('run_revision') and item.status in ('todo', 'in_progress') and not item.get('active_run') %}
                     <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
                           data-task-run-title="#{{ item.id }}: {{ item.title }}" data-task-run-task-url="{{ item.href }}">
                         <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
@@ -98,7 +98,7 @@
                 <span class="task-hub-run-spinner" aria-hidden="true"></span>
                 <span>{% if item.active_run.status == 'pending' %}В очереди{% else %}Выполняется{% endif %}</span>
             </a>
-            {% elif (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
+            {% elif item.get('can_run', true) and (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
                 {% if item.get('run_revision') %}
                 <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
                       data-task-run-title="#{{ item.id }}: {{ item.title }}" data-task-run-task-url="{{ item.href }}">
@@ -132,13 +132,15 @@
                     <span aria-hidden="true" class="shell-select-chevron"></span>
                 </button>
                 <div id="{{ _id_prefix }}-popover" class="shell-popover-panel task-hub-actions-panel" hidden role="menu" aria-label="Быстрые команды">
+                    {% if item.get('editable', true) %}
                     <button type="button" role="menuitem" data-task-menu-command="close" data-task-quick-cmd="close">
                         {{ icon('circle-check') }}<span>Закрыть</span>
                     </button>
                     <button type="button" role="menuitem" data-task-menu-command="postpone" data-task-quick-cmd="postpone">
                         {{ icon('clock') }}<span>Отложить на день</span>
                     </button>
-                    {% if item.get('has_scenario') and item.status in ('todo', 'in_progress') %}
+                    {% endif %}
+                    {% if item.get('can_run', true) and item.get('has_scenario') and item.status in ('todo', 'in_progress') %}
                     <button type="button" role="menuitem" data-task-menu-command="run"
                             {% if item.get('active_run') %}data-task-run-open
                             data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
@@ -163,6 +165,7 @@
                         {{ icon('chat') }}<span>Чат с агентом</span>
                     </a>
                     {% endif %}
+                    {% if item.get('editable', true) %}
                     <button type="button" role="menuitem" data-task-menu-command="edit" data-task-quick-cmd="edit"
                             data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
                             data-task-edit-title="#{{ item.id }}: {{ item.title }}">
@@ -171,6 +174,7 @@
                     <button type="button" role="menuitem" data-task-menu-command="cancel" data-task-quick-cmd="cancel" class="task-hub-option-danger">
                         {{ icon('circle-close') }}<span>Отменить задачу</span>
                     </button>
+                    {% endif %}
                 </div>
             </div>
 

@@ -103,7 +103,7 @@ async def finish_exhausted_schedule(session, task, trigger, now):
 class TaskTriggerService:
     async def _arm_schedule(self, session, identity, task, stored) -> tuple[str, str]:
         """The validated schedule of the published revision, under launch rules."""
-        if stored.scheduled_principal_id != identity[1]:
+        if stored.scheduled_principal_id not in (identity[1], task.owner_user_id):
             raise PermissionError("scheduled_principal_unavailable")
         plan = (await execution_plan_service.load_for_admission(task.id, stored.revision, session=session)).plan
         validate_admissible_plan(plan)
@@ -158,7 +158,7 @@ class TaskTriggerService:
         identity = await task_service._actor(session, ActionType.UPDATE, member_channel="web")
         if not _permits(identity, "plannertask", ActionType.UPDATE):
             raise PermissionError("task_update_denied")
-        task = await task_service._task(session, task_id, identity, lock=True)
+        task = await task_service.execution_task(session, task_id, identity, lock=True)
         task_service._editable(task, expected_version)
         stored = await execution_plan_service._revision(session, task)
         if stored is None or stored.revision != revision:
@@ -170,6 +170,8 @@ class TaskTriggerService:
             .with_for_update()
             .execution_options(populate_existing=True)
         )
+        if task.owner_user_id != identity[1] and trigger and trigger.enabled and trigger.principal_id != identity[1]:
+            raise PermissionError("scheduled_principal_unavailable")
         # Pause is authoritative even when a caller republishes or explicitly configures a plan.
         enabled = enabled and task.paused_at is None
         if enabled:
@@ -311,7 +313,7 @@ class TaskTriggerService:
             or stored is None
             or stored.revision != trigger.revision
             or not principal_authorized
-            or stored.scheduled_principal_id != trigger.principal_id
+            or stored.scheduled_principal_id not in (trigger.principal_id, task.owner_user_id)
         ):
             if recovering:
                 return None

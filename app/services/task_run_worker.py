@@ -196,7 +196,7 @@ def _input_bindings(plan, step, outputs):
     return names
 
 
-async def _resolve_bindings(session, run, plan, step, outputs):
+async def _resolve_bindings(session, run, plan, step, outputs, *, resource_owner=None):
     names = _input_bindings(plan, step, outputs)
     resources = []
     for binding in plan.bindings:
@@ -206,7 +206,7 @@ async def _resolve_bindings(session, run, plan, step, outputs):
         resolved = await resolve_task_resource(
             session,
             tenant_id=run.tenant_id,
-            actor_id=run.principal_id,
+            actor_id=resource_owner or run.principal_id,
             capability_id=binding.capability,
             direction=Direction.READ,
             selection=selection,
@@ -229,7 +229,7 @@ async def _resolve_bindings(session, run, plan, step, outputs):
             resolved = await resolve_task_resource(
                 session,
                 tenant_id=run.tenant_id,
-                actor_id=run.principal_id,
+                actor_id=resource_owner or run.principal_id,
                 capability_id=item["capability_id"],
                 direction=Direction.READ,
                 selection=selection,
@@ -280,40 +280,44 @@ async def _authorize_step(session, run, plan, step, outputs, search=None):
                 needed = ActionType.VIEW if (crm_params.dry_run or plan.dry_run) else ActionType.CREATE
                 if not _permits(identity, "contact", needed):
                     raise TaskRunStopped("task_authorization_lost")
-        payer = await validate_plan_payer(session, plan, run.principal_id)
+        payer = await validate_plan_payer(session, plan, task.owner_user_id)
         if payer != run.payer_user_id:
             raise TaskRunStopped("payer_unavailable")
+        from app.services.task_execution_plans import social_resource_scope
         from app.services.task_run_effect_preview import effect_preview_resources, lock_effect_preview_source
 
-        with effect_preview_resources(plan):
-            if plan.effect_preview is not None or plan.effect_rehearsal is not None:
-                # Existing actor/workspace/membership locks precede the
-                # lifecycle lock. This dry-run uses the same transaction through
-                # authorization, the local cache read and claimed checkpoint.
-                await lock_effect_preview_source(session, run.tenant_id, plan.bindings[0].resource_id)
-            resources = await _resolve_bindings(session, run, plan, step, outputs)
-            if step.operation in {"social.collect", "social.cached"}:
-                from app.services.task_execution_plans import validate_social_scope
+        async with social_resource_scope(session, task.owner_user_id, identity, plan) as resource_identity:
+            with effect_preview_resources(plan):
+                if plan.effect_preview is not None or plan.effect_rehearsal is not None:
+                    # Existing actor/workspace/membership locks precede the
+                    # lifecycle lock. This dry-run uses the same transaction through
+                    # authorization, the local cache read and claimed checkpoint.
+                    await lock_effect_preview_source(session, run.tenant_id, plan.bindings[0].resource_id)
+                resources = await _resolve_bindings(
+                    session, run, plan, step, outputs, resource_owner=resource_identity[1]
+                )
+                if step.operation in {"social.collect", "social.cached"}:
+                    from app.services.task_execution_plans import validate_social_scope
 
-                await validate_social_scope(session, identity, run.task_id, plan, step)
-            if step.operation == "social.collect":
-                from app.services.social.vk_connections import check_canonical_read_access
-                from app.services.task_execution_plans import _step_vk_required_methods
+                    await validate_social_scope(session, resource_identity, run.task_id, plan, step)
+                if step.operation == "social.collect":
+                    from app.services.social.vk_connections import check_canonical_read_access
+                    from app.services.task_execution_plans import _step_vk_required_methods
 
-                methods = _step_vk_required_methods(step)
-                for resource in resources:
-                    if (
-                        resource.selection.vk_access is not None
-                        and not (
-                            await check_canonical_read_access(
-                                resource.selection.vk_access,
-                                tenant_id=run.tenant_id,
-                                actor_id=user.id,
-                                required_methods=methods,
-                            )
-                        ).allowed
-                    ):
-                        raise TaskRunStopped("resource_unavailable")
+                    methods = _step_vk_required_methods(step)
+                    for resource in resources:
+                        if (
+                            resource.selection.vk_access is not None
+                            and not (
+                                await check_canonical_read_access(
+                                    resource.selection.vk_access,
+                                    tenant_id=run.tenant_id,
+                                    actor_id=resource_identity[1],
+                                    required_methods=methods,
+                                )
+                            ).allowed
+                        ):
+                            raise TaskRunStopped("resource_unavailable")
         required = None
         if step.operation.startswith("social.") and not plan.dry_run and plan.effect_rehearsal is None:
             from sqlalchemy.orm import selectinload
@@ -443,20 +447,27 @@ async def _perform_step(session, run, plan, methodology, step, outputs, search=N
                             raise TaskRunStopped("task_authorization_lost")
 
                     pins = {
-                        (run.tenant_id, run.principal_id, pin.credential_id)
+                        (run.tenant_id, resource.actor_id, pin.credential_id)
                         for resource in resources
                         if (pin := resource.selection.vk_access) is not None and pin.mode == "user"
                     }
                     search_sessions = (search.get("vk") or {}) if search is not None else None
+                    from app.services.task_execution_plans import social_resource_scope
+
+                    owner_id = resources[0].actor_id if resources else run.principal_id
                     with canonical_collection_renewal(recheck, pins, search_sessions=search_sessions):
-                        if batch:
-                            batch.recheck = recheck
-                            try:
-                                async with asyncio.timeout(batch.seconds()):
-                                    return await operation(session, context, step, inputs, resources)
-                            except TimeoutError:
-                                batch.stop()
-                        return await operation(session, context, step, inputs, resources)
+                        async with async_session_maker() as access_session:
+                            async with social_resource_scope(access_session, owner_id, identity, plan):
+                                # Never hold membership locks during a provider request.
+                                await access_session.commit()
+                                if batch:
+                                    batch.recheck = recheck
+                                    try:
+                                        async with asyncio.timeout(batch.seconds()):
+                                            return await operation(session, context, step, inputs, resources)
+                                    except TimeoutError:
+                                        batch.stop()
+                                return await operation(session, context, step, inputs, resources)
                 return await operation(session, context, step, inputs, resources)
     except (PermissionError, PlannerUnavailable):
         raise TaskRunStopped("task_authorization_lost") from None

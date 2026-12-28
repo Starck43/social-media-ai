@@ -52,6 +52,7 @@ async def _check_task_dispatch(session, tenant_id, actor_id, execution):
     from app.jobs.claim_outcomes import JobClaimLostError
     from app.jobs.progress import ProgressStopped, current_claim
     from app.models.scheduling.job import Job
+    from app.services.planner.canonical_tasks import task_service
     from app.services.planner.tasks import PlannerUnavailable
     from app.services.task_run_admission import CANONICAL_JOB_TYPE, authorize_task_run
     from app.services.task_run_worker import _locked_run
@@ -94,11 +95,15 @@ async def _check_task_dispatch(session, tenant_id, actor_id, execution):
         raise PersonalBillingUnavailable(unavailable)
     try:
         run = await _locked_run(session, claim)
-        if run.payer_user_id != actor_id:
-            raise PersonalBillingUnavailable(unavailable)
         task = await authorize_task_run(session, run.task_id, member_channel="web")
-        if task.status in {"done", "cancelled"}:
+        if (
+            run.principal_id != actor_id
+            or run.payer_user_id != task.owner_user_id
+            or task.status in {"done", "cancelled"}
+            or await task_service._active_assignee(session, tenant_id, task.owner_user_id) is None
+        ):
             raise PersonalBillingUnavailable(unavailable)
+        return task.owner_user_id
     except (PermissionError, PlannerUnavailable, JobClaimLostError):
         raise PersonalBillingUnavailable(unavailable) from None
 
@@ -262,7 +267,7 @@ class PersonalLLMBillingManager(BaseManager):
                     .order_by(User.id)
                     .with_for_update()
                 )
-            await _check_task_dispatch(session, tenant_id, actor_id, execution_values)
+            task_payer = await _check_task_dispatch(session, tenant_id, actor_id, execution_values)
             fresh_model = (
                 await session.execute(
                     select(LLMModel)
@@ -324,7 +329,7 @@ class PersonalLLMBillingManager(BaseManager):
                 or (not admin_probe and membership is None)
             ):
                 raise PersonalBillingUnavailable("Active workspace member is required")
-            payer_id = actor_id
+            payer_id = task_payer if task_payer is not None else actor_id
             initiated_by_user_id = actor_id
 
             if fresh_model.owner_user_id != payer_id or fresh_model.provider.owner_user_id != payer_id:

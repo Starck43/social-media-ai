@@ -213,3 +213,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 164. [P22-T164](../audit/p22/p22-t164.md) — DONE 2026-12-28. Task grants and account-owner model billing at `6fe3757d3`, migration 0004.
 165. [P22-T165](../audit/p22/p22-t165.md) — DONE 2026-12-28. Scheduled search holds, scoped notices and bounded VK recovery at `5c26ce41e`. Migration 0003.
 166. [P22-T166](../audit/p22/p22-t166.md) — DONE 2026-12-28. Search budgets, partial coverage and continuation at `98e58f80f`, migration 0005.
+167. [P22-T167](../audit/p22/p22-t167.md) — DONE 2026-12-28. VK phrase posts before directory pages and resumable partial results at `815bb9c4c`.

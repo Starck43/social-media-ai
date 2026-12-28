@@ -19,7 +19,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T167](docs/tasks/p22-t167.md) Read VK posts before directory pagination and preserve partial results — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3`
 
 
 
@@ -76,6 +75,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
+* [P22-T167](docs/audit/p22/p22-t167.md#verification) — Four historical population tests still expect retired schedule writes. Keep those writers disabled.
 * [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
 
 * [P22-T158](docs/audit/p22/p22-t158.md#limitations) — verify live VK and Telegram discovery and MAX administrator history with authorized test accounts before provider rollout.

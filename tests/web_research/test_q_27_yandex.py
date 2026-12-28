@@ -82,3 +82,8 @@ async def test_durable_shared_limit_before_transport(monkeypatch):
             await instance.research(data, require_durable=True, resolver=resolver, account_key="another")
         assert exc.value.code == "budget_exhausted"
         assert calls == ["quota", "post"]
+
+
+def test_generic_status_cannot_select_the_yandex_meter():
+    with tenant_scope(9), pytest.raises(WebResearchRefusal, match="permission_denied"):
+        service().status(account_key=" yandex-search-v2 ")

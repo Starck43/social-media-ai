@@ -413,7 +413,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 if not batch.reason:
                     batch.feed["done"] = True
                 batch.cursor["feeds"][feed_key] = batch.feed
-                if getattr(run_source, "task_limit", False):
+                if getattr(run_source, "task_limit", False) and not any(
+                    s.operation == "social.analyze" for s in context.plan.steps
+                ):
                     raise TaskStepUnavailable("social_collection_limit", **_connection(selection))
             comments = result.get("comments")
             comments_incomplete = (

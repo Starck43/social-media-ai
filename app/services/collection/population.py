@@ -306,9 +306,21 @@ async def _search_kind(
             else:
                 rows = await client.search_users(query, **tg_kwargs)
         elif kind == KIND_COMMUNITY:
-            rows = await client.search_groups(query, owner_user_id=owner_user_id, city_id=city_id, count=count, **({"offset":offset} if offset else {}))
+            rows = await client.search_groups(
+                query,
+                owner_user_id=owner_user_id,
+                city_id=city_id,
+                count=count,
+                **({"offset": offset} if offset else {}),
+            )
         else:
-            rows = await client.search_users(query, owner_user_id=owner_user_id, city_id=city_id, count=count, **({"offset":offset} if offset else {}))
+            rows = await client.search_users(
+                query,
+                owner_user_id=owner_user_id,
+                city_id=city_id,
+                count=count,
+                **({"offset": offset} if offset else {}),
+            )
     except AuthorizationRequired as error:
         raise _translate(error, query=query) from error
     except Exception as error:
@@ -452,6 +464,7 @@ async def preview_population(
             warnings.append("Поиск по городу в Telegram не поддерживается — показаны глобальные совпадения.")
     count = max(1, min(limit, MAX_SEARCH_PAGE))
     from app.services.task_search_batches import current_batch
+
     batch = current_batch.get()
     pages = batch.cursor.setdefault("discovery", {}) if batch else {}
     per_phrase = []
@@ -466,9 +479,19 @@ async def preview_population(
             while not page.get("done"):
                 if batch and (batch.reason or not batch.left("requests")):
                     batch.stop(batch.reason or "more")
-                rows = await _search_kind(client, kind, query, owner_user_id=owner_user_id, city_id=effective_city,
-                    count=count, offset=page.get("offset", 0), platform_key=normalized_platform, tenant_id=tenant_id,
-                    grant_id=grant_id, authorization_revision=authorization_revision)
+                rows = await _search_kind(
+                    client,
+                    kind,
+                    query,
+                    owner_user_id=owner_user_id,
+                    city_id=effective_city,
+                    count=count,
+                    offset=page.get("offset", 0),
+                    platform_key=normalized_platform,
+                    tenant_id=tenant_id,
+                    grant_id=grant_id,
+                    authorization_revision=authorization_revision,
+                )
                 entities = _entities_from_rows(rows, kind, platform_key=normalized_platform)
                 if not batch:
                     limited |= len(rows) >= count

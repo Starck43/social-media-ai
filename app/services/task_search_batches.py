@@ -320,9 +320,9 @@ async def begin(run, plan):
             .where(TaskSearchBatch.tenant_id == run.tenant_id, TaskSearchBatch.run_id == run.id)
             .with_for_update()
         )
-        if row is None:
-            return None
-        if row.status != "pending":
+        if row is None or row.status != "pending":
+            # Older admitted jobs have no approved search scope. A restarted worker
+            # cannot repeat a reservation or an ambiguous provider/model dispatch.
             from app.services.task_run_worker import TaskRunStopped
 
             raise TaskRunStopped("task_step_outcome_requires_review")
@@ -364,7 +364,9 @@ async def finish(session, run, batch, *, failed=False):
     ]
     pending = any(item.get("status") == "pending" for item in marks)
     status = batch.reason or ("failure" if failed else "complete")
-    if status == "more" and any(budget.get("daily", {}).get(key) == batch.counts[key] for key in ("requests","scanned","saved")):
+    if status == "more" and any(
+        budget.get("daily", {}).get(key) == batch.counts[key] for key in ("requests", "scanned", "saved")
+    ):
         status = "daily"
     carry = None
     if not failed and not batch.reason and marks:
@@ -379,7 +381,7 @@ async def finish(session, run, batch, *, failed=False):
                 status = "more"
     if failed and any(step.get("status") == "started" for step in steps.values()):
         status = "review"
-    if status == "more" and budget.get("automatic") and (batch.counts["scanned"] or batch.counts["requests"]):
+    if status == "more" and budget.get("automatic") and (batch.counts["scanned"] or batch.cursor.get("discovery")):
         status = "automatic"
     row.status = status
     row.snapshot = {
@@ -466,7 +468,10 @@ async def preview(session, task, identity):
     stored = await execution_plan_service._revision(session, task)
     if not stored:
         return None
-    plan, _ = _latest_definition(stored)
+    try:
+        plan, _ = _latest_definition(stored)
+    except (ValueError, TypeError, KeyError):
+        return None
     if not is_social_search(plan):
         return None
     row = await latest(session, task, stored.revision)
@@ -602,23 +607,30 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
 
 
 async def advance_automatic(tenant_id, now):
+    from sqlalchemy import and_, or_
+
     from app.core.access_catalog import workspace_grants
     from app.core.permissions import permission_scope
     from app.models import User
     from app.services.planner.canonical_tasks import task_service
     from app.types import ActionType
 
-    from sqlalchemy import and_, or_
     async with async_session_maker() as session:
         queued = list(
             await session.scalars(
                 select(TaskSearchBatch)
-                .where(TaskSearchBatch.tenant_id == tenant_id, or_(
-                    TaskSearchBatch.status == "automatic",
-                    and_(TaskSearchBatch.status == "daily",
-                         TaskSearchBatch.snapshot["budget"]["automatic"].as_boolean().is_(True),
-                         TaskSearchBatch.snapshot["budget"]["day"].as_string() < now.astimezone(timezone.utc).date().isoformat())
-                ))
+                .where(
+                    TaskSearchBatch.tenant_id == tenant_id,
+                    or_(
+                        TaskSearchBatch.status == "automatic",
+                        and_(
+                            TaskSearchBatch.status == "daily",
+                            TaskSearchBatch.snapshot["budget"]["automatic"].as_boolean().is_(True),
+                            TaskSearchBatch.snapshot["budget"]["day"].as_string()
+                            < now.astimezone(timezone.utc).date().isoformat(),
+                        ),
+                    ),
+                )
                 .order_by(TaskSearchBatch.run_id)
                 .limit(50)
             )

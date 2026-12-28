@@ -55,6 +55,7 @@ def _collection_intent(context, step):
 async def collect_telegram_discovery(session, context, step, inputs, resources, *, read):
     from app.services.task_run_worker import TaskStepUnavailable
     from app.services.task_search_batches import current_batch
+
     batch = current_batch.get()
 
     intent = _collection_intent(context, step)
@@ -158,7 +159,9 @@ async def collect_telegram_discovery(session, context, step, inputs, resources, 
                 if await read_feed(entity["external_id"], source_type):
                     collected += 1
             limited = matches.get("limited", len(entities) >= _CHANNEL_SEARCH_PAGE)
-            status = "done" if (batch and batch.reason) or (collected == len(entities) and not limited) else "unavailable"
+            status = (
+                "done" if (batch and batch.reason) or (collected == len(entities) and not limited) else "unavailable"
+            )
             coverage.append(
                 {
                     "source_id": source.id,

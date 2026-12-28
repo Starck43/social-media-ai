@@ -266,3 +266,72 @@ async def test_refused_downgrade_preserves_claim(search):
         with pytest.raises(RuntimeError, match="search_batch_inverse_refused"), connection.begin_nested():
             command.downgrade(config, revision.down_revision)
     assert len(await _jobs(search)) == 1
+
+
+async def test_empty_and_rejected_raw_pages_consume_budget_and_late_changes_restart(search, monkeypatch):
+    from app.services.workspace.task_hub import run_history
+
+    calls = []
+    monkeypatch.setattr(settings, "SOCIAL_BATCH_SCANNED", 2)
+
+    async def wall(_client, method, params, **kwargs):
+        assert method == "wall.get" and kwargs["form_data"] and params["count"] == 2
+        calls.append(params["offset"])
+        shifted = len(calls) > 1
+        stamps = [search.start + timedelta(days=10)] * 2 + [search.start + timedelta(hours=1)]
+        if shifted:
+            stamps.insert(0, search.start + timedelta(hours=2))
+        posts = [
+            dict(owner_id=-101, id=100 - i, date=int(stamp.timestamp()), text="Нужен ремонт")
+            for i, stamp in enumerate(stamps)
+        ]
+        return {"response": {"count": len(posts), "items": posts[params["offset"] : params["offset"] + 2]}}
+
+    monkeypatch.setattr(BaseClient, "_make_request", wall)
+    for number in range(3):
+        assert (await _tick(search))["enqueued"] == 1
+        last = (await _jobs(search))[-1]
+        assert await _execute(search, last) == "done"
+        with search.scope():
+            history = await run_history(search.task)
+            assert "просмотрено 2" in history[0]["search_report"]
+            if number < 2:
+                await action(search.task, search.revision, last.id, "continue")
+    assert calls == [0, 2, 0]
+    async with async_session_maker() as db:
+        rows = list(await db.scalars(select(CollectedItem).where(CollectedItem.source_id == search.source)))
+        assert [item.text for item in rows] == ["Нужен ремонт"]
+        assert (await db.get(TaskTrigger, search.trigger)).search_from == search.start
+
+
+async def test_request_cap_stops_retry_and_daily_guard_checks_before_request(search, monkeypatch):
+    calls = []
+    with search.scope():
+        await action(search.task, search.revision, 0, "options", {"requests": 1})
+
+    async def limited(_client, method, params, **kwargs):
+        assert method == "wall.get" and kwargs["form_data"]
+        calls.append(method)
+        return {"error": {"error_code": 6}}
+
+    monkeypatch.setattr(BaseClient, "_make_request", limited)
+    assert (await _tick(search))["enqueued"] == 1
+    (last,) = await _jobs(search)
+    assert await _execute(search, last) == "failed"
+    assert calls == ["wall.get"]
+    async with async_session_maker() as db:
+        row = await db.get(TaskSearchBatch, last.id)
+        assert row.snapshot["counts"]["requests"] == 1 and row.snapshot["counts"]["scanned"] == 0
+        assert row.status == "more"
+    assert (await _tick(search))["enqueued"] == 0
+
+
+async def test_missing_account_policy_never_falls_back_to_technical_defaults(search, monkeypatch):
+    assert (await _tick(search))["enqueued"] == 1
+    (last,) = await _jobs(search)
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", True)
+    assert await _execute(search, last) == "failed"
+    assert not search.reads
+    async with async_session_maker() as db:
+        row = await db.get(TaskSearchBatch, last.id)
+        assert row.status == "policy" and not any(row.snapshot["counts"].values())

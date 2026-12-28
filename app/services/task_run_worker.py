@@ -152,6 +152,22 @@ async def project_job_status(session, tenant_id, run_id, job_id, status, *, code
 
         await record_coverage(session, run)
     if status in {"done", "failed", "cancelled", "unknown"}:
+        if status != "done":
+            from sqlalchemy import update
+
+            from app.models.planner.task_run import TaskSearchBatch
+
+            # A process lost after reservation keeps the worst case charged. Its
+            # incomplete interval cannot be acknowledged or retried automatically.
+            await session.execute(
+                update(TaskSearchBatch)
+                .where(
+                    TaskSearchBatch.tenant_id == tenant_id,
+                    TaskSearchBatch.run_id == run_id,
+                    TaskSearchBatch.status.in_(("pending", "running")),
+                )
+                .values(status="stopped" if status == "cancelled" else "review")
+            )
         run.checkpoint_encrypted = None
         from app.services.task_run_history import compact_history
 

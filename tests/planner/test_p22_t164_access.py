@@ -64,11 +64,11 @@ async def shared(workspace, vk_sources):
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Review synthetic posts", visibility="shared"))
         draft = json.loads(_vk_collect(vk_sources[0]))
-        draft["social_plan"]["vk_access"] = draft["bindings"][0]["vk_access"] = {
+        draft["social_plan"]["vk_access"] = draft["bindings"][0]["credential_pin"]["selection"] = {
             "mode": "user",
             "credential_id": credential.id,
         }
-        draft["social_plan"]["collection"] = {"queries": ["first"]}
+        draft["social_plan"]["collection"]["queries"] = ["first"]
         await execution_plan_service.publish(task.id, task.version, json.dumps(draft))
         return await task_service.get(task.id)
 

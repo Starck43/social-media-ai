@@ -355,6 +355,7 @@ async def analyze_pages(session, context, step, inputs, resources):
             preferred_model=preferred_model,
             max_tokens=max_tokens,
             accounting_purpose="web_analysis",
+            scenario_effort=getattr(scenario, "thinking_effort", None) if step.scenario_id is not None else None,
             personal_billing_execution={"job_id": context.job_id, "initiated_by_user_id": context.principal_id},
         )
         if not isinstance(response, dict) or not str(response.get("content") or "").strip():

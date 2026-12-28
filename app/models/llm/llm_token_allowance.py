@@ -31,7 +31,7 @@ from ..base import Base
 
 @app_label("llm")
 class LLMTokenAllowanceCycle(Base):
-    """Mutable balance for one holder's anchored allowance period."""
+    """Managed milli-credits or personal raw tokens for one holder and pool."""
 
     __tablename__ = "llm_token_allowance_cycles"
     __table_args__ = (
@@ -71,7 +71,7 @@ class LLMTokenAllowanceCycle(Base):
 
 @app_label("llm")
 class LLMTokenAllowanceReservation(Base):
-    """Immutable token ceiling and identity snapshot for one dispatch."""
+    """Immutable raw provider ceiling, credit rate and identity for one dispatch."""
 
     __tablename__ = "llm_token_allowance_reservations"
     __table_args__ = (
@@ -87,6 +87,10 @@ class LLMTokenAllowanceReservation(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint("reserved_tokens >= 0", name="ck_llm_token_allowance_reservation_amount"),
+        CheckConstraint(
+            "credit_rate BETWEEN 1 AND 5 AND (funding_class = 'platform' OR credit_rate = 1)",
+            name="ck_llm_token_allowance_reservation_rate",
+        ),
         CheckConstraint("length(allowance_pool) > 0", name="ck_llm_token_allowance_reservation_pool"),
         CheckConstraint(
             "policy_version > 0 AND credential_version >= 0", name="ck_llm_token_allowance_reservation_versions"
@@ -125,6 +129,7 @@ class LLMTokenAllowanceReservation(Base):
     consent_version: Mapped[int | None] = Column(Integer, nullable=True)
     policy_version: Mapped[int] = Column(Integer, nullable=False)
     reserved_tokens: Mapped[int] = Column(BigInteger, nullable=False)
+    credit_rate: Mapped[int] = Column(Integer, nullable=False, server_default="1")
     created_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     objects: ClassVar = None
 

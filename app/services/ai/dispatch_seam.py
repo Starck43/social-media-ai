@@ -144,6 +144,7 @@ class DispatchRequest:
     requested_output_tokens: Optional[int] = None
     execution: Optional[Mapping[str, Any]] = None
     dispatch_id: Optional[str] = None
+    reasoning_effort: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -763,6 +764,7 @@ def _compat_request(
     requested_output_tokens: Optional[int],
     requires_capabilities: Optional[Any],
     dispatch_id: Optional[str],
+    reasoning_effort: Optional[str] = None,
 ) -> DispatchRequest:
     return DispatchRequest(
         model=getattr(client, "model", None),
@@ -777,6 +779,7 @@ def _compat_request(
         uses_tools=bool(uses_tools),
         has_media=bool(has_media),
         requested_output_tokens=requested_output_tokens,
+        reasoning_effort=reasoning_effort,
         execution=dict(execution) if isinstance(execution, Mapping) else None,
         dispatch_id=dispatch_id,
     )
@@ -839,6 +842,7 @@ async def dispatch_attempt(
     requested_output_tokens: Optional[int] = None,
     requires_capabilities: Optional[Any] = None,
     dispatch_id: Optional[str] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> DispatchAdmission:
     """Admit one provider attempt; the single seam entry of every client method.
 
@@ -855,6 +859,7 @@ async def dispatch_attempt(
         has_media=has_media,
         uses_tools=uses_tools,
         requested_output_tokens=requested_output_tokens,
+        reasoning_effort=reasoning_effort,
         requires_capabilities=requires_capabilities,
         dispatch_id=dispatch_id,
     )

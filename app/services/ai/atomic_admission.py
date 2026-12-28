@@ -31,8 +31,10 @@ from .dispatch_seam import (
     DispatchRequest,
     DispatchReservation,
 )
+from .plan_credits import effort_rate, weighted_tokens
 
 TOKEN_ALLOWANCE_POOL = "provider_reported_billable_tokens"
+PERSONAL_TOKEN_POOL = "personal_provider_tokens"
 TOKEN_CYCLE = timedelta(days=30)
 MAX_BIGINT = 2**63 - 1
 _USD_QUANTUM = Decimal("0.000000001")
@@ -50,6 +52,7 @@ async def reserve_token_ceiling(
     token_limit: int | None,
     reserved_tokens: int,
     now: datetime,
+    allowance_pool: str = TOKEN_ALLOWANCE_POOL,
 ) -> LLMTokenAllowanceCycle:
     """Lock/update the holder's active 30-day cycle and reserve one attempt."""
     cycle = (
@@ -57,7 +60,7 @@ async def reserve_token_ceiling(
             select(LLMTokenAllowanceCycle)
             .where(
                 LLMTokenAllowanceCycle.plan_holder_user_id == holder_user_id,
-                LLMTokenAllowanceCycle.allowance_pool == TOKEN_ALLOWANCE_POOL,
+                LLMTokenAllowanceCycle.allowance_pool == allowance_pool,
                 LLMTokenAllowanceCycle.cycle_ends_at > now,
             )
             .order_by(LLMTokenAllowanceCycle.cycle_started_at.desc())
@@ -68,7 +71,7 @@ async def reserve_token_ceiling(
     if cycle is None:
         cycle = LLMTokenAllowanceCycle(
             plan_holder_user_id=holder_user_id,
-            allowance_pool=TOKEN_ALLOWANCE_POOL,
+            allowance_pool=allowance_pool,
             cycle_started_at=now,
             cycle_ends_at=now + TOKEN_CYCLE,
             policy_version=policy_version,
@@ -174,23 +177,35 @@ def _request_shape(request: DispatchRequest) -> dict[str, Any]:
     }
 
 
+def _attempt_limits(request: DispatchRequest, context: DispatchContext) -> tuple[int, int, int]:
+    """Return the raw provider ceiling, immutable multiplier and pool hold."""
+    try:
+        raw = _token_ceiling(request)
+        rate = effort_rate(request.reasoning_effort)
+        if context.funding_class == FUNDING_CLASS_PERSONAL:
+            rate = 1
+        return raw, rate, weighted_tokens(raw, rate)
+    except (BudgetAdmissionDenied, BudgetAdmissionUnavailable, TypeError, ValueError) as exc:
+        raise DispatchDenial(CODE_ALLOWANCE_UNAVAILABLE, "step7_allowance") from exc
+
+
 class AtomicLLMAdmissionService:
     """Implements the seam admission interface; all durable writes share one UOW."""
 
     async def check_allowance(self, request: DispatchRequest, context: DispatchContext) -> bool:
         """Cheap pre-rate check only; reserve() rechecks while holding the pool lock."""
+        if context.tenant_id is None or context.plan_holder_user_id is None:
+            raise DispatchDenial(CODE_ALLOWANCE_UNAVAILABLE, "step7_allowance")
+        _, _, ceiling = _attempt_limits(request, context)
+        if context.funding_class == FUNDING_CLASS_PERSONAL:
+            # The provider envelope, grants, lease and payer USD cap still apply.
+            return True
         plan = getattr(context.workspace_plan, "policy", None)
         token_policy = getattr(plan, "token_policy", None)
         if token_policy is None or token_policy.unit != "token":
             raise DispatchDenial(CODE_ALLOWANCE_UNAVAILABLE, "step7_allowance")
-        if token_policy.token_limit == 0:
+        if token_policy.token_limit is not None and ceiling > token_policy.token_limit:
             raise DispatchDenial(CODE_TOKEN_ALLOWANCE_EXHAUSTED, "token_allowance_exhausted")
-        if context.tenant_id is None or context.plan_holder_user_id is None:
-            raise DispatchDenial(CODE_ALLOWANCE_UNAVAILABLE, "step7_allowance")
-        try:
-            ceiling = _token_ceiling(request)
-        except (BudgetAdmissionDenied, BudgetAdmissionUnavailable, TypeError, ValueError):
-            raise DispatchDenial(CODE_ALLOWANCE_UNAVAILABLE, "step7_allowance")
         async with async_session_maker() as session:
             active = (
                 (
@@ -237,11 +252,7 @@ class AtomicLLMAdmissionService:
             or len(context.payer) > 200
         ):
             raise DispatchDenial("admission_unavailable", "step8_admission")
-        try:
-            token_ceiling = _token_ceiling(request)
-        except (BudgetAdmissionDenied, BudgetAdmissionUnavailable, TypeError, ValueError) as exc:
-            raise DispatchDenial(CODE_ALLOWANCE_UNAVAILABLE, "step7_allowance") from exc
-        now = datetime.now(timezone.utc)
+        token_ceiling, credit_rate, pool_hold = _attempt_limits(request, context)
         record: Mapping[str, Any]
         async with async_session_maker() as session:
             async with session.begin():
@@ -282,6 +293,7 @@ class AtomicLLMAdmissionService:
                 )
                 if locked != set(user_ids):
                     raise TenantContextError("Admission actor or allowance holder is unavailable")
+                now = datetime.now(timezone.utc)
                 try:
                     fresh_plan = await resolve_holder_context(
                         session,
@@ -311,11 +323,21 @@ class AtomicLLMAdmissionService:
                     raise BudgetAdmissionDenied("Task authorization lost") from exc
                 if owner is not None and (context.actor_user_id != actor.id or owner != context.plan_holder_user_id):
                     raise BudgetAdmissionDenied("Task payer or actor changed")
-                token_policy = fresh_plan.policy.token_policy
-                if token_policy is None or token_policy.unit != "token":
-                    raise BudgetAdmissionUnavailable("Token allowance policy is unconfigured")
-                if token_policy.token_limit == 0:
-                    raise DispatchDenial(CODE_TOKEN_ALLOWANCE_EXHAUSTED, "token_allowance_exhausted")
+                if context.funding_class == FUNDING_CLASS_PERSONAL:
+                    # Keep attribution outside the managed pool, including its
+                    # first-use anchor. No managed quota is needed or consumed.
+                    allowance_pool = PERSONAL_TOKEN_POOL
+                    policy_version = fresh_plan.plan_policy_version
+                    token_limit = None
+                else:
+                    token_policy = fresh_plan.policy.token_policy
+                    if token_policy is None or token_policy.unit != "token":
+                        raise BudgetAdmissionUnavailable("Token allowance policy is unconfigured")
+                    if token_policy.token_limit == 0:
+                        raise DispatchDenial(CODE_TOKEN_ALLOWANCE_EXHAUSTED, "token_allowance_exhausted")
+                    allowance_pool = TOKEN_ALLOWANCE_POOL
+                    policy_version = token_policy.policy_version
+                    token_limit = token_policy.token_limit
 
                 from app.models.managers.llm_budget_manager import LLMBudgetManager
                 from app.models.managers.personal_llm_billing_manager import PersonalLLMBillingManager
@@ -377,9 +399,10 @@ class AtomicLLMAdmissionService:
                     cycle = await reserve_token_ceiling(
                         session,
                         holder_user_id=context.plan_holder_user_id,
-                        policy_version=token_policy.policy_version,
-                        token_limit=token_policy.token_limit,
-                        reserved_tokens=token_ceiling,
+                        policy_version=policy_version,
+                        allowance_pool=allowance_pool,
+                        token_limit=token_limit,
+                        reserved_tokens=pool_hold,
                         now=now,
                     )
                 except TokenAllowanceExhausted as exc:
@@ -407,7 +430,7 @@ class AtomicLLMAdmissionService:
                         tenant_id=context.tenant_id,
                         actor_user_id=context.actor_user_id,
                         plan_holder_user_id=context.plan_holder_user_id,
-                        allowance_pool=TOKEN_ALLOWANCE_POOL,
+                        allowance_pool=allowance_pool,
                         cycle_id=cycle.id,
                         model_row_id=model_row_id,
                         provider_row_id=provider_row_id,
@@ -417,8 +440,9 @@ class AtomicLLMAdmissionService:
                         payer_ref=payer_ref,
                         credential_version=context.credential_version,
                         consent_version=consent_version,
-                        policy_version=token_policy.policy_version,
+                        policy_version=policy_version,
                         reserved_tokens=token_ceiling,
+                        credit_rate=credit_rate,
                     )
                 )
                 lease = (

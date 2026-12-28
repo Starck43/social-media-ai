@@ -28,6 +28,7 @@ from app.models import (
 from app.services.ai.dispatch_receipts import RECEIPT_FIELDS
 from app.services.ai.dispatch_seam import DispatchAdmission
 from app.services.ai.outcome_events import EVENT_FIELDS, build_outcome_event, validate_outcome_event
+from app.services.ai.plan_credits import notify_managed_usage, weighted_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -210,7 +211,7 @@ class LLMSettlementService:
                     ).scalar_one_or_none()
                     if prior is None or any(getattr(prior, key) != validated[key] for key in EVENT_FIELDS):
                         raise ValueError("Outcome event identity conflicts with stored evidence")
-                await self._apply_event(
+                managed_cycle_id = await self._apply_event(
                     session,
                     event_record,
                     state,
@@ -225,6 +226,9 @@ class LLMSettlementService:
                     await PersonalLLMBillingManager().observe_event(
                         tenant_id=tenant_id, event_id=event_id, session=session
                     )
+
+        if managed_cycle_id is not None:
+            await notify_managed_usage(managed_cycle_id)
 
     async def _apply_event(
         self, session, record, state, token_reservation, evidence_hash, *, actual_tokens_override=_UNSET
@@ -345,12 +349,16 @@ class LLMSettlementService:
                 .with_for_update()
             )
         ).scalar_one()
-        previous_tokens = state.actual_tokens
-        if actual_tokens is not None and previous_tokens is None:
-            if int(cycle.reserved_tokens) < int(token_reservation.reserved_tokens):
+        managed_cycle_id = None
+        if actual_tokens is not None and old_tokens is None:
+            held = weighted_tokens(token_reservation.reserved_tokens, token_reservation.credit_rate)
+            used = weighted_tokens(actual_tokens, token_reservation.credit_rate)
+            if cycle.reserved_tokens < held:
                 raise ValueError("Token reservation balance underflow")
-            cycle.reserved_tokens -= int(token_reservation.reserved_tokens)
-            cycle.consumed_tokens += actual_tokens
+            cycle.reserved_tokens -= held
+            cycle.consumed_tokens += used
+            if used and token_reservation.funding_class == "platform":
+                managed_cycle_id = cycle.id
             state.actual_tokens = actual_tokens
             if actual_tokens > token_reservation.reserved_tokens:
                 logger.warning("llm_dispatch_token_bound_breach dispatch_id=%s", dispatch_id)
@@ -396,6 +404,7 @@ class LLMSettlementService:
             else "settled" if state.actual_tokens is not None and state.actual_usd is not None else "unresolved"
         )
         state.updated_at = now
+        return managed_cycle_id
 
     async def reconcile_once(self, *, limit: int = 50) -> int:
         """Inspect a bounded set of expired states; accounting only, never resend HTTP."""
@@ -506,7 +515,7 @@ class LLMSettlementService:
                                     )
                                 )
                             ).scalar_one_or_none()
-                            await self._apply_event(
+                            managed_cycle_id = await self._apply_event(
                                 session,
                                 _event_row(evidence),
                                 state,
@@ -535,6 +544,8 @@ class LLMSettlementService:
                             if state.status == "unresolved":
                                 state.lease_until = now + RECONCILE_RETRY
                             completed = True
+                    if managed_cycle_id is not None:
+                        await notify_managed_usage(managed_cycle_id)
                     if completed:
                         processed += 1
                         progress[0] = processed

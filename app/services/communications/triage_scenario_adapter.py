@@ -304,6 +304,7 @@ async def invoke_batched_scenario_triage(
         preferred_model=preferred_model,
         max_tokens=max_tokens,
         accounting_purpose="inbox_triage",
+        scenario_effort=getattr(scenario, "thinking_effort", None),
         personal_billing_execution={
             "job_id": getattr(context, "job_id", None),
             "initiated_by_user_id": getattr(context, "principal_id", None),

@@ -697,6 +697,8 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
                 raise ValueError("search_changed")
             if row.snapshot["scheduled"]:
                 trigger = await _held_trigger(session, task, row, actor)
+                if (cutoff := schedule_cutoff(task)) and datetime.now(timezone.utc) > cutoff:
+                    raise ValueError("search_changed")
                 # Resume at the first unskipped instant. Even after a long pause
                 # the next occurrence will collect the full intervening backlog.
                 target = datetime.fromisoformat(row.snapshot["target"]).replace(microsecond=0)

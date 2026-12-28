@@ -273,30 +273,20 @@ async def _notify_canonical_run(claim: Any) -> None:
             return
         if getattr(run, "trigger_id", None):
             from app.models.planner.task_run import TaskSearchBatch
+            from app.services.task_search_batches import WAIT
 
             # The dashboard projects a single current hold. A durable outcome
             # per scheduled slice would produce duplicates and stale actions.
-            if await session.scalar(
-                select(TaskSearchBatch.run_id).where(
+            state = await session.scalar(
+                select(TaskSearchBatch.status).where(
                     TaskSearchBatch.tenant_id == claim.tenant_id,
                     TaskSearchBatch.task_id == run.task_id,
                     TaskSearchBatch.run_id == run.id,
-                    TaskSearchBatch.status.in_(
-                        (
-                            "complete",
-                            "more",
-                            "automatic",
-                            "approved",
-                            "slice",
-                            "daily",
-                            "policy",
-                            "review",
-                            "unknown",
-                            "skipped",
-                        )
-                    ),
                 )
-            ):
+            )
+            if state in (*WAIT, "review", "automatic", "approved", "skipped"):
+                return
+            if run.status == "done" and state in ("complete", "slice"):
                 return
         task = await session.scalar(select(Task).where(Task.id == run.task_id, Task.tenant_id == claim.tenant_id))
         if task is None:

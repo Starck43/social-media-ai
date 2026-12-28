@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app.core.access_catalog import workspace_grants
@@ -125,6 +127,17 @@ async def test_repeated_manual_resume_counts_only_new_saves_and_protects_cursor(
         return {"response": response}
 
     monkeypatch.setattr(BaseClient, "_make_request", http)
+    from app.web.task_surface import router
+
+    app = FastAPI()
+    app.include_router(router, prefix="/web")
+    app.state.csrf_manager = NS(verify_token=lambda value: value == "synthetic")
+
+    @app.middleware("http")
+    async def web_scope(request, call_next):
+        request.state.tenant_id = phrase.tenant
+        return await call_next(request)
+
     run = await launch(phrase, 1)
     for i in range(3):
         assert await _execute(phrase, run) == "done"
@@ -146,23 +159,39 @@ async def test_repeated_manual_resume_counts_only_new_saves_and_protects_cursor(
             assert summary["warning"] == 6 and summary["can_continue"] and summary["skip"]
             if i == 1:
                 await action(phrase.task, phrase.ref.revision, run.run_id, "options", {"requests": 3})
-            parent = run.run_id
-            run = await action(phrase.task, phrase.ref.revision, parent, "continue")
-            with pytest.raises(ValueError, match="search_changed"):
-                await action(phrase.task, phrase.ref.revision, parent, "continue")
+            form = dict(
+                _csrf="synthetic",
+                workspace=phrase.tenant,
+                actor=phrase.owner,
+                revision=phrase.ref.revision,
+                parent=run.run_id,
+                command="continue",
+            )
+            url = f"/web/tasks/{phrase.task}/search-batch"
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://task.test", headers={"accept": "application/json"}
+            ) as client:
+                assert (await client.post(url, data=dict(form, _csrf="wrong"))).status_code == 403
+                assert (await client.post(url, data=dict(form, actor=0))).status_code == 409
+                assert (await client.post(url, data=dict(form, command=["skip", "continue"]))).status_code == 403
+                response = await client.post(url, data=form)
+                assert response.status_code == 200 and response.json()["ok"]
+                run = NS(**response.json())
+                assert run.status_url == f"/web/tasks/{phrase.task}/runs/{run.run_id}/status"
+                assert (await client.post(url, data=form)).status_code == 409
 
 
 @pytest.mark.parametrize("phrase", [False], indirect=True)
-@pytest.mark.parametrize("total", [None, 12400])
-async def test_vk_full_page_without_cursor_is_not_a_total_or_resume_point(phrase, monkeypatch, total):
+@pytest.mark.parametrize("total,ids", [(None, (1, 2)), (None, (1,)), (12400, (1, 2))])
+async def test_vk_page_without_cursor_is_not_a_total_or_resume_point(phrase, monkeypatch, total, ids):
     monkeypatch.setattr(settings, "SOCIAL_PAGE_SIZE", 2)
     calls = []
 
     async def http(_client, method, params, **kwargs):
         assert method == "newsfeed.search" and kwargs["form_data"] and "offset" not in params
         calls.append(method)
-        rows = [dict(owner_id=-101, id=n, date=params["end_time"] - 1, text="ремонт") for n in (1, 2)]
-        payload = dict(items=rows, count=2, groups=[dict(id=101, is_closed=0)], profiles=[])
+        rows = [dict(owner_id=-101, id=n, date=params["end_time"] - 1, text="ремонт") for n in ids]
+        payload = dict(items=rows, count=len(rows), groups=[dict(id=101, is_closed=0)], profiles=[])
         if total is not None:
             payload.update(total_count=total)
         return {"response": payload}

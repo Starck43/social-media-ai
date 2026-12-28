@@ -185,7 +185,7 @@ async def install_policy(owner):
         db.add(UserServicePlan(user_id=owner, plan_code="pro", policy_version=166))
 
 
-async def test_owner_opt_in_automatic_halts_at_lower_daily_spend(search, monkeypatch):
+async def test_owner_opt_in_automatic_halts_at_lower_daily_spend(search, workspace, monkeypatch):
     calls = provider(monkeypatch, search.start, 10000)
     with search.scope(), pytest.raises(ValueError, match="search_automatic_denied"):
         await action(search.task, search.revision, 0, "options", {"automatic": True, "daily": 3})
@@ -200,6 +200,7 @@ async def test_owner_opt_in_automatic_halts_at_lower_daily_spend(search, monkeyp
             result = await _tick(search)
             assert result["enqueued"] == 1, (tick, result, calls)
             assert await _execute(search, (await _jobs(search))[-1]) == "done"
+            assert await _notifications(search, workspace.user) == []
         assert (await _tick(search))["enqueued"] == 0
         assert calls == [(0, 2), (2, 1)]
         last = (await _jobs(search))[-1]

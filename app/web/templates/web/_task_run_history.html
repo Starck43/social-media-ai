@@ -5,7 +5,7 @@
 {% set _csrf = csrf | default('') %}
 <h3 id="task-results-card" class="task-drawer-section-label">Результаты и история запусков</h3>
 {% if receipts %}
-<ul class="task-run-history" data-live="{{ 'true' if receipts|selectattr('live')|list else 'false' }}">
+<ul class="task-run-history" data-live="{{ 'true' if receipts|selectattr('live')|list or (receipts[0].get('search') or {}).get('follow') else 'false' }}">
     {% for receipt in receipts %}
     {% set _run_task_id = _task_id or receipt.get('task_id') %}
     {% set _is_partial = receipt.status == 'done' and receipt.status_label == 'Выполнено частично' %}

@@ -79,11 +79,15 @@ async def run_search_summaries(session, task, identity, runs):
     if not result or task.paused_at or task.status in ("done", "cancelled"):
         return result
     current = result[max(result)]
-    if current["status"] not in (*WAIT, "automatic", "review", "stopped"):
+    if current["status"] not in (*WAIT, "automatic", "approved", "slice", "review", "stopped"):
         return result
     view = await preview(session, task, identity)
     if not view or view["parent"] != current["run_id"] or view["revision"] != current["revision"]:
         return result
+    if current["status"] in ("approved", "slice", "automatic"):
+        current["follow"] = True
+        if current["status"] != "automatic":
+            return result
     if view["edit"]:
         if view["owner"] and await may_edit_plan(session, task, identity):
             current["edit"] = "edit=1#task-queries"
@@ -118,4 +122,6 @@ async def run_search_summaries(session, task, identity, runs):
     )
     if view["budget_status"] and current["status"] not in ("daily", "policy", "automatic"):
         current["reason"] = REASONS[view["budget_status"]]
+    elif current["can_continue"] and current["status"] in ("daily", "policy"):
+        current["reason"] = "Лимит снова доступен. Можно продолжить поиск."
     return result

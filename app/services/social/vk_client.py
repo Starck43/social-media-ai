@@ -268,11 +268,7 @@ class VKClient(BaseClient):
             elif (
                 batch
                 and newsfeed
-                and (
-                    (total is not None and offset < total)
-                    or (total is None and len(rows) >= page_size)
-                    or offset >= 1000
-                )
+                and ((total is not None and offset < total) or (total is None and bool(rows)) or offset >= 1000)
             ):
                 # Neither a missing token nor VK's search ceiling proves exhaustion.
                 source.search_full = True

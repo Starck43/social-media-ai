@@ -53,6 +53,30 @@ def test_task_card_quiet_by_default():
     assert not BeautifulSoup(card(editor=False), "html.parser").select("[data-search-settings]")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scanned,requests", [(1000, 20), (2000, 10)])
+async def test_page_estimate_is_limited_to_current_portion(monkeypatch, scanned, requests):
+    from app.services import task_search_batches as batches
+
+    monkeypatch.setattr(batches, "_cursor", lambda row: {"seen": []})
+    batch = batches.Batch(NS(), {"limits": dict(scanned=scanned, requests=requests, saved=1000)})
+    feed = {}
+    for page in range(5):
+        batch.take("requests", 1)
+        batch.take("scanned", 100)
+        await batch.record_page(
+            feed=feed,
+            offset=page * 100,
+            size=100,
+            total=12400 if page < 4 else 12500,
+            returned=100,
+            cursor="private-token",
+        )
+        if page == 3:
+            assert batch.pages == dict(estimate=12400, processed=4, expected=10, capacity=1000, overflow=True)
+    assert batch.pages == {"processed": 5}
+
+
 def run_view(*, status="more", count=4, total=10, allowed=True, legacy=False, hard=None):
     from app.services.task_search_summary import summary
 
@@ -187,7 +211,14 @@ def test_browser_settings_and_partial(width, theme):
         assert len(posted) == 1
         page.goto("https://task.test/web/")
         notice = dict(
-            task_id=135, run_id=22, revision=3, limit=True, progress="Сохранено 33", can_continue=True, can_skip=True
+            task_id=135,
+            run_id=22,
+            revision=3,
+            title="Ищем документы",
+            limit=True,
+            progress="Сохранено 33",
+            can_continue=True,
+            can_skip=True,
         )
         page.evaluate(
             """items => renderSearchPauses(items,{'X-App-Workspace':'7','X-App-User':'101'},'fixture')""",
@@ -198,6 +229,16 @@ def test_browser_settings_and_partial(width, theme):
         expect(banner.locator("a")).to_have_attribute("href", "/web/tasks/135?tab=manage#run-22")
         expect(banner.locator('form [name=parent][value="22"]')).to_have_count(2)
         expect(banner.locator("form[data-confirm] [value=skip]")).to_have_count(1)
+        page.evaluate(
+            """item => renderSearchPauses([item],{'X-App-Workspace':'7','X-App-User':'101'},'fixture')""",
+            notice,
+        )
+        expect(banner.locator("a")).to_contain_text("Ищем документы")
+        assert banner.locator("[data-search-limit-links] > div").evaluate(
+            "el => [...el.children].map(child => child.tagName)"
+        ) == ["A", "P", "FORM", "FORM"]
+        page.evaluate("item => renderSearchPauses([item])", dict(notice, can_skip=False, can_continue=False))
+        expect(banner.locator("form")).to_have_count(0)
         page.evaluate("() => renderSearchPauses([])")
         expect(banner).to_be_hidden()
         expect(banner.locator("form")).to_have_count(0)

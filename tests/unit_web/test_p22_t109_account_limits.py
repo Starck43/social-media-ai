@@ -56,11 +56,15 @@ def test_menu_keeps_scope_and_actions_while_collapsing_switches(mode, menu_id):
 def test_account_tariff_does_not_substitute_workspace_plan_or_missing_spend():
     ctx = context("account")
     ctx["tenant"].plan = "foreign-plan"
+    ctx["tab"] = "tariff"
     html = environment().get_template("web/settings.html").render(**ctx)
     assert 'id="account-tariff"' in html and "Личные лимиты не подключены" in html
     assert "foreign-plan" not in html and "data-account-summary" not in html
     assert "Списано" not in html and "без ограничения" not in html
-    assert html.index('id="account-tariff"') < html.index("Профиль</h3>")
+    assert "Профиль</h3>" not in html
+    ctx["tab"] = "account"
+    profile = environment().get_template("web/settings.html").render(**ctx)
+    assert "Профиль</h3>" in profile and 'id="account-tariff"' not in profile
 
 
 @pytest.mark.asyncio
@@ -191,6 +195,7 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
     policy = NS(
         resource_limits={"label": "Pro"},
         owned_workspace_limit_configured=False,
+        search=None,
         token_policy=NS(unit="token", token_limit=0),
     )
     holder = AsyncMock(return_value=(object(), policy))
@@ -227,13 +232,14 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
 
 
 @pytest.mark.parametrize("width,dark", [(1440, False), (390, True)])
-def test_tariff_is_first_in_settings_and_not_in_workspace_menu_in_browser(width, dark):
+def test_tariff_is_separate_from_account_and_not_in_workspace_menu_in_browser(width, dark):
     from urllib.parse import parse_qs, urlsplit
 
     from playwright.sync_api import expect, sync_playwright
 
     ctx = context("account")
     ctx.update(
+        tab="tariff",
         account_limits_enabled=True,
         account_limits={"enabled": False, "plan": {"name": "Pro"}, "plan_status": "active"},
         workspaces=[
@@ -267,12 +273,12 @@ def test_tariff_is_first_in_settings_and_not_in_workspace_menu_in_browser(width,
         page = browser.new_page(viewport={"width": width, "height": 850})
         page.set_default_timeout(5000)
         page.route("**/*", handle)
-        page.goto("http://fixture.test/web/settings?tab=account#account-tariff")
+        page.goto("http://fixture.test/web/settings?tab=tariff#account-tariff")
         page.evaluate("dark => document.documentElement.classList.toggle('dark',dark)", dark)
         tariff = page.locator(".settings-body > section").first
         expect(tariff).to_have_attribute("id", "account-tariff")
         expect(tariff.get_by_text("Действует", exact=True)).to_be_visible()
-        expect(tariff.get_by_role("heading", name="Тариф и лимиты · Pro")).to_be_visible()
+        expect(tariff.get_by_role("heading", name="Личный тариф · Pro")).to_be_visible()
         assert tariff.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         if width < 768:
             page.locator(".shell-mobile-toggle").click()

@@ -1,22 +1,51 @@
-/* Adapt the settings menu and filter connector cards. */
+/* Route old bookmarks to the section that owns each setting. */
 (() => {
-  if (location.hash === "#account-notifications" && new URLSearchParams(location.search).get("tab") === "account") {
-    location.replace("?tab=notifications#account-notifications");
-    return;
-  }
-  if (location.hash === "#account-telegram-auth") {
-    location.replace(document.querySelector('[href*="tab=connections"]') ?
-      "?tab=connections#conn-ws-telegram" : "/web/settings/telegram-accounts");
-    return;
-  }
   const menu = document.querySelector(".settings-menu");
+  const current = document.querySelector("[data-settings-tab]")?.dataset.settingsTab;
+  const linkFor = tab => menu?.querySelector('a[href$="?tab=' + tab + '"]');
+  const legacyAnchor = () => {
+    const hash = location.hash;
+    if (hash === "#account-telegram-auth") {
+      location.replace(linkFor("connections") ? "?tab=connections#conn-ws-telegram" : "/web/settings/telegram-accounts");
+      return;
+    }
+    const tab = {
+      "#account-password": "account",
+      "#account-delete": "account",
+      "#account-notifications": "notifications",
+      "#account-tariff": "tariff",
+      "#maintenance-payers": "tariff",
+      "#settings-plans-heading": "tariff",
+      "#workspace-limits": "tariff",
+      "#settings-digest-targets": "workspace",
+      "#result-retention": "workspace",
+    }[hash] || (/^#conn-ws-[a-z0-9_]+$/.test(hash) ? "connections" : null);
+    if (tab && tab !== current && linkFor(tab)) {
+      location.replace("?tab=" + tab + hash);
+      return;
+    }
+    if (hash === "#account-password") document.getElementById("account-password")?.click();
+    if (hash === "#settings-plans-heading") document.querySelector('[data-dialog-open="settings-plans"]')?.click();
+  };
+  document.addEventListener("DOMContentLoaded", legacyAnchor);
+  window.addEventListener("hashchange", legacyAnchor);
+  document.getElementById("password-dialog")?.addEventListener("close", event => {
+    event.target.querySelector("form").reset();
+    event.target.querySelector("#password-error")?.remove();
+    event.target.querySelector('[name="current_password"]').removeAttribute("aria-describedby");
+  });
+
   if (menu) {
     const desktop = window.matchMedia("(min-width: 1024px)");
-    const syncMenu = () => {
-      menu.open = desktop.matches;
-    };
+    const syncMenu = () => { menu.open = desktop.matches; };
     syncMenu();
     desktop.addEventListener("change", syncMenu);
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !desktop.matches && menu.open) {
+        menu.open = false;
+        menu.querySelector("summary").focus();
+      }
+    });
   }
 
   // Never enable a paid action if the shared confirmation shell failed to load.

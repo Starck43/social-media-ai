@@ -91,7 +91,7 @@
         <div data-llm-rows>{% if provider %}{% for model in provider.models %}{{ model_row(model) }}{% endfor %}{% endif %}</div>
         <button type="button" class="llm-link" data-llm-add>{{ icon('plus') }}<span>Добавить{% if provider and provider.models %} ещё{% endif %} модель</span></button>
     </fieldset>
-    <div class="llm-footer"><button type="submit" class="ui-button settings-primary">Сохранить</button></div>
+    <div class="llm-footer"><button type="submit" class="ui-button ui-button-primary">Сохранить</button></div>
 </form>
 {% endmacro %}
 
@@ -127,8 +127,8 @@
 
 <div class="llm-catalog" data-llm-catalog>
     <header class="llm-toolbar settings-heading">
-        <div><h2>Модели и Провайдеры</h2><p class="ui-muted">Доступны вам во всех пространствах</p></div>
-        <button type="button" class="ui-button" data-llm-open="edit-new" aria-label="Добавить">{{ icon('plus') }}<span>Добавить</span></button>
+        <div><h2>ИИ-модели</h2><p class="ui-muted">Ваши провайдеры и модели доступны во всех пространствах.</p></div>
+        <button type="button" class="ui-button ui-button-primary" data-llm-open="edit-new" aria-label="Добавить провайдера">{{ icon('plus') }}<span>Добавить провайдера</span></button>
     </header>
     <div class="llm-providers">
     {% for provider in llm_catalog.providers %}
@@ -187,7 +187,7 @@
     {% else %}<p class="ui-muted">Добавьте провайдера, чтобы подключить свои модели.</p>{% endfor %}
     </div>
     <dialog class="llm-drawer" aria-labelledby="llm-title">
-        <header><h2 id="llm-title"></h2><button class="llm-pencil" type="button" data-llm-close aria-label="Закрыть">{{ icon('close') }}</button></header>
+        <header><h2 id="llm-title"></h2><button class="ui-sidebar-close" type="button" data-llm-close aria-label="Закрыть">{{ icon('close') }}</button></header>
         {{ editor() }}
         {% for provider in llm_catalog.providers %}{{ editor(provider) }}{{ tests(provider) }}{% endfor %}
     </dialog>
@@ -201,7 +201,7 @@
         <p>Запрос к модели <b data-llm-target></b> расходует токены и может списать средства из бюджета пространства.</p>
         <div class="llm-actions">
             <button type="button" class="llm-link" data-llm-cancel autofocus>Отмена</button>
-            <button type="submit" name="consent" value="yes" class="ui-button settings-primary">Отправить</button>
+            <button type="submit" name="consent" value="yes" class="ui-button ui-button-primary">Отправить</button>
         </div>
     </dialog>
     <template data-llm-row-template>{{ model_row() }}</template>

@@ -49,10 +49,12 @@ def test_owner_and_self_never_render_access_controls():
         assert "/settings/members/3/role" in html
 
 
-def test_plans_are_visible_without_disclosure():
-    html = fixtures["environment"]().get_template("web/settings.html").render(**fixtures["context"]("owner-workspace"))
-    assert "settings-plans-heading" in html and "Тарифные планы" in html
-    assert "<table" in html and "settings-plan-details" not in html
+def test_workspace_comparison_is_only_in_the_tariff_dialog():
+    template = fixtures["environment"]().get_template("web/settings.html")
+    html = template.render(**fixtures["context"]("owner-tariff"))
+    assert 'data-dialog-open="settings-plans"' in html
+    assert "<table" in html.split('<dialog id="settings-plans"')[1].split("</dialog>")[0]
+    assert "settings-plans-heading" not in template.render(**fixtures["context"]("owner-workspace"))
 
 
 @pytest.mark.parametrize(
@@ -77,9 +79,10 @@ def test_admin_link_matches_real_platform_policy(role, active, expected):
 
 def test_every_settings_select_uses_the_same_macro_without_invalid_empty_choices():
     env = fixtures["environment"]()
-    c = fixtures["context"]("owner-workspace")
-    c["is_superuser"] = True
-    pages = [env.get_template("web/settings.html").render(**c)]
+    for mode in ("owner-tariff", "owner-workspace"):
+        html = env.get_template("web/settings.html").render(**fixtures["context"](mode))
+        assert "<select" not in html and 'action="/web/settings/plan"' not in html
+    pages = []
     c = fixtures["context"]("connections")
     c["connections"][0]["manual_kinds"].append(("session", "Session"))
     pages.append(env.get_template("web/settings.html").render(**c))

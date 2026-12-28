@@ -3,7 +3,9 @@
 Scoped sections on one page. What belongs here and what stays in `/admin` is not
 a preference — it follows `docs/platform/TENANCY.md`:
 
-* **workspace** — the profile of the current workspace, and of nothing else.
+* **account** — profile and login security for the signed-in user.
+* **tariff** — personal credits, budgets and separately scoped workspace limits.
+* **workspace** — identity, retention and manager-only digest destinations.
 * **team** — memberships in `tenant_users`; a personal secret is only usable by
   a member, so this tab and the credentials tab describe the same trust circle.
 * **connections** — one card per platform: authorize, renew, disconnect. This
@@ -13,7 +15,6 @@ a preference — it follows `docs/platform/TENANCY.md`:
   is a fact a person acts on. Manual key entry survives inside each card as the
   fallback for platforms without an OAuth flow (and for anyone who prefers it).
   A user only ever sees and writes their own secrets, never another member's.
-* **channels** — workspace digest destinations.
 * The global platform catalog is managed only in SQLAdmin, not user settings.
 
 Personal providers/models are managed on the models tab. Workspace chat
@@ -32,7 +33,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from app.core.config import settings
 from app.models.tenancy.tenant import Tenant
 from app.services.tenancy import member_roles
-from app.types import ActionType
 
 from .deps import action_tenant_id, add_flash, ensure_csrf, perms_can, render
 from .settings_connections import clear_yandex_calendar_discovery as _clear_yandex_calendar_discovery
@@ -44,16 +44,13 @@ BACK = "/settings"
 
 TABS: tuple[str, ...] = (
     "account",
-    "notifications",
-    "connections",
+    "tariff",
     "models",
+    "connections",
+    "notifications",
     "workspace",
     "team",
-    "channels",
 )
-#: Tabs that only configure the workspace; a member who cannot manage it does
-#: not get them (their forms are refused anyway by `_guard_workspace_settings`).
-MANAGER_TABS: frozenset[str] = frozenset({"channels"})
 
 # Personal kinds a user may store themselves, per platform. `bot_token`,
 # `app_id` and `client_secret` are per-deployment config, so they are not here:
@@ -80,7 +77,7 @@ INVITE_DAYS: tuple[int, ...] = (1, 7, 30)
 #: `None` renders as ∞; a boolean renders as a tick or a dash.
 PLAN_ROWS: tuple[dict[str, Any], ...] = (
     {"key": "max_sources", "label": "Источники", "unit": "шт"},
-    {"key": "daily_cost_limit", "label": "Бюджет LLM в сутки", "unit": "$"},
+    {"key": "daily_cost_limit", "label": "Бюджет на ИИ в сутки", "unit": "$"},
     {"key": "max_channels", "label": "Каналы доставки", "unit": "шт"},
     {"key": "max_scenarios", "label": "Сценарии агента", "unit": "шт"},
     {"key": "max_team_members", "label": "Участники команды", "unit": "чел"},
@@ -95,14 +92,14 @@ PLAN_ROWS: tuple[dict[str, Any], ...] = (
 #: Plan -> the value shown in its column for each row. Built from
 #: `PLAN_LIMITS` so a new tier appears without touching the template, and a
 #: changed number appears everywhere it is shown.
-def _plan_table() -> list[dict[str, Any]]:
+def _plan_table(overrides: dict[str, dict] | None = None) -> list[dict[str, Any]]:
     from app.models.tenancy.tenant import Tenant
 
     rows = []
     for row in PLAN_ROWS:
         entry = {"key": row["key"], "label": row["label"]}
         for plan in Tenant.PLANS:
-            value = Tenant.PLAN_LIMITS[plan].get(row["key"])
+            value = (overrides or {}).get(plan, Tenant.PLAN_LIMITS[plan]).get(row["key"])
             if row["unit"] == "$" and isinstance(value, (int, float)):
                 value = f"${value:g}"
             elif isinstance(value, (int, float)) and row["unit"] == "дн.":
@@ -134,6 +131,8 @@ def _tab_of(request: Request) -> str:
     # would look like the credentials tab had been deleted.
     if tab == "credentials":
         tab = "connections"
+    if tab == "channels":
+        return "workspace"
     if tab == "agent":
         return "models"
     return tab if tab in TABS else "account"
@@ -153,15 +152,12 @@ def _workspace_access(request: Request, tenant_id: int | None) -> bool:
     if tenant is None or tenant.id != tenant_id or not getattr(tenant, "is_active", False):
         return False
     user = request.state.web_user
-    return bool(
-        False
-        or any(
-            m.tenant_id == tenant_id
-            and m.user_id == user.id
-            and getattr(m, "channel", None) == "web"
-            and getattr(m, "is_active", False)
-            for m in getattr(request.state, "memberships", ())
-        )
+    return any(
+        m.tenant_id == tenant_id
+        and m.user_id == user.id
+        and getattr(m, "channel", None) == "web"
+        and getattr(m, "is_active", False)
+        for m in getattr(request.state, "memberships", ())
     )
 
 
@@ -169,14 +165,10 @@ def _visible_tabs(request: Request, tenant_id: int | None) -> tuple[str, ...]:
     """Personal data is caller-owned; concrete workspace capabilities gate shared data."""
     if not _personal_access(request):
         return ()
-    workspace_tabs = TABS
     if not _workspace_access(request, tenant_id):
         # Existing personal connection write/OAuth routes still require onboarding.
-        return tuple(tab for tab in TABS if tab in ("account", "notifications", "models"))
-    perms = getattr(request.state, "web_perms", None)
-    if perms is not None and perms.can_manage_workspace(tenant_id):
-        return workspace_tabs
-    return tuple(tab for tab in workspace_tabs if tab not in MANAGER_TABS)
+        return tuple(tab for tab in TABS if tab in ("account", "tariff", "models", "notifications"))
+    return TABS
 
 
 def _visible_tab(request: Request, tenant_id: int | None, visible: tuple[str, ...]) -> str:
@@ -199,23 +191,26 @@ async def account_password(
         return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
     user = request.state.web_user
     if new_password != repeat_password:
-        add_flash(request, "error", "Новые пароли не совпадают.")
+        error = "Новые пароли не совпадают."
     elif current_password == new_password:
-        add_flash(request, "error", "Новый пароль должен отличаться от текущего.")
+        error = "Новый пароль должен отличаться от текущего."
     elif len(new_password.encode()) > 72:
-        add_flash(request, "error", "Новый пароль слишком длинный. Максимум 72 байта.")
+        error = "Новый пароль слишком длинный. Максимум 72 байта."
     else:
         try:
             data = UserPasswordChange(current_password=current_password, new_password=new_password)
         except ValueError:
-            add_flash(request, "error", "Проверьте текущий пароль и требования к новому паролю.")
+            error = "Проверьте текущий пароль и требования к новому паролю."
         else:
             try:
                 await User.objects.change_password(user.id, data.current_password, data.new_password, current_user=user)
             except HTTPException:
-                add_flash(request, "error", "Не удалось сменить пароль. Проверьте текущий пароль.")
+                error = "Не удалось сменить пароль. Проверьте текущий пароль."
             else:
                 add_flash(request, "success", "Пароль изменён.")
+                return RedirectResponse("/web/settings?tab=account", status_code=303)
+    # Reopen the dialog with a one-shot explanation, never submitted values.
+    request.session["_password_error"] = error
     return RedirectResponse("/web/settings?tab=account#account-password", status_code=303)
 
 
@@ -272,42 +267,48 @@ async def settings_page(request: Request):
     visible_tabs = _visible_tabs(request, tenant_id)
     if not visible_tabs:
         return HTMLResponse("Недостаточно прав", status_code=403)
+    if request.query_params.get("tab") == "channels":
+        return RedirectResponse("/web/settings?tab=workspace#settings-digest-targets", status_code=302)
     tab = _visible_tab(request, tenant_id, visible_tabs)
     user = request.state.web_user
     perms = getattr(request.state, "web_perms", None)
-    manage = bool(_workspace_access(request, tenant_id) and perms and perms.can_manage_workspace(tenant_id))
+    member = _workspace_access(request, tenant_id)
+    manage = bool(member and perms and perms.can_manage_workspace(tenant_id))
     context: dict[str, Any] = {
         "tab": tab,
         "visible_tabs": visible_tabs,
         "settings_manage": manage,
         "settings_team_visible": manage,
         "is_superuser": False,
-        "settings_scope": "personal" if tab in ("account", "notifications", "connections", "models") else "workspace",
+        "settings_scope": "workspace" if tab in ("workspace", "team") else "personal",
     }
 
     if tab == "account":
+        context["password_error"] = request.session.pop("_password_error", None)
+    elif tab == "tariff":
         from .account_limits import account_limits
 
-        limits = await account_limits(
-            user.id, details=True, tenant_id=tenant_id if _workspace_access(request, tenant_id) else None
-        )
-        context["account_limits"] = limits
+        context["account_limits"] = await account_limits(user.id, details=True, tenant_id=tenant_id if member else None)
+        if member:
+            from app.core.database import async_session_maker
+            from app.services.web_research.policy import yandex_usage
 
-    if tab == "account" and _workspace_access(request, tenant_id) and settings.PERSONAL_BILLING_ENABLED:
-        from .billing import maintenance_controls
+            async with async_session_maker() as session:
+                context["yandex_usage"] = await yandex_usage(session, tenant_id, user.id)
+            if settings.PERSONAL_BILLING_ENABLED:
+                from .billing import maintenance_controls
 
-        context["maintenance_controls"] = await maintenance_controls()
+                context["maintenance_controls"] = await maintenance_controls()
+        if manage:
+            context.update(await _workspace_tariff(request.state.tenant, perms))
     elif tab == "workspace":
         tenant = request.state.tenant
         if manage:
-            # Full configuration and quota projections require concrete-target capability.
-            tenant_id = request.state.tenant_id
+            from app.models.managers.tenant_manager import TenantChannelManager
+
             context.update(
                 tenant=tenant,
-                plans=list(Tenant.PLANS),
-                plan_labels=_plan_labels(),
-                plan_rows=_plan_table(),
-                plan_usage=await _plan_usage(tenant, perms),
+                channels=await TenantChannelManager().filter(tenant_id=tenant_id),
                 server_retention_months=settings.DATA_RETENTION_MONTHS,
             )
         else:
@@ -532,16 +533,30 @@ async def settings_page(request: Request):
             response.headers["Cache-Control"] = "private, no-store"
             return response
         context["connections"] = connection_cards
-    elif tab == "channels" and manage:
-        from app.models.managers.tenant_manager import TenantChannelManager
-
-        context.update(
-            channels=await TenantChannelManager().filter(tenant_id=tenant_id), action_types=ActionType.choices()
-        )
 
     response = render(request, "web/settings.html", section="settings", **context)
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+async def _workspace_tariff(tenant: Tenant, perms: Any) -> dict[str, Any]:
+    """Use the validated assignment for the current tier, even if its mirror is stale."""
+    from app.services.tenancy.service_plan_policy import ServicePlanPolicyError
+
+    try:
+        limits = tenant.plan_limits()
+    except ServicePlanPolicyError:
+        # A missing/expired workspace policy must not hide personal balances.
+        return {"workspace_plan": None}
+    current = tenant.service_plan.plan_code if settings.USER_SERVICE_PLANS_ENABLED else tenant.plan
+    return {
+        "workspace_plan": current,
+        "plans": list(Tenant.PLANS),
+        "plan_labels": {**_plan_labels(), current: limits["label"]},
+        "plan_rows": _plan_table({current: limits}),
+        "plan_usage": await _plan_usage(tenant, perms),
+        "workspace_budget": tenant.effective_limits()["daily_cost_limit"],
+    }
 
 
 async def _plan_usage(tenant: Any, perms: Any) -> dict[str, str]:
@@ -571,8 +586,10 @@ async def _plan_usage(tenant: Any, perms: Any) -> dict[str, str]:
     usage = {}
     for key, used in counts.items():
         limit = tenant.effective_limits().get(key)
-        if limit is not None:
-            usage[key] = f"{used}/{int(limit)}" + (" ⚠" if used > limit else "")
+        if limit is None:
+            usage[key] = f"{used} · без ограничения"
+        else:
+            usage[key] = f"{used}/{int(limit)}" + (" · превышен" if used > limit else "")
     return usage
 
 
@@ -594,7 +611,7 @@ async def workspace_update(
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(f"{BACK}?tab=workspace", status_code=302)
 
     from app.models.managers.tenant_manager import tenants
 
@@ -602,7 +619,7 @@ async def workspace_update(
     # workspace the form was rendered for, not the one in the session.
     if await tenants.get(id=tenant_id) is None:
         add_flash(request, "error", "Пространство не найдено")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(f"{BACK}?tab=workspace", status_code=302)
 
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -610,16 +627,16 @@ async def workspace_update(
         ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError):
         add_flash(request, "error", f"Неизвестная таймзона: {timezone}")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(f"{BACK}?tab=workspace", status_code=302)
 
     try:
         limit = float(daily_cost_limit)
     except ValueError:
         add_flash(request, "error", "Лимит должен быть числом")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(f"{BACK}?tab=workspace", status_code=302)
     if limit < 0:
         add_flash(request, "error", "Лимит не может быть отрицательным")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(f"{BACK}?tab=workspace", status_code=302)
 
     await tenants.update_by_id(
         tenant_id,
@@ -627,8 +644,8 @@ async def workspace_update(
         timezone=timezone,
         daily_cost_limit=limit,
     )
-    add_flash(request, "success", "Настройки воркспейса сохранены")
-    return RedirectResponse(BACK, status_code=302)
+    add_flash(request, "success", "Настройки пространства сохранены")
+    return RedirectResponse(f"{BACK}?tab=workspace", status_code=302)
 
 
 @router.post("/agent")
@@ -1159,7 +1176,7 @@ async def plan_update(
     explicit policy revision and updates every sponsored workspace's mirror.
     Posted tenant/holder identities grant no authority. No payment is initiated.
     """
-    back = f"{BACK}?tab=workspace"
+    back = f"{BACK}?tab=tariff#workspace-limits"
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
@@ -1177,7 +1194,7 @@ async def plan_update(
     tenant = await tenants.get(id=target_id)
     if tenant is None:
         add_flash(request, "error", "Пространство не найдено")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(back, status_code=302)
 
     requested = (plan or "").strip().lower()
     if requested not in Tenant.PLAN_LIMITS:
@@ -1249,6 +1266,7 @@ async def channel_update(
     token: str = Form("", alias="_csrf"),
 ):
     """Toggle whether a bound channel receives the daily digest."""
+    back = f"{BACK}?tab=workspace#settings-digest-targets"
     tenant_id = request.state.tenant_id
 
     denied = _guard_workspace_settings(request, tenant_id)
@@ -1257,18 +1275,18 @@ async def channel_update(
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(back, status_code=302)
 
     from app.models.managers.tenant_manager import TenantChannelManager
 
     channel = await TenantChannelManager().get(id=channel_id, tenant_id=tenant_id)
     if channel is None:
         add_flash(request, "error", "Канал не найден")
-        return RedirectResponse(f"{BACK}?tab=channels", status_code=302)
+        return RedirectResponse(back, status_code=302)
 
     await TenantChannelManager().update_by_id(channel.id, is_digest_target=is_digest_target == "on")
     add_flash(request, "success", "Настройка канала сохранена")
-    return RedirectResponse(f"{BACK}?tab=channels", status_code=302)
+    return RedirectResponse(back, status_code=302)
 
 
 @router.post("/workspace-connections")
@@ -1942,12 +1960,12 @@ async def retention_update(
         raw = retention_days(raw_days)
     except ValueError:
         add_flash(request, "error", "Укажите срок от 1 до 3650 дней или оставьте поле пустым.")
-        return RedirectResponse("/web/settings?tab=workspace", status_code=303)
+        return RedirectResponse("/web/settings?tab=workspace#result-retention", status_code=303)
     if await tenants.get(id=tenant_id) is None:
         raise HTTPException(404, "Workspace unavailable")
     await tenants.update_by_id(tenant_id, analysis_retention_days=analysis, raw_retention_days=raw)
     add_flash(request, "success", "Сроки хранения сохранены. Фоновая очистка применит их автоматически.")
-    return RedirectResponse("/web/settings?tab=workspace", status_code=303)
+    return RedirectResponse("/web/settings?tab=workspace#result-retention", status_code=303)
 
 
 _GCAL_SETTINGS = f"{BACK}?tab=connections#conn-ws-google_calendar"

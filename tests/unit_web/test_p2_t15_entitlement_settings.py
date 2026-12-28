@@ -43,7 +43,10 @@ async def test_manager_settings_context_does_not_expose_raw_policy_json(monkeypa
     monkeypatch.setattr(settings, "_visible_tabs", lambda *_args: ("workspace",))
     monkeypatch.setattr(settings, "_visible_tab", lambda *_args: "workspace")
     monkeypatch.setattr(settings, "_workspace_access", lambda *_args: True)
-    monkeypatch.setattr(settings, "_plan_usage", AsyncMock(return_value={}))
+    from app.models.managers.tenant_manager import TenantChannelManager
+
+    channels = AsyncMock(return_value=[])
+    monkeypatch.setattr(TenantChannelManager, "filter", channels)
     monkeypatch.setattr(
         settings,
         "render",
@@ -52,6 +55,7 @@ async def test_manager_settings_context_does_not_expose_raw_policy_json(monkeypa
 
     rendered = await settings.settings_page(request)
 
+    channels.assert_awaited_once_with(tenant_id=tenant.id)
     assert rendered is response
     assert captured["template"] == "web/settings.html"
     assert "entitlement_policy" not in captured["context"]

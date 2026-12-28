@@ -27,6 +27,7 @@
 }
 .llm-toolbar { margin-bottom: 20px; }
 .llm-toolbar .ui-button { flex: none; }
+.llm-bundle :is(input, textarea) { width: 100%; box-sizing: border-box; }
 .llm-name, .llm-link, .llm-pencil, .llm-model-actions {
   display: inline-flex;
   align-items: center;
@@ -62,7 +63,7 @@
   padding: 17px var(--llm-pad);
 }
 .llm-provider:first-child > summary { border-radius: var(--ui-radius-card) var(--ui-radius-card) 0 0; }
-.llm-provider:last-child:not([open]) > summary { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+.llm-provider:last-child:not([open]) > summary { border-bottom-left-radius: var(--ui-radius-card); border-bottom-right-radius: var(--ui-radius-card); }
 .llm-provider[open] > summary { background: var(--color-surface-secondary); }
 .llm-monogram {
   display: grid;
@@ -257,7 +258,7 @@ button.llm-default-toggle:enabled:hover,
 }
 .llm-test { padding-block: 10px; }
 .llm-confirm { width: min(400px, calc(100vw - 28px)); border-radius: var(--ui-radius-card); margin: auto; }
-.llm-confirm::backdrop { background: rgb(2 6 23 / .5); }
+.llm-confirm::backdrop { background: var(--color-backdrop); }
 .llm-confirm .llm-actions { margin-top: 24px; }
 @container models (max-width: 590px) {
   .llm-providers { --llm-pad: 14px; }
@@ -270,7 +271,7 @@ button.llm-default-toggle:enabled:hover,
   .llm-model-entry .llm-default-toggle { font-size: 12px; gap: 5px; }
   .llm-model-actions { gap: 0 12px; }
 }
-@container models (max-width: 360px) {
+@container models (max-width: 435px) {
   .llm-toolbar button span { display: none; }
   .llm-toolbar h2 { font-size: 18px; }
 }

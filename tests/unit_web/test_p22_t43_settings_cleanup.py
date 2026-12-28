@@ -1,6 +1,6 @@
 """Rendered-template checks for the settings cleanup (P22-T43).
 
-The owner asked for the settings entry tab to be «Мой аккаунт», and for the
+The owner asked for the settings entry tab to be «Аккаунт», and for the
 account/connections/workspace clutter (start-page picker, integration catalogue
 hero, raw capability policy JSON) to disappear without losing the per-platform
 cards or the plan comparison table.
@@ -63,7 +63,7 @@ def _render(env, tab, **context):
 def test_settings_intro_line_is_gone(env):
     html = _render(env, "account")
     assert "Личные настройки принадлежат вам" not in html
-    assert "Мой аккаунт" in html
+    assert "Аккаунт" in html and "Профиль" in html
 
 
 def test_account_has_no_start_page_picker(env):
@@ -133,4 +133,17 @@ def test_workspace_has_no_capability_policy_json_and_uses_shared_controls(env):
     assert "ui-button ui-button-primary" in html
     assert 'class="ui-control w-full' in html
     assert "bg-cyan-500" not in html
-    assert "Источники" in html
+    assert "settings-plans-heading" not in html
+    tariff = _render(
+        env,
+        "tariff",
+        tenant=tenant,
+        settings_manage=True,
+        workspace_plan="business",
+        workspace_budget=5,
+        plans=["starter", "pro", "business"],
+        plan_labels={"starter": "Starter", "pro": "Pro", "business": "Business"},
+        plan_rows=plan_rows,
+        plan_usage={},
+    )
+    assert "Источники" in tariff and "product_capabilities" not in tariff

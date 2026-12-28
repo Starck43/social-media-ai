@@ -31,7 +31,9 @@ async def test_account_controls_belong_to_current_user():
                 {"repeat_password": "x"},
                 {"new_password": "weak", "repeat_password": "weak"},
             ):
-                await client.post(password, data={**change, "_csrf": token, **invalid})
+                denied = await client.post(password, data={**change, "_csrf": token, **invalid})
+                assert 'id="password-error"' in denied.text
+                assert new not in denied.text and PASSWORD not in denied.text
                 assert verify_password(PASSWORD, (await User.objects.get(id=member.id)).hashed_password)
             result = await client.post(password, data={**change, "_csrf": token})
             assert "Пароль изменён" in result.text and new not in result.text
@@ -64,7 +66,13 @@ async def test_personal_notifications_and_workspace_destinations():
             prefs = (await client.get("/web/settings?tab=notifications")).text
             assert "data-notification-editor" in prefs and 'name="new_password"' not in prefs
             channel = await TenantChannelManager().bind(tenant_id=tenant_id, channel="telegram", chat_id=owner.username)
-            html = (await client.get("/web/settings?tab=channels")).text
+            old = await client.get("/web/settings?tab=channels", follow_redirects=False)
+            assert (
+                old.status_code == 302
+                and old.headers["location"] == "/web/settings?tab=workspace#settings-digest-targets"
+            )
+            html = (await client.get(old.headers["location"])).text
+            assert 'id="settings-digest-targets"' in html and 'id="settings-plans"' not in html
             assert "Telegram · Личный чат" in html and f"ID чата {channel.chat_id}" in html
             assert "Отправлять сюда" in html and 'href="/web/digests"' in html
     finally:

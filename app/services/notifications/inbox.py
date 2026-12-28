@@ -200,7 +200,7 @@ class PersonalInbox:
                 and event.related_entity_id == self.user.id
                 and (event.dedup_key or "").startswith(f"quota:{self.user.id}:credits:")
             ):
-                return "/web/settings?tab=account#account-tariff"
+                return "/web/settings?tab=tariff#account-tariff"
             return None
         if event.related_entity_type is None:
             return "/"

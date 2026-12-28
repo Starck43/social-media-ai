@@ -16,7 +16,7 @@ from tests.shared.web_session import session_cookie
 pytest_plugins = ("tests.jobs.test_p22_t97_identity_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
-ACCOUNT = "/web/settings?tab=account"
+ACCOUNT = "/web/settings?tab=tariff"
 
 
 @pytest.fixture

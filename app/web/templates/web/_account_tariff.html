@@ -1,60 +1,131 @@
-{% from "web/_ui_components.html" import credit_balance, status_chip %}
+{% from "web/_ui_components.html" import credit_balance, status_chip, disclosure %}
+{% from "web/_macros.html" import icon, plan_comparison_table with context %}
 {% set limits = account_limits|default({}) %}
 {% set plan = limits.get('plan') %}
 {% set budget = limits.get('budget') %}
-<section id="account-tariff" class="mt-6 ui-card" aria-labelledby="account-tariff-title">
-    {% set states = {
-        'active': ('Действует', 'success'),
-        'unassigned': ('Не назначен', 'muted'),
-        'inactive': ('Неактивен', 'muted'),
-        'expired': ('Истёк', 'warning'),
-        'unavailable': ('Статус недоступен', 'muted')
-    } %}
-    {% set state = states.get(limits.get('plan_status')) %}
-    <div class="flex flex-wrap items-center gap-2">
-        <h3 id="account-tariff-title" class="text-sm font-semibold">Тариф и лимиты{% if plan %} · {{ plan.name }}{% endif %}</h3>
+{% set states = {
+    'active': ('Действует', 'success'),
+    'unassigned': ('Не назначен', 'muted'),
+    'inactive': ('Неактивен', 'muted'),
+    'expired': ('Истёк', 'warning'),
+    'unavailable': ('Статус недоступен', 'muted')
+} %}
+{% set state = states.get(limits.get('plan_status')) %}
+<section id="account-tariff" class="ui-card settings-group" aria-labelledby="account-tariff-title">
+    <div class="settings-row">
+        <h3 id="account-tariff-title">Личный тариф{% if plan %} · {{ plan.name }}{% endif %}</h3>
         {% if state %}{{ status_chip(state[0], state[1]) }}{% endif %}
     </div>
     {% if plan %}
-    <dl class="account-limits">
-        {% if plan.workspaces is defined %}<div><dt>Своих пространств</dt><dd>{{ plan.workspaces }}</dd></div>{% endif %}
-    </dl>
-    {% if plan.limit is defined %}
-    <h4 class="mt-4 text-sm font-semibold">ИИ-кредиты · {{ plan.days }} дней</h4>
-    {{ credit_balance(plan) }}
-    <p class="mt-1 text-xs ui-muted">1 кредит — 1 000 токенов с учётом множителя размышлений. Остаток не переносится.</p>
-    {% else %}
-    <p class="mt-2 text-sm ui-muted">{{ 'Данные об ИИ-кредитах недоступны.' if limits.enabled else 'Учёт ИИ-кредитов отключён.' }}</p>
+        {% if plan.limit is defined %}
+        <div class="settings-meter">
+            <h4>ИИ-кредиты · {{ plan.days }} дней</h4>
+            {{ credit_balance(plan) }}
+            <p class="ui-muted">1 кредит — 1 000 токенов с учётом множителя размышлений. Остаток не переносится.</p>
+        </div>
+        {% else %}
+        <p class="ui-muted">{{ 'Данные об ИИ-кредитах недоступны.' if limits.enabled else 'Учёт ИИ-кредитов отключён.' }}</p>
+        {% endif %}
+        {% if plan.search|default(false) %}
+        <div class="settings-meter" id="publication-search-usage">
+            <h4>Поиск публикаций · за сутки</h4>
+            <p>Проверено публикаций {{ plan.search.used }} из {{ plan.search.limit }} · В резерве {{ plan.search.reserved }}</p>
+            {% if plan.search.limit > 0 %}
+            <progress value="{{ [plan.search.used + plan.search.reserved, plan.search.limit]|min }}" max="{{ plan.search.limit }}" aria-label="Поиск публикаций с учётом резерва"></progress>
+            {% endif %}
+            {% if plan.search.reset_at|default(false) %}
+            <p class="ui-muted">Обновление {{ plan.search.reset_at|human_dt(tz='UTC') }} UTC</p>
+            {% endif %}
+        </div>
+        {% endif %}
+        {% if plan.workspaces is defined %}
+        <dl class="settings-facts"><div><dt>Лимит своих пространств</dt><dd>{{ plan.workspaces }}</dd></div></dl>
+        {% endif %}
+        {% if plan.models|default([]) %}
+        {% call disclosure('Расход по моделям') %}
+            <p class="ui-muted">Подтверждённый расход ИИ-кредитов по вашим запросам за этот период. У моделей тарифа общий лимит.</p>
+            <dl class="settings-facts">
+                {% for model, count in plan.models %}<div><dt>{{ model }}</dt><dd>{{ count }}</dd></div>{% endfor %}
+            </dl>
+        {% endcall %}
+        {% endif %}
+    {% elif not state %}
+        <p class="ui-muted">{{ 'Данные о личном тарифе сейчас недоступны.' if account_limits_enabled|default(false) else 'Личные лимиты не подключены.' }}</p>
     {% endif %}
-    {% if plan.models|default([]) %}
-    <h4 class="mt-4 text-sm font-semibold">Мои запросы за этот период</h4>
-    <p class="mt-1 text-xs ui-muted">Подтверждённый расход ИИ-кредитов по моделям. У моделей тарифа общий лимит.</p>
-    <dl class="account-limits">
-        {% for model, count in plan.models %}<div><dt>{{ model }}</dt><dd>{{ count }}</dd></div>{% endfor %}
-    </dl>
-    {% endif %}
-    {% endif %}
-    {% if limits.personal is defined %}
-    <h4 class="mt-4 text-sm font-semibold">Личные ключи · последние 30 дней в этом пространстве</h4>
-    <p class="mt-1 text-xs ui-muted">ИИ-кредиты не расходуются. Показаны только подтверждённые провайдером токены. Остаток у провайдера неизвестен.</p>
+</section>
+
+{% if limits.personal is defined %}
+<section class="ui-card settings-group" aria-labelledby="personal-keys-title">
+    <div class="settings-row">
+        <h3 id="personal-keys-title">Личные ключи</h3>
+        <a class="ui-button ui-button-quiet" href="/web/settings?tab=models">ИИ-модели {{ icon('arrow-right') }}</a>
+    </div>
+    <p class="ui-muted">Токены за последние 30 дней в этом пространстве. ИИ-кредиты не расходуются. Остаток у провайдера неизвестен.</p>
     {% if limits.personal %}
-    <dl class="account-limits">
-        {% for model, count in limits.personal %}<div><dt>{{ model }}</dt><dd>{{ count }}</dd></div>{% endfor %}
+    <dl class="settings-facts">
+        {% for model, count in limits.personal %}<div><dt>{{ model }}</dt><dd>{{ count }} токенов</dd></div>{% endfor %}
     </dl>
     {% else %}
-    <p class="mt-1 text-xs ui-muted">Нет данных о расходе от провайдера.</p>
+    <p class="ui-muted">Нет данных о расходе от провайдера.</p>
     {% endif %}
-    {% endif %}
-    {% if budget %}
-    <h4 class="mt-4 text-sm font-semibold">Личный бюджет за сегодня · USD, UTC</h4>
-    <dl class="account-limits">
+</section>
+{% endif %}
+
+{% if budget %}
+<section class="ui-card settings-group" aria-labelledby="personal-budget-title">
+    <h3 id="personal-budget-title">Личный бюджет за сегодня · USD, UTC</h3>
+    <dl class="settings-facts">
         <div><dt>Дневной лимит</dt><dd>{{ budget.limit }}</dd></div>
         <div><dt>Списано</dt><dd>{{ budget.used }}</dd></div>
         <div><dt>В резерве</dt><dd>{{ budget.reserved }}</dd></div>
     </dl>
-    {% if not budget.complete %}<p class="mt-2 text-xs ui-muted">Итог пока неполный. Стоимость части запросов ещё не подтверждена.</p>{% endif %}
+    {% if not budget.complete %}<p class="ui-muted">Итог пока неполный. Стоимость части запросов ещё не подтверждена.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if maintenance_controls|default(false) %}{% include 'web/_maintenance_consent.html' %}{% endif %}
+
+{% if settings_manage|default(false) or yandex_usage|default(false) %}
+<section id="workspace-limits" class="ui-card settings-group" aria-labelledby="workspace-limits-title">
+    <h3 id="workspace-limits-title">Лимиты пространства «{{ tenant.name }}»</h3>
+    {% if settings_manage|default(false) %}
+        {% if workspace_plan|default(false) %}
+        <div class="settings-row">
+            <span>Тариф пространства · {{ plan_labels[workspace_plan] }}</span>
+            <button type="button" class="ui-button ui-button-soft" data-dialog-open="settings-plans" aria-haspopup="dialog">Сравнить тарифы</button>
+        </div>
+        <dl class="settings-facts">
+            {% for row in plan_rows if row.key in plan_usage %}
+            <div><dt>{{ row.label }}</dt><dd>{{ plan_usage[row.key] }}</dd></div>
+            {% endfor %}
+            <div><dt>Дневной бюджет на ИИ</dt><dd>{{ 'без ограничения' if workspace_budget is none else '%g USD'|format(workspace_budget) }}</dd></div>
+        </dl>
+        <dialog id="settings-plans" class="shell-dialog settings-dialog settings-plans" aria-labelledby="settings-plans-heading">
+            <div class="shell-dialog-heading">
+                <h2 id="settings-plans-heading">Тарифы пространства</h2>
+                <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть">{{ icon('close') }}</button>
+            </div>
+            <div class="settings-dialog-body">
+                <p class="ui-muted">Действующий тариф пространства «{{ tenant.name }}» — {{ plan_labels[workspace_plan] }}. Для смены тарифа обратитесь к оператору платформы.</p>
+                {{ plan_comparison_table(plans, plan_rows, workspace_plan) }}
+            </div>
+        </dialog>
+        {% else %}
+        <p class="ui-muted">Данные о тарифе пространства сейчас недоступны.</p>
+        {% endif %}
     {% endif %}
-    {% if not plan and not budget %}
-    <p class="mt-2 text-sm ui-muted">{{ 'Данные о личных лимитах сейчас недоступны.' if account_limits_enabled|default(false) else 'Личные лимиты не подключены.' }}</p>
+    {% if yandex_usage|default(false) %}
+    <div id="yandex-usage" class="settings-meter">
+        <div class="settings-row">
+            <h4>Поиск Яндекса</h4>
+            {% if yandex_usage.price is none %}{{ status_chip('Цена не установлена', 'muted') }}{% endif %}
+        </div>
+        <p>Попытки за сутки · {{ yandex_usage.used if yandex_usage.used is not none else 'нет данных' }} из {{ yandex_usage.limit }}</p>
+        {% if yandex_usage.used is not none and yandex_usage.limit > 0 %}
+        <progress value="{{ [yandex_usage.used, yandex_usage.limit]|min }}" max="{{ yandex_usage.limit }}" aria-label="Попытки поиска Яндекса за сутки"></progress>
+        {% endif %}
+        <p class="ui-muted">Общий лимит пространства для чата, задач и API. Обновление {{ yandex_usage.reset_at|human_dt(tz='UTC') }} UTC.</p>
+    </div>
     {% endif %}
 </section>
+{% endif %}

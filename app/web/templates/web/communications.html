@@ -69,7 +69,7 @@
         <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
                 <h2 class="text-sm font-semibold">Единый входящий поток и поиск по метаданным</h2>
-                <p class="mt-1 text-xs ui-muted">Поиск выполняется только по метаданным (тема, участники, контакт, канал, направление, период). Каналы доставки настраиваются в <a href="/web/settings?tab=channels" class="underline">настройках</a>.</p>
+                <p class="mt-1 text-xs ui-muted">Поиск выполняется только по метаданным (тема, участники, контакт, канал, направление, период).{% if tenant|default(false) and perms|default(false) and perms.can_manage_workspace(tenant.id) %} Каналы доставки настраиваются в <a href="/web/settings?tab=workspace#settings-digest-targets" class="underline">настройках</a>.{% endif %}</p>
             </div>
         </div>
 

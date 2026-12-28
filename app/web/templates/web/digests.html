@@ -7,7 +7,7 @@
 {% block content %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 {% set may_view = can_view|default(true) %}
-<p class="mb-4 text-sm ui-muted">{% if canonical_enabled %}Для подписки нужны задача с планом, настроенный личный счёт владельца и один канал доставки.{% else %}Создание и отправка рассылок временно приостановлены.{% endif %} История и предпросмотр доступны. <a class="underline" href="/web/settings?tab=channels">Каналы доставки</a></p>
+<p class="mb-4 text-sm ui-muted">{% if canonical_enabled %}Для подписки нужны задача с планом, настроенный личный счёт владельца и один канал доставки.{% else %}Создание и отправка рассылок временно приостановлены.{% endif %} История и предпросмотр доступны.{% if tenant|default(false) and perms|default(false) and perms.can_manage_workspace(tenant.id) %} <a class="underline" href="/web/settings?tab=workspace#settings-digest-targets">Каналы доставки</a>{% endif %}</p>
 {% if not may_view %}
 <p class="ui-card" role="status">Недостаточно прав: требуется digestrun.view. Обратитесь к владельцу пространства.</p>
 {% else %}

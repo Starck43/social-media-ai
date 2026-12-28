@@ -44,7 +44,7 @@ def settings_context(*, attention=True, write=True, vk_can_connect=True, vk_plan
         ]
     ]
     ctx.update(
-        visible_tabs=["account", "notifications", "connections", "models", "workspace", "team", "channels"],
+        visible_tabs=["account", "tariff", "models", "connections", "notifications", "workspace", "team"],
         workspace_connection_write=write,
         workspace_connection_rows=[
             dict(
@@ -90,13 +90,13 @@ def test_attention_only_contains_actionable_cards(options, expected):
     assert len(all_cards) == len(ctx["connections"])
     assert len({card["id"] for card in all_cards}) == len(all_cards)
     assert list(map(lambda c: c.get_text(strip=True), page.select(".settings-nav a"))) == [
-        "Мой аккаунт",
+        "Аккаунт",
+        "Тариф и лимиты",
+        "ИИ-модели",
         "Мои подключения",
-        "Пространство",
-        "Команда",
-        "Модели",
         "Уведомления",
-        "Доставка дайджестов",
+        "Основные",
+        "Команда",
     ]
 
 
@@ -158,7 +158,7 @@ def browser_routes(page, ctx):
     return calls
 
 
-@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize("width", [390, 820, 1440])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_attention_layout_search_keyboard_and_verified_dialog(width, theme):
     ctx = settings_context()

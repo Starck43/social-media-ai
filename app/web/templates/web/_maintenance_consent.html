@@ -1,17 +1,20 @@
-<section id="maintenance-payers" class="ui-card ui-group-card" aria-labelledby="maintenance-heading">
+{% from "web/_ui_components.html" import status_chip %}
+<section id="maintenance-payers" class="ui-card settings-group" aria-labelledby="maintenance-heading">
     <div>
-        <h2 id="maintenance-heading" class="ui-group-title">Оплата работы памяти</h2>
+        <h3 id="maintenance-heading">Оплата работы памяти</h3>
         <p class="ui-muted text-sm">Пространство «{{ tenant.name }}». Выберите, какие автоматические обращения к модели оплачивать из своего аккаунта.</p>
     </div>
     {% for item in maintenance_controls %}
     {% set title = 'Обновление памяти' if item.name == 'hourly-learn' else 'Еженедельный обзор памяти' %}
     {% set action = 'Отозвать согласие' if item.revoke else 'Разрешить оплату' %}
-    <div class="border-t pt-4">
-        <div class="ui-filter-row">
-            <h3 class="text-sm font-semibold">{{ title }}</h3>
-            <span class="ui-badge {{ 'ui-positive' if item.revoke else 'ui-neutral' }}">{{ 'Вы оплачиваете' if item.revoke else 'Нет согласия' }}</span>
+    <div class="settings-row">
+        <div class="settings-terms">
+            <div class="ui-filter-row">
+                <h4>{{ title }}</h4>
+                {{ status_chip('Вы оплачиваете', 'success') if item.revoke else status_chip('Нет согласия', 'muted') }}
+            </div>
+            <p class="ui-muted">{{ 'Каждый час, если накопилось достаточно новых сообщений.' if item.name == 'hourly-learn' else 'По понедельникам модель пересматривает сохранённые сведения.' }}</p>
         </div>
-        <p class="ui-muted text-sm mt-1 mb-3">{{ 'Каждый час, если накопилось достаточно новых сообщений.' if item.name == 'hourly-learn' else 'По понедельникам модель пересматривает сохранённые сведения.' }}</p>
         <form method="post" action="/web/billing/maintenance/{{ item.id }}/{{ 'revoke' if item.revoke else 'grant' }}"
               data-confirm-title="{{ action }}?"
               data-confirm-label="{{ action }}"

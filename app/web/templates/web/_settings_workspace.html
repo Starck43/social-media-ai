@@ -1,0 +1,82 @@
+{% if not settings_manage %}
+<section class="ui-card settings-group" data-workspace-readonly>
+    <h3>Текущее пространство</h3>
+    <dl class="settings-facts">
+        <div><dt>Название</dt><dd>{{ workspace_summary.name }}</dd></div>
+        <div><dt>Часовой пояс расписаний</dt><dd>{{ workspace_summary.timezone }}</dd></div>
+    </dl>
+    <p class="ui-muted">Вам доступны эти сведения только для чтения. Изменить их может администратор пространства.</p>
+</section>
+{% else %}
+<form method="post" action="/web/settings/workspace" class="ui-card settings-group settings-form">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="settings-row">
+        <h3>Пространство</h3>
+        <span class="ui-muted">Идентификатор · {{ tenant.slug }}</span>
+    </div>
+    <label>Название
+        <input id="ws-name" name="name" value="{{ tenant.name }}" required maxlength="100" class="ui-control w-full">
+    </label>
+    <div class="settings-pair">
+        <label>Часовой пояс расписаний
+            <input id="ws-tz" name="timezone" value="{{ tenant.timezone }}" required class="ui-control w-full">
+        </label>
+        <label>Дневной лимит расходов на ИИ, USD
+            <input id="ws-cost" name="daily_cost_limit" value="{{ tenant.daily_cost_limit }}" type="number" step="any" min="0" required class="ui-control w-full">
+        </label>
+    </div>
+    <p class="ui-muted">Расписания учитывают этот часовой пояс. При достижении лимита чат, дайджесты и обучение пропускают вызовы модели.</p>
+    <div class="settings-row">
+        <button class="ui-button ui-button-primary">Сохранить</button>
+        <a href="/web/settings?tab=tariff#workspace-limits" class="ui-button ui-button-quiet">Лимиты {{ icon('arrow-right') }}</a>
+    </div>
+</form>
+
+<form method="post" action="/web/settings/retention" class="ui-card settings-group settings-form" id="result-retention" data-result-retention-form
+      data-confirm-title="Сохранить сроки хранения?" data-confirm-label="Сохранить сроки"
+      data-confirm="При сокращении срока старые данные будут удалены автоматически. Восстановить их нельзя.">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
+    <h3>Хранение результатов задач</h3>
+    <p class="ui-muted">Пустое поле оставляет срок сервера.{% if server_retention_months is defined %} Выводы — {{ server_retention_months }} мес., публикации — до 7 дней или по расписанию очистки.{% endif %}</p>
+    <div class="settings-pair">
+        <label>Выводы анализа, дней
+            <input class="ui-control" name="analysis_days" type="number" min="1" max="3650" value="{{ tenant.analysis_retention_days | default('', true) }}" placeholder="По настройкам сервера">
+        </label>
+        <label>Публикации, дней
+            <input class="ui-control" name="raw_days" type="number" min="1" max="3650" value="{{ tenant.raw_retention_days | default('', true) }}" placeholder="По настройкам сервера">
+        </label>
+    </div>
+    <p class="ui-muted">Сокращение срока удалит уже сохранённые старые данные. Публикации внутри сохранённых выводов хранятся вместе с выводами. Материалы, связанные с действиями, сохраняются как подтверждение.</p>
+    <div><button class="ui-button ui-button-soft">Сохранить сроки хранения</button></div>
+</form>
+
+<section id="settings-digest-targets" class="ui-card settings-group settings-digest-targets" aria-labelledby="settings-digest-targets-title">
+    <h3 id="settings-digest-targets-title" class="font-semibold">Доставка дайджестов</h3>
+    {% if channels|default([]) %}
+    <p class="mt-2 text-sm ui-muted">Сохраните выбор для каждого чата. Дайджест увидят получатели в мессенджере, даже если им недоступна сама задача.</p>
+    {% endif %}
+    {% for ch in channels|default([]) %}
+    <article class="settings-channel" aria-labelledby="digest-kind-{{ ch.id }} digest-address-{{ ch.id }}">
+        <div class="min-w-0">
+            <h4 id="digest-kind-{{ ch.id }}" class="font-medium break-words">{{ {'telegram':'Telegram','max':'MAX'}.get(ch.channel, ch.channel) }} · {{ {'private':'Личный чат','group':'Группа','supergroup':'Супергруппа','channel':'Канал'}.get(ch.kind, 'Чат') }}</h4>
+            <p id="digest-address-{{ ch.id }}" class="mt-1 text-sm ui-muted break-words">ID чата {{ ch.chat_id }} в мессенджере</p>
+            <p class="mt-1 text-sm ui-muted">{{ 'Получатель — аккаунт этого личного чата.' if ch.kind == 'private' else 'Сообщение увидят все, у кого есть доступ к этому чату или каналу.' }}</p>
+        </div>
+        {% if ch.is_active %}
+        <form method="post" action="/web/settings/channels/{{ ch.id }}" class="settings-inline-form ui-inline-form-row"
+              aria-labelledby="digest-kind-{{ ch.id }} digest-address-{{ ch.id }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            {{ switch_toggle("is_digest_target", "Отправлять сюда", checked=ch.is_digest_target) }}
+            <button class="ui-button ui-button-soft">Сохранить</button>
+        </form>
+        {% else %}
+        <span class="text-sm ui-muted">Чат отключён. Для подключения обратитесь к администратору.</span>
+        {% endif %}
+    </article>
+    {% else %}
+    <p class="mt-4 text-sm">Чатов пока нет. Попросите администратора привязать бота к чату пространства.</p>
+    {% endfor %}
+    <p class="text-sm ui-muted">Задачи и расписание настраиваются в <a class="underline" href="/web/digests">разделе «Рассылки»</a>. <a class="underline" href="/web/settings?tab=notifications">Личные уведомления</a> настраиваются отдельно.</p>
+</section>
+{% endif %}

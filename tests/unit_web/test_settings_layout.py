@@ -62,7 +62,9 @@ def test_every_settings_state_has_one_navigation_and_safe_independent_forms(mode
 
 def test_connection_fixture_exposes_connect_action_when_allowed():
     doc = Document(render("connections"))
-    assert any(tag == "a" and a.get("href") == "/connections/vk/authorize" for tag, a in doc.tags)
+    launches = [attrs for tag, attrs in doc.tags if tag == "button" and attrs.get("data-source-connect") == "vk"]
+    assert len(launches) == 1 and launches[0]["data-dialog-open"] == "source-connect-dialog"
+    assert not any(tag == "a" and a.get("href") == "/connections/vk/authorize" for tag, a in doc.tags)
 
 
 def test_team_compact_controls_preserve_actions_roles_and_owner_protection():
@@ -97,7 +99,7 @@ def test_non_managers_do_not_render_privileged_controls(mode):
 def test_probe_actions_live_in_drawer_and_real_submit_requires_confirmation():
     html = render("agent")
     assert 'id="agent-settings"' not in html and "Агент для чата" not in html
-    assert "<h2>Модели и Провайдеры</h2>" in html and "Личные провайдеры" not in html
+    assert "<h2>ИИ-модели</h2>" in html and "Личные провайдеры" not in html
     drawer = html.split('<dialog class="llm-drawer"')[1].split("</dialog>")[0]
     assert 'data-result="31"' in html and 'role="status"' not in drawer
     assert 'role="status"' in render("agent-error")

@@ -36,10 +36,15 @@ PASSWORD = "secret-password-1"
 # ── pure rules ─────────────────────────────────────────────────────────────
 
 
-def test_nav_ships_the_settings_page() -> None:
+def test_settings_are_reachable_from_account_without_duplicate_main_nav() -> None:
     from app.web.nav import NAV_ITEMS
+    from tests.shared.settings_layout_fixtures import context, environment
 
-    assert {i.key: i.href for i in NAV_ITEMS if i.ready}["settings"] == "/settings"
+    assert "settings" not in {item.key for item in NAV_ITEMS if item.ready}
+    template = environment().get_template("web/_shell_nav.html")
+    for menu in ("desktop", "mobile"):
+        html = template.render(**context("owner-team"), menu_id=menu)
+        assert html.count('href="/web/settings?tab=account"') == 1
 
 
 def test_unknown_tab_falls_back_to_account() -> None:
@@ -55,6 +60,7 @@ def test_unknown_tab_falls_back_to_account() -> None:
     # silently rendering the workspace tab, which reads as "the tab is gone".
     assert _tab_of(_R("credentials")) == "connections"
     assert _tab_of(_R("agent")) == "models"
+    assert _tab_of(_R("channels")) == "workspace"
     # A hand-typed tab must not reach a template branch that does not exist.
     assert _tab_of(_R("../../admin")) == "account"
     assert set(TABS) == {
@@ -64,7 +70,7 @@ def test_unknown_tab_falls_back_to_account() -> None:
         "team",
         "connections",
         "models",
-        "channels",
+        "tariff",
     }
     assert _tab_of(_R("account")) == "account"
 
@@ -169,11 +175,11 @@ async def _drop_workspaces(*tenant_ids: int | None) -> None:
             await tenants.delete_by_id(tenant_id)
 
 
-async def test_all_four_tabs_render_for_the_owner() -> None:
+async def test_settings_and_old_shortcuts_render_for_the_owner() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "SetOwner")
         try:
-            for tab in ("workspace", "team", "credentials", "channels"):
+            for tab in ("workspace", "team", "credentials", "channels", "tariff"):
                 page = await client.get(f"/settings?tab={tab}")
                 assert page.status_code == 200, f"{tab} -> {page.status_code}"
             # The tab bar itself is on every tab, so a bad ?tab= still lands here.
@@ -185,7 +191,7 @@ async def test_all_four_tabs_render_for_the_owner() -> None:
             await _cleanup(user)
 
 
-async def test_the_workspace_tab_shows_the_tier_and_the_comparison() -> None:
+async def test_the_tariff_tab_shows_the_workspace_tier_and_the_comparison() -> None:
     """The tier is readable, and all three tiers are compared side by side.
 
     Asserts the numbers come from `PLAN_LIMITS` rather than being retyped in the
@@ -197,7 +203,7 @@ async def test_the_workspace_tab_shows_the_tier_and_the_comparison() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "PlanView")
         try:
-            page = await client.get("/settings?tab=workspace")
+            page = await client.get("/settings?tab=tariff")
             assert page.status_code == 200
 
             for plan in Tenant.PLANS:
@@ -467,12 +473,16 @@ async def test_a_read_only_member_gets_no_workspace_form() -> None:
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/settings")
+            page = await c.get("/settings?tab=workspace")
             # The read-only workspace tab explains *reading* (the settings-pages
             # redesign), not "ask the owner": the viewer sees the summary and
             # the form is absent.
             assert "Вам доступны эти сведения только для чтения" in page.text
-            assert 'action="/settings/workspace"' not in page.text
+            assert 'action="/web/settings/workspace"' not in page.text
+            assert "settings-digest-targets" not in page.text
+            tariff = await c.get("/settings?tab=tariff")
+            assert 'id="account-tariff"' in tariff.text
+            assert 'id="settings-plans"' not in tariff.text and 'id="workspace-limits"' not in tariff.text
 
             # The rendered form is not the check: a crafted POST must be refused.
             token = await _csrf(c, "/settings")

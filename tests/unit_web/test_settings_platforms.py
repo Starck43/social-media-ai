@@ -20,7 +20,7 @@ TREE = ast.parse((ROOT / "app/web/settings.py").read_text())
 def policy():
     names = {"_personal_access", "_workspace_access", "_visible_tabs", "_visible_tab", "_tab_of"}
     nodes = [n for n in TREE.body if getattr(n, "name", "") in names]
-    ns = {"MANAGER_TABS": frozenset({"agent", "channels"})}
+    ns = {}
     for node in TREE.body:
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "TABS":
             ns["TABS"] = ast.literal_eval(node.value)
@@ -46,7 +46,8 @@ def test_no_actor_receives_platform_settings(admin, member, manage):
     assert ns["_visible_tab"](request, 1, tabs) in tabs
     assert ns["_visible_tab"](request, 1, tabs) != "platforms"
     assert "account" in tabs and "models" in tabs
-    assert ("channels" in tabs) is (member and manage)
+    assert "channels" not in tabs and ("workspace" in tabs) is member
+    assert "tariff" in tabs
 
 
 def test_removed_write_handler_and_catalog_reads():

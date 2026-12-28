@@ -17,7 +17,7 @@ from tests.unit_web.test_q_24_source_services import PANEL, catalog
 from tests.unit_web.test_q_33_menu_and_connect import _editor_markup
 
 __source_only__ = True
-SETTINGS = "https://app.invalid/web/settings?tab=channels"
+SETTINGS = "https://app.invalid/web/settings?tab=workspace"
 EDITOR = "https://app.invalid/web/tasks/new"
 CONNECTION = "/web/settings/workspace-connections"
 
@@ -26,10 +26,10 @@ def settings_page():
     return render(
         "settings",
         section="settings",
-        tab="channels",
-        tenant=NS(id=1, name="Example", slug="example"),
+        tab="workspace",
+        tenant=NS(id=1, name="Example", slug="example", timezone="Europe/Kirov", daily_cost_limit=5),
         settings_manage=True,
-        visible_tabs=["channels"],
+        visible_tabs=["workspace"],
         channels=[
             NS(id=41, channel="telegram", kind="private", chat_id="7", is_active=True, is_digest_target=False),
             NS(id=42, channel="telegram", kind="private", chat_id="8", is_active=True, is_digest_target=True),
@@ -55,6 +55,7 @@ def test_source_services_are_catalogued_and_never_promote_unknown_or_denied_acce
     assert {spec.platform for spec in source_service_specs()} == {
         "vk",
         "telegram",
+        "max",
         "email",
         "yandex_disk",
         "mailru_cloud",

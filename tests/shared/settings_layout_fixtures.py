@@ -14,6 +14,9 @@ from tests.shared.template_shell import shell_perms, shell_user
 ROOT = Path(__file__).resolve().parents[2]
 MODES = (
     "account",
+    "owner-tariff",
+    "member-tariff",
+    "notifications",
     "no-workspace",
     "member-workspace",
     "member-team",
@@ -47,6 +50,7 @@ def context(mode):
     workspace = mode != "no-workspace"
     manage = mode in {
         "owner-workspace",
+        "owner-tariff",
         "owner-team",
         "team-empty",
         "agent",
@@ -64,7 +68,10 @@ def context(mode):
         "operator": "workspace",
         "agent-error": "models",
         "agent": "models",
-        "channels-empty": "channels",
+        "owner-tariff": "tariff",
+        "member-tariff": "tariff",
+        "channels": "workspace",
+        "channels-empty": "workspace",
     }.get(mode, mode)
     tenant = NS(
         id=7,
@@ -135,9 +142,9 @@ def context(mode):
             None if manage or not workspace else NS(label="Наблюдатель", hint="Просмотр разрешённых материалов")
         ),
         visible_tabs=(
-            ["account", "connections", "workspace", "team", "models", "channels"]
-            if manage
-            else (["account", "connections", "workspace", "team"] if workspace else ["account"])
+            ["account", "tariff", "models", "connections", "notifications", "workspace", "team"]
+            if workspace
+            else ["account", "tariff", "models", "notifications"]
         ),
         workspace_summary=dict(name=tenant.name, timezone=tenant.timezone),
         memberships=(
@@ -152,10 +159,12 @@ def context(mode):
         member_names={101: "Сергей Шабалин", 102: "Анна Смирнова", 103: "ОченьДлинноеИмяБезПробелов" * 4},
         member_role_keys={1: "owner", 2: "editor", 3: "viewer"},
         role_labels={"owner": "Владелец", "editor": "Редактор", "viewer": "Наблюдатель"},
+        workspace_plan="free",
+        workspace_budget=5.0,
         plans=["free", "pro"],
         plan_labels={"free": "Базовый", "pro": "Профессиональный"},
         plan_rows=[dict(key="max_sources", label="Источники", free=3, pro=30)],
-        plan_usage={"max_sources": 2},
+        plan_usage={"max_sources": "2/3"},
         llm_catalog=dict(
             providers=[
                 dict(

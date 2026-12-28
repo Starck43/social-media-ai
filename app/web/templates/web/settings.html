@@ -1,10 +1,7 @@
 {% extends "web/base.html" %}
-{# `with context` because `plan_badge` reads `plan_labels` from the page context
-   (see `app/web/deps.py::render`) rather than taking it per call — the tier
-   names are the same on every page. #}
-{% from "web/_macros.html" import connection_badge, control, icon, plan_badge, plan_comparison_table, popover_select, switch_toggle with context %}
+{% from "web/_macros.html" import connection_badge, control, icon, popover_select, switch_toggle with context %}
 {% from "web/components/provider.html" import provider_header with context %}
-{% block title %}Настройки — AI Monitor{% endblock %}
+{% block title %}Настройки — AI Assistant{% endblock %}
 {% block page_heading %}Настройки{% endblock %}
 {% block extra_head %}
 {{ super() }}
@@ -15,168 +12,76 @@
 <link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endif %}
 {% endblock %}
 {% block content %}
-<div class="settings-page">
-    {% set section_labels = {'account': 'Мой аккаунт', 'notifications': 'Уведомления', 'connections': 'Мои подключения', 'workspace': 'Пространство', 'team': 'Команда', 'channels': 'Доставка дайджестов', 'models': 'Модели'} %}
-    {% set section_hints = {'account': 'Тариф, личные лимиты, профиль и безопасность.', 'notifications': 'Настройки действуют во всех ваших пространствах.', 'connections': 'Выберите сервис для входа или проверки доступа. Разрешения для пространства настраиваются отдельно.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Выберите чаты, в которые бот будет отправлять дайджесты этого пространства.'} %}
+{% set sections = {
+    'account': ('Аккаунт', 'user'),
+    'tariff': ('Тариф и лимиты', 'chart'),
+    'models': ('ИИ-модели', 'sparkles'),
+    'connections': ('Мои подключения', 'chain'),
+    'notifications': ('Уведомления', 'bell'),
+    'workspace': ('Основные', 'sliders'),
+    'team': ('Команда', 'users')
+} %}
+<div class="settings-page" data-settings-tab="{{ tab }}">
     <div class="settings-layout">
         <aside class="settings-sidebar">
             <details class="settings-menu" open>
-                <summary class="settings-menu-trigger">{{ section_labels[tab] }}<span class="ui-muted">Разделы настроек {{ icon('chevron-down') }}</span></summary>
-            <nav aria-label="Разделы настроек" class="settings-nav">
-                {% for key in ('account', 'connections', 'workspace', 'team', 'models', 'notifications', 'channels') if key in visible_tabs %}
-                <a href="/web/settings?tab={{ key }}" {% if tab == key %}aria-current="page"{% endif %}>{{ section_labels[key] }}</a>
-                {% endfor %}
-            </nav>
-            {% if user and user.has_admin_access() %}
-            <div class="settings-admin">
-                <a href="/admin/" class="ui-control">Консоль администратора</a>
-                <p class="ui-muted">Модели и провайдеры — по отдельным правам аккаунта.</p>
-            </div>
-            {% endif %}
+                <summary class="settings-menu-trigger">
+                    <span>{{ icon('list') }}Разделы настроек</span>
+                    {{ icon('chevron-down', 'settings-menu-chevron') }}
+                </summary>
+                <nav aria-label="Разделы настроек" class="settings-nav">
+                    {% for group, keys in [('Личные', ('account', 'tariff', 'models', 'connections', 'notifications')),
+                                          ('Пространство', ('workspace', 'team'))] %}
+                        {% set links = keys|select('in', visible_tabs)|list %}
+                        {% if links %}
+                        <div class="settings-nav-group" role="group" aria-label="{{ group }}">
+                            <h2>{{ group }}</h2>
+                            {% for key in links %}
+                            <a href="/web/settings?tab={{ key }}" {% if tab == key %}aria-current="page"{% endif %}>
+                                {{ icon(sections[key][1]) }}{{ sections[key][0] }}
+                            </a>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                    {% endfor %}
+                </nav>
+                {% if user and user.has_admin_access() %}
+                <div class="settings-admin">
+                    <a href="/admin/" class="ui-button ui-button-quiet">Консоль администратора {{ icon('arrow-up-right') }}</a>
+                </div>
+                {% endif %}
             </details>
         </aside>
         <div class="settings-body">
             {% if tab != 'models' %}
             <header class="settings-heading">
-                <h2>{{ section_labels[tab] }}</h2>
-                <p class="ui-muted">{{ section_hints[tab] }}</p>
+                <h2>{{ sections[tab][0] }}</h2>
+                {% if tab == 'connections' %}
+                <p class="ui-muted">Выберите сервис для входа или проверки доступа. Разрешения для пространства настраиваются отдельно.</p>
+                {% elif tab == 'team' %}
+                <p class="ui-muted">Роли действуют только в пространстве «{{ tenant.name }}».</p>
+                {% elif tab == 'notifications' %}
+                <p class="ui-muted">Настройки действуют во всех ваших пространствах.</p>
+                {% endif %}
             </header>
             {% endif %}
-            {% if tab == 'models' %}
-                {% include 'web/_settings_llm.html' %}
-            {% elif tab == 'account' %}
-                {% include 'web/_account_tariff.html' %}
-                <section class="mt-6 ui-card" aria-label="Мой аккаунт">
-                    <h3 class="text-sm font-semibold">Профиль</h3>
-                    <dl class="mt-3 space-y-2 break-words"><div><dt class="text-xs ui-muted">Имя</dt><dd>{{ user.username }}</dd></div><div><dt class="text-xs ui-muted">Email</dt><dd>{{ user.email|default('—') }}</dd></div></dl>
-                    <p class="mt-3 text-sm ui-muted">Тема меняется внизу бокового меню.</p>
-                    <form method="post" action="/web/logout" class="mt-3">
-                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                        <button class="ui-button">Выйти из аккаунта</button>
-                    </form>
-                </section>
-                {% if 'connections' not in visible_tabs|default([]) and not tenant|default(none) %}
-                <a class="ui-button ui-button-quiet" href="/web/settings/telegram-accounts">Управление доступом Telegram</a>
-                {% endif %}
-                {% if maintenance_controls|default(false) %}{% include 'web/_maintenance_consent.html' %}{% endif %}
+            {% if tab == 'account' %}
                 {% include 'web/_account_security.html' %}
+            {% elif tab == 'tariff' %}
+                {% include 'web/_account_tariff.html' %}
+            {% elif tab == 'models' %}
+                {% include 'web/_settings_llm.html' %}
             {% elif tab == 'notifications' %}
-                <div class="mt-6 ui-card" id="account-notifications">{% include 'web/_notification_preferences.html' %}</div>
-            {% elif tab == 'workspace' and not settings_manage %}
-                <section class="mt-6 ui-card" data-workspace-readonly>
-                    <h2 class="text-sm font-semibold">Текущее пространство</h2>
-                    <dl class="mt-3 space-y-2 break-words"><div><dt class="text-xs ui-muted">Название</dt><dd>{{ workspace_summary.name }}</dd></div><div><dt class="text-xs ui-muted">Часовой пояс расписаний</dt><dd>{{ workspace_summary.timezone }}</dd></div></dl>
-                    <p class="mt-3 text-sm ui-muted">Вам доступны эти сведения только для чтения. Бюджет и конфигурация доступны при праве управления пространством.</p>
-                </section>
-            {# ── workspace ───────────────────────────────────────────────────── #}
+                {% include 'web/_notification_preferences.html' %}
             {% elif tab == 'workspace' %}
-                <form method="post" action="/web/settings/workspace" class="mt-6 ui-card settings-form">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    {% if is_superuser and tenant %}<input type="hidden" name="tenant_id" value="{{ tenant.id }}">{% endif %}
-                    <div>
-                        <label for="ws-name" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Название</label>
-                        <input id="ws-name" name="name" value="{{ tenant.name if tenant else '' }}" required maxlength="100"
-                               {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
-                               class="ui-control w-full disabled:opacity-50">
-                    </div>
-                    <div>
-                        <label for="ws-tz" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Часовой пояс</label>
-                        <input id="ws-tz" name="timezone" value="{{ tenant.timezone if tenant else 'Europe/Moscow' }}" required
-                               {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
-                               class="ui-control w-full font-mono disabled:opacity-50">
-                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Расписания задач считаются в этой зоне.</p>
-                    </div>
-                    <div>
-                        <label for="ws-cost" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Лимит LLM-расхода в сутки, $</label>
-                        <input id="ws-cost" name="daily_cost_limit" value="{{ tenant.daily_cost_limit if tenant else '5.0' }}" required
-                               {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
-                               class="ui-control w-full disabled:opacity-50">
-                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Достигнут — чат, дайджесты и обучение пропускают вызов модели.</p>
-                    </div>
-                    {% if perms.can_manage_workspace(tenant.id if tenant else none) %}
-                        <button class="ui-button ui-button-primary">
-                            Сохранить
-                        </button>
-                    {% else %}
-                        <p class="text-sm text-slate-600 dark:text-slate-400">Изменение требует права управления пространством.</p>
-                    {% endif %}
-                </form>
-
-                <form method="post" action="/web/settings/retention" class="mt-6 ui-card settings-form" data-result-retention-form>
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
-                    <h2 class="text-lg font-semibold">Хранение результатов задач</h2>
-                    <p class="text-sm ui-muted">Старые данные удаляются автоматически. Пустое поле оставляет срок сервера.{% if server_retention_months is defined %} Выводы — {{ server_retention_months }} мес., сырые публикации — до 7 дней (или срок задачи очистки).{% endif %}</p>
-                    <label class="block">Выводы анализа, дней
-                        <input class="ui-control" name="analysis_days" type="number" min="1" max="3650" value="{{ tenant.analysis_retention_days | default('', true) }}" placeholder="По настройкам сервера">
-                    </label>
-                    <label class="block">Публикации, дней
-                        <input class="ui-control" name="raw_days" type="number" min="1" max="3650" value="{{ tenant.raw_retention_days | default('', true) }}" placeholder="По настройкам сервера">
-                    </label>
-                    <p class="text-sm ui-muted">Сокращение срока удалит уже сохранённые старые данные. Публикации внутри сохранённых выводов хранятся вместе с выводами. Материалы, связанные с действиями, сохраняются как подтверждение.</p>
-                    <button class="ui-button ui-button-primary">Сохранить сроки хранения</button>
-                </form>
-
-                {% if tenant %}
-                    <dl class="mt-6 grid gap-4 sm:grid-cols-3">
-                        <div class="ui-card">
-                            <dt class="text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">Идентификатор</dt>
-                            <dd class="mt-1 break-words font-mono text-sm text-slate-700 dark:text-slate-300">{{ tenant.slug }}</dd>
-                        </div>
-                        <div class="ui-card">
-                            <dt class="text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">Лимит источников</dt>
-                            <dd class="mt-1 text-3xl font-semibold">{{ tenant.max_sources }}</dd>
-                        </div>
-                        <div class="ui-card">
-                            <dt class="text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">Тариф</dt>
-                            <dd class="mt-2">{{ plan_badge(tenant.plan) }}</dd>
-                        </div>
-                    </dl>
-
-                    <section class="mt-6 ui-card settings-plans" aria-labelledby="settings-plans-heading">
-                    <h3 id="settings-plans-heading" class="text-base font-semibold">Тарифные планы</h3>
-                    <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                        Ваш тариф — {{ plan_labels.get(tenant.plan, tenant.plan) }}. Смена тарифа применяется сразу:
-                        новые лимиты начинают действовать при следующем добавлении.
-                    </p>
-                    <div class="mt-3">
-                        {{ plan_comparison_table(plans, plan_rows, tenant.plan, plan_usage) }}
-                    </div>
-                    </section>
-                {% endif %}
-        {# Only a platform superuser may move a workspace between tiers: it is a
-                   billing act, not a workspace preference. Everyone else sees the
-                   comparison read-only and asks the operator. #}
-                {% if is_superuser and tenant %}
-                    <form method="post" action="/web/settings/plan" class="mt-6 ui-card settings-form">
-                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                        <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
-                        <div>
-                            <label for="ws-plan-trigger" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Сменить тариф</label>
-                            {% set plan_options = [] %}
-                            {% for key in plans %}{% set _ = plan_options.append((key, plan_labels[key], '')) %}{% endfor %}
-                            {{ popover_select('plan', 'ws-plan', plan_options, current=tenant.plan, placeholder='Выберите тариф', allow_empty=false, label='Сменить тариф') }}
-                            <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                                Понижение не удаляет данные, но превышенные лимиты придётся сократить,
-                                чтобы продолжить добавлять.
-                            </p>
-                        </div>
-                        <button class="ui-button ui-button-primary">
-                            Применить тариф
-                        </button>
-                    </form>
-                {% endif %}
-
-            {# ── team ────────────────────────────────────────────────────────── #}
+                {% include 'web/_settings_workspace.html' %}
             {% elif tab == 'team' %}
+                {% if settings_manage %}
                 <div class="settings-team-toolbar">
-                    {% if perms.can_manage_workspace(tenant.id if tenant else none) %}
-                    <button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog" class="ui-control settings-primary">Пригласить участника</button>
-                    <span class="text-sm ui-muted">Одноразовая ссылка · выбор роли · отзыв приглашений</span>
-                    {% endif %}
+                    <button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog" class="ui-button ui-button-primary">{{ icon('plus') }}Пригласить участника</button>
                 </div>
-                {% if member_level and not perms.can_manage_workspace(tenant.id if tenant else none) %}
-                <section class="ui-card mt-6" data-own-level>
+                {% elif member_level %}
+                <section class="ui-card settings-group" data-own-level>
                     <h3 class="text-sm font-semibold">Ваш доступ: {{ member_level.label }}</h3>
                     <p class="mt-2 text-sm ui-muted">{{ member_level.hint }}. Изменить уровень может владелец пространства.</p>
                 </section>
@@ -191,9 +96,8 @@
                         <div class="settings-member-summary">
                             <div class="min-w-0">
                                 <h4 class="font-medium settings-member-name">{{ member_name }}{% if m.user_id == user.id %}<span class="ml-2 text-sm ui-muted">это вы</span>{% endif %}</h4>
-                                <p class="mt-1 text-sm ui-muted">{{ role_labels.get(m_key, 'Роль не назначена') if m_key else 'Роль не назначена' }} · {{ 'AI доступен' if m_key == 'owner' or m.ai_chat_enabled else 'AI отключён' }}</p>
+                                <p class="mt-1 text-sm ui-muted">{{ role_labels.get(m_key, 'Роль не назначена') if m_key else 'Роль не назначена' }} · {{ 'ИИ доступен' if m_key == 'owner' or m.ai_chat_enabled else 'ИИ отключён' }}</p>
                             </div>
-                            {% if m_key == 'owner' %}<span class="ui-count">Владелец</span>{% endif %}
                         </div>
                         {% if m.user_id != user.id and m_key != 'owner' and perms.can_manage_workspace(tenant.id if tenant else none) and perms.can_manage_member(m_key) %}
                         <details class="settings-member-actions">
@@ -202,31 +106,27 @@
                                 <form method="post" action="/web/settings/members/{{ m.id }}/role" class="settings-role-form">
                                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                                     <label for="member-role-{{ m.id }}-trigger" class="text-sm ui-muted">Роль участника</label>
-                                    <div class="settings-inline-form">
+                                    <div class="settings-inline-form ui-inline-form-row">
                                         {% set member_options = [] %}
                                         {% for value, label in role_labels.items() if perms.can_manage_member(m_key, value) %}
                                         {% set _ = member_options.append((value, label, '')) %}
                                         {% endfor %}
                                         {{ popover_select('role', 'member-role-' ~ m.id, member_options, current=m_key, placeholder='Выберите роль', allow_empty=false, label='Роль участника ' ~ member_name) }}
-                                        <button class="ui-control">Сохранить роль</button>
+                                        <button class="ui-button ui-button-soft">Сохранить роль</button>
                                     </div>
                                 </form>
-                                {% if m_key != 'owner' %}
                                 <div class="settings-member-secondary">
                                     <form method="post" action="/web/settings/members/{{ m.id }}/ai">
                                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                                         <input type="hidden" name="enabled" value="{{ '0' if m.ai_chat_enabled else '1' }}">
-                                        <button class="ui-control">{{ 'Отключить AI' if m.ai_chat_enabled else 'Разрешить AI' }}</button>
+                                        <button class="ui-button">{{ 'Отключить ИИ' if m.ai_chat_enabled else 'Разрешить ИИ' }}</button>
                                     </form>
-                                    <form method="post" action="/web/settings/members/{{ m.id }}/disable" data-confirm="Отключить доступ участника {{ member_name }} к текущему пространству?">
+                                    <form method="post" action="/web/settings/members/{{ m.id }}/disable" data-confirm-title="Отключить доступ?" data-confirm-label="Отключить доступ" data-confirm="Отключить доступ участника {{ member_name }} к текущему пространству? Аккаунт сохранится. Сбор из личных источников участника может остановиться.">
                                         <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                        <button class="ui-control settings-danger">Отключить доступ</button>
+                                        <button class="ui-button ui-button-danger-quiet">Отключить доступ</button>
                                     </form>
                                 </div>
                                 <p class="text-sm ui-muted">Отключение доступа убирает участника из этого пространства, но не удаляет его аккаунт.</p>
-                                {% else %}
-                                <p class="text-sm ui-muted">Владелец защищён от отключения. Сначала передайте владение и измените роль.</p>
-                                {% endif %}
                             </div>
                         </details>
                         {% endif %}
@@ -235,13 +135,13 @@
                     <p class="py-4 text-sm ui-muted">Участников пока нет. Создайте приглашение, чтобы добавить человека в команду.</p>
                     {% endfor %}
                 </section>
-                <p class="mt-3 text-sm ui-muted">Источники могут использовать личные подключения участников. Отключение доступа может повлиять на сбор данных.</p>
+                <p class="text-sm ui-muted">Источники могут использовать личные подключения участников. Отключение доступа может повлиять на сбор данных.</p>
                 {% else %}
-                <p class="mt-6 text-sm ui-muted">Полный состав команды доступен при праве управления пространством. Здесь показан только ваш уровень доступа.</p>
+                <p class="text-sm ui-muted">Полный состав команды доступен при праве управления пространством. Здесь показан только ваш уровень доступа.</p>
                 {% endif %}
                 <div class="settings-join" data-team-join>
                     <p class="text-sm ui-muted">Пригласили в другую команду?</p>
-                    <a href="/web/invite" class="ui-control">Присоединиться по коду</a>
+                    <a href="/web/invite" class="ui-button">Присоединиться по коду</a>
                 </div>
 
             {# ── connections ────────────────────────────────────────────────── #}
@@ -504,7 +404,7 @@
                                             {% if card.platform == 'telegram' %}
                                             <a href="/web/settings/telegram-accounts" class="settings-connector-btn">Управление доступом Telegram</a>
                                             {% endif %}
-                                            <a href="/web/settings?tab=workspace" class="settings-connector-btn settings-connector-btn--primary shrink-0">Тариф и лимиты</a>
+                                            <a href="/web/settings?tab=tariff" class="settings-connector-btn settings-connector-btn--primary shrink-0">Тариф и лимиты</a>
                                         </div>
                                     </div>
                                 {% else %}
@@ -741,36 +641,6 @@
                         </div>
                     </section>
                 </div>
-            {# ── channels ────────────────────────────────────────────────────── #}
-            {% elif tab == 'channels' and settings_manage %}
-                <section class="mt-6 ui-card settings-digest-targets" aria-labelledby="settings-digest-targets-title">
-                    <h3 id="settings-digest-targets-title" class="font-semibold">{{ tenant.name }} · Чаты для дайджестов</h3>
-                    {% if channels %}
-                    <p class="mt-2 text-sm ui-muted">Включите нужные чаты и сохраните выбор отдельно для каждого. Это адреса доставки пространства: права владельца и соавторов на задачу сами по себе не ограничивают получателей в мессенджере.</p>
-                    {% endif %}
-                    {% for ch in channels %}
-                    <article class="settings-channel" aria-labelledby="digest-kind-{{ ch.id }} digest-address-{{ ch.id }}">
-                        <div class="min-w-0">
-                            <h4 id="digest-kind-{{ ch.id }}" class="font-medium break-words">{{ {'telegram':'Telegram','max':'MAX'}.get(ch.channel, ch.channel) }} · {{ {'private':'Личный чат','group':'Группа','supergroup':'Супергруппа','channel':'Канал'}.get(ch.kind, 'Чат') }}</h4>
-                            <p id="digest-address-{{ ch.id }}" class="mt-1 text-sm ui-muted break-words">ID чата {{ ch.chat_id }} в мессенджере</p>
-                            <p class="mt-1 text-sm ui-muted">{{ 'Получатель — аккаунт этого личного чата.' if ch.kind == 'private' else 'Сообщение увидят все, у кого есть доступ к этому чату или каналу.' }}</p>
-                        </div>
-                        {% if ch.is_active %}
-                        <form method="post" action="/web/settings/channels/{{ ch.id }}" class="settings-inline-form items-center"
-                              aria-labelledby="digest-kind-{{ ch.id }} digest-address-{{ ch.id }}">
-                            <input type="hidden" name="_csrf" value="{{ csrf }}">
-                            {{ switch_toggle("is_digest_target", "Отправлять сюда", checked=ch.is_digest_target) }}
-                            <button class="ui-button ui-button-soft">Сохранить</button>
-                        </form>
-                        {% else %}
-                        <span class="text-sm ui-muted">Чат отключён. Для подключения обратитесь к администратору.</span>
-                        {% endif %}
-                    </article>
-                    {% else %}
-                    <p class="mt-4 text-sm">Чатов пока нет. Попросите администратора привязать бота к чату пространства.</p>
-                    {% endfor %}
-                </section>
-                <p class="mt-4 text-sm ui-muted">Задачи и расписание настраиваются в <a class="underline" href="/web/digests">разделе «Рассылки»</a>. <a class="underline" href="/web/settings?tab=notifications">Личные уведомления</a> настраиваются отдельно.</p>
             {% endif %}
         </div>
     </div>

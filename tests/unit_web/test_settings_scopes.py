@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType
 from types import SimpleNamespace as NS
@@ -24,6 +25,7 @@ def extracted():
         "_tab_of",
         "settings_page",
         "_plan_usage",
+        "_workspace_tariff",
         "_guard_workspace_settings",
         "workspace_update",
         "channel_update",
@@ -47,18 +49,16 @@ def extracted():
             for n in ast.parse(SOURCE.read_text()).body
             if isinstance(n, ast.AnnAssign) and n.target.id == "TABS"
         ),
-        "MANAGER_TABS": frozenset({"channels"}),
         "BACK": "/settings",
-        "settings": NS(PERSONAL_BILLING_ENABLED=False, DATA_RETENTION_MONTHS=6),
+        "settings": NS(PERSONAL_BILLING_ENABLED=False, DATA_RETENTION_MONTHS=6, USER_SERVICE_PLANS_ENABLED=False),
         "HTMLResponse": HTMLResponse,
         "RedirectResponse": RedirectResponse,
         "ROLE_LABELS": {"viewer": "Viewer"},
         "SELF_SERVICE_KINDS": {"vk": (("user_token", "Token"),)},
-        "ActionType": NS(choices=lambda: []),
         "member_roles": NS(key_of=lambda m: "viewer"),
         "Tenant": NS(PLANS=["free"]),
         "_plan_labels": lambda: {"free": "Free"},
-        "_plan_table": lambda: [],
+        "_plan_table": lambda overrides: [],
         "add_flash": lambda *args: None,
         "ensure_csrf": lambda request, token: token == "mock-csrf",
         "action_tenant_id": lambda request, posted: request.state.tenant_id,
@@ -108,7 +108,9 @@ def request(
         name="Workspace",
         timezone="Europe/Kirov",
         entitlement_policy={"catalog_version": "fixture"},
-        effective_limits=lambda: {"max_sources": 3, "max_channels": 5, "max_team_members": 5},
+        plan="free",
+        plan_limits=lambda: {"label": "Free"},
+        effective_limits=lambda: {"max_sources": 3, "max_channels": 5, "max_team_members": 5, "daily_cost_limit": 2},
     )
     user = NS(
         id=user_id,
@@ -144,8 +146,11 @@ def gateway(monkeypatch):
 
             return rows().__await__()
 
-        def filter(self, **kwargs):
-            calls.append((self.name, "filter", kwargs))
+        def filter(self, *conditions, **kwargs):
+            if conditions:
+                calls.append((self.name, "where", conditions))
+            else:
+                calls.append((self.name, "filter", kwargs))
             return self
 
         def select_related(self, *args):
@@ -184,19 +189,27 @@ def gateway(monkeypatch):
         calls.append(("models", request.state.web_user.id))
         return {}
 
-    fake_models = {
-        key: NS(objects=Query(key), id="id") for key in ["source", "agenttask", "agentscenario", "models", "users"]
-    }
+    async def account_limits(viewer_id, *, details, tenant_id):
+        calls.append(("limits", viewer_id, details, tenant_id))
+        return {}
+
+    async def yandex_usage(session, tenant_id, actor_id):
+        calls.append(("yandex", tenant_id, actor_id))
+        return None
+
+    fake_models = {key: NS(objects=Query(key), id="id") for key in ["source", "agentscenario", "models", "users"]}
+    fake_models["source"].in_directory = lambda: "directory-only"
     modules = {
+        "app.core.database": dict(async_session_maker=lambda: nullcontext(object())),
+        "app.web.account_limits": dict(account_limits=account_limits),
+        "app.services.web_research.policy": dict(yandex_usage=yandex_usage),
+        "app.services.tenancy.service_plan_policy": dict(ServicePlanPolicyError=ValueError),
+        "app.services.tenancy.limits": dict(enabled_schedule_count=None),
         "app.models.managers.tenant_manager": dict(
             TenantUserManager=Members, TenantChannelManager=lambda: Query("channels")
         ),
         **dict.fromkeys(("app.models.identity.user",), dict(User=fake_models["users"])),
         **dict.fromkeys(("app.models.llm.llm_model",), dict(LLMModel=fake_models["models"])),
-        **dict.fromkeys(
-            ("app.models.scheduling.agent_task", "app.models.scheduling.agent_task"),
-            dict(AgentTask=fake_models["agenttask"]),
-        ),
         **dict.fromkeys(
             ("app.models.analysis.agent_scenario", "app.models.analysis.agent_scenario"),
             dict(AgentScenario=fake_models["agentscenario"]),
@@ -226,13 +239,13 @@ def gateway(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tab", ["account", "notifications", "workspace", "team", "agent", "channels"])
+@pytest.mark.parametrize("tab", ["account", "notifications", "workspace", "team", "agent"])
 async def test_member_does_not_query_other_people_or_hidden_configuration(gateway, tab):
     ns, calls = gateway
     response = await ns["settings_page"](request(tab))
     assert calls == ([("models", 101)] if tab == "agent" else [])
     assert response.headers["Cache-Control"] == "private, no-store"
-    assert response.context["tab"] == {"agent": "models", "channels": "account"}.get(tab, tab)
+    assert response.context["tab"] == {"agent": "models"}.get(tab, tab)
     assert response.context["settings_team_visible"] is False
     assert "maintenance_controls" not in response.context
     if tab == "workspace":
@@ -259,7 +272,7 @@ async def test_personal_connections_always_use_caller_id_metadata_only(gateway, 
         ("team", {"members", "users"}),
         ("agent", {"models"}),
         ("notifications", set()),
-        ("channels", {"channels"}),
+        ("workspace", {"channels"}),
     ],
 )
 async def test_manager_selected_tab_only(gateway, tab, allowed):
@@ -269,18 +282,44 @@ async def test_manager_selected_tab_only(gateway, tab, allowed):
     assert response.context["tab"] == ("models" if tab == "agent" else tab)
     if tab == "team":
         assert calls[0] == ("members", 7)
-    if tab == "channels":
+    if tab == "workspace":
         assert calls == [("channels", "filter", {"tenant_id": 7})]
 
 
 @pytest.mark.asyncio
 async def test_manager_workspace_quota_queries_require_resource_view(gateway):
     ns, calls = gateway
-    response = await ns["settings_page"](request("workspace", manage=True, rights={("source", "view")}))
+    response = await ns["settings_page"](request("tariff", manage=True, rights={("source", "view")}))
     assert "max_sources" in response.context["plan_usage"]
-    assert {c[0] for c in calls} == {"source", "members", "channels"}
+    assert {c[0] for c in calls} == {"source", "members", "channels", "limits", "yandex"}
+    assert ("source", "where", ("directory-only",)) in calls
     assert ("source", "filter", {"tenant_id": 7}) in calls
     assert "max_tasks" not in response.context["plan_usage"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manage", [False, True])
+async def test_old_delivery_bookmark_redirects_without_querying_channels(gateway, manage):
+    ns, calls = gateway
+    response = await ns["settings_page"](request("channels", manage=manage))
+    assert response.status_code == 302 and not calls
+    assert response.headers["location"] == "/web/settings?tab=workspace#settings-digest-targets"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("member", [False, True])
+async def test_tariff_reads_only_my_limits_and_authorized_search_projection(gateway, member):
+    ns, calls = gateway
+    response = await ns["settings_page"](request("tariff", membership=member, manage=not member))
+    assert calls == ([("limits", 101, True, 7), ("yandex", 7, 101)] if member else [("limits", 101, True, None)])
+    assert not set(response.context) & {
+        "workspace_plan",
+        "plan_usage",
+        "channels",
+        "memberships",
+        "maintenance_controls",
+    }
+    assert response.headers["Cache-Control"] == "private, no-store"
 
 
 @pytest.mark.asyncio
@@ -288,7 +327,7 @@ async def test_manager_workspace_quota_queries_require_resource_view(gateway):
 async def test_stale_or_foreign_workspace_falls_back_to_own_account_without_queries(gateway, options):
     ns, calls = gateway
     response = await ns["settings_page"](request("agent", manage=True, **options))
-    assert response.context["visible_tabs"] == ("account", "notifications", "models")
+    assert response.context["visible_tabs"] == ("account", "tariff", "models", "notifications")
     assert not set(response.context["visible_tabs"]) & {"workspace", "team", "agent", "channels", "platforms"}
     assert response.context["settings_manage"] is False
     assert response.context["tab"] == "models"

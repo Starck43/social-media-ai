@@ -202,9 +202,9 @@ async def change_maintenance_consent(
         await set_maintenance_consent(schedule_id, revoke=revoke, expected=review)
     except (BadData, PermissionError):
         return HTMLResponse(
-            'Согласие не изменено. <a href="/web/settings?tab=account#maintenance-payers">Проверьте условия заново</a>.',
+            'Согласие не изменено. <a href="/web/settings?tab=tariff#maintenance-payers">Проверьте условия заново</a>.',
             status_code=409,
             headers={"Cache-Control": "no-store"},
         )
     add_flash(request, "success", "Согласие отозвано" if revoke else "Согласие на оплату сохранено")
-    return RedirectResponse("/web/settings?tab=account#maintenance-payers", status_code=303)
+    return RedirectResponse("/web/settings?tab=tariff#maintenance-payers", status_code=303)

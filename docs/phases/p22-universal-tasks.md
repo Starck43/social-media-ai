@@ -224,3 +224,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 - [P22-T171](../audit/p22/p22-t171.md) — DONE 2026-12-28 at `1e2dd18d1`. Private search and managed quota notifications at 80%, 95% and 100%.
 
 - [P22-T172](../audit/p22/p22-t172.md) — DONE 2026-12-28 at `1e2dd18d1`. Weighted managed credits, independent personal usage and picker progress. Migration 0007.
+
+- [P22-T173](../audit/p22/p22-t173.md) — DONE 2026-12-29 at `521b1f5dc`. Personal expiry, incident recovery, replay protection and configurable daily cleanup. Migration 0008.

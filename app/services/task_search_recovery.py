@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
@@ -159,6 +159,21 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
         .correlate(Task)
         .scalar_subquery()
     )
+    # A manual schedule stop clears the trigger hold but retains the run
+    # and its historical refusal. Only the live hold can still need help.
+    held = (
+        select(TaskTrigger.id)
+        .where(
+            TaskTrigger.id == TaskRun.trigger_id,
+            TaskTrigger.tenant_id == TaskSearchBatch.tenant_id,
+            TaskTrigger.task_id == TaskSearchBatch.task_id,
+            TaskTrigger.revision == TaskSearchBatch.revision,
+            TaskTrigger.principal_id == TaskSearchBatch.principal_id,
+            TaskTrigger.enabled.is_(False),
+            TaskTrigger.search_hold["reason"].as_string() == "limit",
+        )
+        .exists()
+    )
     batches = await session.execute(
         select(TaskSearchBatch, Task, TaskRun)
         .join_from(
@@ -181,6 +196,7 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
             TaskSearchBatch.run_id == newest_batch,
             TaskSearchBatch.status.in_((*WAIT, "review", "automatic")),
             TaskSearchBatch.snapshot["scheduled"].as_boolean().is_(True),
+            or_(TaskSearchBatch.snapshot["auto_blocked"].as_string().is_(None), held),
             (TaskSearchBatch.principal_id == user_id) | (Task.owner_user_id == user_id),
         )
         .order_by(Task.id, TaskSearchBatch.run_id.desc())

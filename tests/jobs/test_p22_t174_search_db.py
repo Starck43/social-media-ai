@@ -25,6 +25,7 @@ from app.models.tenancy.service_plan import ServicePlanPolicy, UserServicePlan
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.base import BaseClient
 from app.services.task_execution_plans import execution_plan_service
+from app.services.task_run_triggers import task_trigger_service
 from app.services.task_search_batches import _cursor, action
 from app.services.workspace.task_hub import run_history, run_status
 from tests.jobs.test_p22_t165_schedule_db import _execute, _jobs, _notifications, _tick
@@ -272,7 +273,7 @@ async def test_failed_search_notifies_only_if_its_recovery_hold_is_not_visible(s
             assert await db.scalar(outcome)
 
 
-@pytest.mark.parametrize("block", ["capacity", "deadline", "rights"])
+@pytest.mark.parametrize("block", ["capacity", "deadline", "rights", "disable"])
 async def test_blocked_automatic_hold_is_visible_until_resume(search, workspace, monkeypatch, block):
     calls = provider(monkeypatch, search.start, 10)
     await install_policy(search.owner)
@@ -317,7 +318,7 @@ async def test_blocked_automatic_hold_is_visible_until_resume(search, workspace,
                         next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
                     )
                 )
-            elif block == "deadline":
+            elif block in ("deadline", "disable"):
                 (await db.get(Task, search.task)).due_at = search.due + timedelta(days=1)
             else:
                 owner = await db.scalar(member)
@@ -333,7 +334,7 @@ async def test_blocked_automatic_hold_is_visible_until_resume(search, workspace,
             async with async_session_maker() as db:
                 row = await db.get(TaskSearchBatch, run.id)
                 assert row.cursor_encrypted == checkpoint and row.status == "automatic"
-                assert row.snapshot.get("auto_blocked") == ("access" if block == "rights" else block)
+                assert row.snapshot.get("auto_blocked") == {"rights": "access", "disable": "deadline"}.get(block, block)
                 assert not (await db.get(TaskTrigger, search.trigger)).enabled
                 versions.append(
                     await db.scalar(
@@ -344,6 +345,15 @@ async def test_blocked_automatic_hold_is_visible_until_resume(search, workspace,
                 )
         assert versions[0] and versions[0] == versions[1]
         assert calls == [(0, 2)]
+        if block == "disable":
+            with search.scope():
+                task = await task_service.get(search.task)
+                await task_trigger_service.configure(
+                    search.task, revision=search.revision, expected_version=task.version, enabled=False
+                )
+            assert (await _tick(search))["enqueued"] == 0
+            assert not await _notifications(search, workspace.user)
+            return
         async with async_session_maker() as db, db.begin():
             if block == "capacity":
                 await db.execute(delete(MorningBriefSettings).where(MorningBriefSettings.tenant_id == search.tenant))

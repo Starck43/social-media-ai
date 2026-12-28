@@ -70,7 +70,9 @@ def test_controls(width, theme):
         expect(page.get_by_role("link", name="Уточнить запрос")).to_have_attribute(
             "href", "/web/tasks/44?edit=1#task-queries"
         )
-        page.get_by_text("Как обратиться в поддержку").focus()
+        support = page.locator("summary").filter(has_text="Как обратиться в поддержку")
+        support.focus()
+        expect(support).to_be_focused()
         page.keyboard.press("Enter")
         expect(page.get_by_text("задаче №44, запуск №22", exact=False)).to_be_visible()
         expect(page.get_by_text("Дождитесь ответа", exact=False)).to_be_visible()

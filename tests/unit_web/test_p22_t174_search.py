@@ -56,10 +56,14 @@ def test_task_card_quiet_by_default():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scanned,requests", [(1000, 20), (2000, 10)])
 async def test_page_estimate_is_limited_to_current_portion(monkeypatch, scanned, requests):
+    from cryptography.fernet import Fernet
+
+    from app.core.config import settings
     from app.services import task_search_batches as batches
 
-    monkeypatch.setattr(batches, "_cursor", lambda row: {"seen": []})
-    batch = batches.Batch(NS(), {"limits": dict(scanned=scanned, requests=requests, saved=1000)})
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    row = NS(cursor_encrypted=batches._encode({"seen": []}))
+    batch = batches.Batch(row, {"limits": dict(scanned=scanned, requests=requests, saved=1000)})
     feed = {}
     for page in range(5):
         batch.take("requests", 1)

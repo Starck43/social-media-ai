@@ -151,3 +151,26 @@ Rollout requires both service plans and the strict dispatch path. Neither
 flag is changed here. Existing attempts retain their original pool and a
 rate of one. Downgrade is refused after weighted reservations exist. Stop
 new calls and reconcile retained evidence before any rollback decision.
+
+## Settings and web search usage (P22-T175)
+
+Open `/web/settings?tab=tariff` for the signed-in account. Account plan status
+comes from entitlement checks and does not establish payment. Keep the
+holder's pooled credits, personal API key statistics, daily personal budget
+and any workspace limits separately labelled. Only authorized workspace
+managers see the workspace plan comparison. Changing a workspace tier remains
+an operator action. No checkout or plan activation is implied by this view.
+
+The deployment Yandex Search API has its own workspace meter. A superuser
+controls access and the daily allowance. API, chat and task searches share
+the same `yandex-search-v2` bucket. One unit is one admitted provider request,
+including failed attempts after admission. The unit is independent of result
+count, page downloads, model tokens, reasoning level and the social search
+budget. Denied requests never consume this provider allowance. Reads must
+not create or refill a bucket. Show the reset at midnight UTC and withhold
+the meter when the viewer is not eligible.
+
+The unit price is unset. The daily counter is operational usage only and
+cannot prove an invoice or a historical charge. Any future pricing decision
+must specify payer, rate, currency, effective time and settlement of failures
+before activation. Never bill retrospectively from these counters.

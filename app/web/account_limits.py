@@ -63,6 +63,21 @@ async def _plan(viewer_id: int, *, details: bool, metering: bool, tenant_id: int
         result = {"name": policy.resource_limits["label"]}
         if policy.owned_workspace_limit_configured:
             result["workspaces"] = _number(policy.max_owned_workspaces)
+        if details and policy.search is not None:
+            from app.models.tenancy.service_plan import SearchDailyUsage
+
+            # This is the holder's entire UTC pool. Never expose per-task keys or
+            # describe unresolved admissions as confirmed consumption.
+            day = await session.get(SearchDailyUsage, (viewer_id, now.date()))
+            usage = day.usage if day else {}
+            occupied = usage.get("total", {}).get("scanned", 0)
+            settled = usage.get("settled", {}).get("total", {}).get("scanned", 0)
+            result["search"] = {
+                "used": settled,
+                "reserved": occupied - settled,
+                "limit": policy.search.daily["scanned"],
+                "reset_at": now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1),
+            }
         tokens = policy.token_policy
         if not metering or tokens is None or tokens.unit != "token":
             return result

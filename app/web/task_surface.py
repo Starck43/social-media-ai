@@ -2485,6 +2485,7 @@ async def task_card_note_attachment_download(
     note_id: UUID,
     attachment_id: UUID,
     task_id: int = Path(gt=0),
+    inline: int = Query(0),
 ):
     from urllib.parse import quote
 
@@ -2500,12 +2501,14 @@ async def task_card_note_attachment_download(
     except SQLAlchemyError:
         raise HTTPException(503, "Attachment unavailable", headers=_NOTE_HEADERS) from None
     encoded = quote(filename, safe="")
+    safe_inline_images = ("image/png", "image/jpeg", "image/webp", "image/gif")
+    disposition = "inline" if inline == 1 and content_type in safe_inline_images else "attachment"
     return Response(
         content=data,
         media_type=content_type,
         headers={
             **_NOTE_HEADERS,
-            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded}",
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded}",
             "X-Content-Type-Options": "nosniff",
         },
     )

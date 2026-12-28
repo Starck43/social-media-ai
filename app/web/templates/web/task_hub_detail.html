@@ -572,6 +572,7 @@
                 <form method="post" action="/web/tasks/{{ task.id }}/notes" class="task-note-form" enctype="multipart/form-data" data-note-form>
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <div class="task-note-composer">
+                        <ul class="task-note-file-list task-note-composer-files" data-note-form-files hidden></ul>
                         <textarea name="body" class="ui-composer-input task-note-composer-input" rows="3" maxlength="4000"
                                   aria-label="Новая заметка" placeholder="Добавьте заметку по задаче"></textarea>
                         <div class="task-note-composer-bar">
@@ -580,7 +581,6 @@
                             </label>
                         </div>
                     </div>
-                    <ul class="task-note-file-list" data-note-form-files hidden></ul>
                     <div class="task-drawer-messaging-head">
                         {% if editable and task.visibility in ('shared', 'workspace') %}
                         {{ switch_toggle("team", "Всем, кто видит задачу") }}

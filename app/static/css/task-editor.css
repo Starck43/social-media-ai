@@ -3255,18 +3255,20 @@ html:has(.task-instructions-layer:modal),
     overflow-wrap: anywhere;
 }
 
-/* In-sidebar note controls: square bordered mini-buttons aligned right. */
+/* In-sidebar note controls: Reply left, square edit/delete icons right. */
 .task-note-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
-    gap: .3rem .35rem;
+    justify-content: space-between;
+    gap: .3rem .4rem;
     margin-top: .15rem;
     min-width: 0;
 }
-.task-note-edited-mark {
-    margin-right: auto;
+.task-note-action-left {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
 }
 .task-note-action-btns {
     display: inline-flex;
@@ -3311,10 +3313,13 @@ html:has(.task-instructions-layer:modal),
     background: var(--ui-accent-soft);
     color: var(--ui-accent);
 }
+.ui-shell button.task-note-btn--icon[aria-label],
 .ui-shell .task-note-btn--icon,
 .task-note-btn--icon {
     width: 28px;
     min-width: 28px;
+    height: 28px;
+    min-height: 28px;
     padding: 0;
 }
 .task-note-btn .ui-icon {
@@ -3470,80 +3475,115 @@ html:has(.task-instructions-layer:modal),
     white-space: nowrap;
     border: 0;
 }
+.task-note-composer-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    padding: .55rem .65rem .15rem;
+}
+.task-note-composer-files[hidden] {
+    display: none;
+}
 .task-note-attachments,
 .task-note-file-list {
     display: flex;
     flex-wrap: wrap;
-    gap: .35rem;
-    margin: .15rem 0 0;
-    padding: 0;
+    gap: .5rem;
+    margin: .15rem 0 .2rem;
+    padding: .25rem .25rem 0 0;
     list-style: none;
     min-width: 0;
 }
-.task-note-attachment-chip,
-.task-note-file-item {
-    display: inline-flex;
+.task-note-composer-files > .task-note-file-list {
+    margin: 0;
+    padding: 0;
+}
+.task-note-tile {
+    position: relative;
+    flex: none;
+    width: 48px;
+    height: 48px;
+}
+.task-note-tile-body {
+    display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: .35rem;
-    max-width: 100%;
-    min-width: 0;
-    padding: .25rem .5rem;
-    border: 1px solid var(--color-border);
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    height: 100%;
+    padding: 4px;
+    box-sizing: border-box;
+    border: 1px solid var(--color-border-strong);
     border-radius: var(--ui-radius-control);
     background: var(--color-surface);
-    color: var(--color-text);
-    font-size: .74rem;
-    line-height: 1.25;
+    color: var(--color-text-secondary);
     text-decoration: none;
+    overflow: hidden;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
-.task-note-attachment-chip:hover {
+a.task-note-tile-body:hover {
     border-color: var(--ui-accent);
     background: var(--ui-accent-soft);
     color: var(--ui-accent);
 }
-.task-note-attachment-icon {
+.task-note-tile-body--image {
+    padding: 0;
+}
+.task-note-tile-thumb {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.task-note-tile-doc-icon {
     display: inline-flex;
-    flex: none;
-    color: var(--color-text-secondary);
+    color: currentColor;
 }
-.task-note-attachment-icon .ui-icon {
-    width: .85rem;
-    height: .85rem;
+.task-note-tile-doc-icon .ui-icon {
+    width: 18px;
+    height: 18px;
 }
-.task-note-file-name {
+.task-note-tile-ext {
+    font-size: .58rem;
+    font-weight: 700;
+    letter-spacing: .03em;
+    line-height: 1;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-width: 0;
 }
-.task-note-file-size {
-    flex: none;
-    font-size: .68rem;
-    color: var(--color-text-secondary);
-    font-variant-numeric: tabular-nums;
-}
-.ui-shell .task-note-file-remove,
-.task-note-file-remove {
+.ui-shell button.task-note-tile-remove[aria-label],
+.ui-shell .task-note-tile-remove,
+.task-note-tile-remove {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: none;
-    width: 20px;
-    min-width: 20px;
-    height: 20px;
-    min-height: 20px;
+    width: 18px;
+    min-width: 18px;
+    height: 18px;
+    min-height: 18px;
     padding: 0;
-    border: 0;
-    border-radius: var(--ui-radius-badge);
-    background: transparent;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--ui-radius-circle);
+    background: var(--color-surface);
     color: var(--color-text-secondary);
-    font-size: .9rem;
+    font-size: .78rem;
     line-height: 1;
     cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
-.task-note-file-remove:hover {
-    background: var(--color-danger-bg);
-    color: var(--color-danger);
+.ui-shell button.task-note-tile-remove[aria-label]:hover,
+.ui-shell .task-note-tile-remove:hover,
+.task-note-tile-remove:hover {
+    border-color: var(--color-danger);
+    background: var(--color-danger);
+    color: #fff;
 }
 @media (max-width: 767px) {
     .ui-shell .task-note-btn,
@@ -3552,17 +3592,23 @@ html:has(.task-instructions-layer:modal),
         height: 32px;
         padding: 0 .6rem;
     }
+    .ui-shell button.task-note-btn--icon[aria-label],
     .ui-shell .task-note-btn--icon,
     .task-note-btn--icon {
         width: 32px;
         min-width: 32px;
+        height: 32px;
+        min-height: 32px;
         padding: 0;
     }
-    .ui-shell .task-note-file-remove,
-    .task-note-file-remove {
-        width: 26px;
-        min-width: 26px;
-        height: 26px;
-        min-height: 26px;
+    .ui-shell button.task-note-tile-remove[aria-label],
+    .ui-shell .task-note-tile-remove,
+    .task-note-tile-remove {
+        width: 22px;
+        min-width: 22px;
+        height: 22px;
+        min-height: 22px;
+        top: -7px;
+        right: -7px;
     }
 }

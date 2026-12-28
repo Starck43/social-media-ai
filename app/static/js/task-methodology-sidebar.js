@@ -336,6 +336,7 @@
         const draftSubmit = editor.querySelector("[data-note-editor-submit]");
         const draftCancel = editor.querySelector("[data-note-editor-cancel]");
         const draftFileInput = editor.querySelector("[data-note-editor-files]");
+        const draftFilesWrap = editor.querySelector("[data-note-editor-files-wrap]");
         const draftExistingList = editor.querySelector("[data-note-editor-existing]");
         const draftPickedList = editor.querySelector("[data-note-editor-picked]");
         const draftSizeHint = editor.querySelector("[data-note-editor-size]");
@@ -346,6 +347,7 @@
         let noteBusy = false;
         let draft = null;
         let formFiles = [];
+        const previewUrls = new WeakMap();
         register(notes, opener, () => loadHistory(), { keepHidden: true });
         notes.addEventListener("task-context:hidden", () => {
             clearHistory();
@@ -355,6 +357,74 @@
             if (bytes < 1024) return `${bytes} Б`;
             if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} КБ`;
             return `${(bytes / (1024 * 1024)).toFixed(2).replace(/\.?0+$/, "")} МБ`;
+        }
+
+        const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+        function isImageMeta(contentType, filename) {
+            const mime = String(contentType || "").toLowerCase();
+            if (mime === "image/png" || mime === "image/jpeg" || mime === "image/webp" || mime === "image/gif") return true;
+            return IMAGE_EXT_RE.test(String(filename || ""));
+        }
+
+        function fileExtLabel(filename) {
+            const name = String(filename || "");
+            const idx = name.lastIndexOf(".");
+            if (idx > 0 && idx < name.length - 1) return name.slice(idx + 1, idx + 5).toUpperCase();
+            return "FILE";
+        }
+
+        function revokeListUrls(listEl) {
+            const urls = previewUrls.get(listEl);
+            if (!urls) return;
+            urls.forEach(u => URL.revokeObjectURL(u));
+            previewUrls.delete(listEl);
+        }
+
+        function createFileTile({ filename, sizeBytes, isImage, thumbUrl, downloadUrl, onRemove, removeLabel }) {
+            const li = document.createElement("li");
+            li.className = "task-note-tile";
+            const tooltip = `${filename} (${formatBytes(sizeBytes || 0)})`;
+            const body = downloadUrl ? document.createElement("a") : document.createElement("div");
+            body.className = isImage ? "task-note-tile-body task-note-tile-body--image" : "task-note-tile-body";
+            body.title = tooltip;
+            if (downloadUrl) {
+                body.href = downloadUrl;
+                body.setAttribute("download", filename || "");
+                body.setAttribute("aria-label", `Скачать ${filename}`);
+            }
+            if (isImage && thumbUrl) {
+                const img = document.createElement("img");
+                img.className = "task-note-tile-thumb";
+                img.src = thumbUrl;
+                img.alt = filename || "Изображение";
+                img.loading = "lazy";
+                body.append(img);
+            } else {
+                const iconWrap = document.createElement("span");
+                iconWrap.className = "task-note-tile-doc-icon";
+                iconWrap.setAttribute("aria-hidden", "true");
+                iconWrap.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h8"/></svg>';
+                const ext = document.createElement("span");
+                ext.className = "task-note-tile-ext";
+                ext.textContent = fileExtLabel(filename);
+                body.append(iconWrap, ext);
+            }
+            li.append(body);
+            if (typeof onRemove === "function") {
+                const removeBtn = document.createElement("button");
+                removeBtn.type = "button";
+                removeBtn.className = "task-note-tile-remove";
+                removeBtn.setAttribute("aria-label", removeLabel || `Удалить файл ${filename}`);
+                removeBtn.title = "Удалить файл";
+                removeBtn.textContent = "×";
+                removeBtn.addEventListener("click", event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onRemove();
+                });
+                li.append(removeBtn);
+            }
+            return li;
         }
 
         function setSizeHint(el, totalBytes) {
@@ -400,27 +470,26 @@
 
         function renderPickedList(listEl, files, onRemove) {
             if (!listEl) return;
+            revokeListUrls(listEl);
             listEl.replaceChildren();
+            const createdUrls = [];
             files.forEach((file, index) => {
-                const li = document.createElement("li");
-                li.className = "task-note-file-item";
-                const name = document.createElement("span");
-                name.className = "task-note-file-name";
-                name.textContent = file.name;
-                name.title = file.name;
-                const size = document.createElement("span");
-                size.className = "task-note-file-size";
-                size.textContent = formatBytes(file.size);
-                const removeBtn = document.createElement("button");
-                removeBtn.type = "button";
-                removeBtn.className = "task-note-file-remove";
-                removeBtn.setAttribute("aria-label", `Убрать файл ${file.name}`);
-                removeBtn.title = "Убрать файл";
-                removeBtn.textContent = "×";
-                removeBtn.addEventListener("click", () => onRemove(index));
-                li.append(name, size, removeBtn);
-                listEl.append(li);
+                const img = isImageMeta(file.type, file.name);
+                let thumbUrl = null;
+                if (img && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+                    thumbUrl = URL.createObjectURL(file);
+                    createdUrls.push(thumbUrl);
+                }
+                listEl.append(createFileTile({
+                    filename: file.name,
+                    sizeBytes: file.size,
+                    isImage: img,
+                    thumbUrl,
+                    onRemove: () => onRemove(index),
+                    removeLabel: `Убрать файл ${file.name}`,
+                }));
             });
+            if (createdUrls.length) previewUrls.set(listEl, createdUrls);
             listEl.hidden = files.length === 0;
         }
 
@@ -454,9 +523,11 @@
                     draftExistingList.hidden = true;
                 }
                 if (draftPickedList) {
+                    revokeListUrls(draftPickedList);
                     draftPickedList.replaceChildren();
                     draftPickedList.hidden = true;
                 }
+                if (draftFilesWrap) draftFilesWrap.hidden = true;
                 setSizeHint(draftSizeHint, 0);
                 return;
             }
@@ -464,28 +535,20 @@
             if (draftExistingList) {
                 draftExistingList.replaceChildren();
                 kept.forEach(att => {
-                    const li = document.createElement("li");
-                    li.className = "task-note-file-item";
-                    const name = document.createElement("span");
-                    name.className = "task-note-file-name";
-                    name.textContent = att.filename;
-                    name.title = att.filename;
-                    const size = document.createElement("span");
-                    size.className = "task-note-file-size";
-                    size.textContent = formatBytes(att.size_bytes || 0);
-                    const removeBtn = document.createElement("button");
-                    removeBtn.type = "button";
-                    removeBtn.className = "task-note-file-remove";
-                    removeBtn.setAttribute("aria-label", `Удалить вложение ${att.filename}`);
-                    removeBtn.title = "Удалить вложение";
-                    removeBtn.textContent = "×";
-                    removeBtn.addEventListener("click", () => {
-                        draft.removedIds.add(att.id);
-                        if (draftError) draftError.hidden = true;
-                        renderDraftFiles();
-                    });
-                    li.append(name, size, removeBtn);
-                    draftExistingList.append(li);
+                    const img = isImageMeta(att.content_type, att.filename);
+                    const thumbUrl = img && att.url ? `${att.url}${att.url.includes("?") ? "&" : "?"}inline=1` : null;
+                    draftExistingList.append(createFileTile({
+                        filename: att.filename,
+                        sizeBytes: att.size_bytes,
+                        isImage: img,
+                        thumbUrl,
+                        onRemove: () => {
+                            draft.removedIds.add(att.id);
+                            if (draftError) draftError.hidden = true;
+                            renderDraftFiles();
+                        },
+                        removeLabel: `Удалить вложение ${att.filename}`,
+                    }));
                 });
                 draftExistingList.hidden = kept.length === 0;
             }
@@ -494,6 +557,7 @@
                 if (draftError) draftError.hidden = true;
                 renderDraftFiles();
             });
+            if (draftFilesWrap) draftFilesWrap.hidden = kept.length === 0 && draft.files.length === 0;
             const total =
                 kept.reduce((sum, att) => sum + (att.size_bytes || 0), 0)
                 + draft.files.reduce((sum, f) => sum + (f.size || 0), 0);
@@ -536,9 +600,11 @@
                 draftExistingList.hidden = true;
             }
             if (draftPickedList) {
+                revokeListUrls(draftPickedList);
                 draftPickedList.replaceChildren();
                 draftPickedList.hidden = true;
             }
+            if (draftFilesWrap) draftFilesWrap.hidden = true;
             setSizeHint(draftSizeHint, 0);
             if (draft) draft.trigger = null;
         }
@@ -779,6 +845,20 @@
             }
         });
 
+        async function removeSavedAttachment(item, att) {
+            if (noteBusy || active !== notes) return;
+            const remainingCount = (item.attachments || []).filter(entry => entry.id !== att.id).length;
+            if (!item.body && remainingCount === 0) {
+                confirmDelete(item);
+                return;
+            }
+            const data = noteMutationData();
+            data.set("body", item.body || "");
+            data.set("edit_version", item.edit_version || "");
+            data.append("remove_attachment_id", att.id);
+            mutateNote(form.action + "/" + encodeURIComponent(item.id), "PATCH", data);
+        }
+
         async function confirmDelete(item) {
             if (noteBusy || typeof globalThis.uiConfirm !== "function") return;
             const token = generation;
@@ -836,25 +916,17 @@
                 if (attList && attachments.length > 0) {
                     attList.hidden = false;
                     for (const att of attachments) {
-                        const li = document.createElement("li");
-                        const a = document.createElement("a");
-                        a.className = "task-note-attachment-chip";
-                        a.href = att.url;
-                        a.setAttribute("download", att.filename || "");
-                        a.title = `${att.filename} (${formatBytes(att.size_bytes || 0)})`;
-                        const clip = document.createElement("span");
-                        clip.className = "task-note-attachment-icon";
-                        clip.setAttribute("aria-hidden", "true");
-                        clip.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
-                        const fname = document.createElement("span");
-                        fname.className = "task-note-file-name";
-                        fname.textContent = att.filename;
-                        const fsize = document.createElement("span");
-                        fsize.className = "task-note-file-size";
-                        fsize.textContent = formatBytes(att.size_bytes || 0);
-                        a.append(clip, fname, fsize);
-                        li.append(a);
-                        attList.append(li);
+                        const img = isImageMeta(att.content_type, att.filename);
+                        const thumbUrl = img && att.url ? `${att.url}${att.url.includes("?") ? "&" : "?"}inline=1` : null;
+                        attList.append(createFileTile({
+                            filename: att.filename,
+                            sizeBytes: att.size_bytes,
+                            isImage: img,
+                            thumbUrl,
+                            downloadUrl: att.url,
+                            onRemove: item.can_change ? () => removeSavedAttachment(item, att) : null,
+                            removeLabel: `Удалить файл ${att.filename}`,
+                        }));
                     }
                 }
 

@@ -25,8 +25,6 @@ No open items.
 
 ### Priority P2
 
-- [P22-T170](docs/tasks/p22-t170.md) Migrate historical digest consent fixtures to Initial — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
-- [P7-T09-F1](docs/tasks/p7-t09-f1.md) Verify owner bootstrap on isolated PostgreSQL including races and rollback — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
 
 
 
@@ -75,7 +73,7 @@ No open items.
 
 * [P22-T158](docs/audit/p22/p22-t158.md#limitations) — verify live VK and Telegram discovery and MAX administrator history with authorized test accounts before provider rollout.
 
-* [P22-T157](docs/audit/p22/p22-t157.md) — See [T98-F7](docs/audit/p22/p22-t98-f7.md) for current coverage of the four historical digest expectations. Keep shared historical fixtures until a verified separate reconciliation. Other T100 cases using fresh retired consent need fixture migration before running that historical suite.
+* [P22-T157](docs/audit/p22/p22-t157.md) — Preserve shared historical fixtures pending separate schema reconciliation. Keep nine private T100 reversal drill variants separate from [Initial coverage](docs/audit/p22/p22-t170.md).
 
 
 * [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — In-task viewing follows [T164](docs/audit/p22/p22-t164.md). External digest delivery still requires recipient and source authorization checks. Existing delivery and activation are unchanged.
@@ -92,7 +90,7 @@ No open items.
 * [P22-T15](docs/audit/p22/p22-t15.md#non-blocking-follow-ups) — revisit tenant guard, same-window reminder re-arm and inbox timing on commitment changes.
 * [P16-T06](docs/audit/p16/p16-t06.md#limitations-and-follow-ups) — verify active owner selection, PostgreSQL schedule and live learn/reflect fallback before rollout.
 * [P11-T07](docs/audit/p11/p11-t07.md#residual-debt) — migrate re-export callers together and isolate task preparation from config.
-* [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — add bootstrap DB tests and prove clean first install on authorized staging.
+* [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — prove clean first install on authorized staging.
 
 ### Owner or provider gates
 

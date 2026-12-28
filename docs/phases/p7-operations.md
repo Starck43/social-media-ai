@@ -27,3 +27,5 @@
 - [P7-T09](../audit/p7/p7-t09.md) — Automate safe first-install role and superuser bootstrap · DONE 2026-12-05 · accepted `c3929f92`; PR #550 merge `e9a37219a4c8000de195989419193c025a10916b`
 
 **Phase status:** Active phase; close only after every plan item is accepted.
+
+- 2026-12-28 [P7-T09-F1](../audit/p7/p7-t09-f1.md) accepted at `1703428fd41196341624be7cc3b42851aef0ff49`. Eight tests passed including a real two-waiter race, rollback and redeploy. The clean staging install still needs an authorized host.

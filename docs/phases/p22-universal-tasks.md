@@ -218,3 +218,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 - 2026-12-28 [P22-T168](../audit/p22/p22-t168.md) accepted at `f3bbdb147f1c0c721be849ae8577582954ad12cc`. 17 population tests passed on canonical storage including ownership, rerun and preview checks. External calls were simulated.
 
 - 2026-12-28 [P22-T169](../audit/p22/p22-t169.md) accepted at `f3bbdb147f1c0c721be849ae8577582954ad12cc`. Reproduced six failures. All 52 analysis checks passed with refreshed class contracts and credential masking coverage.
+
+- 2026-12-28 [P22-T170](../audit/p22/p22-t170.md) accepted at `48def911da83a1c025c24187d7b722b202db9d71`. 43 checks passed on Initial including five transferred-command cases, consent, lease loss and delivery. Transport was simulated. Nine private reversal drill variants remain separate and unrun.

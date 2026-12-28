@@ -4,7 +4,7 @@
 {% from "web/_ui_components.html" import sidebar_close_button %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_task_source_list.html" import task_source_list %}
-{% from "web/_pickers.html" import popover_select, member_picker, collaborator_grants %}
+{% from "web/_pickers.html" import popover_select, member_picker, task_assignees_picker %}
 {% macro instructions_launcher(panel) %}
 {% if panel %}
 <button type="button" class="task-methodology-toggle-btn task-scenario-instructions" data-methodology-toggle
@@ -56,6 +56,10 @@
 {% set available_members = members | default([]) %}
 {% set member_ids = available_members | map(attribute='id') | map('string') | list %}
 {% set participants = task.get('participants', []) %}
+{% set owner_id = task.get('owner_user_id') if task.get('owner_user_id') else (task.get('assignee_id') if task.get('assignee_id') else (user.id if user is defined and user else none)) %}
+{% set owner_member = available_members | selectattr('id', 'equalto', owner_id) | first | default(none) %}
+{% set owner_participant = participants | selectattr('user_id', 'equalto', owner_id) | first | default(none) %}
+{% set owner_username = task.get('owner_username') or (owner_member.username if owner_member else (owner_participant.username if owner_participant else (user.username if user is defined and user and user.id == owner_id else ('Пользователь №' ~ owner_id if owner_id else 'Владелец')))) %}
 {% set assigned_member = available_members | selectattr('id', 'equalto', task.assignee_id) | first | default(none) %}
 {% set assigned_participant = participants | selectattr('user_id', 'equalto', task.assignee_id) | first | default(none) %}
 {% set collaborator_participants = participants | selectattr('role', 'equalto', 'collaborator') | list %}
@@ -287,7 +291,7 @@
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Исполнитель</dt>
-                        <dd>{% if assigned_member %}{{ assigned_member.username }}{% elif assigned_participant %}{{ assigned_participant.username }}{% elif task.assignee_id %}Пользователь №{{ task.assignee_id }}{% else %}Не назначен{% endif %}</dd>
+                        <dd>{% if assigned_member %}{{ assigned_member.username }}{% elif assigned_participant %}{{ assigned_participant.username }}{% elif owner_username %}{{ owner_username }}{% elif task.assignee_id %}Пользователь №{{ task.assignee_id }}{% else %}Не назначен{% endif %}</dd>
                     </div>
                     {% if collaborators %}
                     <div>
@@ -635,64 +639,67 @@
                 <input type="hidden" name="visibility" value="{{ current_visibility }}" data-pill-input="visibility">
                 {% endif %}
 
-                <label for="task-edit-name" class="task-editor-label">Название задачи *</label>
-                <input class="ui-control task-editor-input" id="task-edit-name" name="title" maxlength="500" required
-                       placeholder="Например: Проверить входящие от ключевых клиентов"
-                       value="{{ values.get('title', task.title) }}">
+                <div class="task-edit-overview-wrap">
+                    <div class="task-edit-overview">
+                        <div class="task-edit-col-main">
+                            <label for="task-edit-name" class="task-editor-label task-editor-label--first">Название задачи *</label>
+                            <input class="ui-control task-editor-input" id="task-edit-name" name="title" maxlength="500" required
+                                   placeholder="Например: Проверить входящие от ключевых клиентов"
+                                   value="{{ values.get('title', task.title) }}">
 
-                <label for="task-edit-description" class="task-editor-label">Описание / заметка</label>
-                <textarea class="ui-control task-editor-input task-editor-description-input" id="task-edit-description" name="description" maxlength="20000" rows="5"
-                          placeholder="Критерии результата, детали или инструкции...">{{ values.get('description', task.description or '') }}</textarea>
-
-                {% if task.get('can_share', false) %}
-                <div class="task-editor-fields">
-                    <label class="task-editor-label">Исполнитель
-                        <select class="ui-control task-editor-input" name="assignee_id">
-                            <option value="">Не назначать</option>
-                            {% if task.assignee_id and task.assignee_id | string not in member_ids %}
-                            <option value="{{ task.assignee_id }}" {% if assignee == task.assignee_id | string %}selected{% endif %}>Текущий исполнитель</option>
-                            {% endif %}
-                            {% for member in available_members %}
-                            <option value="{{ member.id }}" {% if assignee == member.id | string %}selected{% endif %}>{{ member.username }}</option>
-                            {% endfor %}
-                        </select>
-                    </label>
-
-                    <div class="task-editor-label" data-collaborators-field>
-                        <span class="task-drawer-field-head">
-                            <span>Соисполнители</span>
-                            <span class="task-editor-meta" data-collaborators-hint{% if current_visibility != 'private' %} hidden{% endif %}>нужна командная видимость</span>
-                        </span>
-                        <input type="hidden" name="collaborators_present" value="1">
-                        {% set invitees = available_members | rejectattr('id', 'equalto', task.owner_user_id) | list %}
-                        {{ member_picker(invitees, selected_collaborators, current_visibility == 'private') }}
-                        {{ collaborator_grants(invitees, selected_collaborators, current_visibility == 'private', values, collaborator_participants) }}
-                    </div>
-                </div>
-                {% endif %}
-
-                <!-- Completion Date Row (optional, empty by default) -->
-                <div class="task-editor-fields">
-                    <div class="task-editor-label">
-                        <div class="task-drawer-field-head">
-                            <span>Дата завершения <span class="task-editor-meta">· необязательно</span></span>
-                            <span class="task-drawer-quick-dates">
-                                <button type="button" class="task-drawer-quick-btn" data-quick-date="today">Сегодня</button>
-                                <button type="button" class="task-drawer-quick-btn" data-quick-date="tomorrow">Завтра</button>
-                                <button type="button" class="task-drawer-quick-btn task-drawer-quick-btn--muted" data-quick-date="clear">Сброс</button>
-                            </span>
+                            <label for="task-edit-description" class="task-editor-label task-edit-desc-label">Описание / заметка</label>
+                            <textarea class="ui-control task-editor-input task-editor-description-input" id="task-edit-description" name="description" maxlength="20000" rows="5"
+                                      placeholder="Критерии результата, детали или инструкции...">{{ values.get('description', task.description or '') }}</textarea>
                         </div>
-                        <input class="ui-control task-editor-input" type="date" id="task-edit-due-date" name="due_date"
-                               value="{{ values.get('due_date', task.get('due_input', due_input | default(''))) }}">
-                    </div>
 
-                    <label class="task-editor-label">
-                        <span class="task-drawer-field-head">
-                            <span>Точное время <span class="task-editor-meta">· необязательно</span></span>
-                        </span>
-                        <input class="ui-control task-editor-input" type="time" id="task-edit-due-time" name="due_time"
-                               value="{{ values.get('due_time', task.get('due_time_input', '')) }}">
-                    </label>
+                        <div class="task-edit-col-side">
+                            <!-- Completion Date Row (optional, empty by default) -->
+                            <div class="task-editor-fields task-edit-deadline-fields">
+                                <div class="task-editor-label task-editor-label--first">
+                                    <div class="task-drawer-field-head">
+                                        <span>Дата завершения</span>
+                                        <span class="task-drawer-quick-dates">
+                                            <button type="button" class="task-drawer-quick-btn" data-quick-date="today">Сегодня</button>
+                                            <button type="button" class="task-drawer-quick-btn" data-quick-date="tomorrow">Завтра</button>
+                                            <button type="button" class="task-drawer-quick-btn task-drawer-quick-btn--muted" data-quick-date="clear">Сброс</button>
+                                        </span>
+                                    </div>
+                                    <input class="ui-control task-editor-input" type="date" id="task-edit-due-date" name="due_date"
+                                           value="{{ values.get('due_date', task.get('due_input', due_input | default(''))) }}">
+                                </div>
+
+                                <label class="task-editor-label task-editor-label--first" for="task-edit-due-time">
+                                    <span class="task-drawer-field-head">
+                                        <span>Точное время</span>
+                                    </span>
+                                    <input class="ui-control task-editor-input" type="time" id="task-edit-due-time" name="due_time"
+                                           value="{{ values.get('due_time', task.get('due_time_input', '')) }}">
+                                </label>
+                            </div>
+
+                            {% if task.get('can_share', false) %}
+                            <div class="task-editor-label" data-collaborators-field>
+                                <span class="task-drawer-field-head">
+                                    <span>Исполнитель и соисполнители</span>
+                                    <span class="task-editor-meta" data-collaborators-hint{% if current_visibility != 'private' %} hidden{% endif %}>нужна командная видимость</span>
+                                </span>
+                                {% set invitees = available_members | rejectattr('id', 'equalto', owner_id) | list %}
+                                {{ task_assignees_picker(owner_id, owner_username, invitees, selected_collaborators, current_visibility == 'private') }}
+                            </div>
+                            {% else %}
+                            <div class="task-editor-label">
+                                <span class="task-drawer-field-head"><span>Исполнитель</span></span>
+                                <div class="task-assignees-box is-readonly">
+                                    <span class="task-assignee-chip task-assignee-chip--owner">
+                                        {{ icon('user') }}
+                                        <span class="task-assignee-chip-name">{{ owner_username }}</span>
+                                        <span class="task-assignee-chip-role">Исполнитель</span>
+                                    </span>
+                                </div>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Scenario, Platforms, Sources, Period & Reused Legacy Schedule Block -->

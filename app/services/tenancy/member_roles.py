@@ -17,10 +17,18 @@ class MemberRole:
 MEMBER_ROLES: tuple[MemberRole, ...] = (
     MemberRole("owner", "owner", "Владелец", "Всё, включая команду, тариф и каналы"),
     MemberRole("admin", "admin", "Соадминистратор", "Настройка сценариев, задач и источников, запуск"),
-    MemberRole("manager", "manager", "Менеджер", "Источники и уведомления, просмотр аналитики"),
-    MemberRole("analyst", "analyst", "Аналитик", "Аналитика и дайджесты, экспорт"),
+    MemberRole("manager", "manager", "Менеджер", "Задачи (запуск и запросы), источники и уведомления"),
+    MemberRole("analyst", "analyst", "Аналитик", "Соисполнитель в задачах (запуск и запросы), аналитика и экспорт"),
     MemberRole("viewer", "viewer", "Наблюдатель", "Только просмотр источников, аналитики и дайджестов"),
 )
+
+# Task co-assignee rights conferred automatically by workspace roles (excludes read-only viewer).
+COLLABORATOR_ROLE_GRANTS: dict[str, tuple[bool, bool]] = {
+    "owner": (True, True),
+    "admin": (True, True),
+    "manager": (True, True),
+    "analyst": (True, True),
+}
 
 BY_KEY: dict[str, MemberRole] = {role.key: role for role in MEMBER_ROLES}
 # Old form value: «Участник» was a read-only member.

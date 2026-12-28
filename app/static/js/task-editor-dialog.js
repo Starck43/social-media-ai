@@ -706,37 +706,74 @@
         }
     }
 
-    function syncMemberGrants(box) {
-        const group = box.closest("[data-collaborators-field]")?.querySelector(
-            `[data-member-grants="${CSS.escape(box.value)}"]`
-        );
-        if (!group) return;
-        group.hidden = box.disabled || !box.checked;
-        group.querySelectorAll("input").forEach((input) => {
-            input.disabled = group.hidden;
-            if (group.hidden) input.checked = false;
+    function renderCollaboratorChips(collabField) {
+        if (!collabField) return;
+        const container = collabField.querySelector("[data-collaborator-chips]");
+        if (!container) return;
+        container.replaceChildren();
+        const checkedBoxes = collabField.querySelectorAll('input[name="collaborator_ids"]:checked:not(:disabled)');
+        checkedBoxes.forEach((box) => {
+            const label = box.dataset.memberUsername
+                || box.closest("[data-member-option]")?.querySelector("[data-member-name]")?.textContent.trim()
+                || box.value;
+            const chip = document.createElement("span");
+            chip.className = "task-assignee-chip task-assignee-chip--collab";
+            chip.dataset.collabChip = box.value;
+            const nameEl = document.createElement("span");
+            nameEl.className = "task-assignee-chip-name";
+            nameEl.textContent = label;
+            const removeBtn = document.createElement("button");
+            removeBtn.type = "button";
+            removeBtn.className = "task-assignee-chip-remove";
+            removeBtn.dataset.collabRemove = box.value;
+            removeBtn.setAttribute("aria-label", `Убрать соисполнителя ${label}`);
+            removeBtn.title = "Убрать";
+            removeBtn.textContent = "×";
+            chip.append(nameEl, removeBtn);
+            container.append(chip);
         });
     }
+
     document.addEventListener("change", (event) => {
-        if (event.target.matches('input[name="collaborator_ids"]')) syncMemberGrants(event.target);
+        if (event.target.matches('input[name="collaborator_ids"]')) {
+            renderCollaboratorChips(event.target.closest("[data-collaborators-field]"));
+        }
+    });
+
+    document.addEventListener("click", (event) => {
+        const removeBtn = event.target.closest?.("[data-collab-remove]");
+        if (!removeBtn) return;
+        const collabField = removeBtn.closest("[data-collaborators-field]");
+        if (!collabField) return;
+        const uid = removeBtn.dataset.collabRemove;
+        const box = collabField.querySelector(`input[name="collaborator_ids"][value="${CSS.escape(uid)}"]`);
+        if (!box || !box.checked) return;
+        box.checked = false;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+        const picker = collabField.querySelector("[data-member-picker]");
+        if (picker) picker.dispatchEvent(new Event("members:refresh"));
     });
 
     function syncCollaboratorsVisibility(visibilityValue) {
-        const collabField = document.querySelector("[data-collaborators-field]");
-        if (!collabField) return;
-        const isPrivate = visibilityValue === "private";
-        const hint = collabField.querySelector("[data-collaborators-hint]");
-        if (hint) hint.hidden = !isPrivate;
-        collabField.querySelectorAll('input[name="collaborator_ids"]').forEach((box) => {
-            box.disabled = isPrivate;
-            if (isPrivate) box.checked = false;
-            syncMemberGrants(box);
+        document.querySelectorAll("[data-collaborators-field]").forEach((collabField) => {
+            const isPrivate = visibilityValue === "private";
+            const hint = collabField.querySelector("[data-collaborators-hint]");
+            if (hint) hint.hidden = !isPrivate;
+            const assigneesBox = collabField.querySelector("[data-assignees-box]");
+            if (assigneesBox) assigneesBox.classList.toggle("is-private", isPrivate);
+            collabField.querySelectorAll('input[name="collaborator_ids"]').forEach((box) => {
+                box.disabled = isPrivate;
+                if (isPrivate) box.checked = false;
+            });
+            renderCollaboratorChips(collabField);
+            const picker = collabField.querySelector("[data-member-picker]");
+            if (picker) {
+                const trigger = picker.querySelector("[data-popover-trigger]");
+                if (trigger) trigger.disabled = isPrivate;
+                picker.dispatchEvent(new Event("members:refresh"));
+            }
         });
-        const picker = collabField.querySelector("[data-member-picker]");
-        if (picker) {
-            picker.querySelector("[data-popover-trigger]").disabled = isPrivate;
-            picker.dispatchEvent(new Event("members:refresh"));
-        }
     }
 
     document.addEventListener("input", async (event) => {

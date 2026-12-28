@@ -458,4 +458,39 @@ def test_inline_edit_new_note_and_five_mb_attachments_across_viewports(width):
         expect(panel.locator("article").last.locator("[data-note-reply]")).to_be_hidden()
         assert posts and b"brief.txt" in posts[0]
         assert panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+
+        # Clipboard paste of screenshot + Finder-copied PDF on main note composer + spacing & divider check.
+        if width <= 820:
+            page.keyboard.press("Escape")
+        note_textarea = page.locator('[data-note-form] textarea[name="body"]')
+        note_textarea.evaluate("""el => {
+            const dt = new DataTransfer();
+            const pngBytes = new Uint8Array([137,80,78,71,13,10,26,10]);
+            dt.items.add(new File([pngBytes], 'image.png', { type: 'image/png' }));
+            el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+
+            const dtFinder = new DataTransfer();
+            dtFinder.setData('text/plain', 'contract.pdf');
+            dtFinder.items.add(new File(['%PDF-1.4 test'], 'contract.pdf', { type: 'application/pdf' }));
+            el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dtFinder }));
+        }""")
+        expect(note_textarea).to_have_value("")
+        form_files = page.locator("[data-note-form-files]")
+        expect(form_files).to_be_visible()
+        expect(form_files.locator(".task-note-tile")).to_have_count(2)
+        expect(form_files.locator(".task-note-tile-thumb")).to_have_count(1)
+        expect(form_files.locator(".task-note-tile-ext")).to_have_text("PDF")
+        metrics = page.locator("[data-note-form] .task-note-composer").evaluate("""composer => {
+            const filesEl = composer.querySelector('[data-note-form-files]');
+            const tile = filesEl.querySelector('.task-note-tile');
+            const cRect = composer.getBoundingClientRect();
+            const tRect = tile.getBoundingClientRect();
+            return {
+                insetLeft: tRect.left - cRect.left,
+                insetTop: tRect.top - cRect.top,
+                borderBottom: parseFloat(getComputedStyle(filesEl).borderBottomWidth || '0'),
+            };
+        }""")
+        assert metrics["insetLeft"] >= 10 and metrics["insetTop"] >= 10
+        assert metrics["borderBottom"] >= 1
         browser.close()

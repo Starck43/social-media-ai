@@ -108,8 +108,9 @@
                                     <label for="member-role-{{ m.id }}-trigger" class="text-sm ui-muted">Роль участника</label>
                                     <div class="settings-inline-form ui-inline-form-row">
                                         {% set member_options = [] %}
+                                        {% set _role_hints = role_hints | default({}) %}
                                         {% for value, label in role_labels.items() if perms.can_manage_member(m_key, value) %}
-                                        {% set _ = member_options.append((value, label, '')) %}
+                                        {% set _ = member_options.append((value, label, _role_hints.get(value, ''))) %}
                                         {% endfor %}
                                         {{ popover_select('role', 'member-role-' ~ m.id, member_options, current=m_key, placeholder='Выберите роль', allow_empty=false, label='Роль участника ' ~ member_name) }}
                                         <button class="ui-button ui-button-soft">Сохранить роль</button>

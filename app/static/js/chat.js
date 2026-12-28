@@ -683,6 +683,9 @@ function chatApp() {
                 const files = Array.from(inputEl?.files || []);
                 // Reset immediately so selecting the same file again triggers change in Safari/Chrome
                 if (inputEl) inputEl.value = '';
+                await this.ingestAttachmentFiles(files);
+            },
+            async ingestAttachmentFiles(files) {
                 if (!files.length || !this.attachmentEnabled()) return;
 
                 const maxFiles = this.attachmentPolicy?.max_files_per_turn || 4;
@@ -695,6 +698,53 @@ function chatApp() {
                 for (const file of files) {
                     await this.uploadAttachment(file);
                 }
+            },
+            async onPaste(event) {
+                if (this.pending) return;
+                const cd = event?.clipboardData;
+                if (!cd) return;
+                let rawFiles = Array.from(cd.files || []).filter(Boolean);
+                if (!rawFiles.length && cd.items) {
+                    rawFiles = Array.from(cd.items)
+                        .filter((item) => item.kind === 'file')
+                        .map((item) => item.getAsFile())
+                        .filter(Boolean);
+                }
+                if (!rawFiles.length) return;
+                const plain = cd.getData ? (cd.getData('text/plain') || '') : '';
+                const html = cd.getData ? (cd.getData('text/html') || '') : '';
+                if (plain.trim()) {
+                    const names = rawFiles.map((f) => String(f.name || '').trim()).filter(Boolean);
+                    const isFinderNames = names.length > 0
+                        && plain.trim().split(/\r?\n/).every((line) => names.includes(line.trim()));
+                    const allImages = rawFiles.every((f) => String(f.type || '').toLowerCase().startsWith('image/'));
+                    if (!isFinderNames && allImages && (!html || !/<img\b/i.test(html))) {
+                        return;
+                    }
+                }
+                event.preventDefault();
+                if (!this.attachmentEnabled()) {
+                    this.handleAttachClick?.();
+                    return;
+                }
+                const extMap = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+                const now = new Date();
+                const pad = (n) => String(n).padStart(2, '0');
+                const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+                const normalized = rawFiles.map((file, idx) => {
+                    const rawName = String(file.name || '').trim();
+                    if (rawName && !/^(image|blob|clipboard)(\.[a-z0-9]+)?$/i.test(rawName)) return file;
+                    const mime = String(file.type || '').toLowerCase();
+                    const ext = extMap[mime] || (rawName.includes('.') ? rawName.split('.').pop().toLowerCase() : '') || 'png';
+                    const prefix = mime.startsWith('image/') || !mime ? 'screenshot' : 'pasted-file';
+                    const name = idx > 0 ? `${prefix}-${stamp}-${idx + 1}.${ext}` : `${prefix}-${stamp}.${ext}`;
+                    try {
+                        return new File([file], name, { type: file.type || 'image/png', lastModified: file.lastModified || Date.now() });
+                    } catch (_) {
+                        return file;
+                    }
+                });
+                await this.ingestAttachmentFiles(normalized);
             },
             async uploadAttachment(file) {
                 const clientId = 'att-' + (++this.attachmentSeq) + '-' + Date.now();

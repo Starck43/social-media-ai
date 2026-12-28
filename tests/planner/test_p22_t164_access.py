@@ -231,14 +231,16 @@ async def test_web_invitation_then_settings(workspace, shared):
                     "intent": "save",
                     "visibility": "shared",
                     "collaborator_ids": str(uid),
-                    "grants_present": "1",
-                    f"can_run_{uid}": "1",
                 },
             )
             assert response.status_code == 303
             task_id = int(response.headers["location"].split("?")[0].split("#")[0].split("/")[-1])
             card = await client.get(f"/web/tasks/{task_id}")
-            assert card.status_code == 200 and f'name="can_run_{uid}" value="1" checked' in card.text
+            assert (
+                card.status_code == 200
+                and f'data-collab-chip="{uid}"' in card.text
+                and "data-member-grants" not in card.text
+            )
             form = {
                 "_csrf": "test",
                 "title": shared.title,

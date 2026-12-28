@@ -517,6 +517,7 @@
                 name="text" rows="2" :required="!readyAttachments().length" placeholder="Напишите сообщение или /help"
                 x-ref="input"
                 @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); sendMessage(); }"
+                @paste="onPaste($event)"
                 @input="resizeInput()" :disabled="pending" aria-describedby="chat-input-hint"
                 class="chat-input ui-composer-input"
             ></textarea>

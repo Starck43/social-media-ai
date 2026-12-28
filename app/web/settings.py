@@ -64,6 +64,7 @@ SELF_SERVICE_KINDS: dict[str, tuple[tuple[str, str], ...]] = {
 
 #: Access levels an owner gives a member (see `app/services/tenancy/member_roles.py`).
 ROLE_LABELS = {role.key: role.label for role in member_roles.MEMBER_ROLES}
+ROLE_HINTS = {role.key: role.hint for role in member_roles.MEMBER_ROLES}
 #: Invite validity choices, days.
 INVITE_DAYS: tuple[int, ...] = (1, 7, 30)
 
@@ -329,6 +330,7 @@ async def settings_page(request: Request):
             memberships=memberships,
             member_names={row.id: row.username for row in rows},
             role_labels=ROLE_LABELS,
+            role_hints=ROLE_HINTS,
             member_role_keys={m.id: member_roles.key_of(m) for m in memberships},
         )
     elif tab == "models":
@@ -994,6 +996,33 @@ async def membership_role(
     if not changed:
         add_flash(request, "error", "Недостаточно прав или нельзя снять последнего владельца")
         return RedirectResponse(f"{BACK}?tab=team", status_code=302)
+    if membership.user_id is not None:
+        from sqlalchemy import delete as sa_delete
+        from sqlalchemy import update as sa_update
+
+        from app.core.database import async_session_maker
+        from app.models.planner import TaskParticipant
+
+        grants = member_roles.COLLABORATOR_ROLE_GRANTS.get(level.codename)
+        async with async_session_maker() as db, db.begin():
+            if grants is None:
+                await db.execute(
+                    sa_delete(TaskParticipant).where(
+                        TaskParticipant.tenant_id == tenant_id,
+                        TaskParticipant.user_id == membership.user_id,
+                        TaskParticipant.role == "collaborator",
+                    )
+                )
+            else:
+                await db.execute(
+                    sa_update(TaskParticipant)
+                    .where(
+                        TaskParticipant.tenant_id == tenant_id,
+                        TaskParticipant.user_id == membership.user_id,
+                        TaskParticipant.role == "collaborator",
+                    )
+                    .values(can_run=grants[0], can_edit_queries=grants[1])
+                )
     add_flash(request, "success", f"Роль изменена на «{ROLE_LABELS[new_role]}»")
     return RedirectResponse(f"{BACK}?tab=team", status_code=302)
 

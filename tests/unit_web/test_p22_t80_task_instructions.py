@@ -321,7 +321,8 @@ def test_task_shared_controls_dirty_state_and_lazy_chat():
         expect(selected.locator("input")).to_be_checked()
         expect(selected.locator(".sc-choice-circle svg")).to_be_visible()
         expect(save).to_be_enabled()
-        expect(members.locator("[data-member-summary]")).to_have_text("Коллега 34")
+        expect(page.locator('[data-collab-chip="34"]')).to_contain_text("Коллега 34")
+        expect(members.locator("[data-member-summary]")).to_have_text("Добавить")
         page.keyboard.press("Escape")
         page.locator("[data-type-toggle]").click()
         expect(page.locator("#edit-task-scenario-trigger")).to_have_count(0)
@@ -352,7 +353,8 @@ def test_task_shared_controls_dirty_state_and_lazy_chat():
         expect(page.frame_locator("[data-hub-agent-frame]").locator("main")).to_have_text("Диалог по задаче")
         page.locator('[data-hub-tab-btn="edit"]').click()
         expect(save).to_be_enabled()
-        expect(members.locator("[data-member-summary]")).to_have_text("Коллега 34")
+        expect(page.locator('[data-collab-chip="34"]')).to_contain_text("Коллега 34")
+        expect(members.locator("[data-member-summary]")).to_have_text("Добавить")
         browser.close()
 
 

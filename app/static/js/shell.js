@@ -95,10 +95,18 @@
                     });
                     const summary = trigger.querySelector('[data-member-summary]');
                     if (summary) {
+                        const placeholder = summary.dataset.placeholder || 'Выбрать';
+                        const inlineChips = summary.dataset.inlineChips === '1';
                         const refresh = () => {
                             const checked = options.filter(row => row.querySelector('input:checked:not(:disabled)'));
+                            if (inlineChips) {
+                                summary.textContent = checked.length > 0 ? 'Добавить' : placeholder;
+                                return;
+                            }
+                            const firstLabel = checked[0]?.querySelector('[data-member-name]')?.textContent.trim()
+                                || checked[0]?.textContent.trim();
                             summary.textContent = checked.length > 1 ? 'Выбрано: ' + checked.length :
-                                checked[0]?.textContent.trim() || 'Выбрать';
+                                firstLabel || placeholder;
                         };
                         panel.addEventListener('change', refresh);
                         popover.addEventListener('members:refresh', refresh);

@@ -26,32 +26,43 @@ def test_invited_only_and_keyboard_grants():
             )
             page.goto("https://tasks.invalid/web/tasks/80?edit=1")
             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
+            # Per-task grant checkboxes are removed; rights come from workspace roles in Settings.
+            expect(page.locator("[data-member-grants]")).to_have_count(0)
+            # Primary assignee is always locked to the task/account owner.
+            owner_chip = page.locator("[data-owner-chip]")
+            expect(owner_chip).to_be_visible()
+            expect(owner_chip).to_contain_text("Исполнитель")
+
+            # Wide container places title/description on the left and deadline/assignees on the right.
+            col_main = page.locator(".task-edit-col-main").bounding_box()
+            col_side = page.locator(".task-edit-col-side").bounding_box()
+            if width >= 1280:
+                assert col_main["x"] + col_main["width"] <= col_side["x"] + 1
+            else:
+                assert col_side["y"] >= col_main["y"] + col_main["height"] - 1
+
             picker = page.locator("[data-member-picker]")
             menu = picker.locator("button")
             person = picker.locator('[name=collaborator_ids][value="34"]')
-            group = page.locator('[data-member-grants="34"]')
-            run = group.locator("[name=can_run_34]")
-            edit = group.locator("[name=can_edit_queries_34]")
-            expect(group).to_be_hidden()
-            expect(run).to_be_disabled()
+            expect(picker.locator("[data-member-summary]")).to_have_text("Соисполнитель")
             menu.press("Enter")
             picker.locator("[type=search]").fill("Коллега 34")
             person.press("Space")
             page.keyboard.press("Escape")
-            expect(group).to_be_visible()
-            expect(run).not_to_be_checked()
-            expect(edit).not_to_be_checked()
-            run.press("Space")
-            page.keyboard.press("Tab")
-            expect(edit).to_be_focused()
-            page.keyboard.press("Space")
-            fields = """form => [...new FormData(form)].filter(([name]) => name.startsWith('can_'))"""
-            assert page.locator("#task-edit").evaluate(fields) == [["can_run_34", "1"], ["can_edit_queries_34", "1"]]
-            assert group.evaluate("group => group.scrollWidth <= group.clientWidth + 1")
-            menu.press("Enter")
-            person.press("Space")
-            page.keyboard.press("Escape")
-            expect(group).to_be_hidden()
-            assert page.locator("#task-edit").evaluate(fields) == []
+
+            chip = page.locator('[data-collab-chip="34"]')
+            expect(chip).to_be_visible()
+            expect(chip).to_contain_text("Коллега 34")
+            expect(picker.locator("[data-member-summary]")).to_have_text("Добавить")
+            assert page.locator("#task-edit").evaluate("form => new FormData(form).getAll('collaborator_ids')") == [
+                "34"
+            ]
+            assert page.locator("[data-assignees-box]").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+
+            # Removing directly from the inline chip unchecks the option and updates FormData.
+            chip.locator('[data-collab-remove="34"]').click()
+            expect(chip).to_have_count(0)
+            expect(picker.locator("[data-member-summary]")).to_have_text("Соисполнитель")
+            assert page.locator("#task-edit").evaluate("form => new FormData(form).getAll('collaborator_ids')") == []
             page.close()
         browser.close()

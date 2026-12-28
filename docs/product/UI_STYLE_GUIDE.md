@@ -84,7 +84,7 @@ Reuse these templates before creating any new markup:
 | `web/_ui_components.html` | `sidebar_close_button(aria_label='Свернуть панель', title='Свернуть панель', extra_class='', data_attrs=none)` | Responsive right-sidebar collapse/close button: renders `icon('panel-right')` when docked on desktop and switches automatically to `icon('close')` (`×`) when opened inside a modal dialog on narrow screens. |
 | `web/_ui_components.html` | `loading_skeleton(variant='list', rows=3, label='Загрузка…', extra_class='')` | Animated shimmer loading skeleton (`list`, `cards`, `form`, `chat`) for async pages, drawers, and modals. |
 | `web/_macros.html` | `icon`, `badge`, `control`, `choice_check`, `switch_toggle`, `empty_state_card` | Core inputs, badges, circular checks, switches, and empty-state welcome cards. |
-| `web/_pickers.html` | `popover_select`, `member_picker` | Every single-choice dropdown (never raw `<select>`) and multi-member picker. |
+| `web/_pickers.html` | `popover_select`, `member_picker`, `task_assignees_picker` | Every single-choice dropdown (never raw `<select>`), generic multi-member picker, and unified inline task owner + removable co-assignee chips picker. |
 | `web/_icons.html` | `brand_icon(key, label)` | Localized provider/source logos (VK, Telegram, MAX, Mail, Yandex Disk, 1C, etc.). |
 | `web/_empty_services_sidebar.html` | `services_panel_toggle`, `services_sidebar`, `service_buttons` | Collapsible desktop right sidebar + mobile drawer for connecting services on empty pages. |
 | `web/_source_availability.html` | Include (`source_types`, `boundary`, `source_availability_embedded`) | Borderless localized Russian source-type availability matrix (`Доступно` / `Отключено` / `Недоступно` / `Нет доступа`). |

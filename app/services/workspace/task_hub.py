@@ -460,25 +460,38 @@ async def pending_decisions(*, perms=None, limit=5):
 
 
 async def members(limit=100):
-    """Active workspace members who may be named as an assignee."""
+    """Active workspace members with rights above read-only viewer."""
     from app.core.tenant_context import current_tenant_id
+    from app.models.tenancy.workspace_role import WorkspaceRole
+    from app.services.tenancy.member_roles import BY_KEY, COLLABORATOR_ROLE_GRANTS
 
     tenant_id = current_tenant_id()
     if type(tenant_id) is not int or tenant_id <= 0:
         return []
+    eligible_roles = tuple(COLLABORATOR_ROLE_GRANTS)
     async with async_session_maker() as session, session.begin():
         rows = await session.execute(
-            select(User.id, User.username)
+            select(User.id, User.username, WorkspaceRole.codename)
             .join(TenantUser, TenantUser.user_id == User.id)
+            .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
             .where(
                 TenantUser.tenant_id == tenant_id,
                 TenantUser.is_active.is_(True),
                 User.is_active.is_(True),
+                WorkspaceRole.codename.in_(eligible_roles),
             )
             .order_by(User.username)
             .limit(limit)
         )
-        return [{"id": user_id, "username": username} for user_id, username in rows]
+        return [
+            {
+                "id": user_id,
+                "username": username,
+                "role": str(codename),
+                "role_label": BY_KEY[str(codename)].label if str(codename) in BY_KEY else "",
+            }
+            for user_id, username, codename in rows
+        ]
 
 
 async def workspace_owner_id() -> int | None:
@@ -518,7 +531,9 @@ async def sync_collaborators(
     Every desired member is validated before the first write, so a rejected
     membership never starts removing the collaborators that were kept.
     """
+    from app.models.tenancy.workspace_role import WorkspaceRole
     from app.services.planner.canonical_tasks import UpdateParticipation
+    from app.services.tenancy.member_roles import COLLABORATOR_ROLE_GRANTS
 
     if session is None:
         async with async_session_maker() as owned_session, owned_session.begin():
@@ -534,20 +549,22 @@ async def sync_collaborators(
     desired = {uid for uid in collaborator_ids if type(uid) is int and uid > 0 and uid != row.owner_user_id}
     if desired and row.visibility == "private":
         raise ValueError("collaborators_require_shared_visibility")
+    member_roles_by_uid: dict[int, str] = {}
     if desired:
-        active = set(
-            await session.scalars(
-                select(TenantUser.user_id)
-                .join(User, User.id == TenantUser.user_id)
-                .where(
-                    TenantUser.tenant_id == row.tenant_id,
-                    TenantUser.user_id.in_(tuple(sorted(desired))),
-                    TenantUser.is_active.is_(True),
-                    User.is_active.is_(True),
-                )
+        role_rows = await session.execute(
+            select(TenantUser.user_id, WorkspaceRole.codename)
+            .join(User, User.id == TenantUser.user_id)
+            .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
+            .where(
+                TenantUser.tenant_id == row.tenant_id,
+                TenantUser.user_id.in_(tuple(sorted(desired))),
+                TenantUser.is_active.is_(True),
+                User.is_active.is_(True),
+                WorkspaceRole.codename.in_(tuple(COLLABORATOR_ROLE_GRANTS)),
             )
         )
-        if active != desired:
+        member_roles_by_uid = {uid: str(codename) for uid, codename in role_rows}
+        if set(member_roles_by_uid) != desired:
             raise ValueError("collaborator_unavailable")
     existing = set(
         await session.scalars(
@@ -568,8 +585,11 @@ async def sync_collaborators(
             session=session,
         )
         version = updated.version
-    for uid in sorted(desired if grants is not None else desired - existing):
-        run, edit = (grants or {}).get(uid, (False, False))
+    for uid in sorted(desired):
+        if grants is not None:
+            run, edit = grants.get(uid, (False, False))
+        else:
+            run, edit = COLLABORATOR_ROLE_GRANTS.get(member_roles_by_uid.get(uid, ""), (False, False))
         updated = await task_service.set_participant(
             task_id,
             UpdateParticipation(
@@ -734,6 +754,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         paused_by_username = None
         if item.paused_by_user_id:
             paused_by_username = await session.scalar(select(User.username).where(User.id == item.paused_by_user_id))
+        owner_username = await session.scalar(select(User.username).where(User.id == row.owner_user_id)) or ""
         task_type = plan_values.get("task_type") or (
             "manual" if not plan_values and not sc_info.get("has_scenario") else ""
         )
@@ -782,6 +803,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "scenario_name": sc_info.get("scenario_name", ""),
             "run_revision": sc_info.get("run_revision"),
             "paused_by_username": paused_by_username or "",
+            "owner_username": owner_username,
             "plan_values": plan_values,
             "can_edit_plan": can_edit_plan,
             "editor_draft": editor_draft,

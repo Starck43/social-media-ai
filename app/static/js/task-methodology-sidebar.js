@@ -532,6 +532,64 @@
             setSizeHint(formSizeHint, total);
         }
 
+        let pasteSeq = 0;
+        function normalizePastedFile(file) {
+            const rawName = String(file.name || "").trim();
+            const mime = String(file.type || "").toLowerCase();
+            if (rawName && !/^(image|blob|clipboard)(\.[a-z0-9]+)?$/i.test(rawName)) {
+                return file;
+            }
+            const extMap = {
+                "image/png": "png",
+                "image/jpeg": "jpg",
+                "image/webp": "webp",
+                "image/gif": "gif",
+                "application/pdf": "pdf",
+                "text/plain": "txt",
+            };
+            const rawExt = rawName.includes(".") ? rawName.split(".").pop().toLowerCase() : "";
+            const ext = extMap[mime] || rawExt || "png";
+            const now = new Date();
+            const pad = n => String(n).padStart(2, "0");
+            const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+            pasteSeq = (pasteSeq + 1) % 1000;
+            const prefix = mime.startsWith("image/") || !mime ? "screenshot" : "pasted-file";
+            const generated = pasteSeq > 1 ? `${prefix}-${stamp}-${pasteSeq}.${ext}` : `${prefix}-${stamp}.${ext}`;
+            try {
+                return new File([file], generated, {
+                    type: file.type || (ext === "png" ? "image/png" : "application/octet-stream"),
+                    lastModified: file.lastModified || Date.now(),
+                });
+            } catch (_) {
+                return file;
+            }
+        }
+
+        function extractPastedFiles(event) {
+            const cd = event?.clipboardData;
+            if (!cd) return [];
+            let rawFiles = Array.from(cd.files || []).filter(Boolean);
+            if (!rawFiles.length && cd.items) {
+                rawFiles = Array.from(cd.items)
+                    .filter(item => item.kind === "file")
+                    .map(item => item.getAsFile())
+                    .filter(Boolean);
+            }
+            if (!rawFiles.length) return [];
+            const plain = cd.getData ? (cd.getData("text/plain") || "") : "";
+            const html = cd.getData ? (cd.getData("text/html") || "") : "";
+            if (plain.trim()) {
+                const names = rawFiles.map(f => String(f.name || "").trim()).filter(Boolean);
+                const isFinderNames = names.length > 0
+                    && plain.trim().split(/\r?\n/).every(line => names.includes(line.trim()));
+                const allImages = rawFiles.every(f => String(f.type || "").toLowerCase().startsWith("image/"));
+                if (!isFinderNames && allImages && (!html || !/<img\b/i.test(html))) {
+                    return [];
+                }
+            }
+            return rawFiles.map(normalizePastedFile);
+        }
+
         if (formFileInput) {
             formFileInput.addEventListener("change", () => {
                 appendPickedFiles(formFiles, formFileInput.files, 0, 0, error);
@@ -539,6 +597,15 @@
                 renderFormFiles();
             });
         }
+
+        form.addEventListener("paste", event => {
+            if (submit.disabled || noteBusy) return;
+            const pasted = extractPastedFiles(event);
+            if (!pasted.length) return;
+            event.preventDefault();
+            appendPickedFiles(formFiles, pasted, 0, 0, error);
+            renderFormFiles();
+        });
 
         function draftExistingKept() {
             if (!draft?.existingAttachments) return [];
@@ -603,6 +670,17 @@
                 renderDraftFiles();
             });
         }
+
+        editor.addEventListener("paste", event => {
+            if (!draft || noteBusy) return;
+            const pasted = extractPastedFiles(event);
+            if (!pasted.length) return;
+            event.preventDefault();
+            const kept = draftExistingKept();
+            const keptBytes = kept.reduce((sum, att) => sum + (att.size_bytes || 0), 0);
+            appendPickedFiles(draft.files, pasted, kept.length, keptBytes, draftError);
+            renderDraftFiles();
+        });
 
         function parkEditor() {
             list.querySelectorAll(".task-note.is-editing").forEach(el => el.classList.remove("is-editing"));

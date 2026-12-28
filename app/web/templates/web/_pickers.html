@@ -52,7 +52,7 @@
                 <input type="checkbox" name="{{ field }}" value="{{ member.id }}"
                        {% if member.id|string in selected %}checked{% endif %} {% if disabled %}disabled{% endif %}>
                 {{ choice_check() }}
-                <span>{{ member.username }}</span>
+                <span data-member-name>{{ member.username }}</span>
             </label>
             {% endfor %}
             <span class="ui-muted" data-picker-empty {% if members %}hidden{% endif %}>Никого не найдено</span>
@@ -60,23 +60,47 @@
     </div>
 {%- endmacro %}
 
-{% macro collaborator_grants(members, selected, disabled, values, participants=[]) -%}
+{% macro task_assignees_picker(owner_id, owner_username, members, selected, disabled, field='collaborator_ids') -%}
+    {% from "web/_icons.html" import icon %}
     {% from "web/_macros.html" import choice_check %}
-    <input type="hidden" name="grants_present" value="1">
-    <p class="task-editor-meta">По умолчанию доступен только просмотр. Расходы на модель при запуске относятся к владельцу задачи.</p>
-    {% for member in members %}
-    {% set invited = not disabled and member.id|string in selected %}
-    {% set saved = participants | selectattr('user_id', 'equalto', member.id) | first | default({}) %}
-    <div data-member-grants="{{ member.id }}" role="group" aria-label="Права для {{ member.username }}" {% if not invited %}hidden{% endif %}>
-        <span>{{ member.username }}</span>
-        {% for key, label in [('can_run', 'Запускать задачу'), ('can_edit_queries', 'Изменять запросы')] %}
-        {% set field = key ~ '_' ~ member.id %}
-        {% set granted = values.get(field) == '1' if values.get('grants_present') else saved.get(key) %}
-        <label class="ui-choice-control">
-            <input type="checkbox" name="{{ field }}" value="1" {% if granted %}checked{% endif %} {% if not invited %}disabled{% endif %}>{{ choice_check() }}
-            <span>{{ label }}</span>
-        </label>
-        {% endfor %}
+    <input type="hidden" name="assignee_id" value="{{ owner_id if owner_id is not none else '' }}">
+    <input type="hidden" name="collaborators_present" value="1">
+    <div class="task-assignees-box{% if disabled %} is-private{% endif %}" data-assignees-box>
+        <span class="task-assignee-chip task-assignee-chip--owner" data-owner-chip title="Исполнитель задачи (владелец аккаунта)">
+            {{ icon('user') }}
+            <span class="task-assignee-chip-name">{{ owner_username }}</span>
+            <span class="task-assignee-chip-role">Исполнитель</span>
+        </span>
+        <div class="task-collaborator-chips" data-collaborator-chips>
+            {% for member in members if not disabled and (member.id|string in selected) %}
+            <span class="task-assignee-chip task-assignee-chip--collab" data-collab-chip="{{ member.id }}">
+                <span class="task-assignee-chip-name">{{ member.username }}</span>
+                <button type="button" class="task-assignee-chip-remove" data-collab-remove="{{ member.id }}"
+                        aria-label="Убрать соисполнителя {{ member.username }}" title="Убрать">×</button>
+            </span>
+            {% endfor %}
+        </div>
+        <div class="shell-popover ui-search-picker task-assignees-popover" data-shell-popover data-member-picker>
+            <button type="button" data-popover-trigger class="task-assignees-add-btn" aria-expanded="false"
+                    aria-label="Добавить соисполнителя" aria-controls="{{ field }}-choices" {% if disabled %}disabled{% endif %}>
+                {{ icon('plus') }}<span data-member-summary data-inline-chips="1" data-placeholder="Соисполнитель">{{ 'Добавить' if (not disabled and selected|length > 0) else 'Соисполнитель' }}</span>
+            </button>
+            <div class="shell-popover-panel" id="{{ field }}-choices" role="group" aria-label="Соисполнители" hidden>
+                <input type="search" data-picker-filter class="ui-control" placeholder="Поиск участника…" aria-label="Поиск: Соисполнители">
+                {% for member in members %}
+                <label data-member-option>
+                    <input type="checkbox" name="{{ field }}" value="{{ member.id }}"
+                           data-member-username="{{ member.username }}"
+                           {% if member.id|string in selected %}checked{% endif %} {% if disabled %}disabled{% endif %}>
+                    {{ choice_check() }}
+                    <span class="task-member-option-body">
+                        <span data-member-name>{{ member.username }}</span>
+                        {% if member.get('role_label') %}<span class="task-member-option-role">{{ member.role_label }}</span>{% endif %}
+                    </span>
+                </label>
+                {% endfor %}
+                <span class="ui-muted" data-picker-empty {% if members %}hidden{% endif %}>Нет приглашённых участников с правами соисполнителя</span>
+            </div>
+        </div>
     </div>
-    {% endfor %}
 {%- endmacro %}

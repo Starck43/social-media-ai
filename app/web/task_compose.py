@@ -41,11 +41,6 @@ async def compose_get(request, task_id):
     from app.services.workspace.task_hub import _deadline_fields
 
     values["collaborator_ids"] = [str(part.user_id) for part in participants]
-    values["grants_present"] = "1"
-    for part in participants:
-        for field in ("can_run", "can_edit_queries"):
-            if getattr(part, field):
-                values[f"{field}_{part.user_id}"] = "1"
     values.setdefault("task_type", "manual")
     if values.get("plan_readonly"):
         values["task_type"] = "manual"

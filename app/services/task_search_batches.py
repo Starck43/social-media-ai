@@ -179,7 +179,7 @@ async def register(session, task, run, plan, search, parent_id, *, automatic=Fal
         ):
             raise TaskRunAdmissionError("search_waiting")
         parent_id = previous.run_id
-        if previous.status == "automatic":
+        if previous.status == "automatic" or (automatic and previous.status == "daily"):
             previous.status = "approved"
         cursor = _cursor(previous)
         if cursor.get("vk") != subjects:
@@ -236,6 +236,7 @@ class Batch:
         self.selection_scope = None
         self.comment_capacity = 0
         self.positions = {}
+        self.discovery_key = ""
 
     def left(self, key):
         return self.budget["limits"][key] - self.counts[key]
@@ -363,11 +364,14 @@ async def finish(session, run, batch, *, failed=False):
     ]
     pending = any(item.get("status") == "pending" for item in marks)
     status = batch.reason or ("failure" if failed else "complete")
+    if status == "more" and any(budget.get("daily", {}).get(key) == batch.counts[key] for key in ("requests","scanned","saved")):
+        status = "daily"
     carry = None
     if not failed and not batch.reason and marks:
         ends = [item["covered_to"] for item in marks if not item.get("exhausted")]
         batch.cursor["from"] = min(ends) if ends else max(item["covered_to"] for item in marks)
         batch.cursor["feeds"] = {}
+        batch.cursor.pop("discovery", None)
         if pending:
             if batch.seconds() > 0 and all(left[k] for k in ("requests", "scanned", "saved")) and run.trigger_id:
                 status, carry = "slice", dict(left=left, seconds=batch.seconds())
@@ -375,7 +379,7 @@ async def finish(session, run, batch, *, failed=False):
                 status = "more"
     if failed and any(step.get("status") == "started" for step in steps.values()):
         status = "review"
-    if status == "more" and budget.get("automatic") and batch.counts["scanned"]:
+    if status == "more" and budget.get("automatic") and (batch.counts["scanned"] or batch.counts["requests"]):
         status = "automatic"
     row.status = status
     row.snapshot = {
@@ -470,16 +474,18 @@ async def preview(session, task, identity):
         budget = await allowance(session, task, stored.revision, identity[1], plan)
     except ServicePlanPolicyError:
         budget = {"limits": ZERO, "eligible": False, "status": "policy", "daily": {}}
-    waiting = bool(row and row.status in WAIT)
-    runner = task.owner_user_id == identity[1] or await task_service.can_run(session, task, identity)
+    waiting = bool(row and row.status in (*WAIT, "automatic"))
+    runner = await task_service.can_run(session, task, identity)
     return dict(
         revision=stored.revision,
-        owner=task.owner_user_id == identity[1],
+        owner=runner and task.owner_user_id == identity[1],
         waiting=waiting,
         report=report(row) if row else None,
         parent=row.run_id if row else 0,
         runner=waiting and runner and row.principal_id == identity[1] and not task.paused_at,
-        edit=task.owner_user_id == identity[1] or await task_service.can_edit_queries(session, task, identity),
+        can_stop=waiting and runner and not task.paused_at,
+        pending_auto=waiting and row.status == "automatic",
+        edit=await task_service.can_edit_queries(session, task, identity),
         options=stored.search_options or {},
         limits=budget["limits"],
         eligible=budget["eligible"],
@@ -551,9 +557,11 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
             command != "continue"
             or not row
             or row.principal_id != actor
-            or (row.status != "automatic" if auto else row.status not in WAIT)
+            or (row.status not in ("automatic", "daily") if auto else row.status not in WAIT)
         ):
             raise ValueError("search_changed")
+        if auto and row.status == "daily" and not row.snapshot["budget"].get("automatic"):
+            raise ValueError("manual_wait")
         if budget["status"] or (auto and not budget["automatic"]):
             if auto:
                 row.status = "more" if not budget["automatic"] else budget["status"]
@@ -600,11 +608,17 @@ async def advance_automatic(tenant_id, now):
     from app.services.planner.canonical_tasks import task_service
     from app.types import ActionType
 
+    from sqlalchemy import and_, or_
     async with async_session_maker() as session:
         queued = list(
             await session.scalars(
                 select(TaskSearchBatch)
-                .where(TaskSearchBatch.tenant_id == tenant_id, TaskSearchBatch.status == "automatic")
+                .where(TaskSearchBatch.tenant_id == tenant_id, or_(
+                    TaskSearchBatch.status == "automatic",
+                    and_(TaskSearchBatch.status == "daily",
+                         TaskSearchBatch.snapshot["budget"]["automatic"].as_boolean().is_(True),
+                         TaskSearchBatch.snapshot["budget"]["day"].as_string() < now.astimezone(timezone.utc).date().isoformat())
+                ))
                 .order_by(TaskSearchBatch.run_id)
                 .limit(50)
             )

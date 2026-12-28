@@ -20,10 +20,10 @@
     {% if search.report %}<p class="task-editor-meta">{{ search.report }}</p>{% endif %}
     {% if search.waiting %}
     <div class="ui-toolbar">
-        {% if search.runner %}
+        {% if search.runner or search.can_stop %}
         <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
             {{ fields() }}
-            <button name="command" value="continue" class="ui-button ui-button-soft" {% if search.blocked %}disabled{% endif %}>Загрузить ещё до {{ search.limits.scanned }}</button>
+            {% if search.runner and not search.pending_auto %}<button name="command" value="continue" class="ui-button ui-button-soft" {% if search.blocked %}disabled{% endif %}>Загрузить ещё до {{ search.limits.scanned }}</button>{% endif %}
             <button name="command" value="stop" class="ui-button">Остановить сбор</button>
         </form>
         {% endif %}

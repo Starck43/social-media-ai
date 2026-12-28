@@ -45,6 +45,8 @@ def _collection_intent(context, step):
 
 async def collect_vk_discovery(session, context, step, inputs, resources, *, read):
     from app.services.task_run_worker import TaskStepUnavailable
+    from app.services.task_search_batches import current_batch
+    batch = current_batch.get()
 
     intent = _collection_intent(context, step)
     discovery = intent.discovery
@@ -96,8 +98,10 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
             ("person", discovery.people, SourceType.USER),
             ("community", discovery.communities, SourceType.GROUP),
         ):
-            if not enabled:
+            if not enabled or (batch and batch.reason):
                 continue
+            if batch:
+                batch.discovery_key = f"{step.name}:{source.id}"
             lane = f"vk_{kind}_search"
             if pin.mode != "user":
                 coverage.append({"source_id": source.id, "lane": lane, "status": "unavailable"})
@@ -135,11 +139,13 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
             # The collector checks the visibility of automatically found walls
             # and filters restricted posts before expanding their comments.
             collected = 0
-            for entity in entities[:_WALL_SEARCH_PAGE]:
+            for entity in entities if batch else entities[:_WALL_SEARCH_PAGE]:
+                if batch and batch.reason:
+                    break
                 if await read_feed(entity["external_id"], source_type):
                     collected += 1
             limited = matches.get("limited", len(entities) >= _WALL_SEARCH_PAGE)
-            status = "done" if collected == len(entities) and not limited else "unavailable"
+            status = "done" if (batch and batch.reason) or (collected == len(entities) and not limited) else "unavailable"
             coverage.append(
                 {
                     "source_id": source.id,

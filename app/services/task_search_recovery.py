@@ -127,8 +127,6 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
         .order_by(Task.id, TaskSearchBatch.run_id.desc())
     )
     for batch in batches:
-        if batch.status not in WAIT:
-            continue
         notices = [notice for notice in notices if notice.task_id != batch.task_id]
         notices.append(SearchNotice(batch.task_id, "social", "limit", None, report(batch)))
     return notices

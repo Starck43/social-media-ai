@@ -285,6 +285,7 @@ async def _search_kind(
     owner_user_id: int | None,
     city_id: int | None,
     count: int,
+    offset: int = 0,
     platform_key: str = "vk",
     tenant_id: int | None = None,
     grant_id: int | None = None,
@@ -305,9 +306,9 @@ async def _search_kind(
             else:
                 rows = await client.search_users(query, **tg_kwargs)
         elif kind == KIND_COMMUNITY:
-            rows = await client.search_groups(query, owner_user_id=owner_user_id, city_id=city_id, count=count)
+            rows = await client.search_groups(query, owner_user_id=owner_user_id, city_id=city_id, count=count, **({"offset":offset} if offset else {}))
         else:
-            rows = await client.search_users(query, owner_user_id=owner_user_id, city_id=city_id, count=count)
+            rows = await client.search_users(query, owner_user_id=owner_user_id, city_id=city_id, count=count, **({"offset":offset} if offset else {}))
     except AuthorizationRequired as error:
         raise _translate(error, query=query) from error
     except Exception as error:
@@ -450,27 +451,44 @@ async def preview_population(
         if city_name:
             warnings.append("Поиск по городу в Telegram не поддерживается — показаны глобальные совпадения.")
     count = max(1, min(limit, MAX_SEARCH_PAGE))
+    from app.services.task_search_batches import current_batch
+    batch = current_batch.get()
+    pages = batch.cursor.setdefault("discovery", {}) if batch else {}
     per_phrase = []
     limited = False
     for query in () if pending_city else queries:
         found = []
         for kind in kinds:
-            rows = await _search_kind(
-                client,
-                kind,
-                query,
-                owner_user_id=owner_user_id,
-                city_id=effective_city,
-                count=count,
-                platform_key=normalized_platform,
-                tenant_id=tenant_id,
-                grant_id=grant_id,
-                authorization_revision=authorization_revision,
-            )
-            limited |= len(rows) >= count
-            found.extend(_entities_from_rows(rows, kind, platform_key=normalized_platform))
+            # Only numeric identities and offsets survive the worker. A resumed query
+            # reuses its own previous pages, never a different anchor's discovery.
+            scope = f"{batch.discovery_key}:{normalized_platform}:{kind}:{query}" if batch else ""
+            page = pages.setdefault(scope, {"ids": [], "offset": 0}) if batch else {}
+            while not page.get("done"):
+                if batch and (batch.reason or not batch.left("requests")):
+                    batch.stop(batch.reason or "more")
+                rows = await _search_kind(client, kind, query, owner_user_id=owner_user_id, city_id=effective_city,
+                    count=count, offset=page.get("offset", 0), platform_key=normalized_platform, tenant_id=tenant_id,
+                    grant_id=grant_id, authorization_revision=authorization_revision)
+                entities = _entities_from_rows(rows, kind, platform_key=normalized_platform)
+                if not batch:
+                    limited |= len(rows) >= count
+                    found.extend(entities)
+                    break
+                old = set(page["ids"])
+                ids = [entity.numeric_id for entity in entities if entity.numeric_id not in old]
+                page["ids"].extend(ids)
+                page["offset"] += len(rows)
+                if len(rows) < count:
+                    page["done"] = True
+                elif normalized_platform != "vk" or not ids:
+                    # Telegram contact search has no reliable next-page token.
+                    batch.stop("unknown")
+            if batch:
+                found.extend(PopulationEntity(kind, str(number), number) for number in page["ids"])
         per_phrase.append(found)
     merged = _combine(per_phrase, mode=queries_match)
+    if batch:
+        count = len(merged)
     return {
         "limited": limited or len(merged) > count,
         "platform": normalized_platform,

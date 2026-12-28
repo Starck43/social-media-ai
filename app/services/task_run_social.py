@@ -342,6 +342,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                         pin=pin,
                     )
                 )
+                batch.positions.clear()
                 batch.feed = dict(batch.cursor["feeds"].get(feed_key, {}))
                 batch.selection_scope = selection_scope
                 if batch.feed.get("done") or batch.reason:

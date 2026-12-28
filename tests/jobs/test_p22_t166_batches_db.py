@@ -445,3 +445,37 @@ async def test_vk_replies_resume_only_selected_parent_and_settle_once(lane, monk
             "ремонт 0",
             "ремонт 1",
         ]
+
+
+async def test_cancel_before_collection_allows_fresh_launch_but_cancelled_continuation_stays_stopped(
+    search, monkeypatch
+):
+    calls = provider(monkeypatch, search.start, 100)
+    monkeypatch.setattr(settings, "SOCIAL_BATCH_SCANNED", 2)
+    with search.scope():
+        first = await task_run_service.admit_manual(
+            search.task, expected_revision=search.revision, request_key="unstarted"
+        )
+        await task_run_service.cancel_run(search.task, first.run_id)
+    async with async_session_maker() as db:
+        cancelled = await db.get(TaskSearchBatch, first.run_id)
+        assert cancelled.status == "cancelled" and "до начала сбора" in report(cancelled)
+        assert "budget" not in cancelled.snapshot and not calls
+    assert (await _tick(search))["enqueued"] == 1
+    _, started = await _jobs(search)
+    assert await _execute(search, started) == "done"
+    with search.scope():
+        await action(search.task, search.revision, started.id, "continue")
+    assert (await _tick(search))["enqueued"] == 1
+    _, _, continuation = await _jobs(search)
+    with search.scope():
+        await task_run_service.cancel_run(search.task, continuation.id)
+        with pytest.raises(ValueError, match="search_waiting"):
+            await task_run_service.admit_manual(search.task, expected_revision=search.revision, request_key="fresh")
+    assert (await _tick(search, datetime.now(timezone.utc) + timedelta(days=1)))["enqueued"] == 0
+    async with async_session_maker() as db:
+        stopped = await db.get(TaskSearchBatch, continuation.id)
+        trigger = await db.get(TaskTrigger, search.trigger)
+        assert stopped.status == "stopped" and stopped.parent_id == started.id
+        assert "budget" not in stopped.snapshot and calls == [(0, 2)]
+        assert not trigger.enabled and trigger.next_due_at is None and trigger.search_from == search.start

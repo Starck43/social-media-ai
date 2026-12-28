@@ -361,6 +361,35 @@ async def begin(run, plan):
         return batch
 
 
+async def interrupt(session, run, *, cancelled):
+    """A cancelled first queue entry spent nothing. Never release a partial search."""
+    row = await session.scalar(
+        select(TaskSearchBatch)
+        .where(
+            TaskSearchBatch.tenant_id == run.tenant_id,
+            TaskSearchBatch.run_id == run.id,
+            TaskSearchBatch.status.in_(("pending", "running")),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        return
+    if cancelled and row.status == "pending" and row.parent_id is None:
+        row.status = "cancelled"
+        return
+
+    # Keep any reservation after an ambiguous dispatch. An approved continuation
+    # carries unfinished work even before this particular worker has started.
+    row.status = "stopped" if cancelled else "review"
+    if run.trigger_id and cancelled:
+        from app.services.task_search_recovery import _run_trigger
+
+        trigger = await session.scalar(_run_trigger(run).with_for_update())
+        if trigger:
+            trigger.enabled, trigger.next_due_at = False, None
+
+
 async def finish(session, run, batch, *, failed=False):
     """Settle one run once under the queue claim. Unresolved attempts keep their reservation."""
     if batch is None:
@@ -446,6 +475,7 @@ def report(row):
         "policy": "Нет доступного лимита",
         "complete": "Период проверен",
         "review": "Требуется проверка",
+        "cancelled": "Запуск отменён до начала сбора",
         "stopped": "Сбор остановлен",
         "slice": "Проверяется следующий период",
         "automatic": "Автопродолжение",

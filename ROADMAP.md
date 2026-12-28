@@ -16,7 +16,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P0
 
 
-- [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P0` · `C5`
 
 ### Priority P1
 
@@ -89,7 +88,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 * [P22-T120](docs/audit/p22/p22-t120.md) — Historical worker failures #33 (`unexpected_error`) and #34 (`value_error`) and the cause of partial coverage in authorized retry #35 remain unverified. [T120-F1](docs/audit/p22/p22-t120-f1.md) delivered future output-limit disclosure and exact Job journal attribution; it did not diagnose or reconstruct those runs. No automatic replay.
 
-* [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors after P22-T105, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
+* [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 
 * [P22-T117](docs/audit/p22/p22-t117.md) — Wire quota alerts when a producer is available.
 
@@ -103,7 +102,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Owner or provider gates
 
-* [P22-T85](docs/audit/p22/p22-t85.md#operational-holds) — Preserve unconfirmed outcomes and historical receipts. Require independent evidence before release or replay. Private VK custody remains with [T105](docs/tasks/p22-t105.md).
+* [P22-T85](docs/audit/p22/p22-t85.md#operational-holds) — Preserve unconfirmed outcomes and historical receipts. Require independent evidence before release or replay. Keep the two [T105 test sources](docs/audit/p22/p22-t105.md) inactive and separate from new searches.
 * [P22-T164](docs/audit/p22/p22-t164.md#rollout) — Verify Initial through 0004 and payer consent before live delegated billing. Production evidence remains with P2-T09.
 * [P22-T166](docs/audit/p22/p22-t166.md#rollout) — Verify Initial through 0005, sponsor policy and daily quotas before enabling automatic continuation.
 * [P22-T165](docs/audit/p22/p22-t165.md#rollout) — Before enabling scheduled search recovery, apply Initial through 0003 under separate working DB approval and verify reconnect with the intended provider account. Preserve populated progress on rollback.

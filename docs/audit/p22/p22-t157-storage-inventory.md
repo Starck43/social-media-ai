@@ -70,7 +70,7 @@ SQL consumers are **unknown** in this source-only report.
   outstanding anchored intents and uncertain outcomes, one poller/claimant,
   principal/payer/consent and reversal evidence for retained maintenance.
   No replay, “mark successful”, silent fixture discard or writer switch.
-- [T105](../../tasks/p22-t105.md): operational private VK SEARCH remains a
+- [T105](p22-t105.md): operational private VK SEARCH remains a
   separate hold. Preserve exact private source/credential principal,
   owner mapping, cursor/receipt lineage, no default expansion to “all
   sources”, no OAuth or provider activation, no claim of live cutover.

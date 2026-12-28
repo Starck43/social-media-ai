@@ -47,6 +47,19 @@
         else layer.showModal();
     }
 
+    function scrollPanelToTop(panel) {
+        if (!panel) return;
+        const dialog = panel.closest("dialog");
+        if (dialog) dialog.scrollTop = 0;
+        panel.scrollTop = 0;
+        const body = panel.querySelector(".task-methodology-body, [data-notes-list]");
+        if (body) body.scrollTop = 0;
+        if (wide.matches || !dialog?.matches(":modal")) {
+            window.scrollTo({ top: 0, behavior: "instant" });
+            document.querySelector(".shell-content")?.scrollTo?.({ top: 0, behavior: "instant" });
+        }
+    }
+
     function showPanel(next, userAction = true, settled = false, afterClose) {
         const previous = active;
         if (!next && previous && userAction && !settled) {
@@ -110,7 +123,7 @@
         }
         if (!userAction) return;
         if (active) {
-            active.closest("dialog").scrollTop = 0;
+            scrollPanelToTop(active);
             focusVisible(active.querySelector(".ui-sidebar-close"));
         } else {
             restoreFocus();
@@ -546,6 +559,8 @@
             if (target) {
                 target.focus({ preventScroll: true });
                 target.scrollIntoView({ block: "center" });
+            } else if (!previous) {
+                scrollPanelToTop(notes);
             }
         }
         async function loadHistory(params = {}) {

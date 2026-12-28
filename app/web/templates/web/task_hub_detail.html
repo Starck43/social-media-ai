@@ -555,7 +555,7 @@
                 <div class="task-drawer-messaging-head">
                     <h3 id="task-messaging-card" class="task-drawer-section-label">Заметка к задаче</h3>
                     <button type="button" class="task-methodology-toggle-btn" data-notes-open
-                            aria-controls="task-notes" aria-expanded="false"{% if not task.get('has_notes', false) %} hidden{% endif %}>{{ icon('messages') }}<span>Показать переписку</span></button>
+                            aria-controls="task-notes" aria-expanded="false"{% if not task.get('has_notes', false) %} hidden{% endif %}>{{ icon('messages') }}<span>Открыть переписку</span></button>
                 </div>
                 {% if task.get('paused_at') or task.get('pause_comment') %}
                 <div class="task-drawer-pause-entry" data-pause-entry>

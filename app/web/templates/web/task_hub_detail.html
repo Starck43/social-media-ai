@@ -18,6 +18,9 @@
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
+{% if task.get('search_preview') and task.search_preview.review %}
+{% set refs = refs | reject('in', ['run', 'retry_run']) | list %}
+{% endif %}
 {% set editable = can_manage and 'edit' in refs %}
 {% set plan_values = task.get('plan_values') or {} %}
 {% set social_instruction_action = editable and plan_values.get('task_type') == 'social' %}

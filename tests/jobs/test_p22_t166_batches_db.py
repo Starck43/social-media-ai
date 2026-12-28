@@ -370,10 +370,13 @@ async def test_missing_account_policy_never_falls_back_to_technical_defaults(sea
         assert row.status == "policy" and not any(row.snapshot["counts"].values())
 
 
-async def test_two_workers_and_unknown_attempt_keep_one_reservation(search):
+async def test_two_workers_and_unknown_attempt_keep_one_reservation(search, workspace):
     from app.models import Job
+    from app.models.planner import Task
+    from app.services.planner.canonical_tasks import task_service
     from app.services.task_run_worker import TaskRunStopped, _snapshot, project_job_status
-    from app.services.task_search_batches import Batch, begin, finish
+    from app.services.task_search_batches import Batch, begin, finish, preview
+    from app.types import ActionType
 
     assert (await _tick(search))["enqueued"] == 1
     (run,) = await _jobs(search)
@@ -390,6 +393,18 @@ async def test_two_workers_and_unknown_attempt_keep_one_reservation(search):
             assert (await db.get(TaskSearchBatch, run.id)).status == "review"
             usage = await db.get(SearchDailyUsage, (search.owner, datetime.fromisoformat(winner.budget["day"]).date()))
             assert usage.usage[str(search.task)] == winner.budget["limits"]
+            identity = await task_service._actor(db, ActionType.VIEW, member_channel="web")
+            view = await preview(db, await db.get(Task, search.task), identity)
+            assert view["review"] and view["blocked"] and view["can_configure"]
+            assert not (view["runner"] or view["can_stop"] or view["waiting"])
+            assert "итоговые счётчики не подтверждены" in view["report"] and "просмотрено 0" not in view["report"]
+        for command in ("stop", "continue"):
+            with pytest.raises(ValueError, match="search_changed"):
+                await action(search.task, search.revision, run.id, command)
+        with pytest.raises(ValueError, match="search_waiting"):
+            await task_run_service.admit_manual(search.task, expected_revision=search.revision, request_key="no-replay")
+    notices = await _notifications(search, workspace.user)
+    assert notices[0]["progress"] == view["report"]
     assert (await _tick(search))["enqueued"] == 0 and not search.reads
 
 

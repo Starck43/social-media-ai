@@ -12,15 +12,17 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2] / "app"
 
 
-def render(*, owner=True, blocked=False):
+def render(*, owner=True, blocked=False, review=False, query_editor=False, update=True):
     env = Environment(loader=FileSystemLoader(ROOT / "web/templates"), autoescape=True, extensions=["jinja2.ext.do"])
     env.filters.update(ui_label=str, human_dt=str)
     search = dict(
         owner=owner,
-        edit=owner,
-        runner=owner,
-        waiting=True,
-        blocked=blocked,
+        can_configure=owner and update,
+        edit=(owner or query_editor) and update,
+        runner=owner and not review and update,
+        waiting=not review,
+        review=review,
+        blocked=blocked or review,
         report="Не подтверждено · 28.12.2026 03:01 UTC · запросов 3",
         limits=dict(scanned=17, inputs=9, requests=3, saved=9, comments=10),
         eligible=True,
@@ -30,7 +32,12 @@ def render(*, owner=True, blocked=False):
         options=dict(daily=75, scanned=33),
     )
     return env.get_template("web/_search_batch.html").render(
-        user=NS(id=10), tenant=NS(id=4), task=NS(id=44), csrf="offline", search=search
+        user=NS(id=10),
+        tenant=NS(id=4),
+        task=NS(id=44, query_fields=[{}] if query_editor else []),
+        editable=owner and update,
+        csrf="offline",
+        search=search,
     )
 
 
@@ -56,6 +63,31 @@ def test_controls(width, theme):
         page.set_content(render(owner=False))
         expect(page.locator("form")).to_have_count(0)
         expect(page.get_by_text("Не подтверждено", exact=False)).to_be_visible()
+        page.set_content(render(review=True))
+        expect(page.get_by_text("Повтор заблокирован", exact=False)).to_be_visible()
+        expect(page.get_by_text("Доступная квота исчерпана", exact=False)).to_have_count(0)
+        expect(page.locator("[name=command][value=continue], [name=command][value=stop]")).to_have_count(0)
+        expect(page.get_by_role("link", name="Уточнить запрос")).to_have_attribute(
+            "href", "/web/tasks/44?edit=1#task-queries"
+        )
+        support = page.locator("summary").filter(has_text="Как обратиться в поддержку")
+        support.focus()
+        expect(support).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.get_by_text("задаче №44, запуск №22", exact=False)).to_be_visible()
+        expect(page.get_by_text("Дождитесь ответа", exact=False)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_content(render(owner=False, review=True, query_editor=True))
+        expect(page.get_by_role("link", name="Уточнить запрос")).to_have_attribute(
+            "href", "/web/tasks/44?tab=manage#task-query-editor"
+        )
+        expect(page.locator("form")).to_have_count(0)
+        page.set_content(render(owner=False, review=True))
+        expect(page.get_by_text("Как обратиться в поддержку")).to_be_visible()
+        expect(page.locator("form, a")).to_have_count(0)
+        page.set_content(render(owner=True, review=True, update=False))
+        expect(page.get_by_text("восстановить право", exact=False)).to_be_visible()
+        expect(page.locator("form, a")).to_have_count(0)
         browser.close()
 
 

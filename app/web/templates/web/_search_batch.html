@@ -9,7 +9,14 @@
 {% endmacro %}
 <section class="task-drawer-section" aria-label="Лимиты поиска">
     <strong>Одна порция поиска</strong>
-    {% if search.blocked %}
+    {% if search.review %}
+    <p class="task-editor-meta">Не удалось подтвердить результат запуска. Повтор заблокирован, чтобы избежать двойного списания.</p>
+    {% call disclosure("Как обратиться в поддержку") %}
+    <p>Скопируйте текст и отправьте его в поддержку или администратору пространства.</p>
+    <p class="ui-surface-subtle">Проверьте результат и расход лимита по задаче №{{ task.id }}, запуск №{{ search.parent }}. Результат поиска не подтверждён.</p>
+    <p>Дождитесь ответа перед новым поиском. После проверки можно изменить запрос или период. Прежний запуск не повторится.</p>
+    {% endcall %}
+    {% elif search.blocked %}
     <p class="task-editor-meta">Доступная квота исчерпана или тариф не подтверждён.</p>
     {% else %}
     <p class="task-editor-meta">Проверить до {{ search.limits.scanned }} публикаций, сохранить до {{ search.limits.saved }} записей{% if search.analyzes %}, до {{ search.limits.inputs }} для анализа{% endif %}.
@@ -19,21 +26,23 @@
     {% endif %}
     {% if search.report %}<p class="task-editor-meta">{{ search.report }}</p>{% endif %}
     {% if search.stopped %}<p class="task-editor-meta">Чтобы начать новый поиск, измените запрос или период.</p>{% endif %}
-    {% if search.waiting or search.stopped %}
+    {% if search.waiting or search.stopped or search.review %}
     <div class="ui-toolbar">
-        {% if search.runner or search.can_stop %}
+        {% if not search.review and (search.runner or search.can_stop) %}
         <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
             {{ fields() }}
             {% if search.runner and not search.pending_auto %}<button name="command" value="continue" class="ui-button ui-button-soft" {% if search.blocked %}disabled{% endif %}>Загрузить ещё до {{ search.limits.scanned }}</button>{% endif %}
             <button name="command" value="stop" class="ui-button">Остановить сбор</button>
         </form>
         {% endif %}
-        {% if search.edit and (search.owner or task.query_fields) %}
+        {% if search.edit and ((search.owner and editable) or task.query_fields) %}
         <a class="ui-button" href="/web/tasks/{{ task.id }}?{{ 'tab=manage#task-query-editor' if task.query_fields else 'edit=1#task-queries' }}">Уточнить запрос</a>
         {% endif %}
     </div>
     {% endif %}
-    {% if search.owner %}
+    {% if search.owner and not search.can_configure %}
+    <p class="task-editor-meta">Для настройки лимитов попросите администратора восстановить право на изменение задачи.</p>
+    {% elif search.can_configure %}
     {% call disclosure("Настроить лимиты поиска") %}
     <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
         {{ fields() }}

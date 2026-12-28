@@ -61,10 +61,17 @@ def test_every_settings_state_has_one_navigation_and_safe_independent_forms(mode
 
 
 def test_connection_fixture_exposes_connect_action_when_allowed():
-    doc = Document(render("connections"))
-    launches = [attrs for tag, attrs in doc.tags if tag == "button" and attrs.get("data-source-connect") == "vk"]
-    assert len(launches) == 1 and launches[0]["data-dialog-open"] == "source-connect-dialog"
-    assert not any(tag == "a" and a.get("href") == "/connections/vk/authorize" for tag, a in doc.tags)
+    from bs4 import BeautifulSoup
+
+    doc = BeautifulSoup(render("connections"), "html.parser")
+    action = 'button[data-source-connect="vk"]'
+    assert len(doc.select(action)) == 2
+    (connect,) = doc.select("#conn-ws-vk " + action)
+    (renew,) = doc.select("#search-pauses-dialog " + action)
+    assert connect["data-dialog-open"] == renew["data-dialog-open"] == "source-connect-dialog"
+    assert not connect.has_attr("data-search-renew") and not connect.has_attr("hidden")
+    assert renew.has_attr("data-search-renew") and renew.has_attr("hidden") and renew["data-service-state"] == "renew"
+    assert not doc.select('a[href="/connections/vk/authorize"]')
 
 
 def test_team_compact_controls_preserve_actions_roles_and_owner_protection():

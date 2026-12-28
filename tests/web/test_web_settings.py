@@ -61,6 +61,7 @@ def test_unknown_tab_falls_back_to_account() -> None:
     assert _tab_of(_R("credentials")) == "connections"
     assert _tab_of(_R("agent")) == "models"
     assert _tab_of(_R("channels")) == "workspace"
+    assert _tab_of(_R("llm")) == "tariff"
     # A hand-typed tab must not reach a template branch that does not exist.
     assert _tab_of(_R("../../admin")) == "account"
     assert set(TABS) == {
@@ -218,6 +219,33 @@ async def test_the_tariff_tab_shows_the_workspace_tier_and_the_comparison() -> N
             # A non-superuser sees the comparison but not the switcher: the tier
             # is a billing act, not a workspace preference.
             assert "Сменить тариф" not in page.text
+        finally:
+            await _cleanup(user)
+
+
+async def test_workspace_tariff_uses_the_runtime_spending_cap(monkeypatch) -> None:
+    """An unlimited tier still honours an operator cap, then the global default."""
+    from bs4 import BeautifulSoup
+
+    from app.core.config import settings
+    from app.models.managers.tenant_manager import tenants
+
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
+    async with await _client() as client:
+        user, tenant_id = await _register(client, "SetCap")
+        try:
+            for workspace_cap, default_cap, shown in (
+                (3.0, 5.0, "3 USD"),
+                (0.0, 5.0, "5 USD"),
+                (0.0, 0.0, "без ограничения"),
+            ):
+                monkeypatch.setattr(settings, "AGENT_DAILY_COST_LIMIT", default_cap)
+                await tenants.update_by_id(tenant_id, plan="business", daily_cost_limit=workspace_cap)
+                page = await client.get("/web/settings?tab=tariff#workspace-limits")
+                assert page.status_code == 200
+                section = BeautifulSoup(page.text, "html.parser").select_one("#workspace-limits")
+                label = section.find("dt", string="Дневной бюджет на ИИ")
+                assert label.find_next_sibling("dd").get_text(strip=True) == shown
         finally:
             await _cleanup(user)
 
@@ -535,7 +563,7 @@ async def test_owner_settings_resolve_posted_tenant_to_own_workspace_and_reject_
                     "daily_cost_limit": "7",
                 },
             )
-            assert "Настройки воркспейса сохранены" in response.text
+            assert "Настройки пространства сохранены" in response.text
             own = await tenants.get(id=tenant_id)
             assert own.name == "Bound own settings"
             assert own.timezone == "Europe/Kirov"

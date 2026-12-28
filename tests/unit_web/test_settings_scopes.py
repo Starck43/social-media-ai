@@ -203,6 +203,7 @@ def gateway(monkeypatch):
         "app.core.database": dict(async_session_maker=lambda: nullcontext(object())),
         "app.web.account_limits": dict(account_limits=account_limits),
         "app.services.web_research.policy": dict(yandex_usage=yandex_usage),
+        "app.services.tenancy.resolver": dict(resolved_daily_cost_limit=lambda tenant: 1.25),
         "app.services.tenancy.service_plan_policy": dict(ServicePlanPolicyError=ValueError),
         "app.services.tenancy.limits": dict(enabled_schedule_count=None),
         "app.models.managers.tenant_manager": dict(
@@ -290,11 +291,20 @@ async def test_manager_selected_tab_only(gateway, tab, allowed):
 async def test_manager_workspace_quota_queries_require_resource_view(gateway):
     ns, calls = gateway
     response = await ns["settings_page"](request("tariff", manage=True, rights={("source", "view")}))
+    assert response.context["workspace_budget"] == 1.25
     assert "max_sources" in response.context["plan_usage"]
     assert {c[0] for c in calls} == {"source", "members", "channels", "limits", "yandex"}
     assert ("source", "where", ("directory-only",)) in calls
     assert ("source", "filter", {"tenant_id": 7}) in calls
     assert "max_tasks" not in response.context["plan_usage"]
+
+
+@pytest.mark.asyncio
+async def test_old_budget_bookmark_redirects_without_loading_balances(gateway):
+    ns, calls = gateway
+    response = await ns["settings_page"](request("llm", manage=True))
+    assert response.status_code == 302 and not calls
+    assert response.headers["location"] == "/web/settings?tab=tariff#workspace-limits"
 
 
 @pytest.mark.asyncio

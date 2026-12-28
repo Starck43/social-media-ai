@@ -470,7 +470,7 @@ async def test_stale_and_unavailable_markers_and_authoritative_links():
     assert {a["href"] for a in attention_items} == {
         "/settings?tab=connections",
         "/communications?tab=outbox",
-        "/settings?tab=llm",
+        "/web/settings?tab=tariff#workspace-limits",
     }
 
     html = _render_dashboard(snap, perms=perms)
@@ -478,6 +478,7 @@ async def test_stale_and_unavailable_markers_and_authoritative_links():
     assert 'href="/actions/101"' in html
     assert 'href="/planner/404/edit"' in html
     assert 'href="/communications?thread_id=505"' in html
+    assert 'href="/web/settings?tab=tariff#workspace-limits"' in html
 
 
 @pytest.mark.asyncio
@@ -808,7 +809,7 @@ async def test_brief_followups_upcoming_tasks_workspace_conns_and_digest_attenti
     followup = next(item for item in snap["by_key"]["today_plan"]["items"] if item["kind"] == "followup")
     assert followup["href"] == "/knowledge/followups?boundary=cloud#evidence-followup-51"
     assert "agent_task" not in plan_kinds
-    task, = [item for item in snap["by_key"]["today_plan"]["items"] if item["kind"] == "planner_task"]
+    (task,) = [item for item in snap["by_key"]["today_plan"]["items"] if item["kind"] == "planner_task"]
     assert task["item_key"] == "plan:task:7:61"
     assert task["chat_url"] == "/web/chat?conversation=task:61"
     assert task["href"] == "/web/tasks/61"

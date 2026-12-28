@@ -131,6 +131,8 @@ def _tab_of(request: Request) -> str:
     # would look like the credentials tab had been deleted.
     if tab == "credentials":
         tab = "connections"
+    if tab == "llm":
+        return "tariff"
     if tab == "channels":
         return "workspace"
     if tab == "agent":
@@ -267,6 +269,8 @@ async def settings_page(request: Request):
     visible_tabs = _visible_tabs(request, tenant_id)
     if not visible_tabs:
         return HTMLResponse("Недостаточно прав", status_code=403)
+    if request.query_params.get("tab") == "llm":
+        return RedirectResponse("/web/settings?tab=tariff#workspace-limits", status_code=302)
     if request.query_params.get("tab") == "channels":
         return RedirectResponse("/web/settings?tab=workspace#settings-digest-targets", status_code=302)
     tab = _visible_tab(request, tenant_id, visible_tabs)
@@ -551,10 +555,13 @@ async def settings_page(request: Request):
 
 async def _workspace_tariff(tenant: Tenant, perms: Any) -> dict[str, Any]:
     """Use the validated assignment for the current tier, even if its mirror is stale."""
+    from app.services.tenancy.resolver import resolved_daily_cost_limit
     from app.services.tenancy.service_plan_policy import ServicePlanPolicyError
 
     try:
         limits = tenant.plan_limits()
+        usage = await _plan_usage(tenant, perms)
+        daily_budget = resolved_daily_cost_limit(tenant)
     except ServicePlanPolicyError:
         # A missing/expired workspace policy must not hide personal balances.
         return {"workspace_plan": None}
@@ -564,8 +571,8 @@ async def _workspace_tariff(tenant: Tenant, perms: Any) -> dict[str, Any]:
         "plans": list(Tenant.PLANS),
         "plan_labels": {**_plan_labels(), current: limits["label"]},
         "plan_rows": _plan_table({current: limits}),
-        "plan_usage": await _plan_usage(tenant, perms),
-        "workspace_budget": tenant.effective_limits()["daily_cost_limit"],
+        "plan_usage": usage,
+        "workspace_budget": daily_budget or None,
     }
 
 

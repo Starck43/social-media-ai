@@ -1916,7 +1916,7 @@ class TodayProjection:
                                 ),
                                 "summary": f"Использовано ${spent_usd:.2f} из ${limit_usd:.2f}",
                                 "status_label": "Лимит исчерпан" if reached else "Почти исчерпан",
-                                "href": "/settings?tab=llm",
+                                "href": "/web/settings?tab=tariff#workspace-limits",
                                 "chat_url": "/chat",
                                 "created_at": self.now.date().isoformat(),
                                 "stale_or_unavailable": reached,

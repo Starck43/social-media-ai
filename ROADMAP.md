@@ -28,7 +28,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P22-T166](docs/tasks/p22-t166.md) Plan-aware social search budgets, partial results and continuation — **TODO** · unassigned · [decision](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C5`
-- [P22-T165](docs/tasks/p22-t165.md) Scheduled search pause, notification and catch-up after reconnect — **READY** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C5`
 - [P22-T164](docs/tasks/p22-t164.md) Task collaborator permissions and account-owner model charges — **TODO** · unassigned · [decision](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
@@ -105,6 +104,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Owner or provider gates
 
+* [P22-T165](docs/audit/p22/p22-t165.md#rollout) — Before enabling scheduled search recovery, apply Initial through 0003 under separate working DB approval and verify reconnect with the intended provider account. Preserve populated progress on rollback.
 * [P22-T160](docs/audit/p22/p22-t160.md#rollout-boundary) — Before upgrading a populated working database to `0001`, verify backup restore with the previous image, roles and original keys; populated downgrade refuses. Working deployment requires separate approval.
 
 * [P22-T155](docs/audit/p22/p22-t155.md#rollout-boundary) — Before applying 0191 to working data, independently inventory skipped labels and verify a pre-upgrade backup and restore. Populated downgrade deliberately refuses; working-schema application requires separate owner approval.

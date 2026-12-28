@@ -220,3 +220,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 - 2026-12-28 [P22-T169](../audit/p22/p22-t169.md) accepted at `f3bbdb147f1c0c721be849ae8577582954ad12cc`. Reproduced six failures. All 52 analysis checks passed with refreshed class contracts and credential masking coverage.
 
 - 2026-12-28 [P22-T170](../audit/p22/p22-t170.md) accepted at `48def911da83a1c025c24187d7b722b202db9d71`. 43 checks passed on Initial including five transferred-command cases, consent, lease loss and delivery. Transport was simulated. Nine private reversal drill variants remain separate and unrun.
+
+- [P22-T171](../audit/p22/p22-t171.md) — DONE 2026-12-28 at `1e2dd18d1`. Private search and managed quota notifications at 80%, 95% and 100%.
+
+- [P22-T172](../audit/p22/p22-t172.md) — DONE 2026-12-28 at `1e2dd18d1`. Weighted managed credits, independent personal usage and picker progress. Migration 0007.

@@ -25,8 +25,6 @@ No open items.
 
 ### Priority P2
 
-- [P22-T171](docs/tasks/p22-t171.md) Quota notifications and recovery — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4`
-- [P22-T172](docs/tasks/p22-t172.md) Monthly managed AI credits, reasoning rates and model picker — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4`
 
 
 
@@ -85,7 +83,8 @@ No open items.
 
 * [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 
-* [P22-T117](docs/audit/p22/p22-t117.md) — Search batches record daily exhaustion and pause triggers. No application caller emits rate_limit_warning. Add a scoped producer before promising quota popups and route search alerts to the affected task.
+* [P22-T171](docs/audit/p22/p22-t171.md) — T117 threshold notices are private and in-app. Authorize holder-only destinations before any external delivery. First UTC day counts new settlements only. Missed alerts require further usage for retry.
+* [P22-T172](docs/audit/p22/p22-t172.md) — Apply Initial 0007 under exclusive access and finish P21 identity and grant wiring before managed credits go live. Balance snapshots refresh on page load. Verify actual billing in [P2-T09](docs/tasks/p2-t09.md).
 
 * [P22-T109](docs/audit/p22/p22-t109.md) — verify live OAuth and usage only on authorized accounts before rollout.
 * [P22-T108](docs/audit/p22/p22-t108.md) — check collector write support, Telegram redirect and VK callback on connector changes. Live consent and cloud reads unverified.

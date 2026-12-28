@@ -423,7 +423,9 @@ def test_inline_edit_new_note_and_five_mb_attachments_across_viewports(width):
         page.locator("[data-notes-open]").click()
         expect(panel).to_be_visible()
         first_note = panel.locator("article").first
-        expect(first_note.locator(".task-note-attachment-chip")).to_contain_text("report.pdf")
+        expect(first_note.locator(".task-note-tile")).to_have_count(1)
+        expect(first_note.locator(".task-note-tile-ext")).to_have_text("PDF")
+        expect(first_note.locator(".task-note-tile-remove")).to_be_visible()
 
         # Inline editing happens inside the message article itself.
         first_note.locator("[data-note-edit]").click()
@@ -434,7 +436,7 @@ def test_inline_edit_new_note_and_five_mb_attachments_across_viewports(width):
             {"name": "huge.bin", "mimeType": "application/octet-stream", "buffer": b"x" * (5 * 1024 * 1024 + 1)}
         )
         expect(first_note.locator("[data-note-editor-error]")).to_contain_text("5 МБ")
-        first_note.locator(".task-note-file-remove").first.click()
+        first_note.locator("[data-note-editor] .task-note-tile-remove").first.click()
         first_note.locator("[data-note-editor-body]").fill("Исправлено инлайн")
         first_note.locator("[data-note-editor-submit]").click()
         expect(first_note.locator(".task-note-body")).to_have_text("Исправлено инлайн")
@@ -448,10 +450,10 @@ def test_inline_edit_new_note_and_five_mb_attachments_across_viewports(width):
         editor.locator("[data-note-editor-files]").set_input_files(
             {"name": "brief.txt", "mimeType": "text/plain", "buffer": b"hello world!"}
         )
-        expect(editor.locator("[data-note-editor-picked]")).to_contain_text("brief.txt")
+        expect(editor.locator("[data-note-editor-picked] .task-note-tile-ext")).to_have_text("TXT")
         editor.locator("[data-note-editor-submit]").click()
         expect(panel.locator("article")).to_have_count(2)
-        expect(panel.locator("article").last.locator(".task-note-attachment-chip")).to_contain_text("brief.txt")
+        expect(panel.locator("article").last.locator(".task-note-tile-ext")).to_have_text("TXT")
         # Own private note has no Reply button.
         expect(panel.locator("article").last.locator("[data-note-reply]")).to_be_hidden()
         assert posts and b"brief.txt" in posts[0]

@@ -70,6 +70,10 @@
             </div>
             <p class="task-note-quote" data-note-editor-preview hidden></p>
             <div class="task-note-composer">
+                <div class="task-note-composer-files" data-note-editor-files-wrap hidden>
+                    <ul class="task-note-file-list" data-note-editor-existing hidden></ul>
+                    <ul class="task-note-file-list" data-note-editor-picked hidden></ul>
+                </div>
                 <textarea name="body" class="ui-composer-input task-note-composer-input" rows="3" maxlength="4000"
                           aria-label="Текст заметки" placeholder="Напишите заметку…" data-note-editor-body></textarea>
                 <div class="task-note-composer-bar">
@@ -79,8 +83,6 @@
                     </label>
                 </div>
             </div>
-            <ul class="task-note-file-list" data-note-editor-existing hidden></ul>
-            <ul class="task-note-file-list" data-note-editor-picked hidden></ul>
             <p class="task-editor-error" role="alert" data-note-editor-error hidden></p>
             <div class="task-note-editor-submit-row">
                 {% if editable and task.visibility in ('shared', 'workspace') %}
@@ -98,12 +100,14 @@
                     <a aria-label="Ссылка на заметку"></a>
                 </div>
                 <button type="button" class="task-note-quote" data-note-quote hidden></button>
-                <p class="task-note-body"></p>
                 <ul class="task-note-attachments" data-note-attachments hidden></ul>
+                <p class="task-note-body"></p>
                 <div class="task-note-actions">
-                    <span class="task-editor-meta task-note-edited-mark" data-note-edited hidden>Изменено</span>
+                    <div class="task-note-action-left">
+                        <button type="button" class="task-note-btn" data-note-reply hidden>Ответить</button>
+                        <span class="task-editor-meta task-note-edited-mark" data-note-edited hidden>Изменено</span>
+                    </div>
                     <div class="task-note-action-btns">
-                        <button type="button" class="task-note-btn task-note-btn--icon" data-note-reply hidden aria-label="Ответить" title="Ответить">{{ icon('reply') }}</button>
                         <button type="button" class="task-note-btn task-note-btn--icon" data-note-edit hidden aria-label="Изменить" title="Изменить">{{ icon('edit') }}</button>
                         <button type="button" class="task-note-btn task-note-btn--icon task-note-btn--danger" data-note-delete hidden aria-label="Удалить" title="Удалить">{{ icon('trash') }}</button>
                     </div>

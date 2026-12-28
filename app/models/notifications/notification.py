@@ -18,6 +18,9 @@ if TYPE_CHECKING:
     from ..managers.notification_manager import NotificationManager
 
 
+QUOTA_ENTITIES = ("managed_quota", "search_quota")
+
+
 def outcome_run_id(key: str | None) -> int | None:
     """Resolve the immutable outcome key shared by old and new task receipts."""
     match = re.fullmatch(r"task-run:([1-9][0-9]{0,9}):outcome", key or "")
@@ -61,6 +64,12 @@ class Notification(Base, TenantScopedMixin, TimestampMixin):
     # Generic attribution ('source', 'task', 'platform', ...), not a foreign key.
     related_entity_type: Mapped[str | None] = Column(String(50))
     related_entity_id: Mapped[int | None] = Column(Integer)
+
+    @classmethod
+    def workspace_visible(cls):
+        """Private budget messages are only available via a personal receipt."""
+        entity = cls.related_entity_type
+        return entity.is_(None) | entity.not_in(QUOTA_ENTITIES)
 
     # Bound once by app.models.bootstrap after every mapper is registered.
     if TYPE_CHECKING:

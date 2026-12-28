@@ -786,6 +786,28 @@ class TodayRepository:
             .limit(limit * 2)
         )
 
+    async def quota_alerts(self, user_id: int):
+        from app.core.permissions import get_current_user
+        from app.models import NotificationPreference
+        from app.models.notifications.notification import QUOTA_ENTITIES
+        from app.services.notifications.inbox import PersonalInbox
+
+        actor = get_current_user()
+        if not actor or actor.id != user_id:
+            return []
+        entries = await PersonalInbox(actor).entries(
+            related_entity_types=QUOTA_ENTITIES, is_read=False, limit=PROVIDER_LIMIT * 3
+        )
+        if not entries:
+            return []
+        preferences = await NotificationPreference.objects.get_for_user(user_id) or {}
+        if (preferences.get("categories") or {}).get("limits") == "off":
+            return []
+        latest = {}
+        for entry in entries:
+            latest.setdefault(entry.group_key, entry.event)
+        return list(latest.values())
+
     async def budget_status(self, workspace_id: int) -> dict[str, Any] | None:
         from app.models import LLMBudgetDay, Tenant
 
@@ -1642,6 +1664,25 @@ class TodayProjection:
 
         items: list[dict[str, Any]] = []
         errors: list[str] = []
+
+        if hasattr(self.repo, "quota_alerts"):
+            try:
+                for event in await self.repo.quota_alerts(self.user_id):
+                    items.append(
+                        {
+                            "item_key": f"attention:quota:{self.workspace_id}:{event.id}",
+                            "kind": "quota",
+                            "title": event.title,
+                            "summary": event.message,
+                            "status_label": "Лимиты",
+                            "href": f"/notifications/open/{event.id}",
+                            "created_at": event.created_at.isoformat(),
+                            "stale_or_unavailable": event.severity == "action_required",
+                        }
+                    )
+            except Exception:
+                errors.append("quota")
+                logger.warning("Today personal quota provider unavailable")
 
         # 1. Configured personal connections that stopped working or need reauthorization
         has_live_overview = hasattr(self.repo, "personal_connections_overview")

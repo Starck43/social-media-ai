@@ -585,6 +585,7 @@ async def _execute_step(claim, plan, methodology, step, search=None):
 
 async def handle_task_run(_payload):
     """Use only the acquired Job and encrypted admitted inputs as authority."""
+    from app.services.notifications.quotas import search_quota_alerts
     from app.services.task_search_batches import begin, current_batch, finish
     from app.services.task_search_recovery import is_social_search
 
@@ -634,7 +635,8 @@ async def handle_task_run(_payload):
                         item.name for item in plan.steps if item.operation == "social.collect"
                     ]
             await finish(session, run, batch, failed=partial)
-            return {"status": "previewed" if plan.dry_run else "done", "coverage": run.result["coverage"]}
+        await search_quota_alerts(batch)
+        return {"status": "previewed" if plan.dry_run else "done", "coverage": run.result["coverage"]}
     except (ExecutionPlanError, TaskRunStopped, TaskStepUnavailable) as error:
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
@@ -661,6 +663,7 @@ async def handle_task_run(_payload):
             if batch and str(error) == "social_collection_limit" and not batch.reason:
                 batch.reason = "unknown"
             await finish(session, run, batch, failed=True)
+        await search_quota_alerts(batch)
         return {"status": "failed", "error": "task_execution_refused"}
     except DBAPIError as error:
         # PostgreSQL confirms these transactions could not have committed. The

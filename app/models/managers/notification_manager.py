@@ -34,6 +34,10 @@ class NotificationManager(BaseManager["Notification"]):
 
         super().__init__(Notification)
 
+    def get_queryset(self, session=None):
+        # Includes legacy dashboard queries and the admin messenger lookup.
+        return super().get_queryset(session).filter(self.model.workspace_visible())
+
     def _feed(
         self,
         *,
@@ -102,7 +106,7 @@ class NotificationManager(BaseManager["Notification"]):
     async def delete_old_notifications(self, days: int = 30) -> int:
         """Delete notifications older than ``days`` days in one DELETE; returns the count."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        return await self.filter(created_at__lt=cutoff).delete()
+        return await super().get_queryset().filter(created_at__lt=cutoff).delete()
 
     async def get_stats(self) -> dict[str, Any]:
         """Totals and per-type read/unread counts from one grouped query."""

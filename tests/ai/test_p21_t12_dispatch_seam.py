@@ -368,12 +368,34 @@ async def test_strict_admit_reserves_once_and_a_stale_version_denies():
     foundation = full_foundation(grants=grants, rate=rate, admission=admission_service)
     admission = await seam.admit(request_for(), foundation=foundation, context=strict_context(credential_version=3))
     assert admission.reserved is True and admission.reservation is not None
-    assert (admission_service.calls, grants.calls, rate.calls) == (1, 1, 1)
+    assert (admission_service.calls, grants.calls, rate.calls) == (1, 2, 1)
 
     stale = Reservation(credential_version=4)
     with pytest.raises(seam.DispatchDenial) as raised:
         await seam.admit(request_for(), foundation=full_foundation(admission=stale), context=strict_context())
     assert raised.value.code == seam.CODE_CREDENTIAL_VERSION_STALE
+
+
+@pytest.mark.asyncio
+async def test_grant_revoked_during_reservation_releases_without_dispatch():
+    grants, rate, settlement = Grants(), Rate(), Settlement()
+
+    class Withdraw(Reservation):
+        async def reserve(self, request, context):
+            receipt = await super().reserve(request, context)
+            grants.denial = seam.DispatchDenial(seam.CODE_CATALOG_ACCESS_MISSING)
+            return receipt
+
+    reserve = Withdraw()
+    foundation = full_foundation(grants=grants, rate=rate, admission=reserve, settlement=settlement)
+    with pytest.raises(seam.DispatchDenial) as raised:
+        await seam.admit(
+            request_for(), foundation=foundation, context=strict_context(actor_user_id=8, delegation_consent_version=2)
+        )
+    assert raised.value.code == seam.CODE_CATALOG_ACCESS_MISSING
+    assert (reserve.calls, grants.calls, rate.calls) == (1, 2, 1)
+    assert settlement.calls == ["not_dispatched"]
+    assert len(rate.released) == 1 and rate.released[0].reserved
 
 
 @pytest.mark.asyncio
@@ -993,6 +1015,10 @@ async def test_strict_resolution_order_identity_reaches_receipt_and_holder_is_sh
         async def resolve(self, request, context):
             calls.append("grants")
             assert context.plan_holder_user_id == OWNER and context.actor_user_id == 8
+            assert context.tenant_id == tenant and request.model.owner_user_id == OWNER
+            if "reserve" in calls:
+                assert context.catalog_id == "holder-catalog" and context.payer == f"holder:{OWNER}"
+                assert context.delegation_consent_version == 2
             return await super().resolve(request, context)
 
     class OrderedRate(Rate):
@@ -1021,7 +1047,17 @@ async def test_strict_resolution_order_identity_reaches_receipt_and_holder_is_sh
             foundation=foundation,
             context=strict_context(tenant_id=tenant),
         )
-        assert calls == ["identity_model", "grants", "credential", "payer", "allowance", "rate", "reserve", "freshness"]
+        assert calls == [
+            "identity_model",
+            "grants",
+            "credential",
+            "payer",
+            "allowance",
+            "rate",
+            "reserve",
+            "freshness",
+            "grants",
+        ]
         assert result.context.workspace_plan is plan
         assert result.dispatch_id == result.request.dispatch_id == result.reservation["receipt_id"]
         admitted.append(result)

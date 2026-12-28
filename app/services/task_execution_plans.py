@@ -586,6 +586,8 @@ def _revision_origin_label(meta: dict[str, Any] | None, revision: int) -> str:
     source = str(meta.get("source") or "").strip().lower()
     if source in {"scenario_sync", "scenario_update", "scenario_template"}:
         return "сценарий"
+    if source == "query_edit":
+        return "изменение запросов"
     if source == "agent":
         return "агент"
     if source == "rollback":
@@ -2231,7 +2233,7 @@ class ExecutionPlanService:
         if not rows:
             return []
 
-        may_view_sc = _permits(identity, "agentscenario", ActionType.VIEW)
+        may_view_sc = task.owner_user_id == identity[1] and _permits(identity, "agentscenario", ActionType.VIEW)
         decoded: list[tuple[TaskPlanRevision, dict[str, Any] | None]] = []
         for row in rows:
             try:

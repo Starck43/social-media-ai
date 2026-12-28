@@ -19,15 +19,17 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import CollectedItem, Source, TenantUser, WorkspaceRole
 from app.models.identity.user_credential import UserCredential
-from app.models.planner import TaskRun
+from app.models.planner import TaskRun, TaskTrigger
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, task_service
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_query_edit import QueryEdit
 from app.services.task_run_admission import task_run_service
+from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import _authorize_step, _snapshot
 from app.services.workspace.task_hub import sync_collaborators
 from app.services.workspace.task_results_view import task_results_payload
+from app.web.task_editor import load_editor_task
 from app.web.task_surface import router
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 
@@ -243,9 +245,47 @@ async def test_web_invitation_then_settings(workspace, shared):
                 f"can_edit_queries_{uid}": "1",
             }
             assert (await client.post(f"/web/tasks/{shared.id}/edit", data=form)).status_code == 303
+            current = await task_service.get(shared.id)
+            trigger = await task_trigger_service.configure(
+                shared.id, revision=1, expected_version=current.version, enabled=True
+            )
+            assert trigger.enabled
         with guest(workspace):
             card = await client.get(f"/web/tasks/{shared.id}")
             assert card.status_code == 200
             assert f'action="/web/tasks/{shared.id}/queries' in card.text
             assert f'action="/web/tasks/{shared.id}/run"' not in card.text
             assert (await client.post(f"/web/tasks/{shared.id}/edit", data=form)).status_code == 403
+            assert "Сохранение приостановит расписание" in card.text
+            with pytest.raises(PermissionError):
+                await load_editor_task(shared.id)
+            changed = await client.post(
+                f"/web/tasks/{shared.id}/queries",
+                data={
+                    "_csrf": "test",
+                    "expected_version": str(trigger.task_version),
+                    "step": "read_posts",
+                    "queries": "new",
+                },
+            )
+            assert changed.status_code == 303
+            current = await task_service.get(shared.id)
+            with pytest.raises(PermissionError):
+                await task_trigger_service.configure(
+                    shared.id, revision=2, expected_version=current.version, enabled=True
+                )
+        with workspace.scope():
+            async with async_session_maker() as db:
+                paused = await db.get(TaskTrigger, trigger.trigger_id)
+                assert paused.revision == 2 and not paused.enabled and paused.next_due_at is paused.search_from is None
+            card = await client.get(f"/web/tasks/{shared.id}")
+            assert "Запросы изменились. Расписание на паузе." in card.text
+            assert f'action="/web/tasks/{shared.id}/schedule/preview' in card.text
+            with pytest.raises(PlannerConflict):
+                await task_trigger_service.configure(
+                    shared.id, revision=1, expected_version=trigger.task_version, enabled=True
+                )
+            resumed = await task_trigger_service.configure(
+                shared.id, revision=2, expected_version=current.version, enabled=True
+            )
+            assert resumed.enabled and resumed.next_due_at is not None

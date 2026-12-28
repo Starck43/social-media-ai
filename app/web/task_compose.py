@@ -19,7 +19,7 @@ async def compose_get(request, task_id):
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
         row = await task_service._task(session, task_id, identity)
-        if not await task_service._can_edit(session, row, identity) or row.status in {"done", "cancelled"}:
+        if row.owner_user_id != identity[1] or row.status in {"done", "cancelled"}:
             raise PermissionError("task_update_denied")
         task = await task_service.get(task_id, session=session)
         participants = list(

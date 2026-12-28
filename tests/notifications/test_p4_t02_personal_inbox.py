@@ -4,15 +4,20 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from cryptography.fernet import Fernet
 
-from app.core.permissions import operator_permission_scope, permission_scope
+from app.core.access_catalog import workspace_grants
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.core.permissions import permission_scope
 from app.core.tenant_context import current_tenant_id, tenant_scope
 from app.models import Notification, NotificationReceipt, TenantUser
+from app.models.planner import LegacyTaskId
 from app.services.notifications.inbox import PersonalInbox
 from app.services.notifications.service import notify
+from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.types import NotificationType
 from tests.shared.fixtures.personal_workspace import personal_world
-from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -99,14 +104,23 @@ async def test_revocation_expiry_and_personal_dismissal(personal_world):
         assert not await PersonalInbox(w.users[1]).entries()
 
 
-async def test_linked_entity_acl_and_origin_are_rechecked(personal_world):
+async def test_linked_entity_acl_and_origin_are_rechecked(personal_world, monkeypatch):
     w = personal_world
-    with tenant_scope(w.tenants[0].id), operator_permission_scope():
-        task = await create_legacy_schedule(name=w.tag, cron_expr="0 0 * * *", job_type="collect")
-    event = await publish(w, workspace=1, related_entity_type="task", related_entity_id=task.id)
-    with tenant_scope(w.tenants[0].id), permission_scope(w.users[0]):
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    tenant = w.tenants[0].id
+    with tenant_scope(tenant), permission_scope(w.users[0], member_grants=workspace_grants("owner")):
+        task = await task_service.create(CreateTask(title=w.tag, visibility="private"))
+        async with async_session_maker() as session, session.begin():
+            session.add(LegacyTaskId(tenant_id=tenant, legacy_namespace="agent", legacy_id=17, task_id=task.id))
+    event = await publish(w, workspace=1, related_entity_type="task", related_entity_id=17)
+    with tenant_scope(tenant), permission_scope(w.users[0]):
         assert not await PersonalInbox(w.users[0]).entries()
         assert not await PersonalInbox(w.users[0]).read(event.id)
+        own = await publish(w, recipients=(0, 1), related_entity_type="task", related_entity_id=17)
+        (entry,) = await PersonalInbox(w.users[0]).entries()
+        assert entry.event.id == own.id and entry.destination == f"/web/tasks/{task.id}"
+    with tenant_scope(tenant), permission_scope(w.users[1]):
+        assert not await PersonalInbox(w.users[1]).read(own.id)
 
 
 async def test_default_recipient_requires_active_origin_membership(personal_world):

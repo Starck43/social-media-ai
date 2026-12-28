@@ -7,6 +7,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
+from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
@@ -15,12 +16,12 @@ from app.integrations.oauth import OAuthFlowError, WorkspaceOAuthService, encode
 from app.jobs.dispatcher import _notify_canonical_run
 from app.models import Job, Notification, NotificationReceipt, TenantUser
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
-from app.models.planner import Task, TaskPlanRevision, TaskRun
+from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun
 from app.services.notifications.inbox import InboxEntry, PersonalInbox
 from app.services.notifications.service import notify
+from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.types import NotificationType
 from tests.shared.fixtures.personal_workspace import personal_world
-from tests.shared.legacy_schedules import AgentTask
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -30,23 +31,13 @@ async def test_run_origin_actor_visibility_and_collision_with_legacy_task(person
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     tenant, owner, other = w.tenants[0].id, w.users[0], w.users[1]
     now = datetime.now(timezone.utc)
-    # Use an explicit, matching synthetic ID in the two independent namespaces.
-    task_id = 1_000_000_000 + int(w.tag[-7:], 16)
+    # The issued schedule ID collides with a native task, but maps to a different task.
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        task = await task_service.create(CreateTask(title="Private run", visibility="private"))
+        target = await task_service.create(CreateTask(title="Mapped schedule", visibility="private"))
+    task_id = task.id
     async with async_session_maker() as session, session.begin():
-        task = Task(
-            id=task_id,
-            tenant_id=tenant,
-            owner_user_id=owner.id,
-            title_encrypted="Private run",
-            visibility="private",
-            timezone="UTC",
-            priority="medium",
-            occurrence_key="once",
-            series_template_encrypted="{}",
-        )
-        session.add(task)
-        session.add(AgentTask(id=task_id, tenant_id=tenant, name=w.tag, cron_expr="0 0 * * *", job_type="collect"))
-        await session.flush()
+        session.add(LegacyTaskId(tenant_id=tenant, legacy_namespace="agent", legacy_id=task_id, task_id=target.id))
         session.add(TaskPlanRevision(tenant_id=tenant, task_id=task_id, revision=1, definition_encrypted="{}"))
         await session.flush()
         run = TaskRun(
@@ -64,9 +55,18 @@ async def test_run_origin_actor_visibility_and_collision_with_legacy_task(person
         )
         session.add(run)
         await session.flush()
-        job = Job(tenant_id=tenant, task_run_id=run.id, initiated_by_user_id=owner.id, run_at=now, job_type="task_run")
+        job = Job(
+            tenant_id=tenant,
+            task_run_id=run.id,
+            initiated_by_user_id=owner.id,
+            run_at=now,
+            job_type="task.execute",
+            status="failed",
+            finished_at=now,
+        )
         session.add(job)
         await session.flush()
+        run.job_id = job.id
         claim = SimpleNamespace(tenant_id=tenant, initiated_by_user_id=owner.id, job_id=job.id)
         run_id = run.id
 
@@ -96,7 +96,7 @@ async def test_run_origin_actor_visibility_and_collision_with_legacy_task(person
             "Legacy", "safe", NotificationType.REPORT_READY, entity_type="task", entity_id=task_id
         )
         (old,) = await PersonalInbox(owner).entries(notification_id=legacy.id)
-        assert old.destination == f"/web/tasks/legacy/agent/{task_id}"
+        assert old.destination == f"/web/tasks/{target.id}"
         assert old.group_key != entry.group_key
         malformed = await notify.create(
             "Broken",
@@ -111,7 +111,7 @@ async def test_run_origin_actor_visibility_and_collision_with_legacy_task(person
         assert not await PersonalInbox(other).entries()
         assert await PersonalInbox(other).read_window([entry.event.id]) == 0
     # A run ID from another tenant and a missing run in this tenant must
-    # neither shadow the authorized result nor fall back to AgentTask.
+    # neither shadow the authorized result nor fall back to the mapped schedule.
     with tenant_scope(w.tenants[1].id), permission_scope(owner):
         await notify.create(
             "Wrong origin",

@@ -786,7 +786,11 @@ def _compat_context(client: Any, request: DispatchRequest) -> DispatchContext:
     """Identity facts today's code can prove; every probe degrades to None."""
     model = request.model
     provider = getattr(model, "provider", None)
-    actor = _compat_catalog_owner_id()
+    from app.jobs.progress import current_claim
+
+    owner = _compat_catalog_owner_id()
+    claim = current_claim()
+    actor = claim.initiated_by_user_id if claim is not None and claim.job_type == "task.execute" else owner
     tenant_id = _compat_tenant_id()
     row_owner = getattr(model, "owner_user_id", None)
     provider_owner = getattr(provider, "owner_user_id", None)
@@ -801,10 +805,10 @@ def _compat_context(client: Any, request: DispatchRequest) -> DispatchContext:
     return DispatchContext(
         actor_user_id=actor,
         tenant_id=tenant_id,
-        plan_holder_user_id=actor,
+        plan_holder_user_id=owner,
         catalog_id=None,
         credential_owner_user_id=credential_owner,
-        funding_class=resolve_funding_class(model, catalog_owner_id=actor),
+        funding_class=resolve_funding_class(model, catalog_owner_id=owner),
         payer=payer,
     )
 

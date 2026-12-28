@@ -211,7 +211,14 @@ async def test_shared_scenario_pins_methodology_until_republish_and_blocks_revoc
         assert (
             await execution_plan_service.load_for_admission(a.id, first.revision)
         ).methodology_json == before.methodology_json
-        updated = await execution_plan_service.publish(a.id, first.task_version, draft("widgets", 9))
+        saved = await execution_plan_service.publish(a.id, first.task_version, draft("widgets", 9))
+        # Collection-only publication now preserves instructions. Synchronize explicitly.
+        assert (
+            await execution_plan_service.load_for_admission(a.id, saved.revision)
+        ).methodology_json == before.methodology_json
+        updated = await execution_plan_service.publish(
+            a.id, saved.task_version, draft("widgets", 9), methodology_overrides={}
+        )
         after = await execution_plan_service.load_for_admission(a.id, updated.revision)
         assert "Method two" in after.methodology_json and "Method one" in before.methodology_json
         assert (await execution_plan_service.get_reference(a.id, revision=1)).revision == 1

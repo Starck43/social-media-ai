@@ -17,7 +17,7 @@ from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import Source, TenantUser, WorkspaceRole
+from app.models import CollectedItem, Source, TenantUser, WorkspaceRole
 from app.models.identity.user_credential import UserCredential
 from app.models.planner import TaskRun
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, task_service
@@ -27,6 +27,7 @@ from app.services.task_query_edit import QueryEdit
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_worker import _authorize_step, _snapshot
 from app.services.workspace.task_hub import sync_collaborators
+from app.services.workspace.task_results_view import task_results_payload
 from app.web.task_surface import router
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 
@@ -139,6 +140,38 @@ async def _owner_receipt(workspace, current):
         receipt = await task_run_service.admit_manual(current.id, expected_revision=1, request_key="owner")
         await task_run_service.cancel_run(current.id, receipt.run_id)
         return receipt
+
+
+async def test_shared_receipt_only_and_no_live_credential_dependency(workspace, shared, vk_sources):
+    current = await grant(workspace, shared)
+    receipt = await _owner_receipt(workspace, current)
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            row = await db.get(TaskRun, receipt.run_id)
+            (await db.scalar(select(UserCredential).filter_by(user_id=workspace.user.id))).is_active = False
+            first, unrelated = (
+                CollectedItem(
+                    tenant_id=row.tenant_id,
+                    source_id=vk_sources[0],
+                    content_hash=letter * 64,
+                    external_id=letter,
+                    platform="vk",
+                    text=label,
+                )
+                for letter, label in (("a", "Reported item"), ("b", "Unrelated history"))
+            )
+            db.add_all([first, unrelated])
+            await db.flush()
+            row.result = {
+                "artifacts": {"read_posts": [{"kind": "collected", "source_ids": [vk_sources[0]], "id": first.id}]}
+            }
+    with guest(workspace):
+        assert (await api.run_results(receipt.run_id))["items"] == [
+            {"kind": "collected", "source_id": vk_sources[0], "id": first.id}
+        ]
+        payload = json.dumps(await task_results_payload(shared.id), default=str)
+        assert "Reported item" in payload and "Unrelated history" not in payload
+        assert "credential_id" not in payload and "synthetic-no-transport" not in payload
 
 
 async def test_revoked_grant_membership_and_other_tasks(workspace, shared):

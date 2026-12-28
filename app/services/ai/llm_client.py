@@ -97,6 +97,9 @@ async def _personal_admission(
     if "max_tokens" in payload:
         payload["max_tokens"] = requested_output_limit(client.model, requested=payload["max_tokens"])
     if not settings.PERSONAL_BILLING_ENABLED:
+        from app.services.ai.personal_dispatch import validate_unmetered_task_dispatch
+
+        await validate_unmetered_task_dispatch(execution)
         return None, None
     api_format = getattr(client.provider, "api_format", None)
     adapter = {

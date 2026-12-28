@@ -49,7 +49,14 @@ from app.models.planner import TaskRun
 from app.models.tenancy.service_plan import ServicePlanPolicy, UserServicePlan
 from app.services.ai.atomic_admission import AtomicLLMAdmissionService
 from app.services.ai.budget_admission import BudgetAdmissionDenied
-from app.services.ai.dispatch_seam import DispatchAdmission, DispatchContext, DispatchDenial, DispatchRequest
+from app.services.ai.dispatch_seam import (
+    DispatchAdmission,
+    DispatchContext,
+    DispatchDenial,
+    DispatchRequest,
+    _compat_context,
+)
+from app.services.ai.personal_dispatch import validate_unmetered_task_dispatch
 from app.services.ai.settlement import LLMSettlementService
 from app.services.execution_plan_contracts import Binding, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, task_service
@@ -323,6 +330,8 @@ async def reserve(case):
                 requested_output_tokens=1,
                 execution={"job_id": case.claim.job_id, "initiated_by_user_id": case.maria.id},
             )
+            compat = _compat_context(None, request)
+            assert (compat.actor_user_id, compat.plan_holder_user_id) == (case.maria.id, case.owner.id)
             context = DispatchContext(
                 actor_user_id=case.maria.id,
                 tenant_id=case.tenant.id,
@@ -337,6 +346,15 @@ async def reserve(case):
             )
             reserved = await AtomicLLMAdmissionService().reserve(request, context)
             return DispatchAdmission(dispatch_id, context, request, reserved=True, reservation=reserved.receipt)
+    finally:
+        progress.unbind(token)
+
+
+async def check_unmetered(case):
+    token = progress.bind(progress.ProgressSession(case.claim))
+    try:
+        with actor(case.maria, case.tenant, case.role), catalog_execution_scope(case.owner.id):
+            await validate_unmetered_task_dispatch({"job_id": case.claim.job_id, "initiated_by_user_id": case.maria.id})
     finally:
         progress.unbind(token)
 
@@ -383,6 +401,7 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
     await asyncio.gather(*(launch(case, scheduled) for case in cases))
     admissions = await asyncio.gather(*(reserve(case) for case in cases))
     delegated = cases[0]
+    await check_unmetered(delegated)
     if personal:
         await reject_forged_dispatches(cases, admissions[0])
         with pytest.raises(BudgetAdmissionDenied, match="Personal daily limit"):
@@ -415,6 +434,8 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
         )
     with pytest.raises(BudgetAdmissionDenied, match="authorization"):
         await reserve(delegated)
+    with pytest.raises(PermissionError, match="task_authorization_lost"):
+        await check_unmetered(delegated)
     for index, (case, admission) in enumerate(zip(cases, admissions, strict=True)):
         with tenant_scope(case.tenant.id):
             evidence = {

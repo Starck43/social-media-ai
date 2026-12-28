@@ -296,7 +296,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     collection,
                     derived_feed=derived is not None,
                     identity=identity,
-                    principal_id=resource.actor_id,
+                    principal_id=context.principal_id,
                     pin=pin,
                 )
                 _, cursor_to = _read_cursor_bounds(db_source_params, feed_key, start_dt)

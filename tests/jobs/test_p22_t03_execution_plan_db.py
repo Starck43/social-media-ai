@@ -295,13 +295,15 @@ async def test_social_source_binding_enforces_tenant_at_service_and_database(wor
                         .values(source_id=foreign)
                     )
                     await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
-            assert await session.scalar(select(TaskPlanBinding.source_id)) == own
+            assert (
+                await session.scalar(select(TaskPlanBinding.source_id).where(TaskPlanBinding.task_id == note.id)) == own
+            )
 
         async with async_session_maker() as session, session.begin():
             await session.delete(await session.get(Source, own))
         assert await execution_plan_service.get_reference(note.id) == saved
         async with async_session_maker() as session:
-            binding = await session.scalar(select(TaskPlanBinding))
+            binding = await session.scalar(select(TaskPlanBinding).where(TaskPlanBinding.task_id == note.id))
             assert binding.source_id is None
         with pytest.raises(ExecutionPlanError, match="resource_unavailable"):
             await execution_plan_service.load_for_admission(note.id, saved.revision)

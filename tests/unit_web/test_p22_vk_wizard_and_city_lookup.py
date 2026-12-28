@@ -535,7 +535,9 @@ class WizardPayerTests(unittest.IsolatedAsyncioTestCase):
         session = SimpleNamespace(scalar=AsyncMock(return_value=SimpleNamespace(id=7, is_superuser=True)))
         with patch.object(settings, "PERSONAL_BILLING_ENABLED", False):
             self.assertEqual(await validate_plan_payer(session, plan, 42), 42)
-        session.scalar.assert_not_awaited()
+        # Every mode requires an active owner in this workspace.
+        session.scalar.assert_awaited_once()
+        session.scalar.reset_mock()
         with patch.object(settings, "PERSONAL_BILLING_ENABLED", True):
             self.assertEqual(await validate_plan_payer(session, plan, 7), 7)
         session.scalar.assert_awaited_once()

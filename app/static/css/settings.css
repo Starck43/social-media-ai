@@ -70,6 +70,8 @@
   gap: 16px;
 }
 .settings-connector-card {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border-radius: var(--ui-radius-card);
   background: var(--color-surface);
@@ -434,6 +436,9 @@ html.dark .settings-page .settings-danger {
   white-space: nowrap;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
+html.dark .settings-page button.settings-connector-filter[aria-selected="false"] {
+  color: var(--color-text);
+}
 .settings-page button.settings-connector-filter:hover {
   background: var(--color-surface-secondary);
   color: var(--color-text);
@@ -508,6 +513,18 @@ html.dark .settings-page .settings-danger {
   color: var(--ui-accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 35%, transparent);
 }
+html.dark .settings-connector-mark { color-scheme: dark; }
+.settings-connector-mark {
+  color-scheme: light;
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-accent);
+}
+.settings-connector-mark svg { width: 1.6rem; height: 1.6rem; }
+.settings-connector-mark:is([data-mark="gmail"], [data-mark^="yandex_"]) { color: light-dark(#b83d2e, #ff8d79); }
+.settings-connector-mark:is([data-mark="vk"], [data-mark="telegram"], [data-mark="google_calendar"], [data-mark="mailru_cloud"]) { color: light-dark(#186cc5, #73b9ff); }
+.settings-connector-mark[data-mark="mailru_mail"] { color: light-dark(#a05a00, #ffb951); }
+.settings-connector-mark[data-mark="slack"] { color: light-dark(#663877, #d0a0df); }
 .settings-connector-top {
   position: relative;
   display: flex;
@@ -515,6 +532,7 @@ html.dark .settings-page .settings-danger {
   gap: 12px;
   padding: 16px 18px;
 }
+.settings-connector-card:not(:has(.settings-connector-body:not([hidden]))) .settings-connector-top { flex-grow: 1; }
 .settings-connector-toggle {
   position: absolute;
   inset: 0;
@@ -536,15 +554,16 @@ html.dark .settings-page .settings-danger {
   flex: 0 0 auto;
   width: 7px;
   height: 7px;
-  margin-top: 7px;
+  align-self: center;
+  margin-inline: 3px;
   border-right: 1.6px solid var(--color-text-secondary);
   border-bottom: 1.6px solid var(--color-text-secondary);
-  transform: rotate(45deg) translate(-2px, -2px);
+  transform: rotate(-45deg);
   transition: transform 150ms ease;
   opacity: 0.75;
 }
 .settings-connector-card:has(.settings-connector-toggle[aria-expanded="true"]) .settings-connector-chevron {
-  transform: rotate(225deg) translate(-2px, -2px);
+  transform: rotate(45deg);
 }
 .settings-connector-body {
   padding: 0 18px 16px;
@@ -556,13 +575,6 @@ html.dark .settings-page .settings-danger {
   flex: 1 1 0;
   min-width: 0;
 }
-.settings-connector-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
 .settings-connector-title {
   min-width: 0;
   margin: 0;
@@ -573,6 +585,7 @@ html.dark .settings-page .settings-danger {
   overflow-wrap: anywhere;
 }
 .settings-connector-badge-wrap {
+  margin-top: .45rem;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -581,13 +594,20 @@ html.dark .settings-page .settings-danger {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 9px;
-  border-radius: var(--ui-radius-pill);
-  border: 1px solid var(--color-border);
+  padding: 2px 7px;
+  border-radius: var(--ui-radius-control);
   font-size: 11px;
   line-height: 1.45;
   font-weight: 600;
   white-space: nowrap;
+}
+.settings-connector-pill::before {
+  content: "";
+  width: .375rem;
+  height: .375rem;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
 }
 .settings-connector-pill--ok {
   border-color: color-mix(in srgb, #10b981 35%, transparent);
@@ -626,7 +646,7 @@ html.dark .settings-connector-pill--bad {
   letter-spacing: 0.01em;
 }
 .settings-connector-desc {
-  margin-top: 6px;
+  margin-top: 2px;
   font-size: 12.5px;
   line-height: 1.48;
   color: var(--color-text-secondary);
@@ -882,8 +902,10 @@ html.dark .settings-connector-plan-gate {
 }
 .settings-connector-body .settings-connector-drawer:not(.settings-connector-tech) {
   border: 0;
-  background: var(--color-surface-secondary);
-  padding: 4px 10px;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  padding: 4px 0;
 }
 .settings-connector-body .settings-connector-drawer[open] {
   padding-bottom: 12px;
@@ -907,6 +929,16 @@ html.dark .settings-connector-plan-gate {
 html.dark .settings-page .settings-connector-body .settings-connector-btn--primary {
   color: var(--ui-accent);
 }
+.settings-mail-account {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .65rem;
+}
+.settings-mail-account strong, .settings-mail-account div > span { display: block; }
+.settings-mail-account div > span { color: var(--color-text-secondary); font-size: .75rem; }
 [data-connection-options] {
   max-height: 25vh;
   overflow-y: auto;

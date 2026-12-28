@@ -334,6 +334,81 @@ html.dark .settings-page .settings-danger {
 
 .settings-platform-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
 
+.settings-connectors {
+  display: grid;
+  gap: 24px;
+  margin-top: 20px;
+}
+.settings-connectors-section {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.settings-connectors-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-connectors-section-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.settings-connectors-section-heading .ui-badge {
+  background: var(--color-surface-secondary);
+  color: var(--color-text-secondary);
+  font-size: .75rem;
+}
+[data-connectors-attention] .settings-connectors-section-heading svg {
+  width: 18px;
+  height: 18px;
+  color: var(--color-warning);
+}
+.settings-connectors-attention-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.settings-page .settings-connector-card[data-connector-attention] {
+  border-color: color-mix(in srgb, var(--color-warning) 32%, var(--color-border));
+}
+[data-connector-attention] .settings-connector-top {
+  align-items: center;
+  padding: 12px;
+  gap: 8px;
+}
+[data-connector-attention] .settings-connector-badge-wrap,
+[data-connector-attention] .settings-connector-desc,
+[data-connector-attention] .settings-connector-chevron {
+  display: none;
+}
+.settings-connector-attention-reason {
+  margin-top: 3px;
+  color: var(--color-text-secondary);
+  font-size: .75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.settings-connector-attention-action {
+  position: relative;
+  z-index: 2;
+  max-inline-size: 49%;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings-connector-attention-action svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.settings-connector-attention-action span {
+  min-width: 0;
+}
+
 .settings-connectors-controls {
   display: flex;
   flex-wrap: wrap;
@@ -348,8 +423,8 @@ html.dark .settings-page .settings-danger {
   gap: 6px;
 }
 .settings-page button.settings-connector-filter {
-  min-height: 36px;
-  padding: 6px 13px;
+  min-height: var(--ui-control-height);
+  padding: 6px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--ui-radius-control);
   background: var(--color-surface);
@@ -386,7 +461,7 @@ html.dark .settings-page .settings-danger {
 }
 .settings-connector-search input {
   width: 100%;
-  min-height: 36px;
+  min-height: var(--ui-control-height);
   padding: 6px 12px 6px 34px;
   border: 1px solid var(--color-border);
   border-radius: var(--ui-radius-control);
@@ -405,11 +480,13 @@ html.dark .settings-page .settings-danger {
   gap: 16px;
   align-items: start;
 }
-/* Connectors live in stable columns (filled by settings.js): two on a normal
-   screen, one on a narrow one, so expanding a card only pushes down the cards
-   below it in the same column. */
+/* Columns are filled by settings.js so an expanded settings form only
+   pushes down the cards in its own column. */
 .settings-connectors-grid[data-connector-columns="2"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.settings-connectors-grid[data-connector-columns="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .settings-connectors-col {
   display: flex;
@@ -417,6 +494,7 @@ html.dark .settings-page .settings-danger {
   flex-direction: column;
   gap: 16px;
 }
+.settings-connectors [hidden],
 .settings-connector-card[hidden],
 .settings-connectors-empty[hidden] {
   display: none;
@@ -781,7 +859,7 @@ html.dark .settings-connector-plan-gate {
 }
 
 /* Keep setup forms readable inside a single catalog column. */
-.settings-connectors-grid .settings-connector-card {
+[data-connectors] .settings-connector-card {
   scroll-margin-top: 5rem;
   overflow-wrap: anywhere;
 }
@@ -789,7 +867,7 @@ html.dark .settings-connector-plan-gate {
   padding: 14px;
   gap: 10px;
 }
-.settings-connectors-grid .settings-connector-body {
+[data-connectors] .settings-connector-body {
   margin-inline: 14px;
   padding: 12px 0 14px;
   border-top: 1px solid var(--color-border);
@@ -832,4 +910,17 @@ html.dark .settings-page .settings-connector-body .settings-connector-btn--prima
 [data-connection-options] {
   max-height: 25vh;
   overflow-y: auto;
+}
+
+@media (max-width: 767px) {
+  .settings-page button.settings-connector-filter,
+  .settings-connector-search input,
+  .settings-page .settings-connector-attention-action {
+    min-height: var(--ui-control-height-touch);
+  }
+  .settings-connector-search {
+    flex-basis: 100%;
+    max-width: none;
+    order: -1;
+  }
 }

@@ -29,17 +29,26 @@
   const grid = document.querySelector('[data-p12-connectors="workspace-connectors"]');
   if (!grid) return;
 
-  const filterTabs = Array.from(document.querySelectorAll("[data-connector-filter]"));
-  const searchInput = document.querySelector("[data-connectors-search]");
-  const emptyState = document.querySelector("[data-connectors-empty]");
-  const resetBtn = document.querySelector("[data-connectors-reset]");
-  const cards = Array.from(grid.querySelectorAll("[data-connector-platform]"));
+  const section = grid.closest("[data-connectors]") || grid.parentElement;
+
+  const filterTabs = Array.from(section.querySelectorAll("[data-connector-filter]"));
+  const searchInput = section.querySelector("[data-connectors-search]");
+  const emptyState = section.querySelector("[data-connectors-empty]");
+  const resetBtn = section.querySelector("[data-connectors-reset]");
+  const attentionSection = section.querySelector("[data-connectors-attention]");
+  const attentionCount = section.querySelector("[data-connectors-attention-count]");
+  const catalogSection = section.querySelector("[data-connectors-catalog]");
+  const catalogTitle = section.querySelector("[data-connectors-catalog-title]");
+  const catalogCount = section.querySelector("[data-connectors-catalog-count]");
+  const controls = section.querySelector("[data-connectors-controls]");
+  const cards = Array.from(section.querySelectorAll("[data-connector-platform]"));
+  const attentionCards = new Set(cards.filter(card => card.hasAttribute("data-connector-attention")));
   let activeCategory = "all";
   let columnCount = 0;
 
-  // Every card starts collapsed to icon + name + description + status; the header
-  // button expands the setup block and only pushes down the cards of its column.
-  for (const toggle of grid.querySelectorAll("[data-connector-toggle]")) {
+  // Each card keeps its own disclosure and forms; the attention action is a
+  // sibling of the header toggle so neither control intercepts the other.
+  for (const toggle of section.querySelectorAll("[data-connector-toggle]")) {
     const body = document.getElementById(toggle.getAttribute("aria-controls") || "");
     if (!body) continue;
     toggle.addEventListener("click", () => {
@@ -49,66 +58,94 @@
     });
   }
 
-  const columnsFor = (width) => (width >= 560 ? 2 : 1);
+  const columnsFor = (width) => (width >= 850 ? 3 : width >= 560 ? 2 : 1);
 
-  // Collapsed cards in one row share the tallest height, so the grid reads as neat
-  // rows; an expanded card grows on its own and only moves its column.
+  // An expanded settings form grows within its column, not across the row.
   const equalizeRows = (visible, count) => {
-    for (const card of cards) card.style.minHeight = "";
-    if (count < 2) return;
-    for (let start = 0; start < visible.length; start += count) {
+    for (const card of visible) card.style.minHeight = "";
+    for (let start = 0; count > 1 && start < visible.length; start += count) {
       const row = visible.slice(start, start + count);
-      if (row.length < 2) continue;
+      if (row.length < 2) break;
       const collapsed = row.filter((card) => card.querySelector(".settings-connector-body")?.hidden);
-      if (collapsed.length === 0) continue;
-      const tallest = Math.ceil(
-        Math.max(...collapsed.map((card) => card.getBoundingClientRect().height)),
-      );
+      if (!collapsed.length) continue;
+      const tallest = Math.ceil(Math.max(...collapsed.map((card) => card.getBoundingClientRect().height)));
       for (const card of row) card.style.minHeight = `${tallest}px`;
     }
   };
 
-  // Stable columns: a card keeps its column while filtering, resizing or expanding,
-  // so an expansion never reflows the whole grid.
-  const layoutColumns = () => {
+  const layoutColumns = (visible, hidden) => {
     const count = columnsFor(grid.clientWidth || 0);
-    columnCount = count;
-    const columns = [];
-    for (let index = 0; index < count; index += 1) {
-      const column = document.createElement("div");
-      column.className = "settings-connectors-col";
-      columns.push(column);
+    const focus = grid.contains(document.activeElement) ? document.activeElement : null;
+    if (count !== columnCount) {
+      columnCount = count;
+      const columns = Array.from({length: count}, () => {
+        const column = document.createElement("div");
+        column.className = "settings-connectors-col";
+        return column;
+      });
+      grid.prepend(...columns);
+      grid.querySelectorAll(":scope > .settings-connectors-col:nth-child(n+" + (count + 1) + ")")
+        .forEach(column => column.replaceWith(...column.children));
+      grid.setAttribute("data-connector-columns", String(count));
     }
-    const visible = cards.filter((card) => !card.hidden);
-    visible.forEach((card, index) => columns[index % count].append(card));
-    const hidden = cards.filter((card) => card.hidden);
-    grid.setAttribute("data-connector-columns", String(count));
-    grid.replaceChildren(...columns, ...hidden);
+    const columns = Array.from(grid.querySelectorAll(":scope > .settings-connectors-col"));
+    // Move only cards that have changed position, so focus and open details
+    // survive filters, width changes, and the move out of attention.
+    visible.forEach((card, index) => {
+      const column = columns[index % count];
+      const before = column.children[Math.floor(index / count)] || null;
+      if (before !== card) column.insertBefore(card, before);
+    });
+    for (const card of hidden) {
+      if (card.parentElement !== grid) grid.append(card);
+      card.style.minHeight = "";
+    }
     equalizeRows(visible, count);
+    if (focus?.getClientRects().length && document.activeElement !== focus) {
+      focus.focus({preventScroll: true});
+    }
+  };
+
+  const selectCategory = (category) => {
+    activeCategory = category;
+    for (const button of filterTabs) {
+      const selected = button.dataset.connectorFilter === category;
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      if (selected) grid.closest('[role="tabpanel"]')?.setAttribute("aria-labelledby", button.id);
+    }
   };
 
   const applyFilter = () => {
-    const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
-    let visibleCount = 0;
-    for (const card of cards) {
-      const cat = card.getAttribute("data-connector-category") || "erp_local";
-      const hay = card.getAttribute("data-connector-search") || "";
-      const matchCategory = activeCategory === "all" || cat === activeCategory;
-      const matchSearch = !query || hay.includes(query);
-      const visible = matchCategory && matchSearch;
-      card.hidden = !visible;
-      if (visible) visibleCount += 1;
+    const query = (searchInput?.value || "").trim().toLowerCase();
+    const catalog = cards.filter(card => !attentionCards.has(card));
+    const visible = [], hidden = [];
+    for (const card of catalog) {
+      const matchCategory = activeCategory === "all" || card.dataset.connectorCategory === activeCategory;
+      const matchSearch = !query || (card.dataset.connectorSearch || "").includes(query);
+      card.hidden = !(matchCategory && matchSearch);
+      (card.hidden ? hidden : visible).push(card);
     }
-    layoutColumns();
-    if (emptyState) {
-      emptyState.hidden = visibleCount > 0;
-    }
+    layoutColumns(visible, hidden);
+    if (emptyState) emptyState.hidden = !catalog.length || !!visible.length;
+  };
+
+  const updateSections = () => {
+    const regular = cards.filter(card => !attentionCards.has(card));
+    if (attentionSection) attentionSection.hidden = !attentionCards.size;
+    if (attentionCount) attentionCount.textContent = attentionCards.size;
+    if (catalogSection) catalogSection.hidden = !regular.length && !!attentionCards.size;
+    if (catalogTitle) catalogTitle.textContent = attentionCards.size ? "Остальные сервисы" : "Все сервисы";
+    if (catalogCount) catalogCount.textContent = regular.length;
+    if (controls) controls.hidden = !regular.length;
+    const categories = new Set(["all", ...regular.map(card => card.dataset.connectorCategory)]);
+    for (const button of filterTabs) button.hidden = !categories.has(button.dataset.connectorFilter);
+    if (!categories.has(activeCategory)) selectCategory("all");
+    applyFilter();
   };
 
   let gridWidth = Math.round(grid.clientWidth || 0);
   if (typeof ResizeObserver !== "undefined") {
-    // Re-flow only when the column count or the width changes: equalizing heights
-    // changes the grid's height, and that must not trigger another pass.
     new ResizeObserver(() => {
       const width = Math.round(grid.clientWidth || 0);
       if (columnsFor(width) !== columnCount || width !== gridWidth) {
@@ -117,38 +154,69 @@
       }
     }).observe(grid);
   }
-
-  // Late webfonts and icons change the measured heights, so size the rows again
-  // once the page has settled.
   if (document.readyState !== "complete") {
     window.addEventListener("load", applyFilter, { once: true });
   }
 
   for (const tab of filterTabs) {
     tab.addEventListener("click", () => {
-      activeCategory = tab.getAttribute("data-connector-filter") || "all";
-      for (const btn of filterTabs) {
-        btn.setAttribute("aria-selected", btn === tab ? "true" : "false");
-      }
+      selectCategory(tab.dataset.connectorFilter);
       applyFilter();
     });
-  }
-
-  if (searchInput) {
-    searchInput.addEventListener("input", applyFilter);
-  }
-
-  if (resetBtn) {
-    resetBtn.addEventListener("click", () => {
-      activeCategory = "all";
-      if (searchInput) searchInput.value = "";
-      for (const btn of filterTabs) {
-        const isAll = btn.getAttribute("data-connector-filter") === "all";
-        btn.setAttribute("aria-selected", isAll ? "true" : "false");
-      }
-      applyFilter();
+    tab.addEventListener("keydown", (event) => {
+      const tabs = filterTabs.filter(button => !button.hidden);
+      const index = tabs.indexOf(tab);
+      const next = {
+        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      tabs[next].click();
+      tabs[next].focus();
     });
   }
+  searchInput?.addEventListener("input", applyFilter);
+  resetBtn?.addEventListener("click", () => {
+    selectCategory("all");
+    if (searchInput) searchInput.value = "";
+    applyFilter();
+    searchInput?.focus({preventScroll: true});
+  });
+
+  // Do not move the live launcher while its modal needs it for focus restore.
+  // Only the shared dialog's current successful server response can resolve an item.
+  const connectionDialog = document.getElementById("source-connect-dialog");
+  let resolvedCard = null;
+  section.addEventListener("settings:connector-status", (event) => {
+    resolvedCard = event.detail.verified && attentionCards.has(event.target) ? event.target : null;
+  });
+  connectionDialog?.addEventListener("app:shell-dialog-open", () => { resolvedCard = null; });
+  connectionDialog?.addEventListener("close", () => {
+    if (connectionDialog.open || !resolvedCard) return;
+    const card = resolvedCard;
+    resolvedCard = null;
+    const button = card.querySelector("[data-connector-attention-action]");
+    const slot = card.querySelector("[data-connector-action-slot]");
+    if (!button || !slot) return;
+    const restoreFocus = document.activeElement === button;
+    button.removeAttribute("data-service-state");
+    button.removeAttribute("data-connector-attention-action");
+    button.removeAttribute("aria-describedby");
+    button.className = "ui-button ui-button-soft";
+    button.textContent = "Проверить подключение";
+    slot.replaceWith(button);
+    card.removeAttribute("data-connector-attention");
+    card.classList.add("settings-connector-card--active");
+    card.querySelector(".settings-connector-attention-reason")?.remove();
+    attentionCards.delete(card);
+    updateSections();
+    if (restoreFocus) {
+      (card.hidden ? searchInput : card.querySelector("[data-connector-toggle]"))?.focus({preventScroll: true});
+    }
+  });
 
   const revealConnector = (card) => {
     if (!card) return;
@@ -187,7 +255,7 @@
     document.querySelector("[data-chat-dock-toggle]")?.addEventListener("click", suggest);
     suggest();
   }
-  applyFilter();
+  updateSections();
   openConnector();
   window.addEventListener("hashchange", openConnector);
 })();

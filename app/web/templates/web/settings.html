@@ -23,7 +23,7 @@
             <details class="settings-menu" open>
                 <summary class="settings-menu-trigger">{{ section_labels[tab] }}<span class="ui-muted">Разделы настроек {{ icon('chevron-down') }}</span></summary>
             <nav aria-label="Разделы настроек" class="settings-nav">
-                {% for key in visible_tabs %}
+                {% for key in ('account', 'connections', 'workspace', 'team', 'models', 'notifications', 'channels') if key in visible_tabs %}
                 <a href="/web/settings?tab={{ key }}" {% if tab == key %}aria-current="page"{% endif %}>{{ section_labels[key] }}</a>
                 {% endfor %}
             </nav>
@@ -311,33 +311,10 @@
                         {% endif %}
                     {% endfor %}
                 {% endif %}
-                <div class="settings-connectors-controls mt-5" data-connectors-controls>
-                    <div class="settings-connector-filters"
-                         id="connectors-filter-tabs"
-                         role="tablist"
-                         aria-label="Категории коннекторов">
-                        <button type="button" class="settings-connector-filter" role="tab" aria-selected="true" data-connector-filter="all">Все</button>
-                        <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="social">Соцсети и чаты</button>
-                        <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="mail_drive">Почта и диски</button>
-                        <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="calendar">Календари</button>
-                        <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="erp_local">ERP и локальные</button>
-                    </div>
-                    <label class="settings-connector-search" for="connectors-search">
-                        <span class="sr-only">Поиск коннекторов</span>
-                        <svg class="settings-connector-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                            <circle cx="11" cy="11" r="7"></circle>
-                            <path d="m20 20-3.5-3.5"></path>
-                        </svg>
-                        <input type="search"
-                               id="connectors-search"
-                               data-connectors-search
-                               placeholder="Поиск по названию, OAuth или URL..."
-                               autocomplete="off">
-                    </label>
-                </div>
                 {% set category_map = {'vk': 'social', 'telegram': 'social', 'max': 'social', 'slack': 'social', 'email': 'mail_drive', 'yandex_mail': 'mail_drive', 'mailru_mail': 'mail_drive', 'yandex_disk': 'mail_drive', 'mailru_cloud': 'mail_drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
-                <div class="settings-connectors-grid mt-5"
-                     data-p12-connectors="workspace-connectors">
+                {% set category_labels = {'social': 'Соцсети и чаты', 'mail_drive': 'Почта и диски', 'calendar': 'Календари', 'erp_local': 'ERP и локальные'} %}
+                {% set groups = namespace(attention=[], catalog=[], categories=[]) %}
+                <div class="settings-connectors" data-connectors>
                     {% for card in connections %}
                         {% set card_plan_allowed = card.plan_allowed|default(true) %}
                         {% set card_category = category_map.get(card.platform, 'erp_local') %}
@@ -353,9 +330,26 @@
                         {% set card_is_active = (card_plan_allowed and (max_active or (card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or (mail_active_count and ns_ws.mail_verified == mail_active_count) or (disk_active_count and (card.platform != 'mailru_cloud' or ns_ws.mailru_verified == disk_active_count)) or cal_verified_count > 0 or slack_verified_count > 0)) %}
                         {% set saved = card_is_active or mail_active_count or disk_active_count or (card.platform == 'yandex_disk' and ns_ws.yandex_active) or (card.platform == 'google_calendar' and ns_ws.gcal_active) or (card.platform == 'yandex_calendar' and ns_ws.ycal_active) or (card.platform == 'slack' and (ns_ws.slack_saved or ns_ws.slack_reauth)) or (card.platform in ('telegram', 'vk') and card.status is defined and card.status and card.status.state == 'reauth') %}
                         {% set can_add = (card.platform == 'vk' and card.status is defined and card.status and card.status.can_connect|default(false)) or (card.platform == 'telegram' and perms and perms.can('source', 'view')) or (workspace_connection_write|default(false) and card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec', 'max')) or (calendar_can_create|default(false) and (card.platform == 'yandex_calendar' or (card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false)))) %}
+                        {# Missing, blocked and owner-only states are not action items. Use the
+                           same capability gates and the existing connector dialog for each action. #}
+                        {% set attention_reason = '' %}
+                        {% set attention_action = 'Проверить доступ' %}
+                        {% if card_plan_allowed and can_add %}
+                            {% if card.platform == 'vk' and card.status.state|default('') == 'reauth' and card.status.needs_action|default(false) and not card.status.operator_attention|default(false) %}
+                                {% set attention_reason = 'Нужно заново войти через VK ID.' %}
+                                {% set attention_action = 'Войти заново' %}
+                            {% elif (card.platform == 'email' and mail_active_count > ns_ws.mail_verified) or (card.platform == 'mailru_cloud' and disk_active_count > ns_ws.mailru_verified) or (card.platform == 'yandex_disk' and ns_ws.yandex_active > ns_ws.yandex_verified) %}
+                                {% set attention_reason = 'Доступ не подтверждён.' %}
+                            {% elif (card.platform == 'google_calendar' and ns_ws.gcal_reauth) or (card.platform == 'yandex_calendar' and ns_ws.ycal_reauth) %}
+                                {% set attention_reason = 'Нужно восстановить доступ к календарю.' %}
+                                {% set attention_action = 'Восстановить доступ' %}
+                            {% endif %}
+                        {% endif %}
+                        {% set connector %}
                         <section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif card_is_active %}settings-connector-card--active{% endif %}"
                                  id="conn-ws-{{ card.platform }}"
                                  data-connector-platform="{{ card.platform }}"
+                                 {% if attention_reason %}data-connector-attention{% endif %}
                                  {% if card_plan_allowed and (saved or can_add) %}
                                  data-connection-action="{{ 'Проверить' if saved else ('Вход и доступ ·' if card.platform == 'telegram' else 'Подключить') }}"
                                  {% endif %}
@@ -390,7 +384,7 @@
                                 </span>
                                 <div class="settings-connector-head-body">
                                     <div class="settings-connector-title-row">
-                                        <h2 id="conn-{{ card.platform }}" class="settings-connector-title">{{ card.title }}</h2>
+                                        <h3 id="conn-{{ card.platform }}" class="settings-connector-title">{{ card.title }}</h3>
                                         <div class="settings-connector-badge-wrap">
                                             {% if not card_plan_allowed and card.status is defined and card.status %}
                                                 {{ connection_badge(card.status) }}
@@ -464,7 +458,18 @@
                                         </div>
                                     </div>
                                     <p class="settings-connector-desc">{{ 'Чтение истории доступных каналов и групп через ваш аккаунт. Для получения сообщений через бота вход не нужен.' if card.platform == 'telegram' else card.purpose }}</p>
+                                    {% if attention_reason %}
+                                    <p class="settings-connector-attention-reason" id="conn-reason-{{ card.platform }}">{{ attention_reason }}</p>
+                                    {% endif %}
                                 </div>
+                                {% if attention_reason %}
+                                <button type="button" class="ui-button {{ 'ui-button-primary' if not groups.attention else 'ui-button-soft' }} settings-connector-attention-action"
+                                        aria-describedby="conn-{{ card.platform }} conn-reason-{{ card.platform }}"
+                                        data-connector-attention-action data-dialog-open="source-connect-dialog" data-source-connect="{{ card.platform }}"
+                                        {% if card.platform == 'vk' %}data-service-state="renew"{% endif %}>
+                                    {{ icon('refresh' if card.platform == 'vk' else 'check') }}<span>{{ attention_action }}</span>
+                                </button>
+                                {% endif %}
                                 <span class="settings-connector-chevron" aria-hidden="true"></span>
                             </div>
 
@@ -503,7 +508,9 @@
                                         </div>
                                     </div>
                                 {% else %}
-                                    {% if (saved or can_add) and card.platform != 'telegram' %}
+                                    {% if attention_reason %}
+                                    <div data-connector-action-slot></div>
+                                    {% elif (saved or can_add) and card.platform != 'telegram' %}
                                     <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog" data-source-connect="{{ card.platform }}">
                                         {% if saved %}Проверить подключение{% elif card.platform == 'vk' %}Подключить в 1 клик{% else %}Подключить {{ card.title }}{% endif %}
                                     </button>
@@ -685,11 +692,54 @@
                                 {% endif %}
                             </div>
                         </section>
+                        {% endset %}
+                        {% if attention_reason %}
+                            {% set groups.attention = groups.attention + [connector] %}
+                        {% else %}
+                            {% set groups.catalog = groups.catalog + [connector] %}
+                            {% set groups.categories = groups.categories + [card_category] %}
+                        {% endif %}
                     {% endfor %}
-                </div>
-                <div class="settings-connectors-empty ui-card mt-4" data-connectors-empty hidden role="status">
-                    <p class="text-sm font-medium">Коннекторы по выбранному фильтру не найдены.</p>
-                    <button type="button" class="ui-control settings-connector-btn" data-connectors-reset>Сбросить фильтр</button>
+                    <section class="settings-connectors-section" aria-labelledby="connectors-attention-title" data-connectors-attention {% if not groups.attention %}hidden{% endif %}>
+                        <div class="settings-connectors-section-heading">
+                            <h3 id="connectors-attention-title">{{ icon('alert') }} Требуют внимания</h3>
+                            <span class="ui-badge" data-connectors-attention-count>{{ groups.attention|length }}</span>
+                        </div>
+                        <div class="settings-connectors-attention-grid" data-connectors-attention-grid>
+                            {% for connector in groups.attention %}{{ connector }}{% endfor %}
+                        </div>
+                    </section>
+                    <section class="settings-connectors-section" aria-labelledby="connectors-catalog-title" data-connectors-catalog {% if not groups.catalog and groups.attention %}hidden{% endif %}>
+                        <div class="settings-connectors-section-heading">
+                            <h3 id="connectors-catalog-title" data-connectors-catalog-title>{{ 'Остальные сервисы' if groups.attention else 'Все сервисы' }}</h3>
+                            <span class="ui-badge" data-connectors-catalog-count>{{ groups.catalog|length }}</span>
+                        </div>
+                        <div class="settings-connectors-controls" data-connectors-controls {% if not groups.catalog %}hidden{% endif %}>
+                            <div class="settings-connector-filters" id="connectors-filter-tabs" role="tablist" aria-label="Категории сервисов">
+                                <button type="button" class="settings-connector-filter" role="tab" id="connectors-tab-all" aria-selected="true"
+                                        aria-controls="connectors-results" data-connector-filter="all">Все</button>
+                                {% for category, label in category_labels.items() %}
+                                <button type="button" class="settings-connector-filter" role="tab" id="connectors-tab-{{ category }}" aria-selected="false"
+                                        tabindex="-1" aria-controls="connectors-results" data-connector-filter="{{ category }}" {% if category not in groups.categories %}hidden{% endif %}>{{ label }}</button>
+                                {% endfor %}
+                            </div>
+                            <label class="settings-connector-search" for="connectors-search">
+                                <span class="sr-only">Найти сервис</span>
+                                {{ icon('search', 'settings-connector-search-icon') }}
+                                <input type="search" id="connectors-search" data-connectors-search placeholder="Найти сервис" autocomplete="off">
+                            </label>
+                        </div>
+                        <div id="connectors-results" role="tabpanel" aria-labelledby="connectors-tab-all">
+                            <div class="settings-connectors-grid" data-p12-connectors="workspace-connectors">
+                                {% for connector in groups.catalog %}{{ connector }}{% endfor %}
+                            </div>
+                            <div class="settings-connectors-empty ui-card" data-connectors-empty hidden>
+                                <p class="text-sm font-medium" role="status">Коннекторы по выбранному фильтру не найдены.</p>
+                                <button type="button" class="ui-control settings-connector-btn" data-connectors-reset>Сбросить фильтр</button>
+                            </div>
+                            {% if not connections %}<p class="ui-muted">Нет доступных сервисов.</p>{% endif %}
+                        </div>
+                    </section>
                 </div>
             {# ── channels ────────────────────────────────────────────────────── #}
             {% elif tab == 'channels' and settings_manage %}

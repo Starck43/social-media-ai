@@ -1,6 +1,7 @@
 """Canonical editor → admission → worker. VK HTTP and paid analysis are synthetic."""
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from starlette.datastructures import FormData
@@ -8,15 +9,16 @@ from starlette.datastructures import FormData
 from app.core.database import async_session_maker
 from app.models import AgentScenario
 from app.models.identity.user_credential import UserCredential
-from app.models.planner import TaskRun
+from app.models.planner import TaskRun, TaskTrigger
 from app.models.planner.task_run import TaskSearchBatch
 from app.services.ai.analyzer import AIAnalyzer
 from app.services.social.base import BaseClient
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
+from app.services.task_run_triggers import task_trigger_service
 from app.services.task_search_batches import _cursor, action
 from app.web.task_editor import social_plan
-from tests.jobs.test_p22_t165_schedule_db import _execute, _jobs
+from tests.jobs.test_p22_t165_schedule_db import _execute, _jobs, _tick
 
 pytest_plugins = ("tests.jobs.test_p22_t165_schedule_db",)
 pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
@@ -53,6 +55,7 @@ async def phrase(lane, monkeypatch, request):
                 )
             )
             plan, (source,) = await social_plan(db, (lane.tenant, lane.owner, "owner"), form, task_id=lane.task)
+        lane.plan = plan
         lane.ref = await execution_plan_service.publish(
             lane.task, lane.ref.task_version, json.dumps(plan), require_runnable=True
         )
@@ -147,7 +150,9 @@ async def test_directory_offset_and_repeated_full_page_stay_partial(phrase):
     assert phrase.calls[3:] == [("groups.search", 20)]
     assert phrase.analyzed == [["-101_1"]]
     async with async_session_maker() as db:
-        assert (await db.get(TaskSearchBatch, second.id)).status == "unknown"
+        repeated = await db.get(TaskSearchBatch, second.id)
+        assert repeated.status == "unknown"
+        assert any(page["offset"] == 20 and len(page["ids"]) == 20 for page in _cursor(repeated)["discovery"].values())
         assert (await db.get(TaskRun, second.id)).result["coverage"] == "partial"
 
 
@@ -172,3 +177,28 @@ async def test_collect_only_manual_cap_retains_the_filtered_post(phrase):
         task_run = await db.get(TaskRun, run.run_id)
         assert task_run.result["coverage"] == "partial"
         assert task_run.result["steps"]["collect"]["count"] == 1
+
+
+async def test_scheduled_directory_pause_does_not_advance_interval(phrase):
+    phrase.groups = True
+    phrase.plan["trigger"] = {"type": "schedule", "cron": "* * * * *", "timezone": "UTC"}
+    with phrase.scope():
+        ref = await execution_plan_service.publish(phrase.task, phrase.ref.task_version, json.dumps(phrase.plan))
+        await action(phrase.task, ref.revision, 0, "options", {"requests": 3})
+        trigger = await task_trigger_service.configure(
+            phrase.task, revision=ref.revision, expected_version=ref.task_version, enabled=True
+        )
+    async with async_session_maker() as db, db.begin():
+        stored = await db.get(TaskTrigger, trigger.trigger_id)
+        stored.next_due_at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=2)
+    assert (await _tick(phrase))["enqueued"] == 1
+    (run,) = await _jobs(phrase)
+    async with async_session_maker() as db:
+        original = (await db.get(TaskTrigger, trigger.trigger_id)).search_from
+    assert await _execute(phrase, run) == "done"
+    async with async_session_maker() as db:
+        paused = await db.get(TaskTrigger, trigger.trigger_id)
+        assert not paused.enabled and paused.search_hold["reason"] == "limit"
+        assert original is not None and paused.search_from == original
+        assert (await db.get(TaskRun, run.id)).result["coverage"] == "partial"
+    assert (await _tick(phrase))["enqueued"] == 0

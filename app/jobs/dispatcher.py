@@ -288,6 +288,11 @@ async def _notify_canonical_run(claim: Any) -> None:
                 return
             if run.status == "done" and state in ("complete", "slice"):
                 return
+            if state == "failure":
+                from app.services.task_search_recovery import has_live_recovery
+
+                if await has_live_recovery(session, run, claim.initiated_by_user_id):
+                    return
         task = await session.scalar(select(Task).where(Task.id == run.task_id, Task.tenant_id == claim.tenant_id))
         if task is None:
             return

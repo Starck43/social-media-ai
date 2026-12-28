@@ -29,6 +29,66 @@ class SearchNotice:
     title: str | None = None
 
 
+def _latest_revision(tenant_id):
+    return (
+        select(func.max(TaskPlanRevision.revision))
+        .where(TaskPlanRevision.tenant_id == tenant_id, TaskPlanRevision.task_id == Task.id)
+        .correlate(Task)
+        .scalar_subquery()
+    )
+
+
+def _owner_holds(tenant_id, user_id, role):
+    return (
+        select(Task.id, TaskTrigger.search_hold)
+        .join(TaskTrigger, and_(TaskTrigger.tenant_id == Task.tenant_id, TaskTrigger.task_id == Task.id))
+        .where(
+            Task.tenant_id == tenant_id,
+            task_service.visibility(user_id, role),
+            Task.paused_at.is_(None),
+            Task.status.not_in(("done", "cancelled")),
+            Task.owner_user_id == user_id,
+            TaskTrigger.revision == _latest_revision(tenant_id),
+            TaskTrigger.enabled.is_(False),
+            TaskTrigger.search_hold.is_not(None),
+        )
+        .order_by(Task.id)
+    )
+
+
+async def has_live_recovery(session, run, recipient):
+    """Only the same failed run's visible, current owner hold replaces its bell event."""
+    from app.core.permissions import permission_scope
+    from app.models import User
+
+    if not recipient or recipient != run.principal_id or current_tenant_id() != run.tenant_id or is_bypass():
+        return False
+    user = await session.get(User, recipient)
+    if not user:
+        return False
+    try:
+        with permission_scope(user):
+            identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
+    except PermissionError:
+        return False
+    match = await session.execute(
+        _owner_holds(run.tenant_id, recipient, identity[2]).where(
+            Task.id == run.task_id,
+            TaskTrigger.id == run.trigger_id,
+            TaskTrigger.revision == run.revision,
+            TaskTrigger.principal_id == recipient,
+        )
+    )
+    row = match.one_or_none()
+    hold = row.search_hold if row else {}
+    return (
+        hold.get("reason") in ("reconnect", "support")
+        and hold.get("run_id") == run.id
+        and hold.get("revision") == run.revision
+        and hold.get("principal") == recipient
+    )
+
+
 async def search_notices(session, *, tenant_id: int, user_id: int) -> list[SearchNotice]:
     """Never offer a personal renewal to another member, even a workspace manager."""
     actor = get_current_user()
@@ -44,27 +104,8 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
         identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
     except PermissionError:
         return []
-    latest = (
-        select(func.max(TaskPlanRevision.revision))
-        .where(TaskPlanRevision.tenant_id == tenant_id, TaskPlanRevision.task_id == Task.id)
-        .correlate(Task)
-        .scalar_subquery()
-    )
-    rows = await session.execute(
-        select(Task.id, TaskTrigger.search_hold)
-        .join(TaskTrigger, and_(TaskTrigger.tenant_id == Task.tenant_id, TaskTrigger.task_id == Task.id))
-        .where(
-            Task.tenant_id == tenant_id,
-            task_service.visibility(user_id, identity[2]),
-            Task.paused_at.is_(None),
-            Task.status.not_in(("done", "cancelled")),
-            Task.owner_user_id == user_id,
-            TaskTrigger.revision == latest,
-            TaskTrigger.enabled.is_(False),
-            TaskTrigger.search_hold.is_not(None),
-        )
-        .order_by(Task.id)
-    )
+    latest = _latest_revision(tenant_id)
+    rows = await session.execute(_owner_holds(tenant_id, user_id, identity[2]))
     notices = []
     rows = rows.all()
     # The existing VK login dialog replaces the newest active token. Never
@@ -148,7 +189,10 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
 
     for batch, task, run in batches:
         notices = [notice for notice in notices if notice.task_id != batch.task_id]
-        if batch.status == "automatic" or (batch.status == "daily" and batch.snapshot["budget"].get("automatic")):
+        automatic = batch.status == "automatic" or (
+            batch.status == "daily" and batch.snapshot["budget"].get("automatic")
+        )
+        if automatic and not batch.snapshot.get("auto_blocked"):
             continue
         view = (await run_search_summaries(session, task, identity, [run])).get(batch.run_id)
         if not view:
@@ -385,6 +429,8 @@ async def hold_failed_step(session, run, plan, search, error):
     steps = (run.result or {}).get("steps", {})
     unsafe = any(step.name in steps and OPERATIONS[step.operation].llm for step in plan.steps)
     await hold_search(session, trigger, plan, run.occurrence_at, error, search=search, unsafe=unsafe)
+    if trigger.search_hold and not unsafe:
+        trigger.search_hold = {**trigger.search_hold, "run_id": run.id}
 
 
 async def record_coverage(session, run):

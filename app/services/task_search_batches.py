@@ -659,6 +659,63 @@ async def _held_trigger(session, task, row, actor):
     return trigger
 
 
+async def _unsettled_run(session, task):
+    return await session.scalar(
+        select(TaskRun.id)
+        .where(
+            TaskRun.tenant_id == task.tenant_id,
+            TaskRun.task_id == task.id,
+            TaskRun.status.in_(("pending", "running", "unknown")),
+        )
+        .limit(1)
+    )
+
+
+def _clear_auto_block(row):
+    if row.snapshot.get("auto_blocked"):
+        row.snapshot = {key: value for key, value in row.snapshot.items() if key != "auto_blocked"}
+
+
+async def _mark_auto_blocked(observed, reason):
+    """Surface only a current scheduler refusal. A newer decision always wins."""
+    from app.services.task_execution_plans import execution_plan_service
+
+    if not observed.snapshot["scheduled"] or observed.snapshot.get("auto_blocked") == reason:
+        return
+    async with async_session_maker() as session, session.begin():
+        task = await session.scalar(
+            select(Task)
+            .where(
+                Task.id == observed.task_id,
+                Task.tenant_id == observed.tenant_id,
+                Task.paused_at.is_(None),
+                Task.status.not_in(("done", "cancelled")),
+            )
+            .with_for_update()
+        )
+        if task is None:
+            return
+        plan = await execution_plan_service._revision(session, task)
+        if not plan or plan.revision != observed.revision:
+            return
+        current = await latest(session, task, observed.revision, lock=True)
+        if (
+            not current
+            or current.run_id != observed.run_id
+            or current.status != observed.status
+            or current.principal_id != observed.principal_id
+            or not current.snapshot["budget"].get("automatic")
+            or current.snapshot.get("auto_blocked") != observed.snapshot.get("auto_blocked")
+            or await _unsettled_run(session, task)
+        ):
+            return
+        try:
+            await _held_trigger(session, task, current, current.principal_id)
+        except ValueError:
+            return
+        current.snapshot = {**current.snapshot, "auto_blocked": reason}
+
+
 async def action(task_id, revision, parent_id, command, options=None, *, tick_at=None):
     from app.core.permissions import get_current_user
     from app.models.planner import TaskTrigger
@@ -682,15 +739,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
         row = await latest(session, task, revision, lock=True)
         if (row.run_id if row else 0) != parent_id:
             raise ValueError("search_changed")
-        if command in ("continue", "skip") and await session.scalar(
-            select(TaskRun.id)
-            .where(
-                TaskRun.tenant_id == task.tenant_id,
-                TaskRun.task_id == task.id,
-                TaskRun.status.in_(("pending", "running", "unknown")),
-            )
-            .limit(1)
-        ):
+        if command in ("continue", "skip") and await _unsettled_run(session, task):
             raise ValueError("search_changed")
         if command == "skip":
             if auto or not row or row.principal_id != actor or row.status not in (*WAIT, "automatic"):
@@ -731,6 +780,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
         except ServicePlanPolicyError:
             if auto and row and row.status in ("automatic", "daily"):
                 row.status = "policy"
+                _clear_auto_block(row)
                 return
             raise ValueError("search_blocked") from None
         if command == "options":
@@ -754,6 +804,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
                 raise ValueError("search_invalid_limit")
             stored.search_options = {**options, "automatic": automatic, "owner": actor}
             if row and not automatic and row.status in ("automatic", "daily"):
+                _clear_auto_block(row)
                 if row.status == "automatic":
                     row.status = "more"
                 row.snapshot = {**row.snapshot, "budget": {**row.snapshot["budget"], "automatic": False}}
@@ -771,6 +822,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
         if budget["status"] or (auto and not budget["automatic"]):
             if auto:
                 row.status = "more" if not budget["automatic"] else budget["status"]
+                _clear_auto_block(row)
                 return
             raise ValueError("search_blocked")
         if row.snapshot["scheduled"]:
@@ -778,10 +830,11 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
             now = tick_at or datetime.now(timezone.utc)
             cutoff = schedule_cutoff(task)
             if cutoff and now > cutoff:
-                raise ValueError("search_changed")
+                raise ValueError("schedule_expired" if auto else "search_changed")
             await require_schedule_capacity(session, task.tenant_id)
             trigger.search_hold, trigger.next_due_at, trigger.enabled = None, now, True
             row.status = "approved"
+            _clear_auto_block(row)
             row.snapshot = {**row.snapshot, "auto_approval": auto}
             return
         return await task_run_service.admit_manual(
@@ -848,5 +901,11 @@ async def advance_automatic(tenant_id, now):
                     identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
             with permission_scope(user, member_grants=workspace_grants(identity[2])):
                 await action(row.task_id, row.revision, row.run_id, "continue", tick_at=now)
-        except (ValueError, PermissionError, LookupError):
-            continue
+        except (PermissionError, LookupError):
+            await _mark_auto_blocked(row, "access")
+        except ValueError as error:
+            # A competing admission, stale revision or manual decision is
+            # not an automatic failure and must never publish a new hold.
+            reason = {"workspace_task_limit": "capacity", "schedule_expired": "deadline"}.get(str(error))
+            if reason:
+                await _mark_auto_blocked(row, reason)

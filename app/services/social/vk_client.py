@@ -198,12 +198,16 @@ class VKClient(BaseClient):
             total = data.get("total_count") if method == "newsfeed.search" else data.get("count")
             if total is not None and (type(total) is not int or total < 0):
                 raise VKSelectedRequestError("vk_search_count_invalid")
+            if batch and newsfeed and total is not None:
+                # Keep the greatest estimate across opaque cursors. A later
+                # smaller value cannot prove coverage of the earlier window.
+                old_total = total if old_total is None else max(old_total, total)
             if batch:
                 await batch.record_page(
                     feed=progress,
                     offset=offset,
                     size=page_size,
-                    total=total if newsfeed else None,
+                    total=total if newsfeed and old_total == total else None,
                     returned=len(rows),
                     cursor=data.get("next_from"),
                 )
@@ -214,7 +218,8 @@ class VKClient(BaseClient):
                 source.search_full = True
                 batch.reason = "more"
                 break
-            old_total = total
+            if not newsfeed:
+                old_total = total
             # An opaque newsfeed token can only replay a whole page. Count
             # every raw row again, but resume at the first unconfirmed post.
             resume_at = progress.pop("resume_at", None)
@@ -268,7 +273,12 @@ class VKClient(BaseClient):
             elif (
                 batch
                 and newsfeed
-                and ((total is not None and offset < total) or (total is None and bool(rows)) or offset >= 1000)
+                and (
+                    len(rows) >= page_size
+                    or offset >= 1000
+                    or (total is None and (bool(rows) or old_total is not None))
+                    or (total is not None and (offset != total or total != old_total))
+                )
             ):
                 # Neither a missing token nor VK's search ceiling proves exhaustion.
                 source.search_full = True
@@ -287,7 +297,7 @@ class VKClient(BaseClient):
                     return []
                 batch.reason = "unknown"
                 break
-            progress.update(offset=offset, cursor=cursor, total=total)
+            progress.update(offset=offset, cursor=cursor, total=old_total if batch else total)
         else:
             source.search_full = True
             if not batch:

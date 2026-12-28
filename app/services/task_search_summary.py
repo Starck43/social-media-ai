@@ -8,6 +8,12 @@ from app.models.planner import TaskTrigger
 from app.models.planner.task_run import TaskSearchBatch
 from app.services.task_search_batches import WAIT, preview, report
 
+AUTO_BLOCKS = {
+    "capacity": "Не удалось продолжить автоматически. Освободите место для расписания в рабочем пространстве.",
+    "deadline": "Не удалось продолжить автоматически. Срок расписания истёк. Измените срок задачи.",
+    "access": "Не удалось продолжить автоматически. Попросите администратора восстановить права на запуск задачи.",
+}
+
 REASONS = {
     "more": "Достигнут лимит запуска. Остались непроверенные публикации.",
     "unknown": "Полнота сбора не подтверждена. Повторные записи будут исключены.",
@@ -27,7 +33,10 @@ def summary(batch):
     snap = batch.snapshot
     status = batch.status
     reason = REASONS.get(status)
-    if status in WAIT and snap.get("hard_limit") == "vk_cursor":
+    auto_blocked = AUTO_BLOCKS.get(snap.get("auto_blocked")) if status in ("automatic", "daily") else None
+    if auto_blocked:
+        reason = auto_blocked
+    elif status in WAIT and snap.get("hard_limit") == "vk_cursor":
         reason = "VK не дал перейти к следующей странице. Сузьте период или уточните запрос."
     elif snap.get("replies_pending") and status == "unknown":
         reason = "Проверены не все комментарии."
@@ -47,6 +56,7 @@ def summary(batch):
         "revision": batch.revision,
         "scheduled": snap["scheduled"],
         "status": status,
+        "auto_blocked": bool(auto_blocked),
         "reason": reason,
         "received": snap["counts"]["scanned"] if settled else snap.get("received") if live else None,
         "saved": snap["counts"]["saved"] if settled else None,
@@ -84,7 +94,7 @@ async def run_search_summaries(session, task, identity, runs):
     view = await preview(session, task, identity)
     if not view or view["parent"] != current["run_id"] or view["revision"] != current["revision"]:
         return result
-    if current["status"] in ("approved", "slice", "automatic"):
+    if current["status"] in ("approved", "slice", "automatic") and not current["auto_blocked"]:
         current["follow"] = True
         if current["status"] != "automatic":
             return result
@@ -97,7 +107,11 @@ async def run_search_summaries(session, task, identity, runs):
 
             if editable_queries(await execution_plan_service._revision(session, task)):
                 current["edit"] = "tab=manage#task-query-editor"
-    if not view["runner"] or any(run.status in ("running", "pending", "unknown") for run in runs):
+    if (
+        current["auto_blocked"]
+        or not view["runner"]
+        or any(run.status in ("running", "pending", "unknown") for run in runs)
+    ):
         return result
     if current["scheduled"]:
         hold = await session.scalar(

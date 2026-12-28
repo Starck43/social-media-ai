@@ -8,7 +8,8 @@ from types import SimpleNamespace as NS
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, literal_column, select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -16,16 +17,18 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _notify_canonical_run
-from app.models import Notification
-from app.models.planner import TaskRun, TaskTrigger
+from app.models import Notification, Tenant, TenantUser, WorkspaceRole
+from app.models.notifications.morning_brief import MorningBriefSettings
+from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.task_run import TaskSearchBatch
+from app.models.tenancy.service_plan import ServicePlanPolicy, UserServicePlan
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.base import BaseClient
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_search_batches import _cursor, action
 from app.services.workspace.task_hub import run_history, run_status
 from tests.jobs.test_p22_t165_schedule_db import _execute, _jobs, _notifications, _tick
-from tests.jobs.test_p22_t166_batches_db import provider
+from tests.jobs.test_p22_t166_batches_db import install_policy, provider
 from tests.jobs.test_p22_t167_vk_phrase_db import launch
 
 pytest_plugins = ("tests.jobs.test_p22_t167_vk_phrase_db",)
@@ -118,10 +121,9 @@ async def test_repeated_manual_resume_counts_only_new_saves_and_protects_cursor(
         assert params.get("start_from") == tokens[index]
         calls.append(params.get("start_from"))
         rows = [
-            dict(owner_id=-101, id=n, date=params["end_time"] - 1, text="ремонт")
-            for n in ((1, 2), (2, 3), (4, 5))[index]
+            dict(owner_id=-101, id=n, date=params["end_time"] - 1, text="ремонт") for n in ((1, 2), (2, 3), (4,))[index]
         ]
-        response = dict(items=rows, count=2, total_count=6, groups=[dict(id=101, is_closed=0)], profiles=[])
+        response = dict(items=rows, count=len(rows), total_count=5, groups=[dict(id=101, is_closed=0)], profiles=[])
         if index < 2:
             response["next_from"] = tokens[index + 1]
         return {"response": response}
@@ -147,16 +149,16 @@ async def test_repeated_manual_resume_counts_only_new_saves_and_protects_cursor(
             summary = history[0]["search"]
             live = (await run_status(phrase.task, run.run_id))["receipt"]["search"]
             assert summary == live and "private-token" not in str(live) and "ремонт" not in str(live)
-            assert (summary["received"], summary["saved"]) == [(2, 2), (2, 1), (2, 2)][i]
+            assert (summary["received"], summary["saved"]) == [(2, 2), (2, 1), (1, 1)][i]
             assert summary["pages"] == 1 and summary["expected"] == 1
             assert all(not item["search"].get("skip") for item in history[1:])
             if i:
-                assert summary["window"]["saved"] == (3 if i == 1 else 5)
-                assert summary["window"]["scanned"] == 2 * (i + 1)
+                assert summary["window"]["saved"] == (3 if i == 1 else 4)
+                assert summary["window"]["scanned"] == (4 if i == 1 else 5)
             if i == 2:
                 assert summary["status"] == "complete" and not summary.get("can_continue")
                 break
-            assert summary["warning"] == 6 and summary["can_continue"] and summary["skip"]
+            assert summary["warning"] == 5 and summary["can_continue"] and summary["skip"]
             if i == 1:
                 await action(phrase.task, phrase.ref.revision, run.run_id, "options", {"requests": 3})
             form = dict(
@@ -182,7 +184,9 @@ async def test_repeated_manual_resume_counts_only_new_saves_and_protects_cursor(
 
 
 @pytest.mark.parametrize("phrase", [False], indirect=True)
-@pytest.mark.parametrize("total,ids", [(None, (1, 2)), (None, (1,)), (12400, (1, 2))])
+@pytest.mark.parametrize(
+    "total,ids", [(None, (1, 2)), (None, (1,)), (12400, (1, 2)), (2, (1, 2)), (1, (1, 2)), (0, (1,))]
+)
 async def test_vk_page_without_cursor_is_not_a_total_or_resume_point(phrase, monkeypatch, total, ids):
     monkeypatch.setattr(settings, "SOCIAL_PAGE_SIZE", 2)
     calls = []
@@ -209,3 +213,151 @@ async def test_vk_page_without_cursor_is_not_a_total_or_resume_point(phrase, mon
         await action(phrase.task, phrase.ref.revision, run.run_id, "skip")
         skipped = (await run_history(phrase.task))[0]["search"]
         assert skipped["status"] == "skipped" and "Остаток периода пропущен" in skipped["reason"]
+
+
+@pytest.mark.parametrize("phrase", [False], indirect=True)
+async def test_vk_shrinking_estimate_on_short_terminal_page_stays_unconfirmed(phrase, monkeypatch):
+    monkeypatch.setattr(settings, "SOCIAL_PAGE_SIZE", 2)
+    calls = []
+
+    async def http(_client, method, params, **kwargs):
+        assert method == "newsfeed.search" and kwargs["form_data"] and "offset" not in params
+        index = len(calls)
+        assert params.get("start_from") == (None, "next-page")[index]
+        calls.append(method)
+        rows = [dict(owner_id=-101, id=n, date=params["end_time"] - 1, text="ремонт") for n in ((1, 2), (2,))[index]]
+        payload = dict(
+            items=rows, count=len(rows), total_count=(5, 3)[index], groups=[dict(id=101, is_closed=0)], profiles=[]
+        )
+        if not index:
+            payload["next_from"] = "next-page"
+        return {"response": payload}
+
+    monkeypatch.setattr(BaseClient, "_make_request", http)
+    first = await launch(phrase, 1)
+    assert await _execute(phrase, first) == "done"
+    with phrase.scope():
+        second = await action(phrase.task, phrase.ref.revision, first.run_id, "continue")
+    assert await _execute(phrase, second) == "done"
+    with phrase.scope():
+        view = (await run_status(phrase.task, second.run_id))["receipt"]["search"]
+        assert view["status"] == "unknown" and not view["expected"] and view["skip"] and not view["can_continue"]
+        assert view["window"]["saved"] == 2 and view["window"]["scanned"] == 3
+
+
+@pytest.mark.parametrize("error", [5, 7])
+async def test_failed_search_notifies_only_if_its_recovery_hold_is_not_visible(search, workspace, monkeypatch, error):
+    async def deny(_client, method, params, **kwargs):
+        assert method == "wall.get" and kwargs["form_data"] and params["access_token"] == "test-access-1"
+        return {"error": {"error_code": error, "error_msg": "synthetic denial"}}
+
+    monkeypatch.setattr(BaseClient, "_make_request", deny)
+    assert (await _tick(search))["enqueued"] == 1
+    (run,) = await _jobs(search)
+    assert await _execute(search, run) == "failed"
+    assert await _notifications(search, workspace.user) == [
+        {"task_id": search.task, "provider": "vk", "reconnect": error == 5}
+    ]
+    claim = NS(job_id=run.job_id, tenant_id=search.tenant, initiated_by_user_id=search.owner)
+    outcome = select(Notification.id).where(Notification.dedup_key == f"task-run:{run.id}:outcome")
+    with search.scope():
+        await _notify_canonical_run(claim)
+        async with async_session_maker() as db, db.begin():
+            assert not await db.scalar(outcome)
+            trigger = await db.get(TaskTrigger, search.trigger)
+            # The same owner, task and revision with a different failed run is not proof of coverage.
+            trigger.search_hold = {**trigger.search_hold, "run_id": run.id + 1}
+        await _notify_canonical_run(claim)
+        async with async_session_maker() as db:
+            assert await db.scalar(outcome)
+
+
+@pytest.mark.parametrize("block", ["capacity", "deadline", "rights"])
+async def test_blocked_automatic_hold_is_visible_until_resume(search, workspace, monkeypatch, block):
+    calls = provider(monkeypatch, search.start, 10)
+    await install_policy(search.owner)
+    try:
+        monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", True)
+        with search.scope():
+            await action(search.task, search.revision, 0, "options", {"automatic": True, "daily": 8, "scanned": 2})
+        assert (await _tick(search))["enqueued"] == 1
+        (run,) = await _jobs(search)
+        assert await _execute(search, run) == "done"
+        assert not await _notifications(search, workspace.user)
+        member = select(TenantUser).where(TenantUser.tenant_id == search.tenant, TenantUser.user_id == search.owner)
+        async with async_session_maker() as db, db.begin():
+            checkpoint = (await db.get(TaskSearchBatch, run.id)).cursor_encrypted
+            if block == "capacity":
+                policy = await db.get(ServicePlanPolicy, ("pro", 166))
+                await db.execute(
+                    insert(ServicePlanPolicy)
+                    .values(
+                        plan_code="pro",
+                        policy_version=174,
+                        module_grants=["*"],
+                        daily_quotas={},
+                        resource_limits={**Tenant.PLAN_LIMITS["pro"], "max_tasks": 1},
+                        search_policy=policy.search_policy,
+                    )
+                    .on_conflict_do_nothing()
+                )
+                await db.execute(
+                    update(UserServicePlan).where(UserServicePlan.user_id == search.owner).values(policy_version=174)
+                )
+                db.add(
+                    MorningBriefSettings(
+                        tenant_id=search.tenant,
+                        user_id=search.owner,
+                        enabled=True,
+                        revision=1,
+                        local_time="10:00",
+                        timezone_name="UTC",
+                        days=7,
+                        inbox_consent=True,
+                        next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
+                    )
+                )
+            elif block == "deadline":
+                (await db.get(Task, search.task)).due_at = search.due + timedelta(days=1)
+            else:
+                owner = await db.scalar(member)
+                original_role = owner.role_id
+                owner.role_id = await db.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "viewer"))
+        versions = []
+        for _ in range(2):
+            assert (await _tick(search))["enqueued"] == 0
+            (notice,) = await _notifications(search, workspace.user, "viewer" if block == "rights" else "owner")
+            assert notice["run_id"] == run.id and "автоматически" in notice["progress"].lower()
+            assert not notice["can_continue"] and not notice["can_skip"]
+            assert not await _notifications(search, workspace.other_user, "viewer")
+            async with async_session_maker() as db:
+                row = await db.get(TaskSearchBatch, run.id)
+                assert row.cursor_encrypted == checkpoint and row.status == "automatic"
+                assert row.snapshot.get("auto_blocked") == ("access" if block == "rights" else block)
+                assert not (await db.get(TaskTrigger, search.trigger)).enabled
+                versions.append(
+                    await db.scalar(
+                        select(literal_column("xmin::text"))
+                        .select_from(TaskSearchBatch)
+                        .where(TaskSearchBatch.run_id == run.id)
+                    )
+                )
+        assert versions[0] and versions[0] == versions[1]
+        assert calls == [(0, 2)]
+        async with async_session_maker() as db, db.begin():
+            if block == "capacity":
+                await db.execute(delete(MorningBriefSettings).where(MorningBriefSettings.tenant_id == search.tenant))
+            elif block == "deadline":
+                (await db.get(Task, search.task)).due_at = None
+            else:
+                (await db.scalar(member)).role_id = original_role
+        assert (await _tick(search))["enqueued"] == 1
+        assert not await _notifications(search, workspace.user)
+        _, next_run = await _jobs(search)
+        async with async_session_maker() as db:
+            assert "auto_blocked" not in (await db.get(TaskSearchBatch, run.id)).snapshot
+        assert await _execute(search, next_run) == "done"
+        assert calls == [(0, 2), (2, 2)]
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(UserServicePlan).where(UserServicePlan.user_id == search.owner))

@@ -293,7 +293,10 @@ def test_list_template_renders_flat_task_type_groups_without_nesting():
     assert html.index("Почта и переписка") < html.index("Срочные письма")
     assert 'data-scenario-group="social"' in html
     assert 'data-scenario-group="mail"' in html
-    assert "<details" not in html, "flat grouping must not nest groups inside accordions"
+    # The account menu has its own workspace disclosure outside the scenario list.
+    hub = BeautifulSoup(html, "html.parser").select_one(".scenario-hub")
+    assert hub and len(hub.select("[data-scenario-group]")) == 2
+    assert not hub.select("details") and not hub.find_parent("details"), "scenario groups must remain flat"
 
 
 @pytest.mark.parametrize("active", [True, False])

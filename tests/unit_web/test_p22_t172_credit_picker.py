@@ -105,7 +105,7 @@ async def test_provider_usage_is_grouped_without_price_or_cross_owner_rows(meter
     assert "tenant_id = 11" in query and "GROUP BY" in query and "cost" not in query
     if metering:
         assert "actor_user_id = 8" in query and "plan_holder_user_id = 8" in query
-        assert "funding_class = 'personal'" in query and "states.status = 'settled'" in query
+        assert "funding_class = 'personal'" in query and "states.status IN ('settled', 'unresolved')" in query
         assert "actual_tokens IS NOT NULL" in query and "credit_rate" not in query
     else:
         assert "models.owner_user_id = 8" in query and "providers.owner_user_id = 8" in query

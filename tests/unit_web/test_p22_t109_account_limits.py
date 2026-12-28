@@ -175,7 +175,7 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
     model_sql = str(session.execute.await_args.args[0].compile(compile_kwargs={"literal_binds": True}))
     assert "reservations.plan_holder_user_id = 101" in model_sql and "reservations.actor_user_id = 101" in model_sql
     assert "reservations.cycle_id = 73" in model_sql and "states.actual_tokens IS NOT NULL" in model_sql
-    assert "states.status = 'settled'" in model_sql
+    assert "states.status IN ('settled', 'unresolved')" in model_sql
     assert "reservations.funding_class = 'platform'" in model_sql
     assert "sum(states.actual_tokens * reservations.credit_rate)" in model_sql
     assert plan["models"] == [("my-model · ×3", "0,093")]

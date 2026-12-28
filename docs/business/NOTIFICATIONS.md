@@ -202,3 +202,28 @@ They are not current checkout or release evidence.
 
 Open notification work and ownership are tracked in [ROADMAP](../../ROADMAP.md).
 This document records the delivered subsystem contract, not a second task queue.
+
+## Account quota warnings
+
+The personal limits category receives committed search counts and managed
+AI credit consumption at 80%, 95% and 100% of a finite quota. Crossing
+several thresholds in one operation emits only the highest. A holder,
+counter and reset instant identify one progression across workspaces.
+A per-task scan cap is separate from the plan-wide daily counters.
+Reservations can block a new operation but do not generate a spent alert.
+Pre-upgrade search totals can include pending holds, so the first UTC
+day only newly confirmed counts contribute to warnings.
+
+Only the holder receives the event. The inbox rechecks active membership
+and ownership before opening the affected search or the account tariff.
+Workspace archives and shared messenger destinations cannot carry these
+private notices. The dashboard respects the limits display preference.
+Notification publication runs after the accounting transaction. If delivery
+fails, the next confirmed usage can re-evaluate the threshold. There is no
+guaranteed retry in the absence of another event.
+
+Search resets at midnight UTC. The [AI cycle](../platform/SERVICE_PLANS.md#managed-model-usage)
+uses the holder's own expiry. Reaching a threshold cannot start a new paid
+operation. Search continuation still requires its existing policy, explicit
+automatic opt-in or manual confirmation, and a valid cursor. Provider rate
+limiting, personal USD caps and connection failures are separate conditions.

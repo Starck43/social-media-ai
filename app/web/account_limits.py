@@ -93,7 +93,7 @@ async def _plan(viewer_id: int, *, details: bool, metering: bool, tenant_id: int
                     Reservation.funding_class == "platform",
                     Reservation.plan_holder_user_id == viewer_id,
                     Reservation.actor_user_id == viewer_id,
-                    State.status == "settled",
+                    State.status.in_(("settled", "unresolved")),
                     State.actual_tokens.is_not(None),
                 )
                 .group_by(Reservation.model_id, Reservation.credit_rate)
@@ -114,6 +114,7 @@ async def _provider_usage(viewer_id: int, tenant_id: int, *, metering: bool) -> 
     from app.models import LLMTokenAllowanceReservation as Reservation
 
     since = datetime.now(timezone.utc) - timedelta(days=30)
+    # Confirmed tokens can arrive before the USD settlement. Never count an unknown hold.
     if metering:
         statement = (
             select(Reservation.model_row_id, Reservation.model_id, func.sum(State.actual_tokens))
@@ -124,7 +125,7 @@ async def _provider_usage(viewer_id: int, tenant_id: int, *, metering: bool) -> 
                 Reservation.plan_holder_user_id == viewer_id,
                 Reservation.funding_class == "personal",
                 Reservation.created_at >= since,
-                State.status == "settled",
+                State.status.in_(("settled", "unresolved")),
                 State.actual_tokens.is_not(None),
             )
             .group_by(Reservation.model_row_id, Reservation.model_id)

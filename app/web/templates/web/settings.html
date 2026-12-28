@@ -17,7 +17,7 @@
 {% block content %}
 <div class="settings-page">
     {% set section_labels = {'account': 'Мой аккаунт', 'notifications': 'Уведомления', 'connections': 'Мои подключения', 'workspace': 'Пространство', 'team': 'Команда', 'channels': 'Доставка дайджестов', 'models': 'Модели'} %}
-    {% set section_hints = {'account': 'Профиль, безопасность и личные лимиты.', 'notifications': 'Настройки действуют во всех ваших пространствах.', 'connections': 'Выберите сервис для входа или проверки доступа. Разрешения для пространства настраиваются отдельно.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Выберите чаты, в которые бот будет отправлять дайджесты этого пространства.'} %}
+    {% set section_hints = {'account': 'Тариф, личные лимиты, профиль и безопасность.', 'notifications': 'Настройки действуют во всех ваших пространствах.', 'connections': 'Выберите сервис для входа или проверки доступа. Разрешения для пространства настраиваются отдельно.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Выберите чаты, в которые бот будет отправлять дайджесты этого пространства.'} %}
     <div class="settings-layout">
         <aside class="settings-sidebar">
             <details class="settings-menu" open>
@@ -45,6 +45,7 @@
             {% if tab == 'models' %}
                 {% include 'web/_settings_llm.html' %}
             {% elif tab == 'account' %}
+                {% include 'web/_account_tariff.html' %}
                 <section class="mt-6 ui-card" aria-label="Мой аккаунт">
                     <h3 class="text-sm font-semibold">Профиль</h3>
                     <dl class="mt-3 space-y-2 break-words"><div><dt class="text-xs ui-muted">Имя</dt><dd>{{ user.username }}</dd></div><div><dt class="text-xs ui-muted">Email</dt><dd>{{ user.email|default('—') }}</dd></div></dl>
@@ -54,7 +55,6 @@
                         <button class="ui-button">Выйти из аккаунта</button>
                     </form>
                 </section>
-                {% include 'web/_account_tariff.html' %}
                 {% if 'connections' not in visible_tabs|default([]) and not tenant|default(none) %}
                 <a class="ui-button ui-button-quiet" href="/web/settings/telegram-accounts">Управление доступом Telegram</a>
                 {% endif %}

@@ -327,7 +327,6 @@
 
 .shell-account-arrow,
 .shell-account-role,
-.shell-account-tariff > svg:last-child,
 .shell-workspace-switcher > summary > svg:last-child {
 	margin-left: auto;
 	color: var(--color-text-secondary);

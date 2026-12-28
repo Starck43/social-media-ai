@@ -216,9 +216,22 @@ async def account_limits(viewer_id: int, *, details: bool, tenant_id: int | None
         usage = await _provider_usage(viewer_id, tenant_id, metering=settings.LLM_DISPATCH_SEAM_ENABLED)
         data["personal"] = [(model, count) for (_, model), count in usage.items()]
     if settings.USER_SERVICE_PLANS_ENABLED:
+        from app.services.tenancy.service_plan_policy import ServicePlanPolicyError
+
+        data["plan_status"] = "unavailable"
         try:
             data["plan"] = await _plan(viewer_id, details=details, metering=settings.LLM_DISPATCH_SEAM_ENABLED)
-        except Exception:  # A missing assignment or a failed read never implies an unlimited plan.
+            if data["plan"]:
+                data["plan_status"] = "active"
+        except ServicePlanPolicyError as error:
+            data["plan_status"] = {
+                "missing_plan": "unassigned",
+                "plan_inactive": "inactive",
+                "plan_expired": "expired",
+            }.get(error.reason, "unavailable")
+            if data["plan_status"] == "unavailable":
+                logger.info("account_plan_unavailable")
+        except Exception:  # A failed read never implies an unlimited or active plan.
             logger.info("account_plan_unavailable")
     if settings.PERSONAL_BILLING_ENABLED:
         try:

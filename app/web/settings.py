@@ -248,7 +248,7 @@ async def account_delete(request: Request, confirmation: str = Form(""), token: 
 
 @router.get("/account/limits")
 async def account_limits_summary(request: Request):
-    """The menu requests a scalar summary only when opened."""
+    """Authenticated, read-only compact account limits projection."""
     from .account_limits import account_limits, menu_summary
 
     headers = {"Cache-Control": "private, no-store"}
@@ -286,14 +286,12 @@ async def settings_page(request: Request):
     }
 
     if tab == "account":
-        from .account_limits import account_limits, menu_summary
+        from .account_limits import account_limits
 
         limits = await account_limits(
             user.id, details=True, tenant_id=tenant_id if _workspace_access(request, tenant_id) else None
         )
         context["account_limits"] = limits
-        if settings.PERSONAL_BILLING_ENABLED or settings.USER_SERVICE_PLANS_ENABLED:
-            context["account_summary"] = menu_summary(limits)
 
     if tab == "account" and _workspace_access(request, tenant_id) and settings.PERSONAL_BILLING_ENABLED:
         from .billing import maintenance_controls

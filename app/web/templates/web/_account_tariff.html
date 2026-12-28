@@ -1,9 +1,20 @@
-{% from "web/_ui_components.html" import credit_balance %}
+{% from "web/_ui_components.html" import credit_balance, status_chip %}
 {% set limits = account_limits|default({}) %}
 {% set plan = limits.get('plan') %}
 {% set budget = limits.get('budget') %}
 <section id="account-tariff" class="mt-6 ui-card" aria-labelledby="account-tariff-title">
-    <h3 id="account-tariff-title" class="text-sm font-semibold">Тариф и лимиты{% if plan %} · {{ plan.name }}{% endif %}</h3>
+    {% set states = {
+        'active': ('Действует', 'success'),
+        'unassigned': ('Не назначен', 'muted'),
+        'inactive': ('Неактивен', 'muted'),
+        'expired': ('Истёк', 'warning'),
+        'unavailable': ('Статус недоступен', 'muted')
+    } %}
+    {% set state = states.get(limits.get('plan_status')) %}
+    <div class="flex flex-wrap items-center gap-2">
+        <h3 id="account-tariff-title" class="text-sm font-semibold">Тариф и лимиты{% if plan %} · {{ plan.name }}{% endif %}</h3>
+        {% if state %}{{ status_chip(state[0], state[1]) }}{% endif %}
+    </div>
     {% if plan %}
     <dl class="account-limits">
         {% if plan.workspaces is defined %}<div><dt>Своих пространств</dt><dd>{{ plan.workspaces }}</dd></div>{% endif %}

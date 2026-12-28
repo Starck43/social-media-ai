@@ -1,5 +1,6 @@
 """Account menu and payer projection, using synthetic data with no app bootstrap or database."""
 
+import os
 import runpy
 import sys
 from decimal import Decimal
@@ -31,7 +32,8 @@ def test_menu_keeps_scope_and_actions_while_collapsing_switches(mode, menu_id):
             NS(active=False, tenant=NS(id=99, name="<other>"), role="viewer"),
         ]
     html = environment().get_template("web/_shell_nav.html").render(**ctx)
-    assert "data-account-summary" in html and "foreign-plan" not in html
+    assert "data-account-summary" not in html and "foreign-plan" not in html
+    assert "shell-account-tariff" not in html
     assert ('href="/admin/"' in html) == (mode == "operator")
     assert ("data-invite-open" in html) == (mode == "owner-team")
     assert 'action="/web/logout"' in html and "Настройки аккаунта" in html
@@ -44,11 +46,11 @@ def test_menu_keeps_scope_and_actions_while_collapsing_switches(mode, menu_id):
         assert "open" not in switcher.split(">", 1)[0]
     assert 'action="/workspaces/new"' in switcher
     if ctx["tenant"]:
-        assert 'href="/web/settings?tab=account#account-tariff"' in html
+        assert 'href="/web/settings?tab=account"' in html
         assert 'action="/workspaces/select"' in switcher and 'name="tenant_id" value="99"' in switcher
         assert "&lt;other&gt;" in switcher and switcher.count('name="_csrf" value="fixture-csrf"') == 2
     else:
-        assert 'href="/settings?tab=account#account-tariff"' in html and 'href="/web/invite"' in switcher
+        assert 'href="/settings?tab=account"' in html and 'href="/web/invite"' in switcher
 
 
 def test_account_tariff_does_not_substitute_workspace_plan_or_missing_spend():
@@ -58,6 +60,49 @@ def test_account_tariff_does_not_substitute_workspace_plan_or_missing_spend():
     assert 'id="account-tariff"' in html and "Личные лимиты не подключены" in html
     assert "foreign-plan" not in html and "data-account-summary" not in html
     assert "Списано" not in html and "без ограничения" not in html
+    assert html.index('id="account-tariff"') < html.index("Профиль</h3>")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason,status,label",
+    [
+        (None, "active", "Действует"),
+        ("missing_plan", "unassigned", "Не назначен"),
+        ("plan_inactive", "inactive", "Неактивен"),
+        ("plan_expired", "expired", "Истёк"),
+        ("missing_policy", "unavailable", "Статус недоступен"),
+        ("read_error", "unavailable", "Статус недоступен"),
+    ],
+)
+async def test_personal_plan_status_is_based_on_validated_assignment(monkeypatch, reason, status, label):
+    class PolicyError(ValueError):
+        def __init__(self, reason):
+            self.reason = reason
+
+    monkeypatch.setitem(
+        sys.modules,
+        "app.core.config",
+        NS(
+            settings=NS(
+                USER_SERVICE_PLANS_ENABLED=True, LLM_DISPATCH_SEAM_ENABLED=False, PERSONAL_BILLING_ENABLED=False
+            )
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "app.services.tenancy.service_plan_policy", NS(ServicePlanPolicyError=PolicyError))
+    resolver = AsyncMock(
+        return_value={"name": "<my plan>"},
+        side_effect=RuntimeError() if reason == "read_error" else PolicyError(reason) if reason else None,
+    )
+    limits = _view()["account_limits"]
+    monkeypatch.setitem(limits.__globals__, "_plan", resolver)
+    data = await limits(101, details=False)
+    resolver.assert_awaited_once_with(101, details=False, metering=False)
+    assert data["plan_status"] == status
+    html = environment().get_template("web/_account_tariff.html").render(account_limits=data)
+    assert label in html
+    assert ("&lt;my plan&gt;" in html) == (reason is None)
+    assert "Оплачен" not in html
 
 
 def test_model_usage_stays_in_details_and_does_not_become_a_model_limit():
@@ -182,7 +227,7 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
 
 
 @pytest.mark.parametrize("width,dark", [(1440, False), (390, True)])
-def test_account_summary_and_workspace_switch_in_browser(width, dark):
+def test_tariff_is_first_in_settings_and_not_in_workspace_menu_in_browser(width, dark):
     from urllib.parse import parse_qs, urlsplit
 
     from playwright.sync_api import expect, sync_playwright
@@ -190,6 +235,7 @@ def test_account_summary_and_workspace_switch_in_browser(width, dark):
     ctx = context("account")
     ctx.update(
         account_limits_enabled=True,
+        account_limits={"enabled": False, "plan": {"name": "Pro"}, "plan_status": "active"},
         workspaces=[
             NS(active=True, tenant=ctx["tenant"], role="viewer"),
             NS(active=False, tenant=NS(id=99, name="Соседнее пространство"), role="viewer"),
@@ -217,19 +263,25 @@ def test_account_summary_and_workspace_switch_in_browser(width, dark):
             route.abort()
 
     with sync_playwright() as runtime:
-        browser = runtime.chromium.launch()
+        browser = runtime.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None)
         page = browser.new_page(viewport={"width": width, "height": 850})
         page.set_default_timeout(5000)
         page.route("**/*", handle)
-        page.goto("http://fixture.test/web/settings?tab=account")
+        page.goto("http://fixture.test/web/settings?tab=account#account-tariff")
         page.evaluate("dark => document.documentElement.classList.toggle('dark',dark)", dark)
+        tariff = page.locator(".settings-body > section").first
+        expect(tariff).to_have_attribute("id", "account-tariff")
+        expect(tariff.get_by_text("Действует", exact=True)).to_be_visible()
+        expect(tariff.get_by_role("heading", name="Тариф и лимиты · Pro")).to_be_visible()
+        assert tariff.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         if width < 768:
             page.locator(".shell-mobile-toggle").click()
         assert not gets
         page.locator(".shell-account-trigger:visible").click()
         menu = page.locator(".shell-account-panel:visible")
-        expect(menu.locator(".shell-account-tariff")).to_contain_text("42 / 100")
-        assert gets == ["GET"]
+        expect(menu.locator(".shell-account-tariff")).to_have_count(0)
+        expect(menu.get_by_role("link", name="Настройки аккаунта", exact=True)).to_be_visible()
+        assert not gets
         expect(menu.locator(".shell-workspaces")).not_to_be_visible()
         toggle = menu.locator(".shell-workspace-switcher > summary")
         toggle.press("Enter")

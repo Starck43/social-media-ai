@@ -509,6 +509,7 @@ async def preview(session, task, identity):
         revision=stored.revision,
         owner=runner and task.owner_user_id == identity[1],
         waiting=waiting,
+        stopped=bool(row and row.status == "stopped"),
         report=report(row) if row else None,
         parent=row.run_id if row else 0,
         runner=waiting and runner and row.principal_id == identity[1] and not task.paused_at,

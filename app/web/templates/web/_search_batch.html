@@ -18,7 +18,8 @@
         Для широкого запроса одной порции может не хватить. Общее число совпадений заранее неизвестно.</p>
     {% endif %}
     {% if search.report %}<p class="task-editor-meta">{{ search.report }}</p>{% endif %}
-    {% if search.waiting %}
+    {% if search.stopped %}<p class="task-editor-meta">Чтобы начать новый поиск, измените запрос или период.</p>{% endif %}
+    {% if search.waiting or search.stopped %}
     <div class="ui-toolbar">
         {% if search.runner or search.can_stop %}
         <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">

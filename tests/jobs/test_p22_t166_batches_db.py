@@ -102,6 +102,11 @@ async def test_manual_ordinary_high_volume(lane, monkeypatch):
         assert row.status == "more" and row.snapshot["counts"] == dict(
             requests=2, scanned=100, saved=100, inputs=0, comments=0
         )
+    from app.models import Job
+
+    async with async_session_maker() as db, db.begin():
+        deleted = await db.execute(delete(Job).where(Job.tenant_id == lane.tenant, Job.id == run.job_id))
+        assert deleted.rowcount == 1
     with lane.scope():
         await action(lane.task, ref.revision, run.run_id, "continue")
     _, second = await _jobs(lane)

@@ -309,3 +309,43 @@ async def test_max_second_page_is_bounded_by_remaining_scans(max_api):
         assert calls == ["/me", "/chats/-17", "/messages", "/messages"]
         assert batch.counts["scanned"] == 4 and batch.left("requests") == 0
         assert not source.search_full and batch.reason is None
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_vk_resume_inside_opaque_page_without_skipping_a_tied_post(monkeypatch, stale):
+    from app.services.social.vk_client import VKClient
+
+    client = VKClient(SimpleNamespace(params={"api_version": "5.199"}, platform_type="vk"))
+    calls = []
+
+    async def provider(method, params):
+        assert method == "newsfeed.search"
+        calls.append(params.get("start_from"))
+        if len(calls) == 1:
+            return {"response": {"items": [post(3)], "next_from": "opaque", "total_count": 3}}
+        assert params["start_from"] == "opaque" and "offset" not in params
+        return {"response": {"items": [post(2), post(4 if stale and len(calls) > 2 else 1)], "total_count": 3}}
+
+    def post(number):
+        return dict(owner_id=-101, id=number, date=int(START.timestamp()), text=str(number))
+
+    def source():
+        value = _source(SourceType.SEARCH, "search")
+        value.params.update(query="phrase", collection={"limit": 2})
+        return value
+
+    monkeypatch.setattr(client, "_make_request", provider)
+    with _batch() as first:
+        initial = source()
+        items = first.parents(await client._scheduled_posts(initial, "newsfeed.search"))
+        assert initial.search_full and [item["id"] for item in items] == ["3", "2"]
+        first.seen.update(map(item_identity, items))
+        assert first.counts["scanned"] == 3 and first.feed["cursor"] == "opaque"
+    with _batch(previous=first) as next_batch:
+        replay = source()
+        items = next_batch.parents(await client._scheduled_posts(replay, "newsfeed.search"))
+        assert next_batch.counts["scanned"] == 2 and calls == [None, "opaque", "opaque"]
+        if stale:
+            assert not items and replay.search_full and next_batch.reason == "unknown" and not next_batch.feed
+        else:
+            assert [item["id"] for item in items] == ["1"] and not replay.search_full

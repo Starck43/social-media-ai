@@ -164,8 +164,17 @@ class VKClient(BaseClient):
                 params["offset"] = offset
             try:
                 response = await self._fetch_page(method, dict(params))
-            except VKSelectedRequestError:
-                if batch and "start_from" in params:
+            except VKSelectedRequestError as error:
+                if (
+                    batch
+                    and "start_from" in params
+                    and str(error)
+                    not in {
+                        "vk_selected_authorization_error",
+                        "vk_selected_permission_error",
+                        "vk_selected_access_error",
+                    }
+                ):
                     # An expired continuation cannot prove coverage. Restart from the frozen upper edge.
                     progress.clear()
                     source.search_full = True
@@ -189,19 +198,34 @@ class VKClient(BaseClient):
                 batch.reason = "more"
                 break
             old_total = total
+            # An opaque newsfeed token can only replay a whole page. Count
+            # every raw row again, but resume at the first unconfirmed post.
+            resume_at = progress.pop("resume_at", None)
             past_start = False
             for position, row in enumerate(rows):
                 if not isinstance(row, dict) or any(type(row.get(k)) is not int for k in ("id", "owner_id", "date")):
                     raise VKSelectedRequestError("vk_search_item_invalid")
+                key = f"{row['owner_id']}_{row['id']}"
+                if resume_at is not None:
+                    if key != resume_at:
+                        continue
+                    resume_at = None
                 if row["date"] < start and not row.get("is_pinned"):
                     past_start = True
                 if start <= row["date"] < end:
                     posts[(row["owner_id"], row["id"])] = row
                     if batch:
-                        key = f"{row['owner_id']}_{row['id']}"
                         batch.positions[key] = (
-                            dict(progress) if "start_from" in params else dict(offset=offset + position, total=total)
+                            dict(progress, resume_at=key)
+                            if "start_from" in params
+                            else dict(offset=offset + position, total=total)
                         )
+            if batch and resume_at is not None:
+                # The replayed page shifted or the boundary item was deleted.
+                progress.clear()
+                source.search_full = True
+                batch.reason = "unknown"
+                break
             if len(posts) > cap:
                 source.search_full = True
                 if not batch:
@@ -217,6 +241,11 @@ class VKClient(BaseClient):
             cursor = data.get("next_from") if method == "newsfeed.search" else None
             if cursor:
                 if not isinstance(cursor, str) or cursor in cursors or not rows:
+                    if batch:
+                        source.search_full = True
+                        batch.reason = "unknown"
+                        progress.clear()
+                        break
                     raise VKSelectedRequestError("vk_search_cursor_invalid")
                 cursors.add(cursor)
                 params.pop("offset", None)

@@ -250,16 +250,20 @@ class PersonalLLMBillingManager(BaseManager):
             raise PersonalBillingError("Invalid dispatch identity")
         session_scope = self._get_owned_session(session) if session is not None else self._get_owned_session()
         async with session_scope as session:
-            workspace = (
-                await session.execute(
-                    select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update()
+            # Match the atomic UOW lock order for reciprocal delegations:
+            # lock both account rows by ID before workspace, job and run. The
+            # unlocked read is only a lock hint, never spending authority.
+            payer_hint = None
+            job_id = execution_values.get("job_id")
+            if valid_job_key(job_id):
+                from app.models.planner import TaskRun
+
+                payer_hint = await session.scalar(
+                    select(TaskRun.payer_user_id).where(TaskRun.tenant_id == tenant_id, TaskRun.job_id == job_id)
                 )
-            ).scalar_one_or_none()
-            if workspace is None:
-                raise PersonalBillingUnavailable("Workspace is inactive")
             if task_id is not None:
                 refuse_retired_payer_schedule(tenant_id, task_id)
-            user_ids = sorted({value for value in (actor_id, initiated_by_id or actor_id) if value is not None})
+            user_ids = sorted({value for value in (actor_id, initiated_by_id, payer_hint) if value is not None})
             if user_ids:
                 await session.execute(
                     select(User.id)
@@ -267,7 +271,16 @@ class PersonalLLMBillingManager(BaseManager):
                     .order_by(User.id)
                     .with_for_update()
                 )
+            workspace = (
+                await session.execute(
+                    select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if workspace is None:
+                raise PersonalBillingUnavailable("Workspace is inactive")
             task_payer = await _check_task_dispatch(session, tenant_id, actor_id, execution_values)
+            if task_payer != payer_hint:
+                raise PersonalBillingUnavailable("Task payer changed during reservation")
             fresh_model = (
                 await session.execute(
                     select(LLMModel)

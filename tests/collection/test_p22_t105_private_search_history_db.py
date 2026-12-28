@@ -39,7 +39,7 @@ async def _isolated_history_target():
             SELECT current_database() = 't105_history' AND inet_server_addr() IS NULL
               AND current_setting('listen_addresses') = ''
               AND current_setting('cluster_name') = 't105_private_history'
-              AND (SELECT version_num FROM test_schema.alembic_version) = '0002'
+              AND (SELECT version_num FROM test_schema.alembic_version) = '0003'
         """))
 
 

@@ -149,14 +149,16 @@ async def _attest(history, case):
             await db.execute(stmt, uuid4(), checkpoint, run, job, principal, item, "unknown", 0)
     async with _login("issuer") as db:
         stmt = """INSERT INTO test_schema.t105_consent VALUES
-                  ($1,$2,$3,$4,42,$5,'synthetic-private-search',clock_timestamp() + $6::interval)"""
+                  ($1,$2,$3,$4,$5,$6,$7,clock_timestamp() + $8::interval)"""
         await db.execute(
             stmt,
             generation,
             checkpoint,
             principal + (case == "principal"),
             41 + (case == "subject"),
+            42 + (case == "application"),
             "wall.get" if case == "method" else "newsfeed.search",
+            "other-scope" if case == "scope" else "synthetic-private-search",
             timedelta(minutes=-5 if case == "expired_grant" else 5),
         )
     assert not await _reserve(ticket)
@@ -176,7 +178,17 @@ async def _attest(history, case):
             await db.execute("INSERT INTO test_schema.t105_revoked VALUES ($1)", generation)
         if case in ("rotation", "revoked_successor"):
             successor = uuid4()
-            await db.execute(stmt, successor, checkpoint, principal, 41, "newsfeed.search", timedelta(minutes=5))
+            await db.execute(
+                stmt,
+                successor,
+                checkpoint,
+                principal,
+                41,
+                42,
+                "newsfeed.search",
+                "synthetic-private-search",
+                timedelta(minutes=5),
+            )
             if case == "revoked_successor":
                 await db.execute("INSERT INTO test_schema.t105_revoked VALUES ($1)", successor)
     return ticket
@@ -210,7 +222,9 @@ async def _tick(workspace, history):
         "tenant",
         "principal",
         "subject",
+        "application",
         "method",
+        "scope",
         "expired",
         "expired_grant",
         "revoked",
@@ -251,6 +265,21 @@ async def test_recovery_holds_without_consuming_checkpoint(workspace, case):
         assert before["d1"] == D1 and not await admin.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
 
 
+async def _restart_if_requested():
+    # An external owner may restart its own disposable cluster here. The
+    # test never starts or stops a server and verifies an actual restart.
+    if os.environ.get("T105_RESTART") == "1":
+        async with _login() as admin:
+            started = await admin.fetchval("SELECT pg_postmaster_start_time()")
+        marker = Path(os.environ["T105_HISTORY_SOCKET"]) / "restart-requested"
+        marker.touch(exist_ok=False)
+        async with asyncio.timeout(30):
+            while marker.exists():
+                await asyncio.sleep(0.1)
+        async with _login() as admin:
+            assert await admin.fetchval("SELECT pg_postmaster_start_time()") > started
+
+
 async def test_recovery_reserves_exact_slot_once_after_compaction(workspace):
     history = await _seed(workspace, "done")
     ticket = await _attest(history, "settled")
@@ -277,18 +306,7 @@ async def test_recovery_reserves_exact_slot_once_after_compaction(workspace):
         await transaction.rollback()
     async with _login() as admin:
         assert not await admin.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
-    # An external owner may restart its own disposable cluster here. The
-    # test never starts or stops a server and verifies an actual restart.
-    if os.environ.get("T105_RESTART") == "1":
-        async with _login() as admin:
-            started = await admin.fetchval("SELECT pg_postmaster_start_time()")
-        marker = Path(os.environ["T105_HISTORY_SOCKET"]) / "restart-requested"
-        marker.touch(exist_ok=False)
-        async with asyncio.timeout(30):
-            while marker.exists():
-                await asyncio.sleep(0.1)
-        async with _login() as admin:
-            assert await admin.fetchval("SELECT pg_postmaster_start_time()") > started
+    await _restart_if_requested()
     assert await _reserve(ticket)
     assert not await _reserve(ticket)
     await _tick(workspace, history)
@@ -312,7 +330,44 @@ async def test_recovery_holds_while_trigger_is_locked_for_arming(workspace):
             assert trigger == history["trigger_id"]
             assert not await _reserve(ticket)
             assert not await scheduler.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
+            mutation = scheduler.transaction()
+            await mutation.start()
+            await scheduler.execute("UPDATE test_schema.task_triggers SET search_from=$1 WHERE id=$2", D0, trigger)
+            assert not await _reserve(ticket)
+            await mutation.rollback()
         assert await _reserve(ticket)
         assert await scheduler.fetchrow(
             "SELECT ticket, trigger_id, occurrence_at FROM test_schema.t105_reservation"
         ) == (ticket, trigger, D1)
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["cursor", "hold"])
+async def test_recovery_refuses_competing_search_progress(workspace, held):
+    history = await _seed(workspace, "done")
+    ticket = await _attest(history, "settled")
+    await _tick(workspace, history)
+    trigger = history["trigger_id"]
+    query = "SELECT enabled, next_due_at, search_from, search_hold FROM test_schema.task_triggers WHERE id=$1"
+    async with _login() as scheduler:
+        checkpoint = await scheduler.fetchrow("SELECT * FROM test_schema.t105_checkpoint")
+        async with scheduler.transaction():
+            progress = await scheduler.fetchrow(
+                """UPDATE test_schema.task_triggers SET search_from=$1,
+                    search_hold=CASE WHEN $2 THEN json_build_object(
+                        'reason','support','provider','vk','revision',revision,'principal',principal_id) END
+                    WHERE id=$3 RETURNING enabled, next_due_at, search_from, search_hold""",
+                D0,
+                held,
+                trigger,
+            )
+            assert tuple(progress[:3]) == (False, None, D0)
+            assert (progress["search_hold"] is not None) == held
+            # The broker must refuse even before the new cursor becomes visible.
+            assert not await _reserve(ticket)
+        assert not await _reserve(ticket)
+    await _restart_if_requested()
+    assert not await _reserve(ticket)
+    async with _login() as admin:
+        assert await admin.fetchrow(query, trigger) == progress
+        assert await admin.fetchrow("SELECT * FROM test_schema.t105_checkpoint") == checkpoint
+        assert not await admin.fetchval("SELECT count(*) FROM test_schema.t105_reservation")

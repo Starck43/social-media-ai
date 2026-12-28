@@ -105,6 +105,7 @@ JOIN test_schema.task_runs r ON r.tenant_id = p.tenant_id AND r.task_id = t.id A
     AND r.trigger_id = g.id AND r.principal_id = u.id AND r.payer_user_id = u.id
 JOIN test_schema.jobs j ON j.tenant_id = r.tenant_id AND j.id = r.job_id AND j.task_run_id = r.id
     AND j.job_type = 'task.execute' AND j.attempts = 1 AND j.started_at IS NOT NULL
+    AND j.initiated_by_user_id = r.principal_id
 JOIN test_schema.collected_items i ON i.tenant_id = s.tenant_id AND i.source_id = s.id AND i.run_id = j.id
 WHERE s.source_type = 'SEARCH' AND s.lane_private AND NOT s.is_active
     AND t.deleted_at IS NULL AND t.paused_at IS NULL AND t.status IN ('todo', 'in_progress')
@@ -113,6 +114,10 @@ WHERE s.source_type = 'SEARCH' AND s.lane_private AND NOT s.is_active
                     AND (x.task_id, x.revision, x.name) <> (t.id, b.revision, b.name))
     AND NOT EXISTS (SELECT FROM test_schema.task_runs x WHERE x.task_id = t.id AND x.id <> r.id
                     AND (x.trigger_id IS NOT NULL OR x.status <> 'done' OR x.job_id IS NOT NULL))
+    -- This witness covers only pre-batch history. A T166 cursor can outlive its Job,
+    -- and even a completed batch has no attested settlement in this protocol.
+    AND NOT EXISTS (SELECT FROM test_schema.task_search_batches x
+                    WHERE x.run_id = r.id OR (x.tenant_id, x.task_id, x.revision) = (t.tenant_id, t.id, p.revision))
     AND NOT EXISTS (SELECT FROM test_schema.jobs x WHERE x.task_run_id = r.id AND x.id <> j.id)
     AND NOT EXISTS (SELECT FROM test_schema.collected_items x WHERE x.run_id = j.id AND x.id <> i.id)
     AND NOT EXISTS (SELECT FROM test_schema.task_effect_receipts x WHERE x.tenant_id = t.tenant_id

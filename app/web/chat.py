@@ -256,13 +256,19 @@ def _enrich_message(msg) -> dict:
     else:
         content, options = split_quick_replies(msg.content)
         content = _render_assistant_content(content)
-    return {
+    result = {
         "id": msg.id,
         "role": msg.role,
         "content": content,
         "options": options,
         "created_at": _format_message_time(msg.created_at),
     }
+    if options:
+        from app.agent.quick_replies import confirmation_line
+
+        if review := confirmation_line(content):
+            result["confirmation"] = review
+    return result
 
 
 async def _confirmation_pending(session_id: int | None) -> bool:

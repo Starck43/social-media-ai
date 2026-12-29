@@ -19,7 +19,6 @@ from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.integrations.bitrix24.crm_read import CrmPage
 from app.integrations.catalog import CATALOG_VERSION
 from app.integrations.file_workspace.yandex_disk import DiskItem, DiskPage
 from app.integrations.task_resources import WorkspaceConnectionPin
@@ -124,22 +123,16 @@ def _patch_mail_imap(monkeypatch, messages: list[tuple[int, str, str]]):
 
 
 def _patch_crm_deals(monkeypatch, deals: list[dict]):
-    """Patch only the external Bitrix24 CRM reader boundary."""
+    """Patch only the external Bitrix24 API boundary so real CrmReader/CrmPage run."""
     monkeypatch.setenv("CRM_READ_RELEASED", "1")
     monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
 
-    class _FixtureCrmReader:
-        async def read(self, op, *, tenant_id, actor_id, connection_id, **kwargs):
-            assert op == "deals.list"
-            return CrmPage(
-                items=list(deals),
-                next_cursor=None,
-                watermark="2026-12-28T09:15:00+00:00",
-                evidence="fixture",
-                seen=None,
-            )
+    async def fake_call(*, tenant_id, actor_id, connection_id, method_name, params=None, session=None):
+        assert method_name == "crm.deal.list"
+        assert connection_id > 0
+        return {"result": list(deals)}
 
-    monkeypatch.setattr(task_run_crm, "_build_crm_reader", lambda *, budget=None: _FixtureCrmReader())
+    monkeypatch.setattr(task_run_crm.bitrix24_service, "call_method", fake_call)
 
 
 async def _setup_three_source_transaction(workspace, monkeypatch):

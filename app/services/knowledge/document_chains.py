@@ -1384,14 +1384,16 @@ async def load_document_chains(
     permissions or source grants are missing or revoked.
     """
     if session is None:
-        from app.core.database import with_db_session
+        from app.core.database import async_session_maker
 
-        return await with_db_session(load_document_chains)(
-            boundary=boundary,
-            page=page,
-            page_size=page_size,
-            max_runs=max_runs,
-        )
+        async with async_session_maker() as owned_session:
+            return await load_document_chains(
+                boundary=boundary,
+                page=page,
+                page_size=page_size,
+                max_runs=max_runs,
+                session=owned_session,
+            )
 
     from sqlalchemy import select
 
@@ -1415,7 +1417,7 @@ async def load_document_chains(
 
     task_rows = (
         await session.execute(
-            select(Task.id, Task.title).where(
+            select(Task.id, Task.title_encrypted).where(
                 Task.tenant_id == tenant_id,
                 task_service.visibility(actor_id, role),
             )
@@ -1424,7 +1426,7 @@ async def load_document_chains(
     if not task_rows:
         return paginate_chains([], page=page, page_size=page_size)
 
-    task_titles = {row.id: row.title for row in task_rows}
+    task_titles = {row.id: row.title_encrypted for row in task_rows}
     bounded_limit = max(1, min(int(max_runs), 500))
     runs = (
         await session.scalars(

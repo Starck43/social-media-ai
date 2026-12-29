@@ -685,3 +685,80 @@ async def test_revoked_access_cross_tenant_and_expired_runs_fail_closed(monkeypa
         allowed_boundaries=("cloud",),
     )
     assert revoked_items == []
+
+
+@pytest.mark.asyncio
+async def test_load_document_chains_without_session_opens_async_session(monkeypatch):
+    """Regression: load_document_chains(session=None) opens async_session_maker cleanly without self."""
+    import app.core.database as db_mod
+    import app.core.permissions as perm_mod
+    import app.services.planner.canonical_tasks as canonical_mod
+    import app.services.task_run_admission as admission_mod
+
+    lifecycle: list[str] = []
+
+    class _FakeExecResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    fake_run = NS(id=701, task_id=55, revision=2, effective_at=None)
+
+    class _FakeSession:
+        async def __aenter__(self):
+            lifecycle.append("enter")
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            lifecycle.append("exit")
+            return False
+
+        async def execute(self, stmt):
+            lifecycle.append("execute")
+            return _FakeExecResult([NS(id=55, title_encrypted="CRM сверка")])
+
+        async def scalars(self, stmt):
+            lifecycle.append("scalars")
+            return _FakeExecResult([fake_run])
+
+    async def fake_actor(session, action):
+        assert isinstance(session, _FakeSession)
+        return (1, 42, "owner")
+
+    async def fake_results(run_id, *, include_provenance=False, session=None):
+        assert run_id == 701 and include_provenance is True and isinstance(session, _FakeSession)
+        return {
+            "run_id": 701,
+            "items": [],
+            "sources": [],
+            "provenance": {"task_id": 55, "revision": 2, "run_id": 701, "sources": [], "groups": [], "files": []},
+            "crm": {
+                "summary": {"kind": "crm_summary", "entity_kind": "deal", "total_read": 1},
+                "connections": [
+                    {
+                        "kind": "crm_connection_result",
+                        "connection_id": 9,
+                        "provider": "bitrix24",
+                        "entity_kind": "deal",
+                        "status": "done",
+                        "count": 1,
+                        "preview_items": [{"external_id": "4821", "stage_id": "NEW", "currency_id": "RUB"}],
+                    }
+                ],
+            },
+        }
+
+    monkeypatch.setattr(db_mod, "async_session_maker", lambda: _FakeSession())
+    monkeypatch.setattr(canonical_mod.task_service, "_actor", fake_actor)
+    monkeypatch.setattr(canonical_mod.task_service, "action_allowed", lambda identity, action: True)
+    monkeypatch.setattr(perm_mod, "get_current_user", lambda: NS(id=42))
+    monkeypatch.setattr(perm_mod, "has_permission", lambda user, model, action: True)
+    monkeypatch.setattr(admission_mod.task_run_service, "results", fake_results)
+
+    result = await dc.load_document_chains(boundary="cloud", page=1, page_size=10)
+    assert lifecycle == ["enter", "execute", "scalars", "exit"]
+    assert result["total_items"] == 1
+    assert result["items"][0]["chain_key"] == "deal:4821"
+    assert result["items"][0]["slots"]["deal"][0]["task_title"] == "CRM сверка"

@@ -21,8 +21,6 @@ def workspace_contact_predicate():
             or_(
                 ContactIdentity.connection_id.is_not(None),
                 ContactIdentity.source_native_id_encrypted.is_not(None),
-                ContactIdentity.verified.is_(True),
-                ContactIdentity.kind.not_in(("email", "phone")),
             ),
         )
         .correlate(Contact)

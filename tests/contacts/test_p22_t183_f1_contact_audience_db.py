@@ -22,6 +22,7 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 async def test_legacy_profiles_do_not_become_public_when_connection_disappears(personal_world, monkeypatch):
+    monkeypatch.setattr(settings, "CONTACT_LOCAL_MERGE_ENABLED", True)
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     monkeypatch.setattr(settings, "PII_INDEX_KEY", Fernet.generate_key().decode())
     world = personal_world
@@ -94,6 +95,7 @@ async def test_bitrix_disconnect_or_missing_link_never_promotes_import(personal_
     from app.services.contacts.decisions import ContactDecisionUnavailable, decide_local_merge, propose_local_merge
     from app.services.crm.sync import BitrixSyncService
 
+    monkeypatch.setattr(settings, "CONTACT_LOCAL_MERGE_ENABLED", True)
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     monkeypatch.setattr(settings, "PII_INDEX_KEY", Fernet.generate_key().decode())
     world = personal_world
@@ -143,6 +145,8 @@ async def test_bitrix_disconnect_or_missing_link_never_promotes_import(personal_
             await session.flush()
             review_id = review.id
         assert (await contact_detail(manual))["display_name"] == "Manual"
+        await Contact.objects.attach_identity(manual, "phone", "+79991111111", verified=True)
+        assert {item["id"] for item in (await list_contacts())["items"]} == {manual}
         async with async_session_maker.begin() as session:
             # Historical bad association must not turn manual fields into imported fields.
             entity = await session.get(CrmEntity, entity_id)

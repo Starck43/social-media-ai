@@ -613,5 +613,6 @@ def test_workspace_contact_audience_never_infers_local_provenance_from_missing_c
     assert "workspace_shared IS true" in sql
     assert "source_native_id_encrypted IS NOT NULL" in sql
     assert "connection_id IS NOT NULL" in sql
-    assert "verified IS true" in sql
+    # Verified unbound manual identifiers are not provider-provenance by themselves.
+    assert "verified IS true" not in sql
     assert "crm_entities.contact_id" in sql

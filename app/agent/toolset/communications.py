@@ -111,8 +111,10 @@ async def contact_timeline(contact_id: int, limit: int = 20, cursor: str | None 
 
 async def propose_contact_merge(source_contact_id: int, target_contact_id: int) -> dict[str, Any]:
     from app.core.database import async_session_maker
-    from app.services.contacts.decisions import ContactDecisionUnavailable, propose_local_merge
+    from app.services.contacts.decisions import ContactDecisionUnavailable, local_merge_available, propose_local_merge
 
+    if not local_merge_available():
+        return {"code": "contact_merge_unavailable", "merged": False}
     try:
         async with async_session_maker.begin() as session:
             review_id = await propose_local_merge(session, source_contact_id, target_contact_id)

@@ -29,7 +29,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-QsSpx6a0USazT7nK7w8qXDgpSAPhFsb2XtpoLFQ5+X2yFN6hvCKnwEzN8M5FWaJb" crossorigin="anonymous"></script>
 <script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>
-    marked.setOptions({ breaks: true, gfm: true })
+    if (window.marked) marked.setOptions({ breaks: true, gfm: true })
 </script>
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 <script src="{{ static_v('js/chat.js') }}"></script>

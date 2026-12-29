@@ -12,7 +12,7 @@
     <script defer src="{{ static_v('js/ui-confirm.js') }}"></script>
     <script src="https://cdn.tailwindcss.com/3.4.17"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K" crossorigin="anonymous"></script>
     <script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>
-        tailwind.config = {
+        if (window.tailwind) tailwind.config = {
             darkMode: "class",
             theme: {
                 extend: {

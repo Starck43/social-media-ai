@@ -10,7 +10,7 @@ and evidence drawer handoff (`data_boundary` respected). Also mounts `/contacts/
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -45,6 +45,7 @@ from app.services.communications.triage_tasks import (
     triage_task_service,
 )
 from app.services.contacts.reconcile import suggest_contact_merges
+from app.services.contacts.workspace import list_contacts
 from app.services.knowledge.workspace import snippet_rows
 from app.tasks.cron import resolve_tz
 from app.web.contacts_merge import router as contacts_merge_router
@@ -60,26 +61,35 @@ async def contact_timeline_page(
     request: Request,
     contact_id: int = Path(..., gt=0),
     cursor: str | None = None,
+    channel: str | None = None,
 ):
     from app.models.managers.contact_manager import ContactUnavailable
 
+    channel = channel or None
     try:
         async with async_session_maker() as session:
-            page = await list_contact_messages(session, contact_id, limit=25, cursor=cursor)
+            page = await list_contact_messages(session, contact_id, limit=25, cursor=cursor, channel=channel)
     except PermissionError:
         raise HTTPException(403, "Contact unavailable") from None
     except ContactUnavailable:
         raise HTTPException(404, "Contact unavailable") from None
     except ValueError:
         raise HTTPException(400, "Invalid timeline cursor") from None
-    return render(request, "web/_contact_timeline.html", section="communications", timeline=page)
+    return render(
+        request,
+        "web/_contact_timeline.html",
+        section="communications",
+        timeline=page,
+        timeline_channel=channel or "",
+        channel_badges=CHANNEL_BADGES,
+    )
 
 
 @router.get("/communications")
 async def communications_page(
     request: Request,
     boundary: str = Query("cloud", pattern="^(local_only|company|cloud)$"),
-    tab: str = Query("inbox", pattern="^(inbox|outbox|contacts_merge)$"),
+    tab: Annotated[str, Query(pattern="^(inbox|contacts|outbox|contacts_merge)$")] = "inbox",
     channel: str | None = Query(None),
     triage_category: str | None = Query(None),
     contact_id: int | None = Query(None, gt=0),
@@ -94,7 +104,18 @@ async def communications_page(
     # defaults to non-archived rows, but an ordinary deep link must remain
     # usable; an explicitly supplied archive filter must constrain selection.
     archive_filter = False if is_archived is None else is_archived
-    evidence_rows = await snippet_rows("communication", boundary)
+    contact_page = {"items": [], "next_before_id": None}
+    if tab in {"outbox", "contacts", "contacts_merge"} and not perms_can(request, "unifiedmessage", "view"):
+        raise HTTPException(403, "Message access denied")
+    if tab == "contacts":
+        if not perms_can(request, "contact", "view"):
+            raise HTTPException(403, "Contact access denied")
+        try:
+            contact_page = await list_contacts(limit=50, before_id=before_id)
+        except (PermissionError, TenantContextError):
+            raise HTTPException(403, "Contact access denied") from None
+
+    evidence_rows = await snippet_rows("communication", boundary) if tab in {"inbox", "outbox"} else []
     inbox_threads: list[dict[str, Any]] = []
     next_before_id: int | None = None
     selected_thread_detail: dict[str, Any] | None = None
@@ -113,7 +134,7 @@ async def communications_page(
         norm_triage_cat or channel or contact_id or is_read is not None or q or before_id or is_archived is not None
     )
 
-    if current_tenant_id() is not None:
+    if tab == "inbox" and current_tenant_id() is not None:
         try:
             async with async_session_maker() as session:
                 page = await list_inbox_threads(
@@ -167,8 +188,7 @@ async def communications_page(
                         except Exception:  # noqa: BLE001
                             logger.warning("Failed to triage selected thread %s", active_thread_id, exc_info=True)
                             selected_thread_triage = None
-                if tab == "contacts_merge":
-                    merge_suggestions = await suggest_contact_merges(session, limit=50)
+
         except InboxItemUnavailable:
             raise HTTPException(status_code=404, detail="Thread unavailable") from None
         except (PermissionError, TenantContextError):
@@ -176,6 +196,15 @@ async def communications_page(
         except Exception:  # noqa: BLE001
             logger.warning("Failed to load communications page data", exc_info=True)
             inbox_load_error = True
+
+    if tab == "contacts_merge" and current_tenant_id() is not None:
+        try:
+            async with async_session_maker() as session:
+                merge_suggestions = await suggest_contact_merges(session, limit=50)
+        except (PermissionError, TenantContextError):
+            raise HTTPException(403) from None
+        except Exception:  # noqa: BLE001
+            logger.warning("Failed to load contact reconciliation suggestions", exc_info=True)
 
     service_ctx: dict[str, Any] = {}
     if (tab == "inbox" and not inbox_threads and not inbox_filter_active and not inbox_load_error) or (
@@ -193,6 +222,7 @@ async def communications_page(
         evidence_rows=evidence_rows,
         boundary=boundary,
         active_tab=tab,
+        contact_page=contact_page,
         channel_filter=channel or "",
         triage_category_filter=norm_triage_cat or "",
         triage_labels=TRIAGE_LABELS,

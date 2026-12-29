@@ -1,0 +1,51 @@
+{% from "web/_macros.html" import empty_state_card, work_picker %}
+{% from "web/_ui_components.html" import disclosure, section_banner, status_chip %}
+
+{% macro contact_directory(page, compact=false, can_update=false, can_view_history=false, csrf='') %}
+{% set standing_labels = {'normal': 'Обычный', 'important': 'Важный', 'low': 'Низкий'} %}
+{% set channels = {'email': 'Почта', 'telegram': 'Telegram', 'max': 'MAX', 'vk': 'ВКонтакте', 'phone': 'Телефон', 'bitrix24': 'Битрикс24'} %}
+{% if page.get('items') %}
+{% call section_banner(
+    'История по контактам' if compact else 'Адресная книга',
+    'Выберите контакт, чтобы увидеть сообщения из доступных аккаунтов.' if compact else 'Контакт не означает согласие на рассылку.'
+) %}
+<ul class="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label="Список контактов" data-contact-directory>
+{% for item in page.get('items') %}
+    <li class="ui-card ui-surface-subtle min-w-0 break-words space-y-3" data-contact-card="{{ item.id }}">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+            <h3 class="min-w-0 font-semibold [overflow-wrap:anywhere]">{{ item.display_name }}</h3>
+            {% if item.standing == 'important' %}{{ status_chip('Важный', 'warning') }}
+            {% elif item.standing == 'low' %}{{ status_chip('Низкий приоритет', 'muted') }}
+            {% endif %}
+        </div>
+        {% if item.preferred_channel %}<p class="ui-muted text-sm">Предпочтительный канал: {{ channels.get(item.preferred_channel, item.preferred_channel) }}</p>{% endif %}
+        <div class="flex flex-wrap items-center gap-2">
+            {% if compact or can_view_history %}<a class="ui-button{% if compact %} ui-button-primary{% endif %}" href="/web/communications/contacts/{{ item.id }}">История сообщений</a>{% endif %}
+            {% if can_update and not compact %}
+            {% call disclosure("Приоритет отправителя") %}
+                <form method="post" action="/web/contacts/{{ item.id }}/standing" class="flex flex-wrap items-center gap-2 p-2">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    {{ work_picker('standing', 'contact-standing-' ~ item.id, standing_labels.items()|list, item.standing, 'Приоритет отправителя') }}
+                    <button class="ui-button" type="submit">Сохранить</button>
+                </form>
+            {% endcall %}
+            {% endif %}
+        </div>
+    </li>
+{% endfor %}
+</ul>
+{% if page.next_before_id %}
+<nav class="mt-4" aria-label="Страницы контактов">
+    <a class="ui-button" href="{% if compact %}/web/communications?tab=contacts&amp;{% else %}/web/contacts?{% endif %}before_id={{ page.next_before_id }}">Следующие контакты</a>
+</nav>
+{% endif %}
+{% endcall %}
+{% else %}
+{{ empty_state_card(
+    'Контактов на этой странице нет',
+    hint='История появится у контактов с подтверждёнными личными сообщениями. Другие сообщения остаются в цепочках.' if compact else 'Здесь отображаются сохранённые контакты пространства. Подключение сервиса само по себе не заполняет адресную книгу.',
+    art='contacts',
+    attrs={'data-contacts-empty': ''}
+) }}
+{% endif %}
+{% endmacro %}

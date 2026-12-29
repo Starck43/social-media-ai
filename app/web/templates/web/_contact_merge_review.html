@@ -1,0 +1,17 @@
+{% if contact_merge_review|default([]) %}
+<section id="contact-merge-review" class="ui-card" aria-labelledby="contact-merge-review-title">
+  <h2 id="contact-merge-review-title">Предложения по контактам</h2>
+  {% for row in contact_merge_review %}
+  <article>
+    <p>Объединить «{{ row.source }}» с «{{ row.target }}»? Останется карточка «{{ row.target }}».</p>
+    <form method="post" action="/web/contacts/review/{{ row.id }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="workspace_id" value="{{ contact_merge_workspace }}">
+      <input type="hidden" name="origin" value="{{ 'today' if request.url.path == '/web/' else 'contacts' }}">
+      <button class="ui-button ui-button--primary" name="decision" value="approve">Объединить</button>
+      <button class="ui-button" name="decision" value="reject">Отклонить</button>
+    </form>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}

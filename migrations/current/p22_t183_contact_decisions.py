@@ -31,9 +31,7 @@ def upgrade():
             for side in ("source", "target")
         ),
         sa.CheckConstraint("source_contact_id != target_contact_id", name="ck_contact_decision_distinct"),
-        sa.CheckConstraint(
-            "state IN ('pending', 'approved', 'rejected', 'stale')", name="ck_contact_decision_state"
-        ),
+        sa.CheckConstraint("state IN ('pending', 'approved', 'rejected', 'stale')", name="ck_contact_decision_state"),
         schema=S,
     )
     op.create_index(

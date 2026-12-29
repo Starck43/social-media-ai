@@ -41,6 +41,7 @@
 {% endif %}
 {% endblock %}
 {% block content %}
+{% include "web/_contact_merge_review.html" %}
 {% from "web/_today_agenda.html" import agenda_list with context %}
 {% macro today_view_inputs(today) -%}
     <input type="hidden" name="scope" value="{{ today.scope }}">

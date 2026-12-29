@@ -172,7 +172,9 @@ async def decide_local_merge(session, decision_id, *, approve):
             row.state = "stale"
         else:
             # Deliberate survivor selection preserves all of the survivor's editable fields.
-            choices = dict.fromkeys(("display_name", "notes", "birthday", "anniversary", "standing", "preferred_channel"), "target")
+            choices = dict.fromkeys(
+                ("display_name", "notes", "birthday", "anniversary", "standing", "preferred_channel"), "target"
+            )
             await merge_contacts(
                 session,
                 source_contact_id=row.source_contact_id,
@@ -183,3 +185,18 @@ async def decide_local_merge(session, decision_id, *, approve):
             row.state = "approved"
     await session.flush()
     return row.state
+
+
+async def review_context():
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.core.database import async_session_maker
+
+    try:
+        async with async_session_maker() as session:
+            rows = await list_local_merge_decisions(session)
+    except (PermissionError, SQLAlchemyError):
+        return {}
+    from app.core.tenant_context import current_tenant_id
+
+    return {"contact_merge_review": rows, "contact_merge_workspace": current_tenant_id()}

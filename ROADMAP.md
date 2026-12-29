@@ -29,8 +29,8 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### Parallel follow-ups independent of T11
 
-- [P23-T09-F1](docs/tasks/p23-t09-f1.md) Isolate the historical 0160 downgrade regression — **IN_PROGRESS** · Local coordinator · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · Database · needs T09
-- [P23-T10-F1](docs/tasks/p23-t10-f1.md) Verify disk evidence and disclose the Documents history window — **IN_PROGRESS** · Local coordinator · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · Documents · needs T10
+- [P23-T09-F1](docs/tasks/p23-t09-f1.md) Isolate the historical 0160 downgrade regression — **READY** · Local coordinator · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · Database · needs T09
+- [P23-T10-F1](docs/tasks/p23-t10-f1.md) Verify disk evidence and disclose the Documents history window — **READY** · Local coordinator · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · Documents · needs T10
 
 #### W5 · Integration
 

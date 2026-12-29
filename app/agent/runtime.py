@@ -1432,6 +1432,7 @@ _ADVISORY_BLOCKED_NON_CONFIRM_TOOLS = frozenset(
         "documents_entry_run",
         "memory_set",
         "llm_model_test",
+        "propose_contact_merge",
     }
 )
 

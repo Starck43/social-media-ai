@@ -423,3 +423,54 @@ async def test_activation_uses_workspace_schedule_capacity(workspace, monkeypatc
             await _confirm(after)
         assert await _reason(after) == "activation_required"
     assert not await _runs(after)
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "rejected", "cancelled", "stale"])
+async def test_join_ignores_only_decision_excluded_unconfirmed_draft(workspace, outcome):
+    plan = mail_plan(*await _connection(workspace))
+    with workspace.scope():
+        complete = await task_service.create(CreateTask(title="Independent"))
+        approval = await task_service.create(CreateTask(title="Review"))
+        proposal = await task_decision_service.propose(
+            approval.id,
+            expected_version=approval.version,
+            reviewer_id=workspace.user.id,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            reason="Review branch",
+        )
+        draft = await _link(
+            await _publish(plan, "Unconfirmed branch"),
+            (
+                approval,
+                {
+                    "requires": "accepted" if outcome == "rejected" else "rejected",
+                    "decision_id": int(proposal.split(":")[1]),
+                },
+            ),
+        )
+        join = await _link(
+            await _publish(plan, "Join"), (complete, {"requires": "success"}), (draft, {"requires": "success"})
+        )
+        await _confirm(join)
+        await task_service.complete(complete.id, complete.version)
+    await _tick(workspace)
+    assert not await _runs(draft, join)
+    with workspace.scope():
+        choice = "rejected" if outcome == "rejected" else "accepted"
+        preview = await task_decision_service.preview(approval.id, proposal, outcome=choice)
+        await task_decision_service.decide(approval.id, confirmation=preview["confirmation"], reason="Reviewed")
+        if outcome in {"cancelled", "stale"}:
+            async with async_session_maker() as db, db.begin():
+                task = await db.get(Task, approval.id)
+                if outcome == "cancelled":
+                    task.status = "cancelled"
+                else:
+                    task.version += 1
+    await asyncio.gather(_tick(workspace), _tick(workspace))
+    with workspace.scope():
+        assert await _reason(draft) == "activation_required"
+    if outcome in {"accepted", "rejected"}:
+        (run,) = await _runs(draft, join)
+        assert run.task_id == join.id
+    else:
+        assert not await _runs(draft, join)

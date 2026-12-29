@@ -6,7 +6,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 
 ## Plan
 
-1. [P23-T01](../tasks/p23-t01.md) — Agent suggests one task or a chain.
+1. [P23-T01](../audit/p23/p23-t01.md) — DONE 2026-12-29. Chat advice and explicit launch consent (0b3ec3e77).
 2. [P23-T02](../audit/p23/p23-t02.md) — DONE 2026-12-29. Compatible resource selection and execution checks (1de6664ed).
 3. [P23-T03](../audit/p23/p23-t03.md) — DONE 2026-12-29. Task tabs, scoped search and draft protection (f45960619).
 4. [P23-T04](../tasks/p23-t04.md) — Scoped folder access and connector dialogs.

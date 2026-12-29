@@ -19,13 +19,9 @@ No open items.
 
 ### Priority P1
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · Start T01 first. T02 and T03 can start alongside it.
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01, T02 and T03 are accepted. Follow the dependencies in each open row.
 W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
 Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
-
-#### W1 · Start independently
-
-- [P23-T01](docs/tasks/p23-t01.md) Agent suggests one task or a chain — **READY** · Astra (local follow-up) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · Agent · P22-T179 accepted
 
 #### W2 · Access, dependencies and execution
 

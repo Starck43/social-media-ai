@@ -1,12 +1,18 @@
 if (typeof window !== 'undefined' && window.parent !== window) {
     window.__pendingTaskEditorPrompt = null;
     window.__pendingTaskSuggestions = null;
+    window.__pendingResourcePickerHost = null;
     window.addEventListener('message', (event) => {
         if (event.origin !== window.location.origin || event.source !== window.parent) return;
         if (event.data?.type === 'task-editor-prompt' && typeof event.data.text === 'string') {
             window.__pendingTaskEditorPrompt = event.data.text;
         } else if (event.data?.type === 'task-chat:set-suggestions' && Array.isArray(event.data.suggestions)) {
             window.__pendingTaskSuggestions = { taskId: event.data.taskId, suggestions: event.data.suggestions };
+        } else if (event.data?.type === 'task-chat:resource-host-ready' && Array.isArray(event.data.operations)) {
+            window.__pendingResourcePickerHost = {
+                taskId: Number(event.data.taskId),
+                operations: event.data.operations.filter((op) => typeof op === 'string'),
+            };
         }
     });
 }
@@ -41,6 +47,7 @@ function chatApp() {
             savedCursor: window.__chatSavedCursor || null,
             conversationTabs: window.__chatConversationTabs || [],
             taskSuggestions: [],
+            resourcePickerHost: null,
             conversationRequest: 0,
             conversationLoading: false,
             taskIntroVisible: false,
@@ -129,10 +136,34 @@ function chatApp() {
                         window.__pendingTaskSuggestions = null;
                         applyTaskSuggestions(queuedSuggestions);
                     }
+                    const applyResourcePickerHost = (payload) => {
+                        if (!payload || this.conversation?.kind !== 'task' ||
+                            Number(payload.taskId) !== Number(this.conversation.task_id) ||
+                            !Array.isArray(payload.operations)) return;
+                        this.resourcePickerHost = {
+                            taskId: Number(payload.taskId),
+                            operations: payload.operations.filter((op) => typeof op === 'string'),
+                        };
+                    };
+                    if (window.__pendingResourcePickerHost) {
+                        const queuedHost = window.__pendingResourcePickerHost;
+                        window.__pendingResourcePickerHost = null;
+                        applyResourcePickerHost(queuedHost);
+                    }
+                    if (this.conversation?.kind === 'task' && this.conversation?.task_id) {
+                        window.parent.postMessage(
+                            { type: 'task-chat:probe-resource-host', taskId: Number(this.conversation.task_id) },
+                            window.location.origin
+                        );
+                    }
                     window.addEventListener('message', (event) => {
                         if (event.origin !== window.location.origin || event.source !== window.parent) return;
                         if (event.data?.type === 'task-chat:set-suggestions') {
                             applyTaskSuggestions(event.data);
+                            return;
+                        }
+                        if (event.data?.type === 'task-chat:resource-host-ready') {
+                            applyResourcePickerHost(event.data);
                             return;
                         }
                         if (typeof event.data?.text !== 'string') return;
@@ -146,7 +177,7 @@ function chatApp() {
                 this.syncCardsFromState();
                 this.loadWorkspaceTasks();
                 if (this.workspaceTab !== 'context') this.loadWorkspacePanel();
-                // Event delegation for JSON copy buttons (added via x-html)
+                // Event delegation for JSON copy buttons and embedded T08 resource handoff links
                 document.addEventListener('click', (e) => {
                     const btn = e.target.closest('[data-copy-json]')
                     if (btn) {
@@ -157,6 +188,43 @@ function chatApp() {
                             btn.innerHTML = '✓'
                             setTimeout(() => { btn.innerHTML = orig }, 1500)
                         }).catch(() => { this.notice = 'Не удалось скопировать. Выделите текст сообщения вручную.' })
+                        return
+                    }
+                    const link = e.target.closest('a[href]')
+                    if (link && window.parent !== window && this.conversation?.kind === 'task' && this.conversation?.task_id) {
+                        let parsed = null
+                        try { parsed = new URL(link.getAttribute('href'), window.location.origin) } catch (_) { parsed = null }
+                        const taskId = Number(this.conversation.task_id)
+                        if (parsed && parsed.origin === window.location.origin
+                            && parsed.pathname === `/web/tasks/${taskId}/automation`
+                            && parsed.searchParams.get('step') === 'documents') {
+                            e.preventDefault()
+                            if (this.resourcePickerHost?.taskId === taskId
+                                && this.resourcePickerHost.operations.includes('disk.list_folder')) {
+                                window.parent.postMessage(
+                                    {
+                                        type: 'task-chat:open-resource-picker',
+                                        taskId,
+                                        operation: 'disk.list_folder',
+                                        href: parsed.pathname + parsed.search,
+                                    },
+                                    window.location.origin
+                                )
+                                return
+                            }
+                            // Delegated compose host has no inline T08 picker listener;
+                            // navigate the same-origin parent directly while preserving drawer embedded state.
+                            let targetHref = `/web/tasks/${taskId}/automation?step=documents`
+                            try {
+                                if (window.parent.location.origin === window.location.origin) {
+                                    const parentEmbedded = new URLSearchParams(window.parent.location.search).get('embedded') === '1'
+                                    if (parentEmbedded) targetHref += '&embedded=1'
+                                    window.parent.location.assign(targetHref)
+                                    return
+                                }
+                            } catch (_) { /* Cross-origin parent fallback handled below. */ }
+                            window.location.assign(targetHref)
+                        }
                     }
                 })
                 // The page scrolls inside .shell-content, not window: listen there.

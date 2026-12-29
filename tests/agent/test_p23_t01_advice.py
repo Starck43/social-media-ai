@@ -1408,14 +1408,11 @@ async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch,
     async def create_task(request):
         assert request.title == "Договоры"
         calls.append("create")
+        if action == "error":
+            raise PermissionError("task_create_denied")
         if action == "invalid":
             return {"id": True, "version": 1}
         return {"id": 17, "title": request.title, "version": 1}
-
-    async def rejected_call(name, args):
-        assert name == "work_task_create" and args == create_args
-        calls.append("create")
-        return {"error": "Permission denied", "code": "work_task_denied"}
 
     async def publish_task(task_id, *, expected_version, raw_json, request_key):
         assert (task_id, expected_version, json.loads(raw_json), request_key) == (17, 1, publish_args["plan"], "once")
@@ -1427,8 +1424,6 @@ async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch,
         row = next(row for row in session.history if row.get("tool_call_id") == pending["tool_call_id"])
         row["content"] = body
 
-    if action == "error":
-        monkeypatch.setattr(runtime, "call_tool", rejected_call)
     monkeypatch.setattr(agent_sessions, "consume_pending_confirmation", consume)
     monkeypatch.setattr(canonical_tasks.task_service, "create", create_task)
     monkeypatch.setattr(canonical_tasks.task_service, "get", lambda task_id: _async_val(SimpleNamespace(version=1)))
@@ -1449,6 +1444,8 @@ async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch,
     else:
         reply = await runtime.handle_web_message("Да", **chat)
         assert calls == ["create"]
+        if action == "error":
+            assert "нет прав на изменение этой задачи" in reply
         if action == "approve":
             assert "сразу запустить задачу №17" in reply
             assert session.state["pending_confirmation"]["args"] == publish_args

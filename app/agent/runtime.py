@@ -1054,7 +1054,9 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                     # for anything else, so a stale marker changes no data.
                     await _patch_session_state(session, {"task_saved": marker})
                 if not resume_options and pending.get("launch_requested") is True:
-                    resume_options["launch_requested"] = True
+                    created_id = result.get("id") if isinstance(result, dict) else None
+                    if pending["name"] != "work_task_create" or (type(created_id) is int and created_id > 0):
+                        resume_options["launch_requested"] = True
             except Exception as e:  # noqa: BLE001
                 _log_runtime_failure(logging.WARNING, "agent_confirmed_tool_failed", e)
                 if pending["name"] == "source_delete":

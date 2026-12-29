@@ -333,6 +333,19 @@ async def editor_options():
         "scenario_defaults": scenario_defaults,
         "can_create_scenario": can_analyze and _allowed("agentscenario", ActionType.CREATE),
         "can_digest": _allowed("digestrun", ActionType.CREATE),
+        "contact_adoption_workspace": (
+            identity[0]
+            if getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False)
+            and all(
+                _allowed(resource, action)
+                for resource, action in (
+                    ("contact", ActionType.VIEW),
+                    ("contact", ActionType.UPDATE),
+                    ("unifiedmessage", ActionType.VIEW),
+                )
+            )
+            else None
+        ),
     }
 
 
@@ -1099,6 +1112,16 @@ async def prepare_plan(
     session, task, form, *, confirmation=None, direct_publish=False, browser_session=None, creating=False
 ):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
+    current = None if creating else await execution_plan_service._revision(session, task)
+    if current is not None:
+        from app.core.pii import decrypt_pii
+
+        stored_plan = json.loads(decrypt_pii(current.definition_encrypted))["plan"]
+        if any(step.get("operation") == "contacts.adopt_profiles" for step in stored_plan.get("steps", ())):
+            if form.get("mail_grants_present") != "yes" or form.get("task_type") != "mail":
+                raise ExecutionPlanError("sink_unavailable")
+            _decode_editor_plan(current)  # Refuse replacing a custom multi-stage plan.
+            await _require_editor_adoption_grants(session, identity, current)
     plan, sources = await editor_plan(
         session, identity, form, task_id=task.id, browser_session=browser_session, creating=creating
     )
@@ -1341,10 +1364,13 @@ def _decode_editor_plan(stored) -> dict:
             values["scenario_id"] = crm_step.scenario_id
             values["crm_scenario_id"] = str(crm_step.scenario_id)
         return values
-    if [step.operation for step in steps] in (
+    adoption_step = steps[-1] if steps and steps[-1].operation == "contacts.adopt_profiles" else None
+    mail_steps = steps[:-1] if adoption_step is not None else steps
+    if [step.operation for step in mail_steps] in (
         ["messages.read_connected", "messages.group_by_sender"],
         ["messages.read_connected", "messages.group_by_sender", "messages.triage"],
     ):
+        steps = mail_steps
         expected_steps = [
             {"name": "read", "operation": "messages.read_connected"},
             {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
@@ -1365,6 +1391,18 @@ def _decode_editor_plan(stored) -> dict:
                 triage_step_expected["parameters"] = dict(steps[2].parameters)
             expected_steps.append(triage_step_expected)
             triage_params_obj = parse_step_parameters("messages.triage", steps[2].parameters)
+        if adoption_step is not None:
+            if steps[0].account_scope != "selected":
+                raise ValueError("unsupported_editor_plan")
+            adoption_params = parse_step_parameters("contacts.adopt_profiles", adoption_step.parameters)
+            expected_steps.append(
+                {
+                    "name": "adopt",
+                    "operation": "contacts.adopt_profiles",
+                    "inputs": {"messages": ["read"]},
+                    "parameters": {"grant_refs": list(adoption_params.grant_refs)},
+                }
+            )
         expected = parse_execution_plan(
             json.dumps(
                 {
@@ -1381,6 +1419,8 @@ def _decode_editor_plan(stored) -> dict:
             "mail_connection_ids": [str(cid) for cid in steps[0].connection_ids],
             **schedule_values,
         }
+        if adoption_step is not None:
+            values["mail_grant_refs"] = list(adoption_params.grant_refs)
         if triage_scenario_id:
             values["scenario_id"] = triage_scenario_id
             values["mail_scenario_id"] = str(triage_scenario_id)
@@ -1496,6 +1536,11 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     }
     if not detail or identity is None:
         return coarse, []
+    if values.get("mail_grant_refs"):
+        try:
+            await _require_editor_adoption_grants(session, identity, stored)
+        except (ExecutionPlanError, PermissionError, ValueError):
+            return coarse, []
     if values.get("scenario_id"):
         from app.services.task_chat import _may_view_scenario
 
@@ -1528,6 +1573,17 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     return values, [source_summary(source["name"], source.get("source_type")) for source in sources]
 
 
+async def _require_editor_adoption_grants(session, identity, stored):
+    """An editable grant plan may expose opaque refs only to their current authorized actor."""
+    from app.core.pii import decrypt_pii
+    from app.services.task_contact_evidence import validate_plan_contact_grants
+
+    plan = parse_execution_plan(json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"]))
+    for step in plan.steps:
+        if step.operation == "contacts.adopt_profiles":
+            await validate_plan_contact_grants(session, identity, plan, step)
+
+
 async def load_editor_task(task_id, *, session=None):
     """Read only the editor's supported plan shape and protect other plans from replacement."""
     if session is None:
@@ -1541,6 +1597,8 @@ async def load_editor_task(task_id, *, session=None):
     item = task_service.project(task)
     stored = await execution_plan_service._revision(session, task)
     values = _decode_editor_plan(stored)
+    if values.get("mail_grant_refs"):
+        await _require_editor_adoption_grants(session, identity, stored)
     if "disk_key" in values and not (_allowed("plannertask", ActionType.VIEW) and _allowed("source", ActionType.VIEW)):
         raise PermissionError("source_view_required")
     if "disk_key" in values:
@@ -1611,8 +1669,10 @@ async def save_inline_plan_if_changed(session, task_id: int, form, *, browser_se
             ):
                 return False
             raise ValueError("disk_removal_required")
-    await save_subscription(session, task.id, form)
     old_def = json.loads(decrypt_pii(stored.definition_encrypted))
+    if any(step.get("operation") == "contacts.adopt_profiles" for step in old_def["plan"].get("steps", ())):
+        raise ExecutionPlanError("sink_unavailable")
+    await save_subscription(session, task.id, form)
     current_raw = json.dumps(old_def["plan"], sort_keys=True)
     plan, _ = await editor_plan(session, identity, form, task_id=task.id, browser_session=browser_session)
     new_raw = json.dumps(plan, sort_keys=True)
@@ -1689,7 +1749,23 @@ async def mail_plan(session, identity, form):
     if len(set(ids)) != len(ids):
         raise ValueError("mail_connection_required")
     read = {"name": "read", "operation": "messages.read_connected", "account_scope": "selected", "connection_ids": ids}
-    await account_scope(session, identity[0], identity[1], Step(**{**read, "connection_ids": tuple(ids)}))
+    raw_refs = form.getlist("mail_grant_refs") if hasattr(form, "getlist") else form.get("mail_grant_refs", [])
+    refs = ()
+    if raw_refs:
+        from app.services.task_contact_evidence import validate_contact_grant_refs
+
+        if (
+            form.get("mail_grants_present") != "yes"
+            or not getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False)
+            or not all(_allowed("contact", action) for action in (ActionType.VIEW, ActionType.UPDATE))
+        ):
+            raise ExecutionPlanError("sink_unavailable")
+        refs = validate_contact_grant_refs(raw_refs)
+    read_step = Step(**{**read, "connection_ids": tuple(ids)})
+    if refs:
+        await account_scope(session, identity[0], identity[1], read_step, direct_mail_only=True)
+    else:
+        await account_scope(session, identity[0], identity[1], read_step)
     steps = [
         read,
         {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
@@ -1732,6 +1808,15 @@ async def mail_plan(session, identity, form):
             }
             paid_triage_approved = validated_triage.paid_classification_enabled()
         steps.append(triage_step)
+    if refs:
+        steps.append(
+            {
+                "name": "adopt",
+                "operation": "contacts.adopt_profiles",
+                "inputs": {"messages": ["read"]},
+                "parameters": {"grant_refs": list(refs)},
+            }
+        )
     plan_payload = {
         "bindings": [],
         "steps": steps,
@@ -1739,6 +1824,11 @@ async def mail_plan(session, identity, form):
     }
     if paid_triage_approved:
         plan_payload["pay_with_own_account"] = True
+    if refs:
+        from app.services.task_contact_evidence import validate_plan_contact_grants
+
+        compiled = parse_execution_plan(json.dumps(plan_payload))
+        await validate_plan_contact_grants(session, identity, compiled, compiled.steps[-1])
     return plan_payload, [{"name": f"Переписка · выбрано аккаунтов: {len(ids)}"}]
 
 

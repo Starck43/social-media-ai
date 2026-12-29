@@ -123,6 +123,7 @@ async def save_existing(request, task_id):
             "collection_engagement_types",
             "crm_connection_ids",
             "mail_connection_ids",
+            "mail_grant_refs",
         ),
     )
     intent = form.get("intent", "save")

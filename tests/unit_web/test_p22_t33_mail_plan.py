@@ -25,6 +25,7 @@ async def test_mail_preview_does_not_require_a_source_pin(monkeypatch):
         "trigger": {"type": "once"},
     }
     monkeypatch.setattr(task_editor.task_service, "action_actor", AsyncMock(return_value=(1, 2, "member")))
+    monkeypatch.setattr(task_editor.execution_plan_service, "_revision", AsyncMock(return_value=None))
     monkeypatch.setattr(
         task_editor, "mail_plan", AsyncMock(return_value=(plan, [{"name": "Переписка из всех подключённых аккаунтов"}]))
     )

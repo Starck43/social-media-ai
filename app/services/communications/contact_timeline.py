@@ -10,7 +10,7 @@ from email.utils import getaddresses
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import and_, or_, select, tuple_
+from sqlalchemy import and_, func, or_, select, tuple_
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -188,6 +188,94 @@ async def _actor(session):
     if ("contact", ActionType.VIEW) not in workspace_grants(role):
         raise PermissionError("Contact access denied")
     return tenant, actor
+
+
+def _directory_cursor(scope, anchor):
+    return _codec(scope).encrypt(json.dumps(anchor).encode()).decode()
+
+
+def _directory_anchor(scope, cursor):
+    if not isinstance(cursor, str) or not 1 <= len(cursor) <= 512:
+        raise ValueError("invalid_cursor")
+    try:
+        anchor = json.loads(_codec(scope).decrypt(cursor.encode(), ttl=86400))
+        if type(anchor) is not int or anchor <= 0:
+            raise ValueError("invalid_cursor")
+        return anchor
+    except (InvalidToken, TypeError, ValueError):
+        raise ValueError("invalid_cursor") from None
+
+
+def _peer_label(msg):
+    # This value comes only from the exact admitted message, not the shared/merged
+    # contact's label or agent cache. Do not trust a display name in a mail header.
+    if msg.channel == "email":
+        header = msg.sender_encrypted if msg.direction == "inbound" else msg.recipient_encrypted
+        return getaddresses([header or ""])[0][1][:320]
+    return "Telegram · " + msg.original_id.partition(":")[0]
+
+
+async def personal_contact_page(session, *, limit=50, cursor=None):
+    tenant, actor = await _actor(session)
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("invalid_page")
+    scope = ("personal-contact-directory-v1", tenant, actor)
+    anchor = _directory_anchor(scope, cursor) if cursor is not None else None
+    m = UnifiedMessage
+    base = _candidates(tenant, actor)
+    if anchor is not None:
+        base = base.where(m.contact_id < anchor)
+    # Scan bounded distinct contacts, then at most the same 100 recent candidates
+    # used by contact_page for each. The exact identity check is batched in _linked.
+    window = min(100, max(32, 2 * limit))
+    ids_stmt = (
+        base.with_only_columns(m.contact_id, maintain_column_froms=True)
+        .distinct()
+        .order_by(m.contact_id.desc())
+        .limit(window + 1)
+    )
+    candidate_ids = list((await session.scalars(ids_stmt)).all())
+    selected = candidate_ids[:window]
+    if not selected:
+        return {"items": [], "next_cursor": None}
+
+    ranked = (
+        base.where(m.contact_id.in_(selected))
+        .with_only_columns(
+            m.id,
+            func.row_number().over(partition_by=m.contact_id, order_by=m.id.desc()).label("witness_rank"),
+            maintain_column_froms=True,
+        )
+        .subquery()
+    )
+    candidates = (
+        base.join(ranked, ranked.c.id == m.id)
+        .where(ranked.c.witness_rank <= 100)
+        .order_by(m.contact_id.desc(), m.id.desc())
+    )
+    rows = await _linked(session, tenant, (await session.execute(candidates)).all())
+    by_contact = {}
+    for msg, _, account in rows:
+        by_contact.setdefault(
+            msg.contact_id,
+            {
+                "id": msg.contact_id,
+                "display_name": _peer_label(msg),
+                "channel": msg.channel,
+                "account_label": account.label,
+            },
+        )
+    items = list(by_contact.values())[:limit]
+    if len(by_contact) > limit:
+        boundary = items[-1]["id"]
+    elif len(candidate_ids) > window:
+        boundary = selected[-1]
+    else:
+        boundary = None
+    return {
+        "items": items,
+        "next_cursor": _directory_cursor(scope, boundary) if boundary is not None else None,
+    }
 
 
 async def contact_page(session, contact_id, *, channel=None, limit=50, before_id=None, cursor=None):

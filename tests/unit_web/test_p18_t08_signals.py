@@ -6,6 +6,7 @@ import pytest
 from bs4 import BeautifulSoup
 from playwright.sync_api import expect, sync_playwright
 
+from tests.shared.browser_folder_fixtures import ORIGIN, PICKER, Progress
 from tests.shared.settings_layout_fixtures import ROOT, environment
 from tests.unit_web.test_connection_settings_attention import settings_context
 from tests.unit_web.test_p20_t08_chat_workspace import _build_jinja_env, _chat_page_context
@@ -33,12 +34,12 @@ def test_one_local_entry_offers_browser_and_keeps_desktop_gated():
     ctx.update(card=local, service_state="unavailable", source_connect="local_gateway", settings_dialog=True)
     detail = environment().get_template("web/_source_connect_card.html")
     card = BeautifulSoup(detail.render(**ctx), "html.parser")
-    (button,) = card.select('a[href="/web/browser-folders"]')
-    assert button["target"] == "_blank" and "noopener" in button["rel"]
+    (button,) = card.select("button[data-browser-folder]")
+    assert button["type"] == "button" and not card.select('a[href*="/web/browser-folders"]')
     assert "Через приложение" in card.get_text() and "пока недоступен" in card.get_text()
     assert not card.select("input, form")
     local["plan_allowed"] = False
-    assert "/web/browser-folders" not in detail.render(**ctx)
+    assert "data-browser-folder" not in detail.render(**ctx)
 
 
 @pytest.mark.parametrize("width,theme", [(360, "dark"), (1440, "light")])
@@ -65,6 +66,16 @@ def test_live_incident_recovery_and_scope(width, theme):
                     browser_pauses=alerts,
                 )
             )
+        if url.path == "/web/browser-folders/status":
+            assert url.query == "task_id=42"
+            return route.fulfill(
+                json={
+                    "user_id": 101,
+                    "tenant_id": 7,
+                    "can_start": False,
+                    "items": [{**PAUSE, "state": "paused"}],
+                }
+            )
         if url.path == "/web/":
             return route.fulfill(content_type="text/html", body=doc)
         return route.abort()
@@ -80,10 +91,17 @@ def test_live_incident_recovery_and_scope(width, theme):
         expect(banner).to_be_visible(timeout=1500)
         expect(banner).to_contain_text("Задача №42")
         expect(banner).to_contain_text("Обработано файлов: 27")
-        dest = "/web/browser-folders?folder_id=" + PAUSE["folder_id"] + "&task_id=42"
-        expect(banner.locator("a")).to_have_attribute("href", dest)
+        button = banner.locator("button")
+        expect(button).to_have_attribute("data-browser-folder", PAUSE["folder_id"])
+        expect(button).to_have_attribute("data-browser-task", "42")
         assert banner.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-        assert page.evaluate("bell.rows().map(r => r.destination)") == [dest]
+        assert page.evaluate("bell.rows().map(r => [r.folder_id, r.task_id])") == [[PAUSE["folder_id"], 42]]
+        button.click()
+        expect(page.locator("[data-bf=progress]")).to_contain_text("в том браузере")
+        expect(page.locator("[data-bf=choose]")).to_be_disabled()
+        page.keyboard.press("Escape")
+        expect(button).to_be_focused()
+        assert len(page.context.pages) == 1
         page.evaluate("bell.filter='action'; bell.preferences.connections=false")
         assert page.evaluate("bell.rows().length") == 0
         expect(banner).to_be_visible()
@@ -110,18 +128,19 @@ def test_folder_excerpt_requires_the_same_chat_and_never_auto_sends():
             **_chat_page_context(conversation={"available": True, "value": "task:42", "task_id": 42, "kind": "task"})
         )
     )
+    progress = Progress(task_id=42, user_id=1, tenant_id=1, csrf="csrf-token")
     posts = []
 
     def serve(route):
         url = urlsplit(route.request.url)
+        if url.path.startswith("/web/browser-folders/"):
+            return progress.route(route)
         if route.request.method == "POST":
             posts.append(url.path)
-        if url.hostname != "today.invalid":
+        if not route.request.url.startswith(ORIGIN + "/"):
             return route.abort()
         if url.path == "/web/chat":
             return route.fulfill(content_type="text/html", body=doc)
-        if url.path == "/web/browser-folders":
-            return route.fulfill(content_type="text/html", body="<body>Folder</body>")
         if url.path.startswith("/static/") and (ROOT / "app" / url.path[1:]).is_file():
             return route.fulfill(path=ROOT / "app" / url.path[1:])
         return route.abort()
@@ -130,29 +149,36 @@ def test_folder_excerpt_requires_the_same_chat_and_never_auto_sends():
         browser = runtime.chromium.launch()
         page = browser.new_page(viewport={"width": 360, "height": 780})
         page.context.route("**/*", serve)
-        page.set_default_timeout(3000)
-        page.goto(SITE + "/web/chat")
+        page.add_init_script(PICKER)
+        page.set_default_timeout(4000)
+        page.goto(ORIGIN + "/web/chat")
         assert page.locator('[aria-label="Найти на локальном диске"]').count() == 1
-        page.evaluate("""() => {
+        page.evaluate("""async () => {
             window.chat = chatApp();
             chat.$refs = {input: document.getElementById('chat-message-input')};
             chat.$nextTick = fn => requestAnimationFrame(fn);
             chat.$refs.input.value = 'Сравни';
+            await write('private.txt', 'согласованный фрагмент');
+            chat.openBrowserFolder();
         }""")
-        with page.expect_popup() as new_tab:
-            page.evaluate("chat.openBrowserFolder()")
-        folder = new_tab.value
-        folder.wait_for_load_state()
-        assert folder.url == SITE + "/web/browser-folders?draft=1&task_id=42"
-        folder.evaluate("""() => {
-            window.send = fields => opener.postMessage({type:'browser-folder-draft', user_id:1, tenant_id:1,
-                task_id:42, text:'согласованный фрагмент', ...fields}, location.origin);
-            window.addEventListener('message', e => { if (e.data.type === 'browser-folder-draft-accepted') window.ok = true; });
-            send({user_id:2}); send({tenant_id:2}); send({task_id:null}); send({text:'X'.repeat(481)});
-            send({});
-        }""")
-        folder.wait_for_function("window.ok", timeout=2500)
-        content = page.locator("#chat-message-input").input_value()
-        assert content.startswith("Сравни") and content.count("согласованный фрагмент") == 1 and "X" not in content
-        assert not posts
+        page.locator("[data-bf=choose]").click()
+        expect(page.locator("[data-bf=progress]")).to_contain_text("Индекс готов")
+        draft = page.locator("#chat-message-input")
+        for changed in (True, False):
+            page.locator("[data-bf=query]").fill("фрагмент")
+            page.locator("[data-bf=query]").press("Enter")
+            button = page.get_by_text("Вставить фрагмент в черновик")
+            expect(button).to_be_visible()
+            expect(draft).to_have_value("Сравни")
+            if changed:
+                page.evaluate("chat.conversation.value = 'task:43'")
+            button.click()
+            if changed:
+                expect(page.locator("[data-bf=notice]")).to_contain_text("из этого чата")
+                page.evaluate("chat.conversation.value = 'task:42'")
+        expect(page.locator("[data-bf=matches]")).to_contain_text("вставлен")
+        content = draft.input_value()
+        assert content.startswith("Сравни") and content.count("согласованный фрагмент") == 1
+        assert "private.txt" not in content and not posts
+        assert progress.calls == ["start", "complete"] and len(page.context.pages) == 1
         browser.close()

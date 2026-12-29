@@ -188,3 +188,94 @@ def test_cli_requires_explicit_tenant_and_actor(monkeypatch):
     assert not calls
     assert CliRunner().invoke(app, ["contact-timeline", "10", "--tenant", "alpha", "--user", "7"]).exit_code == 0
     assert calls == [("alpha", 7, "comms.message.view")]
+
+
+@pytest.mark.asyncio
+async def test_personal_contact_directory_exact_identity_and_actor_cursor(monkeypatch):
+    from sqlalchemy.dialects import postgresql
+
+    actor = 11
+
+    async def actor_scope(_):
+        return 7, actor
+
+    monkeypatch.setattr(timeline, "_actor", actor_scope)
+    now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+
+    def record(cid, connection, email):
+        return (
+            SimpleNamespace(
+                id=cid + 100,
+                contact_id=cid,
+                original_id="INBOX:3:1",
+                channel="email",
+                direction="inbound",
+                sender_encrypted=f"Unverified display <{email}>",
+                recipient_encrypted="me@example.invalid",
+                sent_at=now,
+            ),
+            SimpleNamespace(participants=[email, "me@example.invalid"]),
+            SimpleNamespace(
+                id=connection,
+                provider_id="mailru_mail",
+                auth_method="app_password",
+                config={},
+                label=f"Own account {connection}",
+            ),
+        )
+
+    one, other, two = (
+        record(30, 10, "same@example.invalid"),
+        record(20, 10, "extra@example.invalid"),
+        record(40, 21, "same@example.invalid"),
+    )
+    active = True
+    lost_binding = False
+
+    class PersonalSession:
+        async def scalars(self, stmt):
+            sql = str(stmt.compile(dialect=postgresql.dialect()))
+            assert "SELECT DISTINCT" in sql and "owner_user_id =" in sql and "is_active IS true" in sql
+            assert "ORDER BY" in sql and "LIMIT" in sql
+            bound = stmt.compile().params.get("contact_id_1")
+            rows = self.current()
+            ids = [msg.contact_id for msg, _, _ in rows if bound is None or msg.contact_id < bound]
+            return SimpleNamespace(all=lambda: ids)
+
+        def current(self):
+            return [one, other] if actor == 11 and active else [two] if actor == 22 else []
+
+        async def execute(self, stmt):
+            sql = str(stmt.compile(dialect=postgresql.dialect()))
+            if "witness_rank" in sql:
+                assert "row_number()" in sql and "is_hidden IS false" in sql and "owner_user_id =" in sql
+                contact_ids = next(v for k, v in stmt.compile().params.items() if isinstance(v, list))
+                return SimpleNamespace(all=lambda: [r for r in self.current() if r[0].contact_id in contact_ids])
+            assert "contact_identities" in sql
+            rows = [
+                (account.id, "email", identity_index("email", address), msg.contact_id)
+                for msg, _, account in (one, other, two)
+                if not (lost_binding and msg.contact_id == 30)
+                for address in [getaddresses([msg.sender_encrypted])[0][1]]
+            ]
+            return SimpleNamespace(all=lambda: rows)
+
+    from email.utils import getaddresses
+
+    session = PersonalSession()
+    first = await timeline.personal_contact_page(session, limit=1)
+    assert first["items"] == [
+        dict(id=30, display_name="same@example.invalid", channel="email", account_label="Own account 10")
+    ]
+    assert first["next_cursor"] and "Unverified display" not in repr(first)
+    next_page = await timeline.personal_contact_page(session, limit=1, cursor=first["next_cursor"])
+    assert next_page["items"][0]["id"] == 20 and next_page["next_cursor"] is None
+    actor = 22
+    second = await timeline.personal_contact_page(session, limit=1)
+    assert second["items"][0]["id"] == 40 and second["items"][0]["account_label"] == "Own account 21"
+    with pytest.raises(ValueError):
+        await timeline.personal_contact_page(session, cursor=first["next_cursor"])
+    actor, lost_binding = 11, True
+    assert [item["id"] for item in (await timeline.personal_contact_page(session))["items"]] == [20]
+    actor, active = 11, False
+    assert await timeline.personal_contact_page(session) == {"items": [], "next_cursor": None}

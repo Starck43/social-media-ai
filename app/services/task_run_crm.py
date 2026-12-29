@@ -83,9 +83,15 @@ def _bounded_crm_error(error: BaseException) -> str:
     if isinstance(error, CrmReadError):
         return error.code
     if isinstance(error, Bitrix24Error):
-        if error.code in {"reauthorization_required", "invalid_credentials", "token_refresh_failed"}:
+        if error.status_code == 401 or error.code in {
+            "reauthorization_required",
+            "invalid_credentials",
+            "token_refresh_failed",
+        }:
             return "reauthorization_required"
-        if error.code == "rate_limited":
+        if error.status_code == 403 or error.code in {"connection_denied", "connection_not_found", "access_denied"}:
+            return "policy_revoked"
+        if error.status_code == 429 or error.code == "rate_limited":
             return "request_budget_exhausted"
         return "provider_unavailable"
     return "provider_unavailable"
@@ -836,14 +842,18 @@ async def _walk_crm_connection(
     pages = 0
     truncated = False
 
+    # Overlapping pages can repeat an ID. Keep identity local to one portal
+    # and count even duplicate rows against the caller's scan bound.
+    seen_ids: set[str] = set()
+    remaining = params.max_items
     try:
-        while len(collected) < params.max_items:
+        while remaining:
             page = await reader.read(
                 op,
                 tenant_id=context.tenant_id,
                 actor_id=context.principal_id,
                 connection_id=connection_id,
-                since=params.watermark if pages == 0 else None,
+                since=params.watermark,
                 cursor=cursor,
                 flt=params.filter,
                 carry=carry,
@@ -851,20 +861,24 @@ async def _walk_crm_connection(
             )
             pages += 1
             evidence = page.evidence
-            remaining = params.max_items - len(collected)
-            if len(page.items) > remaining:
-                collected.extend(page.items[:remaining])
+            rows = page.items[:remaining]
+            remaining -= len(rows)
+            for item in rows:
+                external_id = str(_normalized_item_map(item).get("ID") or "").strip()
+                if external_id:
+                    if external_id in seen_ids:
+                        continue
+                    seen_ids.add(external_id)
+                collected.append(item)
+            if len(rows) < len(page.items):
                 truncated = True
-                watermark = None
                 break
-            collected.extend(page.items)
             carry = page.seen
             if page.next_cursor is None:
                 watermark = page.watermark
                 break
-            if len(collected) >= params.max_items:
+            if not remaining or not rows or int(page.next_cursor) <= int(cursor or 0):
                 truncated = True
-                watermark = None
                 break
             cursor = page.next_cursor
     except (CrmReadError, Bitrix24Error) as exc:
@@ -1013,8 +1027,10 @@ async def read_crm(session, context, step, _inputs, resources) -> StepOutput:
         )
         grouped_results.append(entry)
         coverage.append({k: v for k, v in entry.items() if k != "preview_items"})
-        if entry["status"] == "unavailable" and step.on_failure != "continue_partial":
-            raise TaskStepUnavailable(entry["error"], coverage=tuple(coverage))
+        if entry["status"] == "unavailable":
+            denied = entry["error"] in {"reauthorization_required", "policy_revoked", "crm_read_not_released"}
+            if denied or step.on_failure != "continue_partial":
+                raise TaskStepUnavailable(entry["error"], coverage=tuple(coverage), authorization=denied)
 
     if all(entry["status"] == "unavailable" for entry in grouped_results):
         raise TaskStepUnavailable(grouped_results[0]["error"], coverage=tuple(coverage))
@@ -1051,6 +1067,7 @@ async def read_crm(session, context, step, _inputs, resources) -> StepOutput:
         count=total_count,
         references=(summary_ref, *conn_refs),
         coverage=tuple(coverage),
+        truncated=any(entry["truncated"] for entry in grouped_results),
     )
 
 

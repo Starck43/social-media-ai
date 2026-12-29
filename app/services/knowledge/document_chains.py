@@ -1018,6 +1018,7 @@ def paginate_chains(
     *,
     page: int = 1,
     page_size: int = 10,
+    history_limit: int | None = None,
 ) -> dict[str, Any]:
     """Server-side pagination over projected document chains with safe bounds clamping."""
     safe_size = page_size if type(page_size) is int and 1 <= page_size <= 50 else 10
@@ -1026,6 +1027,8 @@ def paginate_chains(
     if total_items == 0:
         return {
             "items": [],
+            "history_truncated": history_limit is not None,
+            "history_limit": history_limit,
             "page": 1,
             "page_size": safe_size,
             "total_items": 0,
@@ -1046,6 +1049,8 @@ def paginate_chains(
     end = min(start + safe_size, total_items)
     return {
         "items": list(chains[start:end]),
+        "history_truncated": history_limit is not None,
+        "history_limit": history_limit,
         "page": effective_page,
         "page_size": safe_size,
         "total_items": total_items,
@@ -1123,17 +1128,20 @@ async def _collect_run_evidence(
             if type(cid) is int and cid > 0:
                 mail_connection_ids.add(cid)
 
-    # Recheck active connection rows owned in this tenant for provider labels & policy.
+    # Refresh cached policy and require live verification even for previously authorized provenance.
     all_cids = mail_connection_ids | disk_connection_ids
     connections: dict[int, Any] = {}
     if all_cids:
         conn_rows = (
             await session.scalars(
-                select(WorkspaceConnection).where(
+                select(WorkspaceConnection)
+                .where(
                     WorkspaceConnection.tenant_id == tenant_id,
                     WorkspaceConnection.id.in_(all_cids),
                     WorkspaceConnection.is_active.is_(True),
+                    WorkspaceConnection.state == "verified",
                 )
+                .execution_options(populate_existing=True)
             )
         ).all()
         connections = {row.id: row for row in conn_rows}
@@ -1396,6 +1404,7 @@ async def load_document_chains(
             )
 
     from sqlalchemy import select
+    from sqlalchemy.orm import load_only
 
     from app.core.permissions import get_current_user, has_permission
     from app.models.managers.knowledge_manager import BOUNDARIES
@@ -1428,9 +1437,11 @@ async def load_document_chains(
 
     task_titles = {row.id: row.title_encrypted for row in task_rows}
     bounded_limit = max(1, min(int(max_runs), 500))
+    # Probe one more eligible row using metadata only. Never resolve the extra result.
     runs = (
         await session.scalars(
             select(TaskRun)
+            .options(load_only(TaskRun.id, TaskRun.task_id, TaskRun.revision, TaskRun.effective_at))
             .where(
                 TaskRun.tenant_id == tenant_id,
                 TaskRun.task_id.in_(task_titles.keys()),
@@ -1438,7 +1449,7 @@ async def load_document_chains(
                 TaskRun.status.in_(("done", "failed")),
             )
             .order_by(TaskRun.id.desc())
-            .limit(bounded_limit)
+            .limit(bounded_limit + 1)
             .execution_options(populate_existing=True)
         )
     ).all()
@@ -1447,7 +1458,7 @@ async def load_document_chains(
 
     evidence: list[AuthorizedEvidence] = []
     allowed_boundaries = BOUNDARIES[boundary]
-    for run in runs:
+    for run in runs[:bounded_limit]:
         try:
             result = await task_run_service.results(run.id, include_provenance=True, session=session)
         except (TaskRunAdmissionError, PlannerUnavailable, PermissionError):
@@ -1468,7 +1479,12 @@ async def load_document_chains(
         )
 
     chains = project_document_chains(evidence)
-    return paginate_chains(chains, page=page, page_size=page_size)
+    return paginate_chains(
+        chains,
+        page=page,
+        page_size=page_size,
+        history_limit=bounded_limit if len(runs) > bounded_limit else None,
+    )
 
 
 async def document_chains_page(

@@ -14,14 +14,36 @@
       </div>
     </dl>
     <p class="text-sm">Карточка №{{ row.source.id }} исчезнет из списка, её способы связи будут перенесены в №{{ row.target.id }}. Название и заполненные поля карточки №{{ row.target.id }} сохранятся; пустые могут дополниться.</p>
-    <form method="post" action="/web/contacts/review/{{ row.id }}" class="flex flex-wrap gap-2">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <input type="hidden" name="workspace_id" value="{{ contact_merge_workspace }}">
-      <input type="hidden" name="origin" value="{{ 'today' if request.url.path == '/web/' else 'contacts' }}">
-      <button class="ui-button ui-button--primary" name="decision" value="approve">Объединить, оставить №{{ row.target.id }}</button>
-      <button class="ui-button" name="decision" value="reject">Отклонить</button>
-    </form>
+    <div class="flex flex-wrap gap-2">
+      <form method="post" action="/web/contacts/review/{{ row.id }}"
+            data-confirm-title="Объединить контакты?"
+            data-confirm-label="Объединить, оставить №{{ row.target.id }}"
+            data-confirm="Присоединить карточку №{{ row.source.id }} к №{{ row.target.id }}? Останется карточка №{{ row.target.id }}.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="workspace_id" value="{{ contact_merge_workspace }}">
+        <input type="hidden" name="origin" value="{{ 'today' if request.url.path == '/web/' else 'contacts' }}">
+        <input type="hidden" name="decision" value="approve">
+        <button type="submit" class="ui-button ui-button--primary">Объединить, оставить №{{ row.target.id }}</button>
+      </form>
+      <form method="post" action="/web/contacts/review/{{ row.id }}">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="workspace_id" value="{{ contact_merge_workspace }}">
+        <input type="hidden" name="origin" value="{{ 'today' if request.url.path == '/web/' else 'contacts' }}">
+        <input type="hidden" name="decision" value="reject">
+        <button type="submit" class="ui-button">Отклонить</button>
+      </form>
+    </div>
   </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if contact_merge_outcomes|default([]) %}
+<section class="ui-card space-y-2" aria-label="Результаты решений по контактам">
+  <h2>Последние решения по контактам</h2>
+  {% set labels = {'approved': 'Объединение подтверждено', 'rejected': 'Объединение отклонено', 'stale': 'Предложение устарело'} %}
+  {% for row in contact_merge_outcomes %}
+    <p data-contact-merge-outcome="{{ row.id }}">Предложение №{{ row.id }}: {{ labels[row.state] }}</p>
   {% endfor %}
 </section>
 {% endif %}

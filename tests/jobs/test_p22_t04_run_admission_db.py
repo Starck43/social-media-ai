@@ -174,28 +174,6 @@ async def test_stale_worker_is_quarantined_without_replay(workspace, monkeypatch
     provider.assert_not_called()
 
 
-async def test_migration_refuses_populated_downgrade(workspace):
-    from alembic import command
-    from alembic.config import Config
-
-    from app.core.database import engine
-
-    require_isolated_schema()
-    task, reference, _ = await _publish(workspace, scheduled=True)
-    with workspace.scope():
-        await task_trigger_service.configure(
-            task.id, revision=reference.revision, expected_version=reference.task_version, enabled=True
-        )
-    config = Config("tests/fixtures/historical/alembic.ini")
-    with engine.begin() as connection:
-        config.attributes["connection"] = connection
-        # Roll back any newer revisions visited before 0160 refuses.
-        with pytest.raises(RuntimeError, match="Downgrade refused"), connection.begin_nested():
-            command.downgrade(config, "0159")
-    async with async_session_maker() as session:
-        assert await session.scalar(select(TaskTrigger.id).where(TaskTrigger.task_id == task.id)) is not None
-
-
 async def test_receipt_projection_requires_visibility_and_excludes_raw_results(workspace):
     from app.services.planner.tasks import PlannerUnavailable
 

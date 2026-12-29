@@ -13,7 +13,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.admin.csrf import CSRFTokenManager
 from app.web import contacts
-from tests.shared.template_shell import shell_perms
+from tests.shared.template_shell import shell_perms, shell_user
 from tests.unit_web.test_dashboard_overview import _offer, _render
 
 __source_only__ = True
@@ -25,7 +25,9 @@ PEOPLE = [
 REVIEW = {
     "contact_merge_review": [{"id": 3, "source": PEOPLE[0], "target": PEOPLE[1]}],
     "contact_merge_workspace": 7,
-    "contact_merge_choices": PEOPLE,
+    "contact_merge_choices": PEOPLE[:1],
+    "contact_merge_next": 4,
+    "contact_merge_outcomes": [{"id": 8, "state": "approved"}],
 }
 
 
@@ -45,7 +47,7 @@ def web(monkeypatch):
     @app.get("/web/")
     async def fixture_today(request: Request):
         # Use the real Today template and identical projection. Dashboard data selection is mocked.
-        return HTMLResponse(_render(_offer(), real_base=True, request=request, **REVIEW))
+        return HTMLResponse(_render(_offer(), real_base=True, request=request, user=shell_user(id=7), **REVIEW))
 
     monkeypatch.setattr(
         contacts,
@@ -59,6 +61,21 @@ def web(monkeypatch):
     )
     monkeypatch.setattr(contacts, "require_contact_permission", lambda *_: None)
     monkeypatch.setattr(contacts, "review_context", AsyncMock(return_value=REVIEW))
+    monkeypatch.setattr(contacts, "local_merge_available", lambda: True)
+    monkeypatch.setattr(contacts, "current_tenant_id", lambda: 7)
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def transaction():
+        yield object()
+
+    async def search(session, *, query, before_id):
+        if query == "5" or before_id == 4:
+            return {"items": PEOPLE[1:], "next_before_id": None}
+        return {"items": PEOPLE[:1], "next_before_id": 4}
+
+    monkeypatch.setattr(contacts, "async_session_maker", transaction)
+    monkeypatch.setattr(contacts, "search_local_merge_choices", search)
     return app
 
 
@@ -82,8 +99,11 @@ async def test_same_names_show_exact_roles_in_both_views(web, width, theme):
             if not request.url.startswith("http://fixture.test/"):
                 await route.abort()
                 return
+            assert request.method == "GET" or request.url.endswith("/web/contacts/review/choices")
             methods.append(request.method)
-            response = await client.request(request.method, request.url)
+            response = await client.request(
+                request.method, request.url, content=request.post_data_buffer, headers=request.headers
+            )
             await route.fulfill(status=response.status_code, body=response.content, headers=dict(response.headers))
 
         await context.route("**/*", serve)
@@ -96,16 +116,26 @@ async def test_same_names_show_exact_roles_in_both_views(web, width, theme):
             await expect(decision.locator("[data-merge-source='4']")).to_contain_text("Same name · №4")
             await expect(decision.locator("[data-merge-target='5']")).to_contain_text("Same name · №5")
             await expect(decision.get_by_role("button", name="Объединить, оставить №5")).to_be_visible()
+            await expect(page.locator("[data-contact-merge-outcome='8']")).to_contain_text("Объединение подтверждено")
             assert await page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
             if path.endswith("contacts"):
                 await page.get_by_text("Предложить объединение контактов", exact=True).click()
-                source = page.get_by_label("Присоединить (отдельная карточка исчезнет)")
-                target = page.get_by_label("Оставить (сохранить эту карточку)")
-                await source.select_option("4")
-                await target.select_option("5")
-                await expect(source).to_have_value("4")
-                await expect(target).to_have_value("5")
-                await expect(source.locator("option[value='4']")).to_contain_text("№4 · 20.12.2026")
-                await expect(target.locator("option[value='5']")).to_contain_text("№5 · 21.12.2026")
-        assert set(methods) == {"GET"}
+                source = page.locator("#merge-source-trigger")
+                target = page.locator("#merge-target-trigger")
+                await source.click()
+                await page.locator("#merge-source-popover [data-popover-option='4']").click()
+                await target.click()
+                await page.locator("#merge-target-popover input[type=search]").fill("5")
+                await expect(page.locator("#merge-target-popover [data-popover-option='5']")).to_be_visible()
+                await page.locator("#merge-target-popover input[type=search]").press("ArrowDown")
+                await page.keyboard.press("Enter")
+                await expect(page.locator("input[name=source]")).to_have_value("4")
+                await expect(page.locator("input[name=target]")).to_have_value("5")
+                await expect(source).to_contain_text("№4 · 20.12.2026")
+                await expect(target).to_contain_text("№5 · 21.12.2026")
+                # Resolve uses the existing confirmation dialog rather than direct POST.
+                await decision.get_by_role("button", name="Объединить, оставить №5").click()
+                await expect(page.locator("[data-confirm-cancel]")).to_be_visible()
+                await page.locator("[data-confirm-cancel]").click()
+        assert set(methods) <= {"GET", "POST"}
         await browser.close()

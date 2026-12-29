@@ -32,6 +32,7 @@ from app.services.task_chat import _latest_definition, _may_view_scenario
 from app.services.task_execution_plans import _permits, admitted_selection
 from app.services.task_run_results import may_read_web_artifact
 from app.services.task_source_eligibility import source_summary
+from app.services.workspace.task_deal_results import MAX_REVIEWS, deal_review
 from app.services.workspace.task_hub import _labels, may_edit_plan
 from app.types import ActionType
 from app.utils.date_parsing import universal_date_parser
@@ -46,6 +47,7 @@ _PLATFORM_LABELS = {
 
 _MODE_LABELS = {
     "web": "Веб-исследование",
+    "deal_review": "Сверка сделок и файлов",
     "analysis": "Анализ по сценарию",
     "collection": "Только сбор публикаций",
     "correspondence": "Переписка",
@@ -358,6 +360,7 @@ async def build_task_results_payload(
     sort: str = "desc",
     can_edit: bool | None = None,
     run_id: int | None = None,
+    include_deal_reviews: bool = False,
 ) -> dict[str, Any]:
     """Build the permission-checked task results projection using an active DB session."""
     (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
@@ -390,6 +393,7 @@ async def build_task_results_payload(
     collected_refs: list[tuple[TaskRun, int, set[int]]] = []
     correspondence_refs: list[dict[str, Any]] = []
     web_refs: list[dict[str, Any]] = []
+    deal_runs: dict[int, TaskRun] = {}
 
     shared = await task_service.shares_results(session, row, identity)
     for run in runs:
@@ -405,6 +409,15 @@ async def build_task_results_payload(
                 if not isinstance(ref, dict):
                     continue
                 kind = ref.get("kind")
+                if include_deal_reviews and kind in {"crm_summary", "crm_connection_result"}:
+                    if (
+                        can_view_source
+                        and kind == "crm_summary"
+                        and ref.get("entity_kind") == "deal"
+                        and "list_files" in (run.result.get("steps") or {})
+                    ):
+                        deal_runs[run.id] = run
+                    continue
                 if kind in {"web_search", "web_coverage", "web_analysis"}:
                     if not may_read_web_artifact(run, identity, kind):
                         has_denied_artifacts = True
@@ -804,8 +817,18 @@ async def build_task_results_payload(
         reverse=True,
     )
 
+    reviews = []
+    for run in list(deal_runs.values())[-MAX_REVIEWS:][::-1]:
+        try:
+            review = await deal_review(session, identity, row, run)
+        except (PIIError, PermissionError, ExecutionPlanError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if review:
+            reviews.append(review)
     web_refs.reverse()
-    if web_refs and not (conclusions or digests or collected_items or correspondence_refs):
+    if reviews and not (web_refs or conclusions or digests or collected_items or correspondence_refs):
+        mode = "deal_review"
+    elif web_refs and not (conclusions or digests or collected_items or correspondence_refs):
         mode = "web"
     elif plan_info["has_scenario"]:
         mode = "analysis"
@@ -1052,6 +1075,8 @@ async def build_task_results_payload(
         "collected_items": collected_items,
         "unanalyzed_items": unanalyzed_items,
         "web_research": web_refs,
+        "deal_reviews": reviews,
+        "deal_reviews_limited": bool(reviews) and len(deal_runs) > MAX_REVIEWS,
         "correspondence_groups": correspondence_refs,
         "sections": sections,
     }
@@ -1067,6 +1092,8 @@ def _displayed_run_ids(payload: dict[str, Any]) -> set[int]:
             ids.add(entry["run_id"])
 
     for entry in payload.get("web_research") or []:
+        add(entry)
+    for entry in payload.get("deal_reviews") or []:
         add(entry)
     if mode == "analysis":
         for key in ("conclusions", "digests"):
@@ -1104,7 +1131,9 @@ async def task_results_payload(task_id: int, *, sort: str = "desc", run_id: int 
             )
             if matched is None:
                 raise ValueError("run_unavailable")
-        payload = await build_task_results_payload(session, identity, row, sort=sort, run_id=run_id)
+        payload = await build_task_results_payload(
+            session, identity, row, sort=sort, run_id=run_id, include_deal_reviews=True
+        )
         if run_id is not None and run_id not in _displayed_run_ids(payload):
             raise ValueError("run_unavailable")
         return payload
@@ -1114,7 +1143,7 @@ async def selected_run_displayed(session, identity: tuple, task_id: int, run_id:
     """Whether the selected run has authorized material actually rendered in results."""
     try:
         row = await task_service._task(session, task_id, identity)
-        payload = await build_task_results_payload(session, identity, row, run_id=run_id)
+        payload = await build_task_results_payload(session, identity, row, run_id=run_id, include_deal_reviews=True)
         return run_id in _displayed_run_ids(payload)
     except (
         PIIError,

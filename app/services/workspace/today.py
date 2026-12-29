@@ -628,9 +628,11 @@ class TodayRepository:
         user_id: int | None = None,
     ) -> list[Any]:
         from app.models import MessageThread, ThreadTriageDecision, UnifiedMessage
+        from app.services.communications.inbox import _visible_connection
 
         threads = list(
             await MessageThread.objects.filter(
+                _visible_connection(MessageThread, workspace_id),
                 tenant_id=workspace_id,
                 is_archived=False,
                 unread_count__gt=0,
@@ -644,12 +646,15 @@ class TodayRepository:
                 try:
                     latest_all = (
                         await UnifiedMessage.objects.filter(
+                            _visible_connection(UnifiedMessage, workspace_id),
                             tenant_id=workspace_id,
                             thread_id__in=thread_ids,
+                            is_hidden=False,
                         )
                         .order_by(UnifiedMessage.id.desc())
                         .limit(limit * 8)
                     )
+                    thread_accounts = {th.id: getattr(th, "connection_id", None) for th in threads}
                     latest_dir_by_thread: dict[int, str] = {}
                     latest_by_thread: dict[int, Any] = {}
                     for msg in latest_all:
@@ -657,6 +662,8 @@ class TodayRepository:
                         if not _positive_int(tid):
                             continue
                         itid = int(tid)
+                        if itid not in thread_accounts or getattr(msg, "connection_id", None) != thread_accounts[itid]:
+                            continue
                         if itid not in latest_dir_by_thread:
                             latest_dir_by_thread[itid] = str(getattr(msg, "direction", "") or "")
                         if getattr(msg, "direction", None) == "inbound" and itid not in latest_by_thread:
@@ -1548,12 +1555,7 @@ class TodayProjection:
                 subject = str(
                     getattr(th, "subject_encrypted", None) or getattr(th, "subject", None) or f"Диалог #{th.id}"
                 )[:120]
-                sender_name = str(
-                    getattr(th, "sender_display", None)
-                    or (triaged.contact_display_name if can_view_contact else None)
-                    or getattr(th, "latest_inbound_sender", None)
-                    or subject
-                )[:120]
+                sender_name = str(getattr(th, "latest_inbound_sender", None) or subject)[:120]
                 last_msg_at = getattr(th, "last_message_at", None)
                 time_label = _format_local_time(last_msg_at, local_now.tzinfo, today_date=today_date)
                 meta_parts = [

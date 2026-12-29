@@ -34,8 +34,8 @@ from app.services.commands.registry import canonical_payload_hash
 from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
+    _visible_connection,
     require_message_permission,
-    vk_inbox_visibility,
 )
 from app.services.communications.triage import (
     PROPOSAL_PLANNER_TASK,
@@ -147,7 +147,7 @@ class TriageTaskService:
         thread_row = await session.scalar(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
-                vk_inbox_visibility(MessageThread, tenant_id),
+                _visible_connection(MessageThread, tenant_id),
                 MessageThread.id == thread_id,
             )
         )
@@ -472,7 +472,7 @@ class TriageTaskService:
             thread = await session.scalar(
                 select(MessageThread).where(
                     MessageThread.tenant_id == tenant_id,
-                    vk_inbox_visibility(MessageThread, tenant_id),
+                    _visible_connection(MessageThread, tenant_id),
                     MessageThread.id == thread_id,
                 )
             )

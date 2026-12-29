@@ -25,6 +25,7 @@
 | P19 | [Document management](p19-document-management.md) |
 | P21 | [AI model operations and dispatch safety](p21-ai-operations.md) |
 | P22 | [Universal tasks](p22-universal-tasks.md) |
+| P23 | [Task resources and business processes](p23-task-resources-and-processes.md) |
 
 P13–P19 implement the owner's business-module TZ; the adapted specification,
 review findings and owner decisions are in [BUSINESS_MODULES](../product/BUSINESS_MODULES.md).

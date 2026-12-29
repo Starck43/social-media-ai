@@ -21,7 +21,40 @@ No open items.
 
 - [P22-T176](docs/tasks/p22-t176.md) Plan agent decomposition, task sources and business processes — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C2`
 
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · Start T01 first. T02 and T03 can start alongside it.
+W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
+Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
 
+#### W1 · Start independently
+
+- [P23-T01](docs/tasks/p23-t01.md) Agent suggests one task or a chain — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · Agent · needs none
+- [P23-T02](docs/tasks/p23-t02.md) Compatible sources and destinations — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · Backend · needs none
+- [P23-T03](docs/tasks/p23-t03.md) Task tabs and contextual sidebar — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · UI · needs none
+
+#### W2 · Access, dependencies and execution
+
+- [P23-T04](docs/tasks/p23-t04.md) Scoped folder access and connector dialogs — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Connections · needs T02
+- [P23-T05](docs/tasks/p23-t05.md) Task dependencies and previous results — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Planner / DB · needs T01 + T02
+- [P23-T06](docs/tasks/p23-t06.md) Multi-source execution and provenance — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Runtime · needs T02
+
+#### W3 · Drafts, picker, scheduler and documents
+
+- [P23-T07](docs/tasks/p23-t07.md) Agent creates linked drafts on approval — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · Agent · needs T01 + T05
+- [P23-T08](docs/tasks/p23-t08.md) Source picker in create and edit — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · UI · needs T02 + T03 + T04
+- [P23-T09](docs/tasks/p23-t09.md) Run prerequisites, decisions and recovery — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W3 · Scheduler · needs T05 + T06
+- [P23-T10](docs/tasks/p23-t10.md) Document chains from agent evidence — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W3 · Documents · needs T06
+
+#### W4 · Assisted launch and providers
+
+- [P23-T11](docs/tasks/p23-t11.md) Agent helps connect and launch — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W4 · Agent · needs T07 + T08 + T09
+- [P23-T12](docs/tasks/p23-t12.md) Local folder in the task dialog — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Browser · needs T06 + T08
+- [P23-T13](docs/tasks/p23-t13.md) Cross-service inputs for business tasks — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Adapters · needs T06 + T08
+
+#### W5 · Integration
+
+- [P23-T14](docs/tasks/p23-t14.md) End-to-end task and process journeys — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W5 · Integration · needs T11 + T12 + T13
+
+#### Other P1 work
 
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
@@ -29,26 +62,13 @@ No open items.
 
 ### Priority P2
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+- [P23-T15](docs/tasks/p23-t15.md) Approved file and business writes — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4` · W5 · Actions · needs T13 + owner/provider gate
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
+### Priority P3
 
+- [P23-T16](docs/tasks/p23-t16.md) Visual process editor — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P3` · `C5` · W6 · UI · needs T14
 
 ## Deferred by explicit owner decision
 
@@ -147,3 +167,4 @@ No open items.
 ## [P20](docs/phases/p20-proactive-assistant.md)
 ## [P21](docs/phases/p21-ai-operations.md)
 ## [P22](docs/phases/p22-universal-tasks.md)
+## [P23](docs/phases/p23-task-resources-and-processes.md)

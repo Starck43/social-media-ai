@@ -7,6 +7,24 @@ analysis and controlled business actions. Social monitoring is its first vertica
 [README](../../README.md) describes the product; [PRODUCT_PLAN](PRODUCT_PLAN.md)
 owns future directions and links every [phase plan](../phases/README.md).
 
+## Task sources and destinations
+
+People choose an outcome and the resources each step needs. A task can combine
+mail, messages, CRM or ERP records and selected local or cloud folders. For
+example, match invoices from mail against an ERP order and save an approved
+report in a separate folder. The [resource selection rules](TASK_TYPE_ROLLOUT.md#selecting-resources-across-services)
+describe the target experience and distinguish it from current provider support.
+
+## Tasks and business processes
+
+Use a single task for one outcome even when it reads several sources. Suggest
+linked tasks when stages have independent owners, reusable results, retries,
+waiting periods or human approvals. In chat, explain the suggested split,
+dependencies and opportunities for parallel work. A person may revise or
+decline it. Approval to create linked drafts is separate from granting access
+and launching work. The [P23 plan](../phases/p23-task-resources-and-processes.md)
+introduces agent guidance first and a visual editor later.
+
 ## Execution model
 
 The AI chat is the primary user workspace across request, clarification,

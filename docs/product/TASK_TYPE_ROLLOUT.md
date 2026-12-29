@@ -22,6 +22,16 @@ revision can customize analysis, prompt or output, but cannot grant permissions,
 activate a provider, switch the payer or authorize external delivery. Keep
 original/source provenance and admitted plan revisions with result references.
 
+## Selecting resources across services
+
+Target behavior for creation and later edits, subject to the operation catalog and [file capability gates](../tasks/p12-t12.md).
+
+1. In «Мои подключения», the user selects accounts and permitted folders, including the local folder on this device. Default to reading. Offer write access separately only where supported. A grant bounds what the user can choose in a task. It never adds a folder to every task or exposes it directly to another service.
+2. The operation determines compatible inputs and destinations. For example, a Bitrix24 deal review may also need a contract folder. A contact count needs no disk controls. Adding a second folder later keeps the first selection intact. Bind each resource explicitly and distinguish reading, model disclosure, writing and external delivery.
+3. In the editor’s right panel show selected resources first, then compatible connections. Reuse the settings connector dialogs and shared custom controls in place. Omit a separate settings link and global disk actions. Use the system picker for local permission. Preserve the draft on return or cancellation.
+4. Save incomplete drafts. If a required resource is missing, block execution and offer the precise remedy. An agent may explain the need, prepare a selection and open the dialog. The authorized user chooses the scope and confirms access. Recheck at execution and before each effect. Pause interrupted browser work with its checkpoint and surface recovery in the task, notifications and dashboard.
+5. In the future «Документы» view, group evidence actually used in agent results by business transaction. Link each item to its source, version where known, task and run. Preserve distinct revisions, flag uncertain matches and recheck viewer access. A folder connection alone contributes no rows.
+
 ## What is already on dev
 
 | Area | Present (not a live-activation claim) | Rollout |

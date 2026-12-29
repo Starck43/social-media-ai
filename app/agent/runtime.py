@@ -1161,11 +1161,15 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             await session.append("assistant", reply)
             await session.touch()
             return reply
-        # An unrelated group member must not cancel/overwrite another actor's intent.
-        if not isinstance(pending.get("authorization"), dict) or pending_actor_matches(pending, identity):
+        # Ordinary web turns retire the actor's draft review in the user
+        # append transaction, even if this session snapshot missed it.
+        if not draft_pending and (
+            not isinstance(pending.get("authorization"), dict) or pending_actor_matches(pending, identity)
+        ):
             await _clear_pending(session, expected=pending)
 
     # 1b) Large-attachment / high-token confirmation flow (before touching the model)
+    turn_options = {"supersede_draft_for": identity.actor_binding()} if inbound.channel == WEB_CHANNEL else {}
     state_dict = session.state if isinstance(session.state, dict) else {}
     pending_att = state_dict.get("pending_attachment_confirmation")
     inbound_attachments = list(getattr(inbound, "attachments", None) or [])
@@ -1318,7 +1322,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             }
             await _patch_session_state(session, {"pending_attachment_confirmation": pending_payload})
             header = format_transcript_attachment_header(inbound_attachments)
-            await session.append("user", f"{header}\n{text}" if header else text)
+            await session.append("user", f"{header}\n{text}" if header else text, **turn_options)
             prompt_reply = (
                 f"{eval_result['confirmation_prompt']}\n" "[выбор: Да, подтверждаю отправку вложений | Отмена]"
             )
@@ -1335,7 +1339,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     else:
         transcript_user_text = text
 
-    current = await session.append("user", transcript_user_text)
+    current = await session.append("user", transcript_user_text, **turn_options)
     messages = await _build_messages(
         session,
         identity,

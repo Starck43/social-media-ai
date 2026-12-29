@@ -183,7 +183,7 @@ async def test_incompatible_producer_fails_before_admission(workspace, monkeypat
     assert calls == []
 
 
-async def _disk(workspace, monkeypatch, *, limit=150, status=200):
+async def _disk(workspace, monkeypatch, *, limit=150, status=200, mutation=None):
     cid, pin = await _disk_connection(workspace, provider="yandex_disk")
     plan = _disk_plan_payload(
         [
@@ -212,6 +212,12 @@ async def _disk(workspace, monkeypatch, *, limit=150, status=200):
         assert offset in (0, 100)
         count = 1 if offset or folder == "/work/first" else min(100, limit)
         names = tuple(f"file-{i:03d}" for i in range(offset, offset + count))
+        if folder == "/work/second" and len(calls) > 3:
+            if mutation == "deleted":
+                # Deleting the first row shifts file-100 onto the first page.
+                names = tuple(f"file-{i:03d}" for i in range(1, 101)) if offset == 0 else ()
+            elif mutation == "reordered":
+                names = tuple(reversed(names))
         return httpx.Response(200, json=_yandex_json(folder, names, offset=offset))
 
     receipt = await _admit(workspace, plan)
@@ -219,9 +225,9 @@ async def _disk(workspace, monkeypatch, *, limit=150, status=200):
     return cid, receipt, calls, client
 
 
-@pytest.mark.parametrize("recovery", ["resume", "revoked", "uncertain"])
+@pytest.mark.parametrize("recovery", ["resume", "revoked", "uncertain", "deleted", "reordered", "quota"])
 async def test_catalog_page_rollback_and_resume(workspace, monkeypatch, recovery):
-    cid, receipt, calls, client = await _disk(workspace, monkeypatch)
+    cid, receipt, calls, client = await _disk(workspace, monkeypatch, mutation=recovery)
 
     def interrupt(_mapper, connection, row):
         if row.connection_id == cid and row.name == "file-100":
@@ -244,26 +250,56 @@ async def test_catalog_page_rollback_and_resume(workspace, monkeypatch, recovery
                 )
                 == 101
             )
+            prefix = dict(
+                (
+                    await session.execute(
+                        select(FileCatalogObject.id, FileCatalogObject.observed_at).where(
+                            FileCatalogObject.connection_id == cid
+                        )
+                    )
+                ).all()
+            )
             job = await session.get(Job, receipt.job_id)
             job.run_at = datetime.now(timezone.utc) - timedelta(seconds=1)
             if recovery == "revoked":
                 (await session.get(WorkspaceConnection, cid)).is_active = False
             elif recovery == "uncertain":
                 run.checkpoint_encrypted = None
-        assert await _dispatch(receipt) == ("done" if recovery == "resume" else "failed")
+            elif recovery == "quota":
+                monkeypatch.setattr(file_catalog_manager, "MAX_OBJECTS", 101)
+        assert await _dispatch(receipt) == ("done" if recovery in {"resume", "quota"} else "failed")
         data = await _provenance(workspace, receipt)
         async with async_session_maker() as session:
             run = await session.get(TaskRun, receipt.run_id)
             assert run.checkpoint_encrypted is None
             assert (await session.get(Job, receipt.job_id)).llm_cost in (None, 0)
-            if recovery != "resume":
-                assert len(calls) == 3
+            # Prefix verification is read-only, including observation timestamps.
+            assert prefix == dict(
+                (
+                    await session.execute(
+                        select(FileCatalogObject.id, FileCatalogObject.observed_at).where(
+                            FileCatalogObject.id.in_(prefix)
+                        )
+                    )
+                ).all()
+            )
+            if recovery not in {"resume", "quota"}:
+                if recovery in {"deleted", "reordered"}:
+                    assert calls[3:] == [("/work/second", 0)]
+                    assert len(data["files"]) == 101
+                else:
+                    assert len(calls) == 3
                 if recovery == "revoked":
                     assert data["sources"] == data["files"] == []
                 else:
                     assert run.result["code"] == "task_step_outcome_requires_review"
                 return
-            assert len(calls) == 4 and calls[-1] == ("/work/second", 100)
+            assert calls[3:] == [("/work/second", 0), ("/work/second", 100)]
+            if recovery == "quota":
+                assert run.result["coverage"] == "partial"
+                assert run.result["steps"]["list_disk"]["sources"][1]["error"] == "catalog_quota"
+                assert len(data["files"]) == 101
+                return
             assert run.result["coverage"] == "complete"
             observed = (
                 await session.execute(

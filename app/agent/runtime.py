@@ -1075,7 +1075,12 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                 and messages[-1].get("content") == seed
             ):
                 messages.pop()
-            return await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed)
+            # A confirmation continues the original request, including its launch
+            # restriction. A later, separate request starts with fresh intent.
+            resume_options = {"no_launch": True} if pending.get("no_launch") is True else {}
+            return await _run_tool_loop(
+                session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed, **resume_options
+            )
         if text.strip().casefold() == "покажи данные":
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
                 return "Это подтверждение относится к другому пользователю."
@@ -1375,6 +1380,10 @@ _END_ADVICE_RE = re.compile(
     re.I,
 )
 _EXPLICIT_MUTATION_RE = re.compile(
+    r"^(?:(?:теперь|пожалуйста|отдельно|да)[, ]+)*(?:"
+    r"(?:измени|обнови|замени|поменяй)\s+(?:поисковые\s+)?запросы\b|"
+    r"(?:дай|выдай|предоставь|отзови)\b.{1,80}\b(?:право|права|доступ)\b|"
+    r"(?:добавь|создай|подключи|отключи|включи)\s+(?:новый\s+)?источник\b)|"
     r"(?:переименуй|измени\s+(?:название|описание|срок|приоритет|статус|задач|черновик|план)|"
     r"обнови\s+(?:задач|название|описание|срок|приоритет|статус|черновик)|"
     r"создай\s+(?:новую\s+)?задач|сохрани\b|"
@@ -1598,6 +1607,8 @@ async def _dispatch_or_stage(
             intent = make_pending_intent(fresh, session, spec, args, call_id)
             if intent is None:
                 return "Не удалось безопасно подготовить подтверждение.", True
+            if no_launch:
+                intent["no_launch"] = True
             await _set_pending(session, intent)
             return _human_confirmation(name, intent["args"]), True
         try:
@@ -1620,6 +1631,7 @@ async def _run_tool_loop(
     *,
     seed_reply: Optional[str] = None,
     user_request: str | None = None,
+    no_launch: bool = False,
 ) -> str:
     """Model loop: ask, execute tools, ask again — bounded by AGENT_MAX_ITERATIONS.
 
@@ -1632,7 +1644,7 @@ async def _run_tool_loop(
     reply: Optional[str] = seed_reply
     request = _request_text(messages, user_request) if seed_reply is None else ""
     advisory_turn = _is_advisory_turn(session, messages, user_request=request, seed_reply=seed_reply)
-    no_launch = bool(_NO_LAUNCH_RE.search(request))
+    no_launch = no_launch or bool(_NO_LAUNCH_RE.search(request))
     # Declining a proposal cannot authorize a write on the cancellation turn.
     keep_advice = advisory_turn and not _END_ADVICE_RE.fullmatch(request)
     # Keep revisions read-only across text-only replies and history trimming.

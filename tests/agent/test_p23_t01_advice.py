@@ -139,6 +139,23 @@ def _patch_loop_boundaries(
     return recorded
 
 
+def _patch_web_session(monkeypatch, session, actor):
+    from app.models.managers.agent_memory_manager import agent_memory
+    from app.models.managers.agent_session_manager import agent_sessions
+    from app.models.managers.tenant_manager import tenants
+
+    async def get_session(**kwargs):
+        assert kwargs["chat_id"] == session.chat_id
+        return session
+
+    monkeypatch.setattr(runtime, "tenant_daily_cost_limit", lambda _id: _async_val(None))
+    monkeypatch.setattr(runtime, "resolve_runtime_identity", lambda _resolution: _async_val(actor))
+    monkeypatch.setattr(agent_sessions, "get_or_create", get_session)
+    monkeypatch.setattr(tenants, "get", lambda **_kwargs: _async_val(None))
+    monkeypatch.setattr(agent_memory, "snapshot", lambda **_kwargs: _async_val([]))
+    monkeypatch.setattr(agent_memory, "legacy_snapshot", lambda **_kwargs: _async_val([]))
+
+
 def test_advice_tool_registration_permissions_and_parity_separation() -> None:
     assert "task_plan_advice" in TOOL_REGISTRY
     spec = TOOL_REGISTRY["task_plan_advice"]
@@ -1019,9 +1036,6 @@ async def test_assembled_task_chat_prompt_includes_advisory_guidance_and_preserv
 ) -> None:
     from starlette.requests import Request
 
-    from app.models.managers.agent_memory_manager import agent_memory
-    from app.models.managers.agent_session_manager import agent_sessions
-    from app.models.managers.tenant_manager import tenants
     from app.services.knowledge import workspace
     from app.web import chat as web_chat
 
@@ -1055,17 +1069,8 @@ async def test_assembled_task_chat_prompt_includes_advisory_guidance_and_preserv
             "excerpt": "Переименуй проект.",
         }
 
-    async def get_session(**kwargs):
-        assert kwargs["chat_id"] == session.chat_id
-        return session
-
     monkeypatch.setattr(workspace, "resolve_context", resolve_context)
-    monkeypatch.setattr(runtime, "tenant_daily_cost_limit", lambda _id: _async_val(None))
-    monkeypatch.setattr(runtime, "resolve_runtime_identity", lambda _resolution: _async_val(actor))
-    monkeypatch.setattr(agent_sessions, "get_or_create", get_session)
-    monkeypatch.setattr(tenants, "get", lambda **_kwargs: _async_val(None))
-    monkeypatch.setattr(agent_memory, "snapshot", lambda **_kwargs: _async_val([]))
-    monkeypatch.setattr(agent_memory, "legacy_snapshot", lambda **_kwargs: _async_val([]))
+    _patch_web_session(monkeypatch, session, actor)
 
     async def fake_scope_for(conversation: str | None, *, allocate: bool = False) -> Any:
         assert allocate and conversation == ("task:17" if is_task else "main")
@@ -1153,7 +1158,9 @@ async def test_assembled_task_chat_prompt_includes_advisory_guidance_and_preserv
 @pytest.mark.asyncio
 @pytest.mark.parametrize("request_text", ["Сохрани план без запуска.", "Сохрани план, но не запускай задачу."])
 async def test_explicit_save_cannot_stage_a_launch(monkeypatch, request_text):
+    from app.models.managers.agent_session_manager import agent_sessions
     from app.services.planner import canonical_tasks
+    from app.services.task_execution_plans import execution_plan_service
 
     actor = _actor(is_owner=True)
     session = _FakeSession(chat_id="task:17:10")
@@ -1165,6 +1172,7 @@ async def test_explicit_save_cannot_stage_a_launch(monkeypatch, request_text):
 
     monkeypatch.setattr(canonical_tasks.task_service, "get", get_task)
     save = {"task_id": 17, "expected_version": 3, "plan": {"version": 1}}
+    run = {"task_id": 17, "request_key": "manual", "expected_revision": 3}
     recorded = _patch_loop_boundaries(
         monkeypatch,
         actor,
@@ -1184,15 +1192,78 @@ async def test_explicit_save_cannot_stage_a_launch(monkeypatch, request_text):
                 ],
             },
             {"tool_calls": [{"id": "publish", "name": "work_task_publish", "arguments": save}]},
+            {"tool_calls": [{"id": "after-confirmation", "name": "work_task_run", "arguments": run}]},
+            {"content": "Сохранено без запуска."},
+            {"tool_calls": [{"id": "separate-turn", "name": "work_task_run", "arguments": run}]},
         ],
     )
-    reply = await _run_loop(session, [{"role": "user", "content": request_text}], actor)
+    _patch_web_session(monkeypatch, session, actor)
+    chat = {"tenant_id": actor.tenant_id, "user_id": actor.user_id, "conversation_chat_id": session.chat_id}
+    reply = await runtime.handle_web_message(request_text, **chat)
     assert "сохранить план" in reply and "запустить" not in reply
     assert sum("launch_blocked" in row["content"] for row in session.history if row["role"] == "tool") == 2
     assert len(recorded["pending_writes"]) == 1
     pending = recorded["pending_writes"][0]
     assert pending["name"] == "work_task_publish" and pending["args"] == save
     assert "advisory_exchange_active" not in session.state
+
+    async def consume(session_id, expected):
+        assert session_id == session.id and expected == pending
+        return {}
+
+    async def publish(task_id, expected_version, raw_json, *, require_runnable):
+        assert (task_id, expected_version, json.loads(raw_json)) == (17, 3, save["plan"])
+        assert require_runnable
+        return {"task_id": task_id, "task_version": 4, "revision": 3}
+
+    async def replace_result(current, intent, body):
+        assert current is session and intent == pending and json.loads(body)["revision"] == 3
+        row = next(row for row in current.history if row.get("tool_call_id") == "publish")
+        row["content"] = body
+
+    monkeypatch.setattr(agent_sessions, "consume_pending_confirmation", consume)
+    monkeypatch.setattr(execution_plan_service, "publish", publish)
+    monkeypatch.setattr(runtime, "_write_tool_result", replace_result)
+    receipt = await runtime.handle_web_message("Да", **chat)
+    assert "план выполнения сохранён" in receipt and "Сохранено без запуска." in receipt
+    assert len(recorded["pending_writes"]) == 1 and "pending_confirmation" not in session.state
+    blocked = next(row for row in session.history if row.get("tool_call_id") == "after-confirmation")
+    assert json.loads(blocked["content"])["code"] == "launch_blocked"
+
+    await runtime.handle_web_message("Теперь запусти задачу.", **chat)
+    assert session.state["pending_confirmation"]["name"] == "work_task_run"
+    assert session.state["pending_confirmation"]["args"] == run
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Измени поисковые запросы задачи на договоры и счета.",
+        "Дай Марии право запуска задачи.",
+        "Добавь источник @orders.",
+    ],
+)
+async def test_explicit_commands_recover_normal_tools_after_a_revision(monkeypatch, command):
+    actor = _actor(is_owner=True)
+    session = _FakeSession()
+    recorded = _patch_loop_boundaries(
+        monkeypatch,
+        actor,
+        [{"content": "Предлагаю два шага."}, {"content": "Поменял порядок в предложении."}, {"content": "Уточните."}],
+    )
+    for text in ("Предложи структуру задачи.", "Поменяй порядок шагов."):
+        await _run_loop(session, [{"role": "user", "content": text}], actor)
+        assert session.state["advisory_exchange_active"] is True
+        assert "source_add" not in recorded["chat_specs"][-1]
+        assert "work_task_edit" not in recorded["chat_specs"][-1]
+
+    await _run_loop(session, [{"role": "user", "content": command}], actor)
+    assert "advisory_exchange_active" not in session.state
+    with tenant_scope(actor.tenant_id):
+        expected = {s["function"]["name"] for s in runtime.tool_specs_for(actor)}
+    assert {"source_add", "work_task_edit"} <= expected
+    assert set(recorded["chat_specs"][-1]) == expected
 
 
 @pytest.mark.asyncio

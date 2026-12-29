@@ -1,41 +1,67 @@
 {% extends "web/base.html" %}
+{% from "web/_macros.html" import empty_state_card %}
+{% from "web/_ui_components.html" import section_banner, status_chip %}
+{% set channel = timeline_channel | default('') %}
+{% set fallback_channels = {'email': {'label': 'Почта'}, 'telegram': {'label': 'Telegram'}} %}
+{% set channel_options = [('', 'Все каналы')] %}
+{% for code, badge in (channel_badges | default(fallback_channels)).items() %}
+{% if code in ('email', 'telegram') or code == channel %}{% set _ = channel_options.append((code, badge.label)) %}{% endif %}
+{% endfor %}
 {% block title %}Переписка контакта · {{ timeline.contact_id }}{% endblock %}
 {% block page_heading %}Переписка контакта{% endblock %}
+{% block page_actions %}
+<a class="ui-button" href="/web/communications?tab=contacts">К списку контактов</a>
+<a class="ui-button ui-button-quiet" href="/web/communications">Все цепочки</a>
+{% endblock %}
 {% block content %}
-<section class="ui-card space-y-4" aria-labelledby="timeline-heading">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-        <h2 class="text-lg font-semibold" id="timeline-heading">Контакт №{{ timeline.contact_id }}</h2>
-        <a class="ui-control text-sm" href="/web/communications">Все переписки</a>
-    </div>
-    <p class="ui-muted text-sm">История неполная. Только сведения о личных сообщениях из доступных аккаунтов.
-        Группы и неоднозначные совпадения остаются в отдельных цепочках.</p>
-    <ol class="divide-y divide-slate-200 dark:divide-slate-700" aria-label="Сообщения по времени">
-    {% for msg in timeline['items'] %}
-        <li class="py-4 space-y-2 break-words" style="overflow-wrap:anywhere">
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                <strong>{{ msg.channel_label }} · {{ msg.provider_id }}</strong>
-                <span>{{ msg.account_label }} №{{ msg.connection_id }}</span>
-                <time class="ui-muted" datetime="{{ msg.sent_at.isoformat() }}">{{ msg.sent_at.strftime('%d.%m.%Y %H:%M %z') }}</time>
-            </div>
-            <p>{{ 'Получено' if msg.direction == 'inbound' else 'Отправлено' }}{% if msg.subject %} · {{ msg.subject }}{% endif %}</p>
-            <div class="flex flex-wrap items-center gap-3 text-sm">
-                <a class="underline" href="{{ msg.thread_href }}">Цепочка №{{ msg.thread_id }}</a>
-                {% if msg.is_unavailable %}<span class="ui-muted">Оригинал недоступен</span>
-                {% else %}
-                {% if msg.original_url %}<a class="underline" href="{{ msg.original_url }}" rel="noreferrer">Оригинал</a>{% endif %}
+{% call section_banner(
+    'Контакт №' ~ timeline.contact_id,
+    'Только подтверждённые личные сообщения из доступных аккаунтов. Группы и неоднозначные совпадения остаются в цепочках.',
+    'История неполная', 'muted'
+) %}
+{% if timeline['items'] or channel %}
+<nav class="ui-segments" aria-label="Каналы истории">
+{% for code, label in channel_options %}
+    <a class="ui-segment" href="/web/communications/contacts/{{ timeline.contact_id }}{% if code %}?channel={{ code | urlencode }}{% endif %}"{% if code == channel %} aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</nav>
+{% endif %}
+{% if timeline['items'] %}
+<ol class="mt-4 space-y-2" aria-label="Сообщения по времени">
+{% for msg in timeline['items'] %}
+    <li class="ui-card ui-surface-subtle space-y-2 min-w-0 break-words [overflow-wrap:anywhere]" data-timeline-message="{{ msg.id }}">
+        <div class="flex flex-wrap items-center gap-2">
+            {{ status_chip(msg.channel_label, 'accent') }}
+            <span class="text-sm">{{ msg.account_label }} · {{ msg.provider_id }} №{{ msg.connection_id }}</span>
+            <time class="ui-muted text-sm" datetime="{{ msg.sent_at.isoformat() }}">{{ msg.sent_at.strftime('%d.%m.%Y %H:%M %z') }}</time>
+        </div>
+        <p>{{ 'Получено' if msg.direction == 'inbound' else 'Отправлено' }}{% if msg.subject %} · {{ msg.subject }}{% endif %}</p>
+        <div class="flex flex-wrap items-center gap-2">
+            <a class="ui-button" href="{{ msg.thread_href }}">Открыть цепочку</a>
+            {% if msg.is_unavailable %}
+                {{ status_chip('Оригинал недоступен', 'muted') }}
+            {% else %}
+                {% if msg.original_url %}<a class="ui-button ui-button-quiet" href="{{ msg.original_url }}" rel="noreferrer">Оригинал</a>{% endif %}
                 {% if perms and perms.can('plannertask', 'create') %}
-                <a class="ui-control text-sm" href="/web/tasks/new?origin=timeline&amp;origin_id={{ msg.id }}&amp;thread_id={{ msg.thread_id }}">Создать задачу</a>
+                <a class="ui-button ui-button-quiet" href="/web/tasks/new?origin=timeline&amp;origin_id={{ msg.id }}&amp;thread_id={{ msg.thread_id }}">Создать задачу</a>
                 {% endif %}
-                {% endif %}
-            </div>
-        </li>
-    {% else %}
-        <li class="py-4 ui-muted">На этой странице нет подтверждённых личных сообщений.</li>
-    {% endfor %}
-    </ol>
-    <nav class="flex flex-wrap gap-3" aria-label="Страницы переписки">
-        {% if timeline.next_cursor %}<a class="ui-control" href="?cursor={{ timeline.next_cursor | urlencode }}">Более ранние</a>{% endif %}
-        <a class="ui-control" href="/web/communications/contacts/{{ timeline.contact_id }}">Последние сообщения</a>
-    </nav>
-</section>
+            {% endif %}
+        </div>
+    </li>
+{% endfor %}
+</ol>
+{% else %}
+{{ empty_state_card(
+    'Подтверждённых личных сообщений нет' if not channel else 'В этом канале сообщений нет',
+    hint='Можно проверить более ранние сообщения или вернуться к списку контактов.' if timeline.next_cursor else 'Другие сообщения могут оставаться в отдельных цепочках.',
+    art='messages'
+) }}
+{% endif %}
+{% if timeline.next_cursor or channel %}
+<nav class="mt-4 flex flex-wrap gap-2" aria-label="Страницы переписки">
+    {% if timeline.next_cursor %}<a class="ui-button" href="?cursor={{ timeline.next_cursor | urlencode }}{% if channel %}&amp;channel={{ channel | urlencode }}{% endif %}">Более ранние</a>{% endif %}
+    <a class="ui-button ui-button-quiet" href="/web/communications/contacts/{{ timeline.contact_id }}">Все каналы</a>
+</nav>
+{% endif %}
+{% endcall %}
 {% endblock %}

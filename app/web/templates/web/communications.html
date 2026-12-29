@@ -12,7 +12,7 @@
 <a href="/web/chat" class="ui-button">← К чату</a>
 {% if perms | default(none) and perms.can('contact', 'view') %}<a href="/web/contacts" class="ui-button">Адресная книга</a>{% endif %}
 {% if perms | default(none) and perms.can('plannertask', 'view') %}
-<a href="/web/tasks?filter=commitments&amp;boundary={{ boundary | default('cloud') | urlencode }}" class="ui-button">Договорённости</a>
+<a href="/tasks?filter=commitments&amp;boundary={{ boundary | default('cloud') | urlencode }}" class="ui-button">Договорённости</a>
 {% else %}
 <a href="/knowledge/followups?boundary={{ boundary | default('cloud') | urlencode }}" class="ui-button">Сохранённые договорённости</a>
 {% endif %}
@@ -55,7 +55,7 @@
         <a href="/web/communications?tab=inbox&boundary={{ boundary | default('cloud') | urlencode }}"
            class="ui-segment text-xs {% if (active_tab | default('inbox')) == 'inbox' %}font-semibold{% endif %}"
            {% if (active_tab | default('inbox')) == 'inbox' %}aria-current="page"{% endif %}
-           data-tab="inbox">Цепочки</a>
+           data-tab="inbox">Входящие цепочки</a>
         {% if perms | default(none) and perms.can('contact', 'view') and perms.can('unifiedmessage', 'view') %}
         <a href="/web/communications?tab=contacts" class="ui-segment"
            {% if active_tab == 'contacts' %}aria-current="page"{% endif %} data-tab="contacts">По контактам</a>
@@ -70,7 +70,7 @@
     </nav>
 
     {% if active_tab == 'contacts' %}
-    {{ contact_directory(contact_page or {}, compact=true) }}
+    {{ contact_directory(contact_page | default({}), compact=true) }}
     {% endif %}
 
     {% if active_tab == 'inbox' %}

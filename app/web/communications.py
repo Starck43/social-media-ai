@@ -76,8 +76,12 @@ async def contact_timeline_page(
     except ValueError:
         raise HTTPException(400, "Invalid timeline cursor") from None
     return render(
-        request, "web/_contact_timeline.html", section="communications", timeline=page,
-        timeline_channel=channel or "", channel_badges=CHANNEL_BADGES,
+        request,
+        "web/_contact_timeline.html",
+        section="communications",
+        timeline=page,
+        timeline_channel=channel or "",
+        channel_badges=CHANNEL_BADGES,
     )
 
 
@@ -101,8 +105,10 @@ async def communications_page(
     # usable; an explicitly supplied archive filter must constrain selection.
     archive_filter = False if is_archived is None else is_archived
     contact_page = {"items": [], "next_before_id": None}
+    if tab in {"outbox", "contacts", "contacts_merge"} and not perms_can(request, "unifiedmessage", "view"):
+        raise HTTPException(403, "Message access denied")
     if tab == "contacts":
-        if not (perms_can(request, "unifiedmessage", "view") and perms_can(request, "contact", "view")):
+        if not perms_can(request, "contact", "view"):
             raise HTTPException(403, "Contact access denied")
         try:
             contact_page = await list_contacts(limit=50, before_id=before_id)
@@ -197,6 +203,8 @@ async def communications_page(
                 merge_suggestions = await suggest_contact_merges(session, limit=50)
         except (PermissionError, TenantContextError):
             raise HTTPException(403) from None
+        except Exception:  # noqa: BLE001
+            logger.warning("Failed to load contact reconciliation suggestions", exc_info=True)
 
     service_ctx: dict[str, Any] = {}
     if (tab == "inbox" and not inbox_threads and not inbox_filter_active and not inbox_load_error) or (

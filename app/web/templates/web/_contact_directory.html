@@ -1,5 +1,5 @@
 {% from "web/_macros.html" import empty_state_card, work_picker %}
-{% from "web/_ui_components.html" import section_banner, status_chip %}
+{% from "web/_ui_components.html" import disclosure, section_banner, status_chip %}
 
 {% macro contact_directory(page, compact=false, can_update=false, can_view_history=false, csrf='') %}
 {% set standing_labels = {'normal': 'Обычный', 'important': 'Важный', 'low': 'Низкий'} %}
@@ -13,7 +13,7 @@
 {% for item in page.get('items') %}
     <li class="ui-card ui-surface-subtle min-w-0 break-words space-y-3" data-contact-card="{{ item.id }}">
         <div class="flex flex-wrap items-start justify-between gap-2">
-            <h3 class="min-w-0 font-semibold break-all">{{ item.display_name }}</h3>
+            <h3 class="min-w-0 font-semibold [overflow-wrap:anywhere]">{{ item.display_name }}</h3>
             {% if item.standing == 'important' %}{{ status_chip('Важный', 'warning') }}
             {% elif item.standing == 'low' %}{{ status_chip('Низкий приоритет', 'muted') }}
             {% endif %}
@@ -22,14 +22,13 @@
         <div class="flex flex-wrap items-center gap-2">
             {% if compact or can_view_history %}<a class="ui-button{% if compact %} ui-button-primary{% endif %}" href="/web/communications/contacts/{{ item.id }}">История сообщений</a>{% endif %}
             {% if can_update and not compact %}
-            <details class="ui-disclosure">
-                <summary>Приоритет отправителя</summary>
+            {% call disclosure("Приоритет отправителя") %}
                 <form method="post" action="/web/contacts/{{ item.id }}/standing" class="flex flex-wrap items-center gap-2 p-2">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     {{ work_picker('standing', 'contact-standing-' ~ item.id, standing_labels.items()|list, item.standing, 'Приоритет отправителя') }}
                     <button class="ui-button" type="submit">Сохранить</button>
                 </form>
-            </details>
+            {% endcall %}
             {% endif %}
         </div>
     </li>
@@ -37,7 +36,7 @@
 </ul>
 {% if page.next_before_id %}
 <nav class="mt-4" aria-label="Страницы контактов">
-    <a class="ui-button" href="{{ '/web/communications?tab=contacts&amp;'|safe if compact else '/web/contacts?' }}before_id={{ page.next_before_id }}">Следующие контакты</a>
+    <a class="ui-button" href="{% if compact %}/web/communications?tab=contacts&amp;{% else %}/web/contacts?{% endif %}before_id={{ page.next_before_id }}">Следующие контакты</a>
 </nav>
 {% endif %}
 {% endcall %}

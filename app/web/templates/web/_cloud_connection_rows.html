@@ -17,7 +17,7 @@
             <button class="ui-control settings-connector-btn">Просмотреть папку</button>
         </form>
         {% if workspace_connection_write|default(false) %}
-        {% if yandex and file_catalog_enabled %}<a class="ui-control settings-connector-btn" href="/web/knowledge/folders/{{ row.id }}/permissions">Доступ к папкам</a>{% endif %}
+        {% if yandex and file_catalog_enabled and not (settings_dialog|default(false) and row.state|default('') == 'verified') %}<a class="ui-control settings-connector-btn" href="/web/knowledge/folders/{{ row.id }}/permissions">Доступ к папкам</a>{% endif %}
         <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/disable">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>

@@ -9,7 +9,10 @@
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
 <script defer src="{{ static_v('js/settings.js') }}"></script>
 {% if tab == 'connections' %}<link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
-<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endif %}
+<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/folder-selection.css') }}">
+<script defer src="{{ static_v('js/folder-device-grants.js') }}"></script>
+<script defer src="{{ static_v('js/folder-selection.js') }}"></script>{% endif %}
 {% endblock %}
 {% block content %}
 {% set sections = {
@@ -214,6 +217,7 @@
                 <div class="settings-connectors" data-connectors
                      {% if request is defined and request.state|default(none) and request.state.web_user|default(none) and request.state.tenant_id|default(none) %}
                      data-connector-workspace="{{ request.state.tenant_id }}" data-connector-user="{{ request.state.web_user.id }}"{% endif %}>
+                    {% include "web/_folder_selection_dialog.html" %}
                     <template data-settings-connector-return>{% for f in flashes if f.kind in ('error', 'warning', 'info') %}<p role="{{ 'alert' if f.kind == 'error' else 'status' }}">{{ f.text }}</p>{% endfor %}</template>
                     {% for card in connections %}
                         {% set card_key = card.card_key|default(card.platform) %}

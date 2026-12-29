@@ -59,10 +59,10 @@ async def browser_folders(
 @router.get("/selection-context")
 async def selection_context(request: Request):
     """Revalidate the current Settings principal without inspecting any device folder or scan."""
+    from app.core.database import async_session_maker
     from app.integrations.catalog.task_capabilities import connector_product_capabilities
     from app.models.managers.workspace_connection_manager import _authorize
     from app.services.tenancy.entitlements import decide
-    from app.core.database import async_session_maker
 
     tenant_id, user_id = _actor(request)
     tenant = getattr(request.state, "tenant", None)

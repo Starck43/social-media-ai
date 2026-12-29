@@ -208,7 +208,7 @@
                         {% endif %}
                     {% endfor %}
                 {% endif %}
-                {% set category_map = {'vk': 'social', 'telegram': 'social', 'max': 'social', 'slack': 'social', 'email': 'mail', 'yandex_disk': 'drive', 'mailru_cloud': 'drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
+                {% set category_map = {'vk': 'social', 'telegram': 'social', 'max': 'social', 'slack': 'social', 'email': 'mail', 'yandex_disk': 'drive', 'mailru_cloud': 'drive', 'local_gateway': 'drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
                 {% set category_labels = {'social': 'Соцсети и чаты', 'mail': 'Почта', 'drive': 'Диски', 'calendar': 'Календари', 'erp_local': 'ERP и локальные'} %}
                 {% set groups = namespace(attention=[], catalog=[], categories=[]) %}
                 <div class="settings-connectors" data-connectors
@@ -222,6 +222,9 @@
                         {% set card_details_proto = card.details.auth_protocol|default('') if card.details is defined and card.details else '' %}
                         {% set card_details_url = card.details.api_base_url|default('') if card.details is defined and card.details else '' %}
                         {% set card_search = ((card.title|default('')) ~ ' ' ~ (card.purpose|default('')) ~ ' ' ~ card.platform ~ ' ' ~ card_details_proto ~ ' ' ~ card_details_url)|lower %}
+                        {% if card.platform == 'local_gateway' %}
+                            {% set card_search = card_search ~ ' локальный диск папки файлы компьютер браузер' %}
+                        {% endif %}
                         {% set card_provider = card.provider|default(none) %}
                         {% set disk_active_count = ns_ws.yandex_verified if card.platform == 'yandex_disk' else (ns_ws.mailru_active if card.platform == 'mailru_cloud' else 0) %}
                         {% set cal_verified_count = ns_ws.gcal_verified if card.platform == 'google_calendar' else (ns_ws.ycal_verified if card.platform == 'yandex_calendar' else 0) %}

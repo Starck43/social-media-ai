@@ -3,18 +3,19 @@
     'onec': 'Справочники и документы',
     'google_calendar': 'События выбранного календаря', 'yandex_calendar': 'События выбранного календаря',
     'yandex_disk': 'Файлы из выбранных папок', 'mailru_cloud': 'Файлы из выбранных папок',
-    'local_gateway': 'Локальные сервисы', 'slack': 'Каналы рабочего пространства', 'bitrix24': 'Данные CRM'} %}
+    'local_gateway': 'Поиск в папках на этом компьютере', 'slack': 'Каналы рабочего пространства', 'bitrix24': 'Данные CRM'} %}
 {% from 'web/_settings_connector_mark.html' import connector_mark %}
 
+{% set display_title = {'onec': '1С', 'local_gateway': 'Локальный диск'}.get(card_key, card.title) %}
 <div class="settings-connector-top">
     <button type="button" class="settings-connector-toggle" aria-haspopup="dialog" aria-controls="source-connect-dialog"
             data-dialog-open="source-connect-dialog" data-source-connect="{{ card_key }}"
             {% if attention_reason %}aria-describedby="conn-reason-{{ card_key }}"{% endif %}>
-        <span class="sr-only">Открыть: {{ '1С' if card_key == 'onec' else card.title }}</span>
+        <span class="sr-only">Открыть: {{ display_title }}</span>
     </button>
     {{ connector_mark(card_key) }}
     <div class="settings-connector-head-body">
-        <h3 id="conn-{{ card_key }}" class="settings-connector-title">{{ '1С' if card_key == 'onec' else card.title }}</h3>
+        <h3 id="conn-{{ card_key }}" class="settings-connector-title">{{ display_title }}</h3>
         <p class="settings-connector-desc">{{ summaries.get(card_key, card.purpose) }}</p>
         <div class="settings-connector-badge-wrap">
             {% if not card_plan_allowed and card.status is defined and card.status %}
@@ -71,6 +72,8 @@
                 {% else %}
                     <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
                 {% endif %}
+            {% elif card.platform == 'local_gateway' %}
+                <span class="settings-connector-pill settings-connector-pill--idle">В браузере</span>
             {% elif card.platform == 'onec' %}
                 {% set tone, label = {'connected': ('ok', 'Подключено'), 'renew': ('warn', 'Нужен повторный вход'), 'saved': ('warn', 'Доступ не подтверждён'), 'unavailable': ('idle', 'Недоступно')}.get(card.tile_state|default('add'), ('idle', 'Не подключён')) %}
                 <span class="settings-connector-pill settings-connector-pill--{{ tone }}">{{ label }}</span>

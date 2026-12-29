@@ -75,7 +75,14 @@
 {% elif card.platform == 'slack' %}
     {% include "web/_slack_connections.html" %}
 {% elif card.platform == 'local_gateway' %}
-    <p role="status">Для подключения используйте приложение на компьютере. Вход через браузер недоступен.</p>
+    <p>Выберите папку для чтения в браузере. Поиск работает на этом устройстве, пока открыта вкладка диска.</p>
+    <a class="ui-button ui-button-primary" href="/web/browser-folders" target="_blank" rel="noopener">
+        Открыть папки {{ icon('arrow-up-right') }}
+    </a>
+    <details class="settings-connector-drawer">
+        <summary class="settings-connector-summary">Через приложение</summary>
+        <p class="settings-connector-hint">Локальный шлюз для фоновой работы с компьютера пока недоступен.</p>
+    </details>
 {% else %}
     <p role="status">{{ card.title }} пока нельзя подключить в браузере.</p>
 {% endif %}

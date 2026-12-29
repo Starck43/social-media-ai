@@ -264,7 +264,7 @@ def test_settings_template_renders_workspace_connectors_catalog():
     assert "1С:Предприятие OData" not in html
     assert "Яндекс.Диск" in html
     assert "Облако Mail.ru" in html
-    assert "Локальный шлюз" in html
+    assert "Локальный диск" in html and 'data-source-connect="local_gateway"' in html
     assert "disk:/Договоры 2026" not in html
     for internal in ("PlatformType", "UserCredential.meta.tenant_id", "SourceType.DRIVE_FOLDER", "Технические детали"):
         assert internal not in html

@@ -643,6 +643,11 @@ async def dashboard(request: Request):
         if isinstance(outcome, dict):
             extra_context.update(outcome)
 
+    if user is not None and tenant_id is not None and perms and perms.can("contact", "update"):
+        from app.services.contacts.decisions import review_context
+
+        extra_context.update(await review_context())
+
     from app.services.workspace.today import build_today_dock_context
 
     tenant_obj = getattr(getattr(request, "state", None), "tenant", None)

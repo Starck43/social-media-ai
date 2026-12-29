@@ -769,6 +769,11 @@ async def test_operation_discovery_supports_test_only_deal_review_without_pollut
         assert contacts["sources"]
         assert {item["resource_kind"] for item in contacts["sources"]} == {"crm"}
 
+        assert {item["binding"]["capability"] for item in contacts["sources"]} == _CRM_LISTS
+        crm = await eligibility.eligible_sources("crm")
+        assert {item["binding"]["capability"] for item in crm["sources"]} == _CRM_LISTS
+        assert {item["capability"] for item in crm["capabilities"]} == _CRM_LISTS
+
         # Explicitly declared deal review offers BOTH CRM and separate disk folder input.
         review = await eligibility.eligible_operation_resources("crm.deal_review", operation_specs=custom_specs)
         assert review["operation"] == "crm.deal_review"
@@ -1758,3 +1763,161 @@ async def test_eligible_sources_preserves_web_public_search_and_truncation(monke
         assert len(docs["sources"]) == eligibility.MAX_CHOICES
         assert all(item["selected"] is False for item in docs["sources"])
         assert docs["destinations"] == []
+
+
+@pytest.mark.asyncio
+async def test_vk_service_identity_survives_discovery_preview_and_revision(monkeypatch):
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    from app.core.config import settings
+    from app.services.execution_plan_contracts import parse_preview_plan
+    from app.types import PlatformType, SourceType
+
+    source = SimpleNamespace(
+        id=201, name="Group", external_id="201", source_type=SourceType.GROUP, params={}, owner_user_id=10
+    )
+    session = _patch_task_resources_boundary(monkeypatch, sources={(7, 201): source})
+    session.execute = AsyncMock(return_value=SimpleNamespace(all=lambda: [(source, PlatformType.VK)]))
+
+    @asynccontextmanager
+    async def session_maker():
+        yield session
+
+    monkeypatch.setattr(settings, "VK_SERVICE_KEY", "fixture-only")
+    monkeypatch.setattr(eligibility, "async_session_maker", session_maker)
+    monkeypatch.setattr(eligibility.task_service, "action_actor", AsyncMock(return_value=(7, 10)))
+    connections = AsyncMock(
+        return_value={"connections": [{"mode": "api", "state": "connected", "selection": {"mode": "api"}}]}
+    )
+    monkeypatch.setattr(eligibility, "connection_catalog", connections)
+    perms = _grants("planner.task.view", "planner.task.update", "collection.source.view")
+    with tenant_scope(7), permission_scope(_actor_user(), is_owner=False, member_grants=perms):
+        (choice,) = (await eligibility.eligible_sources("social"))["sources"]
+    connections.assert_awaited_once_with(tenant_id=7, actor_id=10, canonical_read=True)
+    wire = choice["binding"]
+    assert wire["credential_pin"]["selection"] == {"mode": "api"}
+    preview, expanded = parse_preview_plan(
+        json.dumps(
+            {
+                "social_plan": {
+                    "platforms": ["vk"],
+                    "source_scope": "selected",
+                    "source_ids": [wire["resource_id"]],
+                    "vk_access": wire["credential_pin"]["selection"],
+                    "window": {"type": "rolling", "days": 7},
+                    "trigger": {"type": "once"},
+                }
+            }
+        )
+    )
+    assert expanded
+    revision = parse_execution_plan(preview.model_dump_json())
+    check = await validate_operation_selection(
+        session,
+        tenant_id=7,
+        actor_id=10,
+        operation=revision.steps[0].operation,
+        bindings=revision.bindings,
+        require_name=True,
+    )
+    assert check.runnable and check.selected
+    assert check.binding_id == choice["binding_id"] == binding_identity(preview.bindings[0])
+    for invalid in ({"mode": "api", "credential_id": 5}, {"mode": "user"}, {"mode": "api", "token": "forged"}):
+        with pytest.raises(ValueError):
+            binding_identity({**wire, "credential_pin": {"kind": "vk_credential", "selection": invalid}})
+
+
+_CRM_LISTS = {"bitrix24.contacts.list", "bitrix24.deals.list", "bitrix24.external_tasks.list"}
+
+
+def test_crm_operation_ports_only_offer_calls_supported_by_the_worker():
+    assert {key for key, _, _ in catalog.operation_ports("crm.read")} == _CRM_LISTS
+    assert {key for key, _, _ in catalog.operation_ports("crm.read", task_kind=TaskKind.WORK)} == {
+        "bitrix24.external_tasks.list"
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "contacts.list",
+        "deals.list",
+        "external_tasks.list",
+        "contacts.get",
+        "deals.get",
+        "external_tasks.get",
+        "contacts.search",
+    ],
+)
+async def test_crm_task_admission_and_worker_match_reader_arguments(monkeypatch, operation):
+    from unittest.mock import AsyncMock
+
+    from app.integrations.bitrix24.crm_read import READ_OPERATIONS
+    from app.services import task_execution_plans, task_run_crm, task_run_worker
+
+    monkeypatch.setenv("CRM_READ_RELEASED", "1")
+    monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
+    spec = READ_OPERATIONS[operation]
+    capability = f"bitrix24.{operation}"
+    conn = _make_connection(provider_id="bitrix24", auth_method="oauth2")
+    _patch_task_resources_boundary(monkeypatch, connections={(7, 10, conn.id): conn}, secrets={conn.id})
+    binding = {
+        "name": "crm",
+        "capability": capability,
+        "resource_id": conn.id,
+        "credential_pin": asdict(WorkspaceConnectionPin.from_connection(conn)),
+    }
+    plan = parse_execution_plan(
+        json.dumps(
+            {
+                "bindings": [binding],
+                "steps": [
+                    {
+                        "name": "read",
+                        "operation": "crm.read",
+                        "bindings": ["crm"],
+                        "parameters": {
+                            "connection": conn.id,
+                            "entity_kind": spec.kind,
+                            "destination": "preview",
+                            "dry_run": True,
+                        },
+                    }
+                ],
+            }
+        )
+    )
+    # Connector callers with their own entity_id or query retain access to all seven reads.
+    resource = await resolve_task_resource(
+        None,
+        tenant_id=7,
+        actor_id=10,
+        capability_id=capability,
+        direction=Direction.READ,
+        selection=plan.bindings[0].selection(),
+    )
+    assert isinstance(resource, ScopedResource)
+    check = await validate_operation_selection(None, tenant_id=7, actor_id=10, operation="crm.read", binding=binding)
+    context = SimpleNamespace(tenant_id=7, principal_id=10, plan=plan)
+    step = plan.steps[0]
+    if capability not in _CRM_LISTS:
+        assert not check.runnable and not check.selected and check.resource is None
+        with pytest.raises(ExecutionPlanError, match="^resource_unavailable$"):
+            await task_execution_plans._validate_resources(None, (7, 10, "owner"), plan)
+        with pytest.raises(task_run_worker.TaskRunStopped, match="^resource_unavailable$"):
+            await task_run_worker._resolve_bindings(None, context, plan, step, {})
+        return
+    assert check.runnable and check.resource == resource
+    assert await task_execution_plans._validate_resources(None, (7, 10, "owner"), plan) == (resource,)
+    resources = await task_run_worker._resolve_bindings(None, context, plan, step, {})
+    assert tuple(resources) == (resource,)
+    rows = [{"ID": "17"}]
+    call = AsyncMock(return_value={"result": {"tasks": rows} if spec.kind == "external_task" else rows})
+    monkeypatch.setattr(task_run_crm.bitrix24_service, "call_method", call)
+    result = await task_run_crm.read_crm(None, context, step, {}, resources)
+    call.assert_awaited_once()
+    assert call.await_args.kwargs["method_name"] == spec.method
+    assert call.await_args.kwargs["connection_id"] == conn.id
+    assert result.count == 1 and result.output[0]["status"] == "done"

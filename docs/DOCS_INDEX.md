@@ -30,6 +30,7 @@ for the operation, not all parents/related/history links.
 | ORM / deletion | [MODELS](agent/MODELS.md), [MODEL_DELETION](agent/MODEL_DELETION.md) |
 | Local file connector / private file workspace contracts | [FILE_WORKSPACE_ROADMAP](file-workspace/FILE_WORKSPACE_ROADMAP.md) |
 | Interfaces | [API](platform/API.md), [CLI](platform/CLI.md), [ADMIN](platform/ADMIN.md) |
+| Optional Gmail API metadata preview | [GMAIL_API](platform/GMAIL_API.md) |
 | Environment / deployment | [CONFIGURATION](platform/CONFIGURATION.md), [DEPLOYMENT](platform/DEPLOYMENT.md) |
 | Operator inventories & capacity telemetry | [OPERATOR_INVENTORIES](platform/OPERATOR_INVENTORIES.md), [CAPACITY_TELEMETRY_SPEC](platform/CAPACITY_TELEMETRY_SPEC.md) |
 | Test procedures / reusable fixtures | [tests/AGENTS](../tests/AGENTS.md), [shared test presets](../tests/shared/README.md) |

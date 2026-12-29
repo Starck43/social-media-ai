@@ -494,12 +494,39 @@ async def settings_page(request: Request):
         from app.web.settings_connector_cards import expand_mail_cards
 
         catalog_cards = expand_mail_cards(connection_cards, workspace_rows, can_configure)
+        headers = getattr(request, "headers", {})
+        platform = headers.get("X-Source-Connect")
+        settings_dialog = platform and headers.get("X-Connector-Surface") == "settings"
+
+        # Gmail API is a dedicated credential. Never mix its status into the
+        # existing IMAP state or source routes that identify the IMAP method.
+        gmail_card = next((item for item in catalog_cards if item.get("card_key") == "gmail"), None)
+        if gmail_card and can_configure and (not platform or settings_dialog and platform == "gmail"):
+            from app.integrations.email.gmail_connection import METHOD as GMAIL_METHOD
+            from app.integrations.email.gmail_connection import PROVIDER_ID as GMAIL_PROVIDER
+            from app.integrations.email.gmail_connection import gmail_configured
+
+            gmail_row = next(
+                (
+                    row
+                    for row in workspace_rows
+                    if row.get("provider_id") == GMAIL_PROVIDER
+                    and row.get("auth_method") == GMAIL_METHOD
+                    and row["is_active"]
+                ),
+                None,
+            )
+            gmail_card.update(
+                gmail_oauth_offer=gmail_card["plan_allowed"] and gmail_configured(),
+                gmail_oauth_account=gmail_row.get("account_login", "") if gmail_row else "",
+                gmail_oauth_state=gmail_row.get("state", "") if gmail_row else "",
+                gmail_oauth_tenant=tenant_id,
+                gmail_oauth_actor=user.id,
+            )
         # A Sources dialog requests just one card. Keep the same workspace,
         # plan, credential metadata and CSRF decisions as the full page.
-        platform = getattr(request, "headers", {}).get("X-Source-Connect")
         if platform:
             # Presentation only: all permission, plan and tenant checks remain those above.
-            settings_dialog = request.headers.get("X-Connector-Surface") == "settings"
             if settings_dialog and (
                 request.headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
                 or request.headers.get("X-App-User", str(user.id)) != str(user.id)
@@ -512,6 +539,14 @@ async def settings_page(request: Request):
                 context["workspace_connection_rows"] = card["mail_accounts"]
             if not card:
                 return HTMLResponse("Сервис недоступен", status_code=404)
+            if (
+                settings_dialog
+                and platform == "gmail"
+                and (card.get("gmail_oauth_offer") or card.get("gmail_oauth_state"))
+            ):
+                from app.admin.csrf import issue_token
+
+                card["gmail_oauth_csrf"] = issue_token(request)
             if card["plan_allowed"] and platform == "telegram":
                 from .telegram_login import telegram_login_begin
 
@@ -548,6 +583,11 @@ async def settings_page(request: Request):
                     )
                 elif not settings_dialog or card["platform"] in {"email", "yandex_disk", "mailru_cloud", "max"}:
                     service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
+                    if settings_dialog and platform == "gmail" and card.get("gmail_oauth_offer"):
+                        if card.get("gmail_oauth_state") == "verified" and card.get("gmail_oauth_account"):
+                            service_state = "connected"
+                        elif card.get("gmail_oauth_state") == "reauth" and service_state != "connected":
+                            service_state = "renew"
             response = render(
                 request,
                 "web/_source_connect_card.html",

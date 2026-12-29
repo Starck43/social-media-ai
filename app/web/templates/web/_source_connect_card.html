@@ -3,6 +3,11 @@
 {% block projection %}{% if card.card_key|default('') and card.platform == 'email' %}
 <template data-settings-mail-projection>{% include "web/_settings_mail_card.html" %}</template>
 {% endif %}{% endblock %}
+{% block primary %}
+{% if source_connect == 'gmail' and settings_dialog|default(false) %}
+    {% include 'web/_gmail_oauth_actions.html' %}
+{% endif %}
+{% endblock %}
 {% block content %}
 {% if not card.plan_allowed %}
     <p role="status" data-plan-gated="{{ card.platform }}">{{ 'Недоступно на тарифе пространства.' if settings_dialog|default(false) else card.unavailable_reason }}</p>
@@ -63,7 +68,14 @@
     <p role="status">Для подключения нужны права на создание источников.</p>
     {% endif %}
 {% elif card.platform == 'email' %}
-    {% include "web/_mail_connections.html" %}
+    {% if source_connect == 'gmail' and settings_dialog|default(false) and card.gmail_oauth_offer|default(false) %}
+    <details class="settings-connector-drawer">
+        <summary class="settings-connector-summary">Подключение через пароль приложения</summary>
+        {% include "web/_mail_connections.html" %}
+    </details>
+    {% else %}
+        {% include "web/_mail_connections.html" %}
+    {% endif %}
 {% elif card.platform == 'yandex_disk' %}
     {% include "web/_yandex_disk_connections.html" %}
 {% elif card.platform == 'mailru_cloud' %}

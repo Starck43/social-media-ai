@@ -12,8 +12,11 @@ from app.services.calendar.contracts import CalendarError
 from app.services.planner.tasks import PlannerUnavailable
 
 from .deps import add_flash
+from .gmail_settings import router as gmail_router
 
 router = APIRouter(prefix="/settings/oauth")
+# Gmail uses separate consent/custody; register literal routes before the generic flow.
+router.include_router(gmail_router)
 BACK = "/settings?tab=connections"
 
 
@@ -40,6 +43,8 @@ async def oauth_start(request: Request, provider_id: str):
         tenant_id, actor_id = _scope(request)
         if provider_id == "google_calendar":
             raise OAuthFlowError("calendar_selection_required")
+        if provider_id in {"gmail", "gmail_api"}:
+            raise OAuthFlowError("connection_denied")
         with tenant_scope(tenant_id):
             started = await workspace_oauth.start_authorization(
                 tenant_id=tenant_id,
@@ -61,6 +66,8 @@ def _oauth_redirect(target: str, status_code: int = 302) -> RedirectResponse:
 
 @router.get("/{provider_id}/callback")
 async def oauth_callback(request: Request, provider_id: str, state: str = "", code: str = "", error: str = ""):
+    if provider_id in {"gmail", "gmail_api"}:
+        return _oauth_redirect(BACK)
     from_sources = False
     if provider_id == "google_calendar":
         from app.integrations.oauth.source_return import SOURCES, consume_source_return
@@ -107,6 +114,8 @@ async def oauth_callback(request: Request, provider_id: str, state: str = "", co
 
 @router.post("/{provider_id}/{connection_id}/disconnect")
 async def oauth_disconnect(request: Request, provider_id: str, connection_id: int):
+    if provider_id in {"gmail", "gmail_api"}:
+        return _oauth_redirect(BACK)
     try:
         tenant_id, actor_id = _scope(request)
         with tenant_scope(tenant_id):

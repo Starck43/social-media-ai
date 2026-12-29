@@ -508,7 +508,13 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         el('results').append(article);
     }
     el('query').onkeydown = event => {
-        if (event.key === 'Enter' && !event.isComposing) {
+        if (event.isComposing) return;
+        if (event.key === 'Escape') {
+            // A populated native search input otherwise consumes Escape just to clear its value.
+            event.preventDefault();
+            event.stopPropagation();
+            body.closest('dialog')?.close();
+        } else if (event.key === 'Enter') {
             event.preventDefault();
             el('find').click();
         }

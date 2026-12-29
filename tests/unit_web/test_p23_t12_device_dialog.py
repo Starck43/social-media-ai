@@ -137,7 +137,9 @@ def test_scoped_card_preserves_edits_cancel_and_grant_selection(width, theme, dr
         expect(dialog.get_by_text("Вставить фрагмент в черновик")).to_have_count(0)
         assert dialog.locator("[data-browser-body]").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         assert page.evaluate("JSON.stringify([...new FormData(document.getElementById('task-edit'))])") == before
+        expect(query).to_be_focused()
         page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
         expect(launcher).to_be_focused()
         expect(title).to_have_value("Новое название")
         assert len(page.context.pages) == 1 and progress.calls == ["start", "complete"] and not unexpected

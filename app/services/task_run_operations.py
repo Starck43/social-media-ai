@@ -39,6 +39,14 @@ class StepOutput:
     references: tuple[dict, ...] = ()
     coverage: tuple[dict, ...] = ()
     effect_preview: dict | None = None
+    evidence: list | None = None
+    truncated: bool = False
+
+
+class _Headers(list):
+    """The requested window can match more UIDs than the admitted read bound."""
+
+    truncated: bool = False
 
 
 _UID = re.compile(rb"\bUID (\d+)\b", re.I)
@@ -71,27 +79,44 @@ def _criteria(window, effective_at):
     return ("SINCE", imap_date(start), "BEFORE", imap_date(end + timedelta(days=1)))
 
 
+def _check_imap_denial(status, response):
+    if status == "OK":
+        return
+    for value in response or ():
+        if isinstance(value, bytes) and value.upper().startswith((b"[NOPERM]", b"[AUTHORIZATIONFAILED]")):
+            raise ImapSyncError("folder_access_denied")
+        if isinstance(value, bytes) and value.upper().startswith((b"[AUTHENTICATIONFAILED]", b"[EXPIRED]")):
+            raise ImapSyncError("authentication_failed")
+
+
 def _read_folder(provider, login, password, folder, limit, criteria):
     """Fetch only the newest matching UIDs in the selected folder without changing flags."""
     client = _open_pinned_imap_client(provider, login, password)
     try:
         status, _ = client.select(f'"{folder}"', readonly=True)
         if status != "OK":
-            raise ImapSyncError("folder_unavailable")
+            # SELECT can conceal permission loss behind a generic NO.
+            raise ImapSyncError("folder_access_denied")
         validity = (client.untagged_responses.get("UIDVALIDITY") or [b""])[-1]
         if not isinstance(validity, bytes) or not validity.isdigit() or int(validity) <= 0:
             raise ImapSyncError("invalid_uidvalidity")
         status, response = client.uid("SEARCH", None, *criteria)
+        _check_imap_denial(status, response)
         if status != "OK" or not response or not isinstance(response[0], bytes):
             raise ImapSyncError("header_search_failed")
         raw_ids = response[0].split()
         if any(not item.isdigit() or len(item) > 10 for item in raw_ids):
             raise ImapSyncError("invalid_uid")
-        uids = sorted({int(item) for item in raw_ids})[-limit:]
-        rows = []
+        matches = sorted({int(item) for item in raw_ids})
+        if matches and (matches[0] == 0 or matches[-1] > 4294967295):
+            raise ImapSyncError("invalid_uid")
+        rows = _Headers()
+        rows.truncated = len(matches) > limit
+        uids = matches[-limit:]
         for start in range(0, len(uids), 32):
             batch = uids[start : start + 32]
             status, data = client.uid("FETCH", ",".join(map(str, batch)), _HEADER)
+            _check_imap_denial(status, data)
             if status != "OK":
                 raise ImapSyncError("header_fetch_failed")
             fetched = set()
@@ -191,7 +216,10 @@ async def read_headers(session, context, step, inputs, resources):
     )
     if not ciphertext:
         raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
-    password = decrypt_secret(ciphertext)
+    try:
+        password = decrypt_secret(ciphertext)
+    except (ValueError, RuntimeError):
+        raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id) from None
     if not password:
         raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
     login = str((connection.config or {}).get("account_login") or connection.account_key)
@@ -207,6 +235,8 @@ async def read_headers(session, context, step, inputs, resources):
             _criteria(parameters.window, context.effective_at),
         )
     except ImapSyncError as error:
+        if error.code == "folder_access_denied":
+            raise TaskRunStopped("task_authorization_lost") from None
         if error.code == "authentication_failed":
             raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id) from None
         raise TaskStepUnavailable("header_read_unavailable") from None
@@ -239,7 +269,7 @@ async def read_headers(session, context, step, inputs, resources):
                 direction,
             ]
         )
-    return StepOutput(output, len(output))
+    return StepOutput(output, len(output), truncated=getattr(rows, "truncated", False))
 
 
 async def group_by_sender(session, context, step, inputs, resources):
@@ -250,16 +280,20 @@ async def group_by_sender(session, context, step, inputs, resources):
     first occurrence survives so a group never repeats a message.
     """
     groups = {}
-    seen = set()
-    for source in inputs["mail"]:
+    origins = {}
+    producers = context.input_producers["mail"] if context is not None else range(len(inputs["mail"]))
+    for name, source in zip(producers, inputs["mail"], strict=True):
         for row in source:
             identity = tuple(row[:4])
-            if identity in seen:
-                continue
-            seen.add(identity)
-            groups.setdefault(row[4], []).append(row)
+            if identity not in origins:
+                groups.setdefault(row[4], []).append(row)
+                origins[identity] = []
+            origins[identity].append(name)
     output = [[sender, rows] for sender, rows in sorted(groups.items())]
-    return StepOutput(output, len(output))
+    # The read step resolves to exactly one pinned folder in this revision.
+    # Never persist a sender hash or envelope in the durable evidence.
+    evidence = [[[row[2], row[3], origins[tuple(row[:4])]] for row in rows] for _, rows in output]
+    return StepOutput(output, len(output), evidence=evidence)
 
 
 def _upstream_mailboxes(plan, step, snapshot):

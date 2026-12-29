@@ -259,6 +259,7 @@ class FileCatalogManager:
         _scan_claim=None,
         provider: str = "yandex_disk",
         include_admitted: bool = False,
+        on_admitted=None,
     ):
         """Atomically admit one trusted metadata page; reconcile absence only on exhausted scan.
 
@@ -369,6 +370,7 @@ class FileCatalogManager:
             if count + sum(path not in existing for path in prepared) > MAX_OBJECTS:
                 raise CatalogCapacityError("catalog_quota")
             created = changed = 0
+            observations = []
             scan_token = scan.scan_token if scan is not None else None
             for path, item in prepared.items():
                 row = existing.get(path)
@@ -379,6 +381,9 @@ class FileCatalogManager:
                         and (scan_token is None or row.last_scan_token == scan_token)
                     )
                 ):
+                    if on_admitted is not None:
+                        # The newer row cannot attest to what this page observed.
+                        raise CatalogInputError("stale_page")
                     continue
                 different = row is None or (row.name, row.kind) != (item.name, item.kind)
                 if row is None:
@@ -418,6 +423,8 @@ class FileCatalogManager:
                     if scan_token is not None:
                         row.last_scan_token = scan_token
                         row.reconciled_at = ticket.issued_at
+                if on_admitted is not None:
+                    observations.append((row.id, row.observation_number))
                 if different:
                     session.add(
                         FileCatalogObservation(
@@ -463,6 +470,10 @@ class FileCatalogManager:
                     "error_code": None,
                     "next_offset": scan.next_offset if scan.state == "partial" else None,
                 }
+            if on_admitted is not None:
+                # A task must never commit the catalog observations without its
+                # claim-fenced continuation, or advance past an uncommitted page.
+                await on_admitted(session, connection, result, page, observations)
             return result
 
     async def _reconcile_exhausted_scan(

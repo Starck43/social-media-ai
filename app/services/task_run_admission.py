@@ -751,6 +751,7 @@ class TaskRunService:
             prerequisites=prerequisites,
             effective_at=effective_at,
             search=search,
+            parent_id=continuation_id,
             automatic=True,
             fingerprint=fingerprint,
             trigger_id=stored.id,

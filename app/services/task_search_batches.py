@@ -186,7 +186,16 @@ async def register(session, task, run, plan, search, parent_id, *, automatic=Fal
     previous = await latest(session, task, run.revision, lock=True)
     carry = previous and previous.status == "slice" and run.trigger_id
     approved = previous and previous.status == "approved" and run.trigger_id
-    if previous and previous.status in (*WAIT, "stopped", "slice", "automatic", "running", "review", "approved"):
+    # The scheduler passes the exact parent after verifying the same-account
+    # reconnect for a linked one-shot. Transfer its original bounded cursor.
+    if run.trigger_id and parent_id is not None and (not previous or previous.run_id != parent_id):
+        raise TaskRunAdmissionError("search_waiting")
+    reconnect = run.trigger_id and parent_id is not None and previous.status == "failure"
+    if reconnect or (
+        previous and previous.status in (*WAIT, "stopped", "slice", "automatic", "running", "review", "approved")
+    ):
+        if reconnect:
+            automatic = previous.snapshot["automatic"]
         if approved:
             automatic = previous.snapshot.get("auto_approval", False)
         if previous.status in ("stopped", "review", "running") or previous.principal_id != run.principal_id:

@@ -539,6 +539,8 @@ async def test_finished_activation_cannot_cover_a_new_approval(workspace, monkey
         join = await _link(await _publish(plan), (branch, {"requires": "success"}))
         preview = await activation_service.preview(join.id, "activate")
         assert preview["reason"] != "ready"
+        with pytest.raises(PlannerConflict, match="prerequisite_unavailable"):
+            await activation_service.confirm(join.id, "activate", preview["confirmation"])
     await _tick(workspace)
     assert not await _runs(join)
 
@@ -564,3 +566,5 @@ async def test_join_excludes_waiting_scheduled_branch_before_cron(workspace):
     await _tick(workspace)
     (run,) = await _runs(join, excluded)
     assert run.task_id == join.id
+    with workspace.scope():
+        assert await _reason(excluded) == "branch_not_taken"

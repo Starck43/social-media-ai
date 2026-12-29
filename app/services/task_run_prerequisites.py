@@ -49,7 +49,7 @@ class Assessment:
     inputs: list[dict]
 
 
-async def _success(session, tenant, item, skips):
+async def _success(session, tenant, item, assessments):
     """A manual completion cannot turn a failed, stale or partial run into success."""
     task = await session.scalar(select(Task).where(Task.tenant_id == tenant, Task.id == item.predecessor_id))
     if task is None:
@@ -59,22 +59,26 @@ async def _success(session, tenant, item, skips):
         return "prerequisite_pending", None
     if active and active.state == "cancelled":
         return "predecessor_cancelled", None
-    if (active is None and await linked(session, task)) or (active and active.state == "skipped"):
-        # A false decision excludes even a never-activated draft. Validate the
-        # actual proposal in this actor's scope, without creating an activation.
-        if active and active.task_version != task.version:
-            return "prerequisite_unavailable", None
-        if task.id not in skips:
-            skips[task.id] = (await assess(session, task, skips=skips)).reason
-        if skips[task.id] in SKIPS:
+    if active and active.task_version != task.version:
+        return "prerequisite_unavailable", None
+    # Reassess under the join actor, even before a scheduled branch is due.
+    # An excluded draft never needs to be activated just to satisfy a join.
+    if active or await linked(session, task):
+        if task.id not in assessments:
+            assessments[task.id] = await assess(session, task, assessments=assessments)
+        current = assessments[task.id]
+        if current.reason in SKIPS and (not active or active.state in {"waiting", "skipped"}):
             return "branch_not_taken", None
-        if active or skips[task.id] in {"prerequisite_unavailable", "predecessor_cancelled"}:
-            return "prerequisite_unavailable", None
-        # A historical run before linking cannot make the selected branch ready.
-        if item.state != "satisfied":
+        if current.reason != "ready":
+            return current.reason if current.reason not in SKIPS else "prerequisite_unavailable", None
+        if active is None:
+            # A manual-only task can complete once all its own conditions hold.
+            # An automated task always needs a run under the current activation.
+            if item.state == "satisfied" and await execution_plan_service._revision(session, task) is None:
+                return "ready", None
             return "prerequisite_pending", None
-    if active and active.state != "admitted":
-        return "prerequisite_pending", None
+        if active.state != "admitted":
+            return "prerequisite_pending", None
     statement = select(TaskRun).where(
         TaskRun.tenant_id == tenant, TaskRun.task_id == task.id, TaskRun.status != "skipped"
     )
@@ -88,6 +92,12 @@ async def _success(session, tenant, item, skips):
         return "prerequisite_pending", None
     if not stored or run.revision != stored.revision or not run.admitted_inputs_encrypted:
         return "prerequisite_unavailable", None
+    if active and (
+        active.revision != run.revision
+        or active.principal_id != run.principal_id
+        or current.inputs != json.loads(decrypt_pii(run.admitted_inputs_encrypted)).get("prerequisites")
+    ):
+        return "prerequisite_unavailable", None
     if run.status in {"failed", "unknown", "cancelled"}:
         return "predecessor_failed", None
     if run.status != "done":
@@ -99,10 +109,10 @@ async def _success(session, tenant, item, skips):
     return "ready", run.id
 
 
-async def assess(session, task, *, skips=None):
-    # T05 rejects cycles. Memoize shared skipped ancestors of a multi-level join.
-    if skips is None:
-        skips = {}
+async def assess(session, task, *, assessments=None):
+    # T05 rejects cycles. Memoize shared ancestors of a multi-level join.
+    if assessments is None:
+        assessments = {}
     report = await dependency_service.inspect(task.id, session=session)
     if not report.requirements or any(item.state == "unavailable" for item in report.requirements):
         return Assessment("prerequisite_unavailable", [])
@@ -123,7 +133,7 @@ async def assess(session, task, *, skips=None):
             return Assessment("approval_denied" if item.state == "denied" else "branch_not_taken", [])
         entry = {"task_id": item.predecessor_id, "requires": item.requires}
         if item.requires == "success":
-            reason, run_id = await _success(session, task.tenant_id, item, skips)
+            reason, run_id = await _success(session, task.tenant_id, item, assessments)
             if reason == "branch_not_taken":
                 continue
             if reason != "ready":
@@ -255,6 +265,11 @@ class TaskActivationService:
         if not await execution_plan_service._revision(session, task):
             return {"reason": "plan_required", "operations": ()}
         reason, operations = await _status(session, task, active)
+        if active and active.scheduled and "pause" in operations and active.principal_id == identity[1]:
+            # Show a decision made since the last poll even if cron is months away.
+            reason = (await assess(session, task)).reason
+            if reason in SKIPS:
+                operations = ()
         return {"reason": reason, "operations": operations}
 
     async def _context(self, session, task_id, operation, *, lock):

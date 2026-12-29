@@ -60,6 +60,8 @@ T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration
 
 - [P22-T179](../audit/p22/p22-t179.md) — DONE 2026-12-29. Confirmed participant and search-query edits in CLI and chat (e6e3f70e9).
 
+- [P22-T180](../tasks/p22-t180.md) — Public AI Assistant landing, worked examples, and plan comparison.
+
 ## Baseline examined for planning
 
 - [Current workspace flow](../product/WORKSPACE_UX.md#tasks-as-the-universal-tool), [P20-T10 acceptance](../audit/p20/p20-t10.md), [planner phase](p16-planner-calendar.md), [social plans](../agent/AGENT_TASKS_PLAN.md) and [queue](../agent/AGENT_TASKS_QUEUE.md).

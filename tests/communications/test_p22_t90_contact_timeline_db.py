@@ -358,3 +358,44 @@ async def test_manual_identity_preserves_bound_history_and_origin(workspace, mon
             assert [row["id"] for row in page["items"]] == fixture.ids[::2]
         with pytest.raises(PlannerUnavailable):
             await quick_origin(**origin)
+
+
+async def test_personal_directory_and_timeline_resume_after_group_mail(workspace, monkeypatch):
+    from app.services.communications.contact_timeline import personal_contact_page
+
+    with workspace.scope():
+        fixture = await _seed(workspace, monkeypatch)
+        async with async_session_maker.begin() as session:
+            directory = await personal_contact_page(session)
+            peer = next(item for item in directory["items"] if item["display_name"] == "b@example.org")
+            original = await list_contact_messages(session, peer["id"])
+            assert len(original["items"]) == 1
+            for uid in range(100, 201):
+                group = await ingest(
+                    session,
+                    IngestMessageInput(
+                        connection_id=fixture.mail,
+                        channel="email",
+                        original_id=f"INBOX:3:{uid}",
+                        direction="inbound",
+                        sent_at=datetime(2026, 1, 2, tzinfo=timezone.utc) + timedelta(seconds=uid),
+                        sender="b@example.org",
+                        recipient="team@example.org",
+                        participants=("b@example.org", "team@example.org", "other@example.org"),
+                        subject="Group conversation",
+                    ),
+                )
+                assert group.created and group.contact_id == peer["id"] and group.thread.contact_id == peer["id"]
+
+        async with async_session_maker() as session:
+            # The newest contact is resolved after the older contact in the same batch.
+            first = await personal_contact_page(session, limit=1)
+            assert first["items"] == [peer] and first["next_cursor"]
+            second = await personal_contact_page(session, limit=1, cursor=first["next_cursor"])
+            assert [row["id"] for row in second["items"]] == [fixture.contact]
+            assert second["next_cursor"] is None
+
+            filtered = await list_contact_messages(session, peer["id"])
+            assert filtered["items"] == [] and filtered["next_cursor"]
+            older = await list_contact_messages(session, peer["id"], cursor=filtered["next_cursor"])
+            assert older["items"] == original["items"] and older["next_cursor"] is None

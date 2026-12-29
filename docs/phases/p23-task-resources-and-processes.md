@@ -12,7 +12,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 4. [P23-T04](../audit/p23/p23-t04.md) — DONE 2026-12-29. Scoped device and Yandex folder selection with a trusted task caller (02de867b5).
 5. [P23-T05](../audit/p23/p23-t05.md) — DONE 2026-12-29. Task dependencies, branch decisions and authorized result references (cd161169d).
 6. [P23-T06](../audit/p23/p23-t06.md) — DONE 2026-12-29. Multi-source execution, safe resumption and authorized provenance (bea2ff971).
-7. [P23-T07](../tasks/p23-t07.md) — Agent creates linked drafts on approval.
+7. [P23-T07](../audit/p23/p23-t07.md) — DONE 2026-12-29. Confirmed linked drafts in both web chats (9e51225fe).
 8. [P23-T08](../tasks/p23-t08.md) — Source picker in create and edit.
 9. [P23-T09](../tasks/p23-t09.md) — Run prerequisites, decisions and recovery.
 10. [P23-T10](../tasks/p23-t10.md) — Document chains from agent evidence.

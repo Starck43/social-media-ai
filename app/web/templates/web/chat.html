@@ -10,6 +10,7 @@
     // Pass initial server-rendered messages to Alpine
     window.__chatAwaitingConfirmation = {{ (awaiting_confirmation | default(false)) | tojson }};
     {% if user and tenant %}
+    window.__chatFolderScope = {user: {{ user.id }}, tenant: {{ tenant.id }}};
     window.__chatAttachmentKey = "chat:attachment-info:{{ user.id }}:{{ tenant.id }}";
     {% endif %}
     window.__chatOlder = {{ older | default(none) | tojson }};
@@ -537,6 +538,11 @@
                         {{ icon('bot') }}<span class="chat-model-trigger-label">{{ _model_label }}</span>
                         {% if _chat_model.get('analyze') %}{{ model_caps(_chat_model.get('analyze')) }}{% endif %}
                     </span>
+                    {% endif %}
+                    {% if user and tenant %}
+                    <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-attach" @click="openBrowserFolder()"
+                            :disabled="pending || awaitingConfirmation || conversationLoading || conversationBlocked() || isLocalOnlyBlocked()"
+                            title="Найти на локальном диске" aria-label="Найти на локальном диске">{{ icon('folder') }}</button>
                     {% endif %}
                     <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-attach" @click="handleAttachClick()" :disabled="pending || awaitingConfirmation || modelSaving || modelUnsynced"
                             :aria-label="attachmentEnabled() ? 'Прикрепить фото или документ' : 'Прикрепить файл — о доступности'"

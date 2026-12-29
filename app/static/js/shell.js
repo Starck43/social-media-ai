@@ -790,6 +790,90 @@ function renderSearchPauses(notices, headers, csrf) {
     }
 }
 
+// Only server-authorized live interruptions. Never carry a file name or path in a notification.
+function browserFolderNotices(pauses, workspaceId, userId) {
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+    const notices = new Map();
+    for (const row of Array.isArray(pauses) ? pauses : []) {
+        if (!row || !uuid.test(row.folder_id) ||
+            !(row.task_id === null || (Number.isSafeInteger(row.task_id) && row.task_id > 0)) ||
+            !Number.isSafeInteger(row.processed) || row.processed < 0) continue;
+        const query = new URLSearchParams({folder_id: row.folder_id});
+        if (row.task_id) query.set('task_id', row.task_id);
+        const key = 'folder:' + (uuid.test(row.incident_id) ? row.incident_id : row.folder_id);
+        notices.set(key, {
+            key, kind: 'browser_folder', task_id: row.task_id, workspace_id: workspaceId, user_id: userId,
+            category: 'connections', action: 'open', read_id: null, created_at: '',
+            title: 'Поиск на локальном диске приостановлен' + (row.task_id ? ' · Задача №' + row.task_id : ''),
+            message: 'Обработано файлов: ' + row.processed + '. Продолжите в том же браузере на исходном устройстве.',
+            destination: '/web/browser-folders?' + query
+        });
+    }
+    return [...notices.values()];
+}
+
+function renderBrowserPauses(notices) {
+    document.querySelectorAll('[data-browser-pauses]').forEach(panel => {
+        const task = Number(panel.dataset.browserPauses);
+        const selected = notices.filter(n => !task || n.task_id === task);
+        const signature = JSON.stringify(selected.map(n => [n.key, n.message, n.destination]));
+        if (panel.dataset.state === signature) return;
+        panel.dataset.state = signature;
+        panel.hidden = !selected.length;
+        panel.replaceChildren();
+        for (const item of selected) {
+            const section = document.createElement('section');
+            section.className = 'ui-callout ui-callout--warning search-pause-banner';
+            const body = document.createElement('div');
+            const title = document.createElement('strong');
+            title.textContent = item.title;
+            const message = document.createElement('p');
+            message.textContent = item.message;
+            body.append(title, message);
+            const link = document.createElement('a');
+            link.className = 'ui-button ui-button-soft';
+            link.href = item.destination;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.textContent = 'Открыть папку';
+            section.append(body, link);
+            panel.append(section);
+        }
+    });
+}
+
+// Embedded task cards have no bell of their own. Only read status while visible.
+document.addEventListener('DOMContentLoaded', () => {
+    const panel = document.querySelector('[data-browser-embedded]');
+    if (!panel) return;
+    const user = Number(panel.dataset.userId), tenant = Number(panel.dataset.tenantId);
+    let active = true, loading = false;
+    const refresh = async () => {
+        if (!active || document.hidden || loading) return;
+        loading = true;
+        try {
+            const response = await fetch('/web/browser-folders/status', {cache: 'no-store', redirect: 'error'});
+            const data = response.ok && await response.json();
+            if (!active) return;
+            const paused = data.user_id === user && data.tenant_id === tenant && Array.isArray(data.items)
+                ? data.items.filter(row => row.state === 'paused') : [];
+            renderBrowserPauses(browserFolderNotices(paused, tenant, user));
+        } catch (_) { renderBrowserPauses([]); }
+        finally { loading = false; }
+    };
+    const timer = setInterval(refresh, 30000);
+    const stop = () => {
+        active = false;
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange', refresh);
+        renderBrowserPauses([]);
+    };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('app:context-changed', stop, {once: true});
+    window.addEventListener('pagehide', stop, {once: true});
+    refresh();
+});
+
 function notificationsBell(csrf, workspaceId, userId, toastMs) {
     const toastTimers = new Map();
     const toastEnabled = Number.isInteger(toastMs) && toastMs >= 1000 && toastMs <= 30000;
@@ -799,7 +883,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
         preferences: AttentionPreferences.defaults(), preferencesReady: false,
         filter: 'all', expanded: new Set(), popupText: '', popupVisible: false, popupKeys: new Set(), primed: false,
         preferenceRequestId: 0,
-        taskToasts: [], hasSearchRenewal: false,
+        taskToasts: [], hasSearchRenewal: false, folderNotices: [],
         init() {
             document.getElementById('source-connect-dialog')?.addEventListener('close', () => {
                 if (this.openModal || document.querySelector('[data-search-pauses]:not([hidden])')) this.load();
@@ -832,7 +916,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                 this.generation++;
                 this.preferenceRequestId++;
                 this.contextChanged = true;
-                renderSearchPauses([]);
+                renderSearchPauses([]); this.setFolderNotices([]);
                 this.items = [];
                 this.clearTaskToasts();
             }, { once: true });
@@ -861,7 +945,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
         },
         matches(data) { return data?.context?.workspace_id === workspaceId && data?.context?.user_id === userId; },
         reset(message) {
-            renderSearchPauses([]);
+            renderSearchPauses([]); this.setFolderNotices([]);
             this.generation++; this.preferenceRequestId++; this.items = []; this.hasMore = false; this.complete = false;
             this.loading = false; this.pending = false; this.contextChanged = true; this.error = message;
             this.popupVisible = false; this.popupKeys.clear(); this.clearTaskToasts();
@@ -898,7 +982,11 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
             this.hasMore = data.has_more || items.length > 100 || (retained.length > 0 && this.hasMore);
             this.items = items.slice(0, 100); this.complete = data.complete;
         },
-        visibleItems() { return this.items.filter(item => AttentionPreferences.visible(item, this.preferences)); },
+        setFolderNotices(rows) {
+            this.folderNotices = browserFolderNotices(rows, workspaceId, userId);
+            renderBrowserPauses(this.folderNotices);
+        },
+        visibleItems() { return [...this.folderNotices, ...this.items].filter(item => AttentionPreferences.visible(item, this.preferences)); },
         filtered() { return Object.values(AttentionPreferences.upgrade(this.preferences).categories).includes('off'); },
         needsAction(n) { return n.kind !== 'notification' || n.severity === 'action_required' ||
             ['reminders', 'approvals', 'connections', 'errors'].includes(n.category); },
@@ -959,7 +1047,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
         },
         considerPopup() {
             // Do not re-announce an older item that simply moved into the bounded window after a read.
-            const groups = new Set(this.items.map(n => this.group(n)));
+            const groups = new Set([...this.folderNotices, ...this.items].map(n => this.group(n)));
             // Run receipts have distinct immutable inbox IDs even when their bell rows aggregate.
             const fresh = this.visibleItems().filter(n => (this.isTaskToast(n) || !this.popupKeys.has(this.group(n))) &&
                 (!n.id || n.id > (this.lastId || 0)) && AttentionPreferences.mode(n, this.preferences) === 'popup');
@@ -980,7 +1068,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                     delivery: 'Проверьте доставку дайджеста', reminders: 'Наступило время напоминания',
                     approvals: 'Нужно ваше решение', limits: 'Проверьте лимиты тарифа',
                     results: 'Есть новый результат', digests: 'Готова новая сводка' };
-                this.popupText = labels[AttentionPreferences.category(item)];
+                this.popupText = item.kind === 'browser_folder' ? item.title : labels[AttentionPreferences.category(item)];
             }
             if (this.complete) {
                 this.popupKeys = groups;
@@ -1098,11 +1186,12 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                     typeof data.task_events_authorized !== 'boolean' ||
                     !data.notifications.every(n => this.validItem(n)) || new Set(data.notifications.map(n => n.key)).size !== data.notifications.length) throw new Error('shape');
                 this.reconcile(data);
+                this.setFolderNotices(data.browser_pauses);
                 this.hasSearchRenewal = Array.isArray(data.search_pauses) && data.search_pauses.some(n => n?.reconnect === true);
                 renderSearchPauses(data.search_pauses, this.headers(), csrf);
                 this.error = data.complete ? '' : 'Часть уведомлений недоступна. Состояние не полностью известно.';
                 this.considerPopup();
-            } catch (_) { if (generation === this.generation) { renderSearchPauses([]); this.complete = false; this.clearTaskToasts(); this.error = 'Не удалось обновить уведомления. Показаны ранее известные сообщения.'; } }
+            } catch (_) { if (generation === this.generation) { renderSearchPauses([]); this.setFolderNotices([]); this.complete = false; this.clearTaskToasts(); this.error = 'Не удалось обновить уведомления. Показаны ранее известные сообщения.'; } }
             finally { if (generation === this.generation) this.loading = false; }
         }
     };

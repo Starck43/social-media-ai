@@ -167,6 +167,13 @@ async def notifications_list(request: Request, limit: int = Query(30, ge=1, le=1
         except Exception:
             # A failed projection must neither disable the inbox nor authorize stale actions.
             data["search_pauses"] = None
+        try:
+            from app.services.browser_folders import paused_folders
+
+            data["browser_pauses"] = await paused_folders(tenant_id, user.id)
+        except Exception:
+            # Live incidents are private and never become shared notification records.
+            data["browser_pauses"] = None
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 

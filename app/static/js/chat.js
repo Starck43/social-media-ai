@@ -271,6 +271,43 @@ function chatApp() {
                 this.$nextTick(() => (launcher?.isConnected && launcher.getClientRects().length ? launcher : this.$refs.input)?.focus());
                 this.loadWorkspaceTasks(this.workspaceOffset);
             },
+            openBrowserFolder() {
+                if (this.pending || this.awaitingConfirmation || this.conversationLoading ||
+                    this.conversationBlocked() || this.isLocalOnlyBlocked()) return;
+                const scope = window.__chatFolderScope;
+                if (!scope) return;
+                const conversation = this.conversationParam();
+                const task = this.conversation?.task_id || null;
+                const params = new URLSearchParams({draft: '1'});
+                if (task) params.set('task_id', String(task));
+                const tab = window.open('/web/browser-folders?' + params, '_blank');
+                if (!tab) {
+                    this.draftNotice = 'Разрешите открытие вкладки локального диска и повторите попытку.';
+                    return;
+                }
+                this._closeFolderListener?.();
+                const stop = () => {
+                    window.removeEventListener('message', receive);
+                    window.removeEventListener('pagehide', stop);
+                    window.removeEventListener('app:context-changed', stop);
+                    this._closeFolderListener = null;
+                };
+                const receive = event => {
+                    const data = event.data;
+                    if (event.origin !== location.origin || event.source !== tab || data?.type !== 'browser-folder-draft' ||
+                        data.user_id !== scope.user || data.tenant_id !== scope.tenant || data.task_id !== task ||
+                        typeof data.text !== 'string' || !data.text.trim() || data.text.length > 480 ||
+                        conversation !== this.conversationParam() || this.pending || this.awaitingConfirmation ||
+                        this.conversationLoading || this.conversationBlocked() || this.isLocalOnlyBlocked()) return;
+                    this.draftAction('Фрагмент локального файла для анализа:\n' + data.text);
+                    this.draftNotice = 'Фрагмент добавлен в черновик. Проверьте текст перед отправкой модели.';
+                    tab.postMessage({type: 'browser-folder-draft-accepted'}, location.origin);
+                };
+                window.addEventListener('message', receive);
+                window.addEventListener('pagehide', stop);
+                window.addEventListener('app:context-changed', stop);
+                this._closeFolderListener = stop;
+            },
             draftAction(text) {
                 if (this.pending || this.awaitingConfirmation) return;
                 const input = this.$refs.input;
@@ -996,7 +1033,8 @@ function chatApp() {
             },
 
             draftKey() {
-                return 'chat.draft:' + this.conversationParam();
+                const scope = window.__chatFolderScope;
+                return 'chat.draft:' + (scope ? scope.user + ':' + scope.tenant + ':' : '') + this.conversationParam();
             },
 
             stashDraft() {

@@ -1,8 +1,10 @@
 {# One confirmation shell per /app page; callers provide text through data-confirm. #}
+{% if not confirm_css_external|default(false) %}
 <style>
     .ui-confirm-dialog { box-sizing: border-box; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); }
     .ui-confirm-dialog::backdrop { background: var(--color-backdrop); }
 </style>
+{% endif %}
 <dialog id="ui-confirm" aria-labelledby="ui-confirm-title" aria-describedby="ui-confirm-message"
         class="ui-confirm-dialog rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 text-slate-900 dark:text-slate-100 shadow-2xl">
     <h2 id="ui-confirm-title" class="text-lg font-semibold text-rose-700 dark:text-rose-300"></h2>

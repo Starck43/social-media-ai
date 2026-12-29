@@ -241,6 +241,10 @@
         </div>
         </div>
 
+    {% if task.get('can_scan_folder') %}
+    <div data-browser-pauses="{{ task.id }}" hidden aria-live="polite"
+         {% if embedded_editor %}data-browser-embedded data-user-id="{{ user.id }}" data-tenant-id="{{ tenant.id }}"{% endif %}></div>
+    {% endif %}
     {% if methodology_panel | default(none) and methodology_panel.drift and methodology_panel.drift.show_banner %}
     <div class="task-drift-banner" role="status" data-scenario-drift-banner>
         <div class="task-drift-banner-body">
@@ -302,6 +306,13 @@
                 </dl>
             </div>
 
+            {% if task.get('can_scan_folder') %}
+            <div class="ui-toolbar">
+                <a class="ui-button ui-button-quiet" href="/web/browser-folders?task_id={{ task.id }}" target="_blank" rel="noopener">
+                    {{ icon('folder') }} Поиск на локальном диске
+                </a>
+            </div>
+            {% endif %}
             {% if can_plan_event %}{% include "web/_task_event.html" %}{% endif %}
 
             {% set _commitment = task.get('commitment') if task is mapping else none %}

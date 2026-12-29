@@ -795,6 +795,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "is_commitment": bool(commitment_info.get("is_commitment")),
             "has_notes": has_notes,
             "search_preview": search_preview,
+            "can_scan_folder": await task_service.can_run(session, row, identity),
             "href": f"/web/tasks/{item.id}",
             "can_share": row.owner_user_id == identity[1],
             "query_fields": query_fields,

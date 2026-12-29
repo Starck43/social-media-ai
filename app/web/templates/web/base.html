@@ -85,7 +85,10 @@
 
             </div>
         </header>
-        {% if show_search_pauses and section == 'dashboard' %}{{ pauses.dashboard_notice() }}{% endif %}
+        {% if show_search_pauses and section == 'dashboard' %}
+        {{ pauses.dashboard_notice() }}
+        <div data-browser-pauses hidden aria-live="polite"></div>
+        {% endif %}
         {% block content %}{% endblock %}</main>
         {% if show_search_pauses %}{{ pauses.launcher(mobile=true) }}{% endif %}
     </div>

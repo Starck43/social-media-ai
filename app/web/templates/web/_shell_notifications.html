@@ -70,6 +70,9 @@
                                     data-dialog-open="source-connect-dialog" :data-source-connect="n.platform">
                                     <span :data-service-state="n.state === 'reauth' ? 'renew' : 'new'" x-text="n.state === 'reauth' ? 'Обновить доступ' : 'Подключить'"></span>
                                 </button>
+                                <template x-if="n.kind === 'browser_folder'">
+                                    <a class="ui-button ui-button-soft mt-1" :href="n.destination" target="_blank" rel="noopener">Открыть папку</a>
+                                </template>
                                 <form x-show="n.kind === 'notification' && n.destination && n.action !== 'none'" method="post" :action="n.destination">
                                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                                     <button type="submit" class="ui-button ui-button-quiet mt-1" x-text="linkLabel(n)"></button>

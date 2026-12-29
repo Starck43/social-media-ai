@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-from sqlalchemy import delete, update
+from sqlalchemy import delete, text, update
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
@@ -453,8 +453,11 @@ async def test_active_disk_losing_verification_hides_previously_authorized_files
                 )
 
             assert await collect()
+            # Release the resource read lock. The session keeps loaded rows across commit.
+            await session.commit()
             # The old provenance and the identity map both predate revocation.
             async with async_session_maker() as writer, writer.begin():
+                await writer.execute(text("SET LOCAL lock_timeout = '5s'"))
                 disk = await writer.get(WorkspaceConnection, env["disk_cid"])
                 disk.state = "unverified"
                 assert disk.is_active

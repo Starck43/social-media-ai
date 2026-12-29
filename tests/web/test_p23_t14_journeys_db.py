@@ -52,6 +52,7 @@ from tests.web.test_p23_t13_service_inputs_db import _portal
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 ROOT = "https://testserver"
+LOCAL_MARKER = "p23t14-private-e0c314ef"
 DRAFT = {"task_type": "documents", "disk_limit": "17"}
 
 
@@ -86,7 +87,7 @@ async def journey(workspace, monkeypatch):
     async def crm(*, connection_id, tenant_id, actor_id, method_name, params, session):
         assert (tenant_id, actor_id, connection_id) == (tenant, actor, workspace.portal)
         assert method_name == "crm.deal.list" and params["start"] == 0
-        assert "/contracts" not in str(params) and "local-only" not in str(params)
+        assert "/contracts" not in str(params) and LOCAL_MARKER not in str(params)
         calls.append(method_name)
         return {"result": [{"ID": "21"}]}
 
@@ -277,7 +278,7 @@ async def _finish(j):
         data = await task_run_service.results(run.id, include_provenance=True)
         summary = data["crm"]["summary"]
         assert summary["written"] == 0 and summary["evidence"] == "fixture" and summary["connection_ids"] == [j.portal]
-        assert len(data["provenance"]["files"]) == 1 and "local-only" not in json.dumps(data)
+        assert len(data["provenance"]["files"]) == 1 and LOCAL_MARKER not in json.dumps(data)
     with tenant_scope(tenant), permission_scope(j.other_user, member_grants=workspace_grants("viewer")):
         denied = await call_tool("task_launch_preview", {"task_id": task.id, "operation": "activate"})
         assert denied["inputs"]["bindings_redacted"] and not denied["inputs"]["bindings"]
@@ -333,7 +334,7 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
                 await route.abort()
                 return
             path = urlsplit(request.url).path
-            assert "local-only" not in request.url and "local-only" not in (request.post_data or "")
+            assert LOCAL_MARKER not in request.url and LOCAL_MARKER not in (request.post_data or "")
             if request.method == "POST" and path.startswith("/web/browser-folders/"):
                 writes.append((path, request.post_data))
             response = await client.request(
@@ -391,12 +392,15 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             await expect(launch).to_be_focused()
             assert not writes
             await launch.click()
-            await page.evaluate("""async () => {
+            await page.evaluate(
+                """async marker => {
                 window.showDirectoryPicker = window.picker;
-                await write("local-only-1.txt", "local-only A");
-                await write("local-only-2.txt", "local-only B");
+                await write(marker + "-1.txt", marker + " A");
+                await write(marker + "-2.txt", marker + " B");
                 for await (const name of (await navigator.storage.getDirectory()).keys()) window.hold = name;
-            }""")
+            }""",
+                LOCAL_MARKER,
+            )
             await choose.click()
             await expect(page.locator("html")).to_have_attribute("data-held", "true")
             held = await page.evaluate("window.hold")
@@ -448,7 +452,7 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             await expect(review).to_be_visible()
             await expect(review).to_contain_text("Сделка №21")
             await expect(review).to_contain_text("deal-21.pdf")
-            assert "local-only" not in await page.content()
+            assert LOCAL_MARKER not in await page.content()
             for actor, scope in [(j.user, j.tenants[1].id), (j.other_user, tenant)]:
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ROOT) as other:
                     other.cookies.set("session", session_cookie(actor, scope), domain="testserver.local")

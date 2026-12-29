@@ -35,6 +35,7 @@ from app.models.crm.greeting_history import (
 )
 from app.models.notifications.notification import Notification
 from app.schemas.business import BusinessSchema
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.crm.sync import parse_crm_date_field
 
 REMINDER_DAYS: tuple[int, ...] = (7, 3, 1)
@@ -221,6 +222,7 @@ class CrmGreetingsService:
                 await session.execute(
                     select(Contact).where(
                         Contact.tenant_id == tenant_id,
+                        workspace_contact_predicate(),
                     )
                 )
             )
@@ -388,6 +390,7 @@ class CrmGreetingsService:
                 select(Contact).where(
                     Contact.id == contact_id,
                     Contact.tenant_id == tenant_id,
+                    workspace_contact_predicate(),
                 )
             )
         ).scalar_one_or_none()

@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.services.contacts.shared_profiles import (
     ShareUnavailable,
@@ -28,15 +29,21 @@ async def contact_profiles(
     contact_id: int | None = Query(None, gt=0),
     message_id: int | None = Query(None, gt=0),
 ):
+    if not settings.CONTACT_PROFILE_SHARING_ENABLED:
+        raise HTTPException(404, "Профили недоступны")
     try:
         page = await list_contacts()
         async with async_session_maker() as session:
-            grants = await my_grants(session)
-            choices = await profile_choices(session, contact_id) if contact_id else []
             visible_profiles = await projected_shared_profiles(session, contact_id) if contact_id else []
+            can_manage = True
+            try:
+                grants = await my_grants(session)
+            except PermissionError:
+                grants, can_manage = [], False
+            choices = await profile_choices(session, contact_id) if contact_id and can_manage else []
             preview = (
                 await preview_shared_profile(session, message_id=message_id, contact_id=contact_id)
-                if contact_id and message_id
+                if contact_id and message_id and can_manage
                 else None
             )
     except PermissionError:
@@ -52,6 +59,7 @@ async def contact_profiles(
         message_id=message_id,
         choices=choices,
         visible_profiles=visible_profiles,
+        can_manage=can_manage,
         preview=preview,
     )
 

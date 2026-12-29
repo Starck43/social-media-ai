@@ -91,7 +91,11 @@ async def contact_detail(contact_id, *, session=None, action=ActionType.VIEW):
 
     return {
         **contact_dict(row),
-        "shared_profiles": await projected_shared_profiles(session, contact_id, action=action),
+        **(
+            {"shared_profiles": await projected_shared_profiles(session, contact_id, action=action)}
+            if settings.CONTACT_PROFILE_SHARING_ENABLED
+            else {}
+        ),
         "identities": [identity_dict(item) for item in identities],
         "consents": [consent_dict(item) for item in consents],
     }
@@ -120,8 +124,9 @@ class ContactPrivacy:
             .order_by(ContactMergeJournal.id)
             .all()
         )
+        journal_contacts = {cid for item in rows for cid in (item.source_contact_id, item.target_contact_id)}
         visible_contacts = await Contact.objects.filter(
-            workspace_contact_predicate(), tenant_id=tenant, session=session
+            workspace_contact_predicate(), tenant_id=tenant, id__in=journal_contacts, session=session
         ).all()
         visible_ids = {item.id for item in visible_contacts}
         data["merge_journal"] = [

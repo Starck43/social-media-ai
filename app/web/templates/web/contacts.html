@@ -40,6 +40,6 @@
     {'items': items, 'next_before_id': next_before_id},
     can_update=can_update,
     can_view_history=perms and perms.can('unifiedmessage', 'view') and perms.can('botaction', 'view'),
-    csrf=csrf
+    csrf=csrf, can_view_profiles=profile_sharing_enabled|default(false)
 ) }}
 {% endblock %}

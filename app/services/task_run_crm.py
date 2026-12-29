@@ -266,6 +266,17 @@ async def _preview_or_import_contacts(
                     dedup_match = dedup_key
                     break
 
+        # Provider sync cannot rewrite a contact deliberately created for the workspace.
+        if matched_ident is not None:
+            protected = await session.scalar(
+                select(Contact.workspace_shared).where(
+                    Contact.tenant_id == tenant_id, Contact.id == matched_ident.contact_id
+                )
+            )
+            if protected:
+                skipped += 1
+                continue
+
         if dry_run:
             if matched_ident is not None:
                 would_update += 1

@@ -4,8 +4,8 @@
 {% block page_actions %}<a class="ui-button" href="/web/contacts">Контакты</a>{% endblock %}
 {% block content %}
 <section class="ui-card space-y-3">
-  <h2>Подключить профиль из переписки</h2>
-  <p>Выберите карточку и один адрес отправителя из разрешённой личной почты. Переписка и другие данные останутся в вашем аккаунте.</p>
+  <h2>{{ 'Подключить профиль из переписки' if can_manage else 'Профили контакта' }}</h2>
+  {% if can_manage %}<p>Выберите карточку и один адрес отправителя из разрешённой личной почты. Переписка и другие данные останутся в вашем аккаунте.</p>{% endif %}
   <form method="get" action="/web/contacts/profiles" class="space-y-2">
     <label>Контакт
       <select name="contact_id" required>
@@ -16,7 +16,7 @@
     <button class="ui-button" type="submit">Выбрать контакт</button>
   </form>
   {% if contact_id %}
-  <h3>Доступные профили из почты</h3>
+  {% if can_manage %}<h3>Доступные профили из почты</h3>
   {% if choices %}
   <form method="get" action="/web/contacts/profiles" class="space-y-2">
     <input type="hidden" name="contact_id" value="{{ contact_id }}">
@@ -27,7 +27,7 @@
     </label>
     <button class="ui-button">Предпросмотр</button>
   </form>
-  {% else %}<p>Нет подтверждённых прямых писем из текущих разрешённых папок.</p>{% endif %}
+  {% else %}<p>Нет подтверждённых прямых писем из текущих разрешённых папок.</p>{% endif %}{% endif %}
   <h3>Общие профили</h3>
   {% for profile in visible_profiles %}<p>{{ profile.value }} · почта</p>{% else %}<p>Пока нет общих профилей.</p>{% endfor %}
   {% endif %}
@@ -50,7 +50,7 @@
   </form>
 </section>
 {% endif %}
-<section class="ui-card space-y-2">
+{% if can_manage %}<section class="ui-card space-y-2">
   <h2>Мои разрешения</h2>
   {% for grant in grants %}
   <form method="post" action="/web/contacts/profiles/{{ grant.ref }}" class="flex flex-wrap items-center gap-2">
@@ -61,5 +61,5 @@
     <button class="ui-button" name="operation" value="revoke">Отозвать</button>
   </form>
   {% else %}<p>Нет разрешений.</p>{% endfor %}
-</section>
+</section>{% endif %}
 {% endblock %}

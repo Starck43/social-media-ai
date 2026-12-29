@@ -34,6 +34,7 @@ from app.models.contacts.core import Contact, ContactConsent, ContactIdentity, C
 from app.models.crm.entity import CrmEntity
 from app.models.managers.contact_manager import ContactUnavailable
 from app.models.tenancy import Tenant
+from app.services.contacts.audience import workspace_contact_predicate
 from app.types import ActionType
 
 logger = logging.getLogger("app.audit.comms")
@@ -271,7 +272,7 @@ async def suggest_contact_merges(
         (
             await session.execute(
                 select(Contact)
-                .where(Contact.tenant_id == tenant_id, Contact.merged_into_id.is_(None))
+                .where(Contact.tenant_id == tenant_id, Contact.merged_into_id.is_(None), workspace_contact_predicate())
                 .order_by(Contact.id.asc())
             )
         )
@@ -438,7 +439,9 @@ async def merge_contacts(
     for cid in sorted((source_contact_id, target_contact_id)):
         row = (
             await session.execute(
-                select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == cid).with_for_update()
+                select(Contact)
+                .where(Contact.tenant_id == tenant_id, Contact.id == cid, workspace_contact_predicate())
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if row is None:
@@ -877,7 +880,9 @@ async def unmerge_contacts(
     for cid in sorted((source_id, target_id)):
         row = (
             await session.execute(
-                select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == cid).with_for_update()
+                select(Contact)
+                .where(Contact.tenant_id == tenant_id, Contact.id == cid, workspace_contact_predicate())
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if row is None:

@@ -25,7 +25,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### W3 · Drafts, picker, scheduler and documents
 
-- [P23-T08](docs/tasks/p23-t08.md) Source picker in create and edit — **IN_PROGRESS** · Local Codex (task editor) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · UI · needs T02 + T03 + T04
+- [P23-T08](docs/tasks/p23-t08.md) Source picker in create and edit — **READY** · Local Codex (task editor) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · UI · needs T02 + T03 + T04
 
 #### W4 · Assisted launch and providers
 

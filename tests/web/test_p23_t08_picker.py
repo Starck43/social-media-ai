@@ -37,4 +37,4 @@ async def test_lists(workspace):
                     await editor_plan(session, identity, form(bad))
             plan, _ = await editor_plan(session, identity, form(keys[1:]))
             assert len(plan["bindings"]) == 1
-            assert len((await eligible_sources("documents"))["sources"]) == 2
+        assert len((await eligible_sources("documents"))["sources"]) == 2

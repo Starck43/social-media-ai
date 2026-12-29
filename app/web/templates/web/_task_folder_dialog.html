@@ -1,3 +1,4 @@
-<div data-connectors data-connector-workspace="{{ request.state.tenant_id }}" data-connector-user="{{ request.state.web_user.id if request.state.web_user else '' }}">
+{% set state = request.state | default({}) if request is defined else {} %}
+<div data-connectors data-connector-workspace="{{ state.tenant_id }}" data-connector-user="{{ state.web_user.id if state.web_user else '' }}">
     {% include "web/_folder_selection_dialog.html" %}
 </div>

@@ -191,6 +191,20 @@ dialog.source-connect-dialog {
     width: min(var(--source-connect-compact-width), 100vw - 1.5rem);
 }
 
+/* A Settings connector dialog is never the full-width source catalog sheet. Two component
+   classes win regardless of page stylesheet order (including mobile sheets). */
+dialog.source-connect-dialog.source-connect-dialog--settings {
+    width: min(var(--source-connect-compact-width), calc(100% - 1.5rem));
+    max-width: var(--source-connect-compact-width);
+    max-height: calc(100dvh - 1.5rem);
+}
+dialog.source-connect-dialog--settings form button:not([role="combobox"]) {
+    justify-self: start;
+}
+dialog.source-connect-dialog--settings .sources-dialog-body {
+    width: 100%;
+    min-width: 0;
+}
 /* Keep the result compact even when the Sources sheet styles load later. */
 dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platform="vk"][data-service-state="connected"]) {
     max-width: var(--source-connect-compact-width);

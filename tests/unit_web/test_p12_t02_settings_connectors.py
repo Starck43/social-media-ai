@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import runpy
 import secrets
 import types
@@ -10,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from bs4 import BeautifulSoup
 
 from tests.source_import_isolation import load_isolated_source
 
@@ -179,6 +179,7 @@ def test_workspace_connectors_tenant_scoping_and_secret_redaction():
     assert set(by_platform) == {
         "vk",
         "telegram",
+        "max",
         "email",
         "bitrix24",
         "onec",
@@ -208,6 +209,7 @@ def test_settings_template_renders_workspace_connectors_catalog():
     connections = _load_connections()
     fixtures = runpy.run_path(str(ROOT / "tests/shared/settings_layout_fixtures.py"))
     ctx = fixtures["context"]("connections")
+    ctx["workspace_connection_write"] = True
     # One card per connector: the catalog facts ride along with the operator card
     # instead of rendering a second, read-only list. This is the shape
     # `settings_page` builds, so the template is exercised as it ships.
@@ -243,6 +245,7 @@ def test_settings_template_renders_workspace_connectors_catalog():
                     label="Подключено",
                     detail="действует до 01.12.2026",
                     is_configured=True,
+                    can_connect=True,
                 )
                 if spec.platform == "vk"
                 else None
@@ -254,31 +257,39 @@ def test_settings_template_renders_workspace_connectors_catalog():
         for spec in connections.CONNECTIONS
     ]
 
-    html = fixtures["environment"]().get_template("web/settings.html").render(**ctx)
+    env = fixtures["environment"]()
+    html = env.get_template("web/settings.html").render(**ctx)
     assert 'data-p12-connectors="workspace-connectors"' in html
     assert "Битрикс24 CRM" in html
-    assert "1С:Предприятие OData" in html
+    assert "1С:Предприятие OData" not in html
     assert "Яндекс.Диск" in html
     assert "Облако Mail.ru" in html
     assert "Локальный шлюз" in html
-    assert "disk:/Договоры 2026" in html
-    # The P12 catalog is the renderer, but the technical vocabulary stays inside
-    # the collapsed details block rather than in the visible card.
-    assert "PlatformType" not in html
-    assert "UserCredential.meta.tenant_id" not in html
-    assert "SourceType.DRIVE_FOLDER" not in html
-    assert "Технические детали" in html
-    # One grid, and a card may not repeat: each connector appears once.
-    assert html.count('data-p12-connectors="workspace-connectors"') == 1
-    assert html.count('id="conn-ws-vk"') == 1
+    assert "disk:/Договоры 2026" not in html
+    for internal in ("PlatformType", "UserCredential.meta.tenant_id", "SourceType.DRIVE_FOLDER", "Технические детали"):
+        assert internal not in html
 
-    # Cards ship collapsed to icon + name + description + status: the header button
-    # owns its own body, so expanding one card never reorders the grid.
-    assert html.count("data-connector-toggle") == len(ctx["connections"])
-    body_ids = re.findall(r'aria-controls="(conn-body-[^"]+)"', html)
-    assert len(body_ids) == len(ctx["connections"])
-    for body_id in body_ids:
-        assert f'class="settings-connector-body" id="{body_id}" hidden' in html
+    # All provider tiles use one dialog; technical facts are not embedded in a
+    # second catalog, and action forms are fetched only for the selected tile.
+    doc = BeautifulSoup(html, "html.parser")
+    (grid,) = doc.select('[data-p12-connectors="workspace-connectors"]')
+    (vk_tile,) = doc.select("#conn-ws-vk")
+    assert doc.select_one("#conn-ws-onec .settings-connector-title").get_text(strip=True) == "1С"
+    assert len(grid.select('button[data-source-connect][data-dialog-open="source-connect-dialog"]')) == len(
+        ctx["connections"]
+    )
+    assert not grid.select(".settings-connector-body, form")
+    assert SAMPLE_SECRET not in html
+
+    vk = next(card for card in ctx["connections"] if card["platform"] == "vk")
+    vk["rows"] = [NS(id=22, is_active=True, kind="user_token", label=SAMPLE_SECRET)]
+    vk_result = env.get_template("web/_source_connect_card.html").render(
+        **ctx, card=dict(vk, plan_allowed=True), source_connect="vk", service_state="connected", settings_dialog=True
+    )
+    assert vk_tile.select_one('[data-source-connect="vk"]')
+    assert "/connections/vk/disconnect" in vk_result
+    assert "/web/settings/credentials/22/disable" in vk_result
+    assert SAMPLE_SECRET not in vk_result
     settings_css = (ROOT / "app/static/css/settings.css").read_text()
     assert ".settings-connectors-col" in settings_css
     assert ".settings-connector-toggle:focus-visible" in settings_css

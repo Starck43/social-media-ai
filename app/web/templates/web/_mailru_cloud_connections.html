@@ -3,7 +3,7 @@
 {% if workspace_connection_write|default(false) %}
 <details class="settings-connector-drawer settings-connector-drawer--dashed mt-3"{% if source_connect|default(false) %} open{% endif %}>
     <summary class="settings-connector-summary">Подключить Облако Mail.ru</summary>
-    <form method="post" action="/web/settings/mailru-cloud-connections/start{% if source_connect|default(false) %}?from_sources=1{% endif %}"{% if source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %} class="mt-3 space-y-3">
+    <form method="post" action="/web/settings/mailru-cloud-connections/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"{% if settings_dialog|default(false) %} data-connect-navigate{% elif source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %} class="mt-3 space-y-3">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
         <label class="block text-xs font-medium" for="mailru-cloud-account">Адрес электронной почты</label>
         <input class="ui-control w-full" id="mailru-cloud-account" name="account" type="email"
@@ -13,7 +13,7 @@
         <a href="{{ card.provider.source_url }}" target="_blank" rel="noopener noreferrer" class="text-xs text-sky-600 dark:text-sky-400">Инструкция: как получить пароль приложения</a>
         {% endif %}
         <p class="text-xs ui-muted">В разделе «Пароли приложений» выберите «Полный доступ к Облаку (WebDAV)». Приложение использует пароль для просмотра списка файлов и хранит его в зашифрованном виде.</p>
-        <p class="text-xs ui-muted">Если Mail.ru отклоняет пароль WebDAV, проверьте адрес и создайте новый пароль WebDAV. Если это не помогло, можно попробовать пароль с полным доступом к почте, облаку и календарю, если вы готовы предоставить эти права.</p>
+        <p class="text-xs ui-muted">Если пароль не принят, проверьте адрес и создайте новый пароль WebDAV.</p>
         <input class="ui-control w-full" id="mailru-cloud-password" name="password" type="password"
                autocomplete="new-password" maxlength="512" required>
         <button class="settings-connector-btn settings-connector-btn--primary">Проверить и подключить</button>

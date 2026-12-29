@@ -22,13 +22,13 @@
             <div class="settings-connector-badge-wrap"><span class="settings-connector-pill settings-connector-pill--{{ tone }}">{{ state }}</span></div>
             {% endif %}
         </div>
-        <button type="button" data-source-connect="{{ key }}" data-dialog-open="source-connect-dialog" aria-haspopup="dialog"
-                {% if card.mail_attention %}
-                class="ui-button ui-button-soft settings-connector-attention-action" data-connector-attention-action
-                aria-describedby="conn-{{ key }} conn-reason-{{ key }}">{{ icon('check') }}<span>Проверить доступ</span>
-                {% else %}
-                class="settings-connector-toggle"><span class="sr-only">Открыть: {{ card.title }}</span>{% endif %}
+        <button type="button" class="settings-connector-toggle" data-source-connect="{{ key }}" data-dialog-open="source-connect-dialog"
+                aria-controls="source-connect-dialog" aria-haspopup="dialog" {% if card.mail_attention %}aria-describedby="conn-reason-{{ key }}"{% endif %}>
+            <span class="sr-only">Открыть: {{ card.title }}</span>
         </button>
+        {% if card.mail_attention %}
+        <span class="ui-button ui-button-soft settings-connector-attention-action" data-connector-attention-action aria-hidden="true">{{ icon('check') }}<span>Проверить доступ</span></span>
+        {% endif %}
         {% if not card.mail_attention %}<span class="settings-connector-chevron" aria-hidden="true"></span>{% endif %}
     </div>
 </section>

@@ -8,7 +8,12 @@
     const endpoint = '/web/settings?tab=connections';
     const launchers = () => document.querySelectorAll('.source-services [data-source-connect]');
     const vkUrl = '/connections/vk/authorize?next=/web/sources%23connect-vk';
-    let platform, pending, restoredPlatform;
+    let platform, pending, restoredPlatform, settingsSurface, settingsReturn;
+    const validState = new Set(['connected', 'saved', 'renew', 'unavailable', 'add']);
+    const contextHeaders = () => {
+        const scope = dialog.shellLauncher?.closest('[data-connector-workspace][data-connector-user]');
+        return scope ? {'X-App-Workspace': scope.dataset.connectorWorkspace, 'X-App-User': scope.dataset.connectorUser} : {};
+    };
 
     function syncStarterPanel() {
         const panel = document.querySelector('[data-services-panel]');
@@ -45,7 +50,7 @@
         returning.hidden = true;
         progress.hidden = true;
         content.removeAttribute('aria-busy');
-        const verified = await window.authorizeSourceVK(vkUrl, status, status, dialog.shellLauncher?.searchContext);
+        const verified = await window.authorizeSourceVK(vkUrl, status, status, {...contextHeaders(), ...dialog.shellLauncher?.searchContext});
         if (!status.isConnected || !dialog.open) return;
         if (dialog.shellLauncher?.hasAttribute('data-search-renew') && !verified) return;
         await load(endpoint, null, verified ? 'Вход не подтверждён. Попробуйте ещё раз.' : status.textContent, verified === true);
@@ -66,7 +71,7 @@
         try {
             const options = {
                 credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
-                headers: {'X-Source-Connect': platform},
+                headers: {'X-Source-Connect': platform, ...(settingsSurface ? {'X-Connector-Surface': 'settings', ...contextHeaders()} : {})},
                 signal: AbortSignal.any([request.signal, AbortSignal.timeout(45000)]),
             };
             // Only Telegram returns an attempt-specific URL. Other saves point
@@ -84,9 +89,16 @@
             if (step?.dataset.connectorPlatform !== platform) throw new Error();
             const card = dialog.shellLauncher?.closest('.settings-connector-card');
             const attention = card?.hasAttribute('data-connector-attention');
-            if (attention && step.dataset.serviceState === 'connected' &&
-                (!response.ok || (platform === 'vk' && notice !== null && !verifiedVK))) {
+            if (step.dataset.serviceState === 'connected' &&
+                ((!response.ok && (settingsSurface || attention)) ||
+                 (!settingsSurface && attention && platform === 'vk' && notice !== null && !verifiedVK))) {
                 throw new Error();
+            }
+            const unconfirmedReturn = settingsSurface && (settingsReturn?.length || (notice && !verifiedVK));
+            if (unconfirmedReturn) {
+                step.querySelector('.source-connect-success')?.remove();
+                const retryOptions = step.querySelector('[data-vk-connect]')?.closest('details');
+                if (retryOptions) retryOptions.open = true;
             }
             syncIndicator(step);
             if (card) {
@@ -106,8 +118,13 @@
                     const tile = response.ok ? step.querySelector('template[data-settings-mail-projection]')?.content.firstElementChild : null;
                     card.dispatchEvent(new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile}}));
                 }
-                const verified = response.ok && step.dataset.serviceState === 'connected';
-                if (verified && !mail) {
+                const state = response.ok && !unconfirmedReturn && (!notice || verifiedVK) && validState.has(step.dataset.serviceState)
+                    ? step.dataset.serviceState : undefined;
+                const verified = state === 'connected';
+                if (settingsSurface && !mail && (body || verifiedVK || (attention && verified))) {
+                    card.dispatchEvent(new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified, state}}));
+                }
+                if (!settingsSurface && verified && !mail) {
                     const status = document.createElement('span');
                     status.className = 'settings-connector-pill settings-connector-pill--ok';
                     status.textContent = platform === 'telegram' ? 'Доступ разрешён' : 'Подключено';
@@ -115,7 +132,7 @@
                     card.dataset.connectionAction = 'Проверить';
                     if (!attention && platform !== 'telegram') dialog.shellLauncher.textContent = 'Проверить подключение';
                 }
-                if (attention && !mail) {
+                if (!settingsSurface && attention && !mail) {
                     card.dispatchEvent(new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified}}));
                 }
             }
@@ -135,14 +152,18 @@
                     bubbles: true, detail: {row, disabled: body.has('disable_id') ? body.get('chat_id') : null},
                 }));
             }
-            if (platform === 'vk' && step.dataset.serviceState === 'connected') {
+            if (platform === 'vk' && step.dataset.serviceState === 'connected' && response.ok && (!notice || verifiedVK)) {
                 document.dispatchEvent(new CustomEvent('source:connected', {detail: {sourceId: null}}));
             }
-            if (notice && step.dataset.serviceState !== 'connected') {
+            if (notice && (!verifiedVK || step.dataset.serviceState !== 'connected' || !response.ok)) {
                 const error = document.createElement('p');
                 error.setAttribute('role', 'alert');
                 error.textContent = notice;
                 step.prepend(error);
+            }
+            if (settingsSurface && settingsReturn?.length) {
+                step.prepend(...settingsReturn);
+                settingsReturn = null;
             }
             content.replaceChildren(step);
             content.dispatchEvent(new CustomEvent('shell:popover-mount', {bubbles:true}));
@@ -156,9 +177,9 @@
                 new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile: null}}));
             dialog.shellLauncher?.closest('[data-connector-attention]')?.dispatchEvent(
                 new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified: false}}));
-            content.textContent = body
+            content.textContent = notice || (body
                 ? 'Результат не подтверждён. Проверьте состояние подключения перед повторной отправкой.'
-                : 'Сервис недоступен. Проверьте права и обновите страницу.';
+                : 'Сервис недоступен. Проверьте права и обновите страницу.');
         } finally {
             if (request === pending) {
                 pending = null;
@@ -174,6 +195,17 @@
         pending = null;
         platform = restoredPlatform || dialog.shellLauncher?.dataset.sourceConnect;
         if (!platform) return;
+        const settingsCard = dialog.shellLauncher?.closest('[data-connectors] .settings-connector-card');
+        settingsSurface = Boolean(settingsCard && ['/web/settings', '/settings'].includes(location.pathname));
+        dialog.classList.toggle('source-connect-dialog--settings', settingsSurface);
+        settingsReturn = null;
+        if (settingsCard && settingsSurface && location.hash === '#' + settingsCard.id) {
+            const output = document.querySelector('template[data-settings-connector-return]');
+            if (output) {
+                settingsReturn = [...output.content.children];
+                output.remove();
+            }
+        }
         const service = [...launchers()].find(button => button.dataset.sourceConnect === platform);
         dialog.querySelector('h2').textContent = service?.querySelector('[data-service-title]')?.textContent ||
             dialog.shellLauncher?.closest('.settings-connector-card')?.querySelector('.settings-connector-title')?.textContent ||
@@ -182,7 +214,7 @@
             dialog.shellLauncher?.querySelector('[data-service-state="renew"]') ||
             dialog.shellLauncher?.dataset.serviceState === 'renew'
         );
-        if (!restoredPlatform && platform === 'vk' && wantsRenew) {
+        if (!settingsSurface && !restoredPlatform && platform === 'vk' && wantsRenew) {
             authorizeVK();
         } else load();
     });
@@ -194,6 +226,9 @@
     });
     dialog.addEventListener('submit', event => {
         const form = event.target;
+        // Native Settings navigation preserves the provider's authenticated redirect.
+        // OAuth callbacks and folder pickers return to a named Settings dialog.
+        if (settingsSurface && form.matches('[data-connect-navigate]')) return;
         if (form.matches('[data-connect-external]')) {
             returning.hidden = false;
             // Native OAuth and isolated cloud folder pickers run in their own

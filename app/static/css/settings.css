@@ -419,7 +419,7 @@ html.dark .settings-connector-notice {
 }
 .settings-connector-attention-action {
   position: relative;
-  z-index: 2;
+  pointer-events: none;
   max-inline-size: 49%;
   text-align: center;
   white-space: normal;
@@ -555,7 +555,7 @@ html.dark .settings-connector-mark { color-scheme: dark; }
   gap: 12px;
   padding: 16px 18px;
 }
-.settings-connector-card:not(:has(.settings-connector-body:not([hidden]))) .settings-connector-top { flex-grow: 1; }
+.settings-connector-card .settings-connector-top { flex-grow: 1; }
 .settings-connector-toggle {
   position: absolute;
   inset: 0;
@@ -584,15 +584,6 @@ html.dark .settings-connector-mark { color-scheme: dark; }
   transform: rotate(-45deg);
   transition: transform 150ms ease;
   opacity: 0.75;
-}
-.settings-connector-card:has(.settings-connector-toggle[aria-expanded="true"]) .settings-connector-chevron {
-  transform: rotate(45deg);
-}
-.settings-connector-body {
-  padding: 0 18px 16px;
-}
-.settings-connector-body[hidden] {
-  display: none;
 }
 .settings-connector-head-body {
   flex: 1 1 0;
@@ -916,21 +907,6 @@ html.dark .settings-connector-plan-gate {
 .settings-connector-body .settings-connector-summary {
   color: var(--color-text);
   min-height: 36px;
-}
-.settings-connector-body :is(form, fieldset, .settings-connector-actions, .ui-control, .settings-connector-btn) {
-  min-width: 0;
-  max-width: 100%;
-}
-.settings-connector-body .settings-connector-btn {
-  white-space: normal;
-  text-align: center;
-}
-.settings-connector-body .settings-connector-btn--primary {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
-}
-html.dark .settings-page .settings-connector-body .settings-connector-btn--primary {
-  color: var(--ui-accent);
 }
 .settings-mail-account {
   display: flex;

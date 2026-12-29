@@ -23,6 +23,7 @@ from typing import Any, AsyncIterator, Iterable, Mapping
 
 from sqlalchemy import select
 
+from app.services.contacts.audience import workspace_contact_predicate
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
@@ -456,6 +457,7 @@ async def _verify_contact_targets(session: Any, tenant_id: int, target_refs: lis
         .where(
             Contact.tenant_id == tenant_id,
             Contact.id.in_(contact_ids),
+            workspace_contact_predicate(),
             Contact.merged_into_id.is_(None),
         )
         .order_by(Contact.id)

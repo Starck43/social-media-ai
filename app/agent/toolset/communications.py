@@ -32,6 +32,7 @@ async def _preview(thread_id: int, inbound_message_id: int) -> dict[str, Any]:
     from app.core.database import async_session_maker
     from app.models import ContactIdentity
     from app.models.communications.message import MessageThread, UnifiedMessage
+    from app.services.communications.contact_timeline import timeline_origin
     from app.services.communications.outbox_store import current_actor
     from app.services.communications.reply import reply_authority, select_email_origin
     from app.types import ActionType
@@ -43,6 +44,10 @@ async def _preview(thread_id: int, inbound_message_id: int) -> dict[str, Any]:
     async with async_session_maker() as session:
         tenant, actor = await current_actor(session, ActionType.VIEW)
         await reply_authority(session, tenant, actor)
+        try:
+            await timeline_origin(session, inbound_message_id, thread_id)
+        except (PermissionError, LookupError, ValueError):
+            raise ReplyUnavailable("reply_origin_unavailable") from None
         thread = await session.scalar(
             select(MessageThread).where(MessageThread.tenant_id == tenant, MessageThread.id == thread_id)
         )

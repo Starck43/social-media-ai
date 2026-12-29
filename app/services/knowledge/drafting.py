@@ -24,6 +24,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.services.contacts.audience import workspace_contact_predicate
 from app.schemas.business import BusinessSchema
 from app.services.knowledge.document_contracts import Boundary, DocumentOut, DocumentType
 from app.services.knowledge.documents import (
@@ -685,6 +686,7 @@ class DraftingService:
                 .where(
                     Contact.tenant_id == tenant_id,
                     Contact.id == data.contact_id,
+                    workspace_contact_predicate(),
                     Contact.merged_into_id.is_(None),
                 )
                 .with_for_update(read=True)

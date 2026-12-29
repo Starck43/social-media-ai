@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import String, and_, cast, select
 
+from app.services.contacts.audience import workspace_contact_predicate
 from app.core.access_catalog import workspace_grants
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
@@ -493,7 +494,7 @@ class CommitmentService:
             counterparty = None
             if _positive_int(contact_id) and has_permission(get_current_user(), "contact", ActionType.VIEW):
                 contact = await session.scalar(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id)
+                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate())
                 )
                 if contact is not None:
                     counterparty = contact.display_name_encrypted
@@ -1444,11 +1445,11 @@ class CommitmentService:
             contact_id = row.contact_id or payload.get("contact_id")
             if _positive_int(contact_id):
                 contact = await session.scalar(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id)
+                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate())
                 )
                 if contact is not None:
                     counterparty = contact.display_name_encrypted
-            if counterparty is None and payload.get("counterparty"):
+            if counterparty is None and not _positive_int(contact_id) and payload.get("counterparty"):
                 counterparty = str(payload["counterparty"])
 
         citation_status = "source_unavailable"

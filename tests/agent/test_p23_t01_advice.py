@@ -1369,3 +1369,81 @@ async def test_combined_publication_needs_launch_intent_at_dispatch(monkeypatch)
     _, stop = await _dispatch(session, "work_task_publish", save, "save", actor)
     assert stop and session.state["pending_confirmation"]["args"] == save
     assert session.state["pending_confirmation"]["no_launch"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["approve", "decline", "replace", "no_launch"])
+async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch, action):
+    from app.models.managers.agent_session_manager import agent_sessions
+    from app.services.planner import canonical_tasks
+    from app.services.task_run_admission import task_run_service
+
+    actor = _actor(is_owner=True)
+    session = _FakeSession()
+    create_args = {"task": {"title": "Договоры"}}
+    publish_args = {"task_id": 17, "expected_version": 1, "plan": {"version": 1}, "launch_request_key": "once"}
+    create = {"id": "create", "name": "work_task_create", "arguments": create_args}
+    publish = {"id": "publish", "name": "work_task_publish", "arguments": publish_args}
+    retry = {"id": "repeat", "name": "work_task_publish", "arguments": {**publish_args, "launch_request_key": "twice"}}
+    recorded = _patch_loop_boundaries(
+        monkeypatch,
+        actor,
+        [
+            {"tool_calls": [create]},
+            {"tool_calls": [publish]},
+            {"tool_calls": [retry]},
+            {"content": "Готово."},
+        ],
+    )
+    _patch_web_session(monkeypatch, session, actor)
+    effects = []
+
+    async def consume(session_id, expected):
+        assert session_id == session.id and expected == session.state["pending_confirmation"]
+        return {}
+
+    async def create_task(request):
+        assert request.title == "Договоры"
+        effects.append("create")
+        return {"id": 17, "title": request.title, "version": 1}
+
+    async def publish_task(task_id, *, expected_version, raw_json, request_key):
+        assert (task_id, expected_version, json.loads(raw_json), request_key) == (17, 1, publish_args["plan"], "once")
+        effects.append("publish")
+        return {"task_id": 17, "revision": 1, "task_version": 2, "run": {"run_id": 5, "status": "pending"}}
+
+    async def replace_result(current, pending, body):
+        assert current is session and pending["tool_call_id"] == effects[-1]
+        row = next(row for row in session.history if row.get("tool_call_id") == pending["tool_call_id"])
+        row["content"] = body
+
+    monkeypatch.setattr(agent_sessions, "consume_pending_confirmation", consume)
+    monkeypatch.setattr(canonical_tasks.task_service, "create", create_task)
+    monkeypatch.setattr(canonical_tasks.task_service, "get", lambda task_id: _async_val(SimpleNamespace(version=1)))
+    monkeypatch.setattr(task_run_service, "publish_and_admit_manual", publish_task)
+    monkeypatch.setattr(runtime, "_write_tool_result", replace_result)
+    chat = {"tenant_id": actor.tenant_id, "user_id": actor.user_id}
+    text = "Создай задачу и запусти её."
+    if action == "no_launch":
+        text += " Нет, пока не запускай."
+    await runtime.handle_web_message(text, **chat)
+    assert session.state["pending_confirmation"]["args"] == create_args and not effects
+
+    if action == "decline":
+        assert await runtime.handle_web_message("Нет", **chat) == "Отменено."
+    if action in {"decline", "replace"}:
+        await runtime.handle_web_message("Покажи сведения о задаче.", **chat)
+        assert not effects
+    else:
+        reply = await runtime.handle_web_message("Да", **chat)
+        assert effects == ["create"]
+        if action == "approve":
+            assert "сразу запустить задачу №17" in reply
+            assert session.state["pending_confirmation"]["args"] == publish_args
+            await runtime.handle_web_message("Да", **chat)
+            assert effects == ["create", "publish"]
+
+    assert "pending_confirmation" not in session.state
+    assert len(recorded["pending_writes"]) == (2 if action == "approve" else 1)
+    repeat = next(row for row in session.history if row.get("tool_call_id") == "repeat")
+    assert json.loads(repeat["content"])["code"] == "launch_blocked"

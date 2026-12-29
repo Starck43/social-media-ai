@@ -1156,7 +1156,9 @@ async def test_assembled_task_chat_prompt_includes_advisory_guidance_and_preserv
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("request_text", ["Сохрани план без запуска.", "Сохрани план, но не запускай задачу."])
+@pytest.mark.parametrize(
+    "request_text", ["Сохрани план без запуска.", "Сохрани план, но не запускай задачу.", "Пока только сохрани план."]
+)
 async def test_explicit_save_cannot_stage_a_launch(monkeypatch, request_text):
     from app.models.managers.agent_session_manager import agent_sessions
     from app.services.planner import canonical_tasks
@@ -1320,11 +1322,15 @@ async def test_question_and_command_payload_are_distinct(monkeypatch, text, allo
 @pytest.mark.parametrize(
     ("text", "launch"),
     [
+        ("Пока только сохрани план.", False),
+        ("Мне достаточно предпросмотра.", False),
         ("Сохрани план без немедленного запуска.", False),
         ("Сохрани план.", False),
         ("Сохрани план «Запусти задачу».", False),
         ("Сохрани план и не запускай его сейчас.", False),
         ("Сохрани план и сразу запусти задачу.", True),
+        ("Сохрани план и запусти задачу. Когда будет результат?", True),
+        ("Запусти платный анализ прямо сейчас.", True),
     ],
 )
 async def test_save_requires_positive_launch_intent(monkeypatch, text, launch):
@@ -1342,3 +1348,22 @@ async def test_save_requires_positive_launch_intent(monkeypatch, text, launch):
     else:
         assert "pending_confirmation" not in session.state and not recorded["pending_writes"]
         assert any("launch_blocked" in row["content"] for row in session.history)
+
+
+@pytest.mark.asyncio
+async def test_combined_publication_needs_launch_intent_at_dispatch(monkeypatch):
+    from app.services.planner import canonical_tasks
+
+    actor = _actor(is_owner=True)
+    session = _FakeSession(chat_id="task:17:10")
+    monkeypatch.setattr(canonical_tasks.task_service, "get", lambda task_id: _async_val(SimpleNamespace(version=3)))
+    recorded = _patch_loop_boundaries(monkeypatch, actor, [])
+    save = {"task_id": 17, "expected_version": 3, "plan": {"version": 1}}
+    output, stop = await _dispatch(
+        session, "work_task_publish", {**save, "launch_request_key": "rogue"}, "combined", actor
+    )
+    assert not stop and json.loads(output)["code"] == "launch_blocked"
+    assert not recorded["pending_writes"]
+    _, stop = await _dispatch(session, "work_task_publish", save, "save", actor)
+    assert stop and session.state["pending_confirmation"]["args"] == save
+    assert session.state["pending_confirmation"]["no_launch"] is True

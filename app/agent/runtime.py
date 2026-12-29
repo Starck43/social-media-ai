@@ -323,16 +323,72 @@ def _work_task_error_line(name: str, result: dict) -> str:
     return f"Не удалось · {action}: {reason}"
 
 
-def _tool_failure_line(name: str, error: BaseException) -> str:
-    """A task tool's bounded error, without the tool id in the transcript.
+_OTHER_TOOL_ACTIONS = {
+    "source_add": "добавить источник",
+    "source_disable": "отключить источник",
+    "source_enable": "включить источник",
+    "source_delete": "удалить источник",
+    "scenario_create": "создать сценарий",
+    "scenario_update": "изменить сценарий",
+    "scenario_clone": "создать копию сценария",
+    "scenario_delete": "удалить сценарий",
+    "digest_send_now": "отправить сводку",
+    "action_send": "выполнить действие",
+    "llm_provider_add": "добавить провайдера ИИ",
+    "llm_provider_update": "обновить провайдера ИИ",
+    "llm_provider_delete": "удалить провайдера ИИ",
+    "llm_model_add": "добавить модель ИИ",
+    "llm_model_update": "обновить модель ИИ",
+    "llm_model_delete": "удалить модель ИИ",
+}
+_OTHER_TOOL_RECEIPTS = {
+    ("scenario_create", "created"): "сценарий создан",
+    ("scenario_create", "exists"): "сценарий уже существует",
+    ("scenario_update", "updated"): "сценарий обновлён",
+    ("scenario_clone", "created"): "копия сценария создана",
+    ("scenario_delete", "deleted"): "сценарий удалён",
+    ("source_add", "created"): "источник добавлен",
+    ("source_add", "exists"): "источник уже добавлен",
+    ("source_disable", "disabled"): "источник отключён",
+    ("source_enable", "enabled"): "источник включён",
+    ("digest_send_now", "sent"): "сводка отправлена",
+    ("action_send", "sent"): "действие выполнено",
+    ("action_send", "dry_run"): "превью действия готово",
+    ("llm_provider_add", "created"): "провайдер ИИ добавлен",
+    ("llm_provider_update", "updated"): "провайдер ИИ обновлён",
+    ("llm_provider_delete", "deleted"): "провайдер ИИ удалён",
+    ("llm_model_add", "created"): "модель ИИ добавлена",
+    ("llm_model_update", "updated"): "модель ИИ обновлена",
+    ("llm_model_delete", "deleted"): "модель ИИ удалена",
+}
 
-    `call_tool` turns a handler's `{error, code}` envelope into a `ToolError`
-    whose text is the English message. For task tools that text already has a
-    Russian owner-facing equivalent; other tools keep their existing line.
-    """
+
+def _tool_failure_line(name: str, error: BaseException) -> str:
+    """A tool's bounded error, using human Russian labels for known tools."""
     if name.startswith("work_task_"):
         code = _WORK_TASK_ERRORS_BY_MESSAGE.get(str(error))
         return _work_task_error_line(name, {"code": code} if code else {})
+    known_actions = {
+        "source_add": "добавить источник",
+        "source_disable": "отключить источник",
+        "source_enable": "включить источник",
+        "source_delete": "удалить источник",
+        "scenario_create": "создать сценарий",
+        "scenario_update": "изменить сценарий",
+        "scenario_clone": "создать копию сценария",
+        "scenario_delete": "удалить сценарий",
+        "digest_send_now": "отправить сводку",
+        "action_send": "выполнить действие",
+        "llm_provider_add": "добавить провайдера ИИ",
+        "llm_provider_update": "обновить провайдера ИИ",
+        "llm_provider_delete": "удалить провайдера ИИ",
+        "llm_model_add": "добавить модель ИИ",
+        "llm_model_update": "обновить модель ИИ",
+        "llm_model_delete": "удалить модель ИИ",
+    }
+    action = known_actions.get(name)
+    if action:
+        return f"Не удалось · {action}: {error}"
     return f"Ошибка выполнения {name}: {error}"
 
 
@@ -374,6 +430,9 @@ def _done_line(name: str, result: Any, body: str) -> str:
             "exists": "уже есть",
             "saved": "сохранено",
             "sent": "отправлено",
+            "deleted": "удалено",
+            "enabled": "включено",
+            "disabled": "отключено",
         }
         scen = result.get("scenario")
         task_val = result.get("task")
@@ -383,11 +442,13 @@ def _done_line(name: str, result: Any, body: str) -> str:
             or result.get("name")
             or ""
         )
-        label = labels.get(status, status)
-        return f"Готово · {name}: {label}" + (f" «{subject}»" if subject else "")
+        receipt = _OTHER_TOOL_RECEIPTS.get((name, status)) or labels.get(status, "выполнено")
+        return f"Готово · {receipt}" + (f": «{subject}»" if subject else "")
     if isinstance(result, dict) and result.get("error"):
-        return f"Ошибка {name}: {result['error']}"
-    return f"Ошибка выполнения {name}: {body[:500]}"
+        action = _OTHER_TOOL_ACTIONS.get(name, "выполнить действие")
+        return f"Не удалось · {action}: {result['error']}"
+    action = _OTHER_TOOL_ACTIONS.get(name, "выполнить действие")
+    return f"Не удалось · {action}: {body[:500]}"
 
 
 def _join_replies(*parts: Any) -> str:
@@ -995,6 +1056,17 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             )
             if messages is None:
                 return seed
+            # Keep the receipt persisted in the UI transcript, but drop it from the
+            # resumed LLM prompt: ending the request with an assistant message causes
+            # OpenAI-compatible models (DeepSeek, Mercury) to treat the turn as
+            # already answered and emit an empty EOS reply.
+            if (
+                messages
+                and messages[-1].get("role") == "assistant"
+                and not messages[-1].get("tool_calls")
+                and messages[-1].get("content") == seed
+            ):
+                messages.pop()
             return await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed)
         if text.strip().casefold() == "покажи данные":
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):

@@ -19,7 +19,7 @@ No open items.
 
 ### Priority P1
 
-- [P22-T176](docs/tasks/p22-t176.md) Plan agent decomposition, task sources and business processes — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C2`
+- [P22-T176](docs/tasks/p22-t176.md) Plan agent decomposition, task sources and business processes — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C2`
 
 **[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · Start T01 first. T02 and T03 can start alongside it.
 W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.

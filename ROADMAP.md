@@ -27,11 +27,6 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 - [P23-T11](docs/tasks/p23-t11.md) Agent helps connect and launch — **IN_PROGRESS** · Owner-designated local agent · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W4 · Agent · needs T07 + T08 + T09
 
-#### Parallel follow-ups independent of T11
-
-- [P23-T09-F1](docs/tasks/p23-t09-f1.md) Isolate the historical 0160 downgrade regression — **READY** · Local coordinator · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · Database · needs T09
-- [P23-T10-F1](docs/tasks/p23-t10-f1.md) Verify disk evidence and disclose the Documents history window — **READY** · Local coordinator · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · Documents · needs T10
-
 #### W5 · Integration
 
 - [P23-T14](docs/tasks/p23-t14.md) End-to-end task and process journeys — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W5 · Integration · needs T11 + T12 + T13

@@ -37,7 +37,14 @@ async def _form(client, user, tenant_id, task_id=None):
     assert "no-store" in bookmark.headers["cache-control"]
     page = await client.get(bookmark.headers["location"])
     assert page.status_code == 200
-    main = BeautifulSoup(page.text, "html.parser").select_one("dialog#browser-folder-dialog[data-csrf]")
+    assert page.headers["referrer-policy"] == "no-referrer"
+    policy = page.headers["content-security-policy"]
+    assert "connect-src 'self'" in policy and "https:" not in policy.split("script-src ", 1)[1].split(";")[0]
+    soup = BeautifulSoup(page.text, "html.parser")
+    for script in soup.select('script[src^="https://"]'):
+        assert script["integrity"].startswith("sha384-") and script["crossorigin"] == "anonymous"
+        assert f"'nonce-{script['nonce']}'" in policy
+    main = soup.select_one("dialog#browser-folder-dialog[data-csrf]")
     assert main["data-user-id"] == str(user.id)
     assert main["data-tenant-id"] == str(tenant_id)
     if task_id:

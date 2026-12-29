@@ -277,7 +277,7 @@ def invite_context(state="open"):
 
 def offline(html):
     for source, target in [
-        ("https://cdn.tailwindcss.com", "tailwind.js"),
+        ("https://cdn.tailwindcss.com/3.4.17", "tailwind.js"),
         ("https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js", "alpine.js"),
         ("https://unpkg.com/htmx.org@1.9.12", "htmx.js"),
     ]:

@@ -10,7 +10,6 @@ from tests.shared.settings_layout_fixtures import ROOT, environment
 
 ORIGIN = "https://fixture.test"
 PAGE = ORIGIN + "/web/tasks/7"
-CSP = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 PICKER = """
 if (typeof FileSystemHandle !== "undefined") {
     window.reads = [];
@@ -92,9 +91,7 @@ class Progress:
                 tenant={"id": self.viewer["tenant_id"]},
                 section="tasks",
             )
-            return route.fulfill(
-                content_type="text/html; charset=utf-8", headers={"Content-Security-Policy": CSP}, body=body
-            )
+            return route.fulfill(content_type="text/html; charset=utf-8", body=body)
         assert path.startswith("/web/browser-folders/")
         action = path.rsplit("/", 1)[1]
         if action == "selection-context":

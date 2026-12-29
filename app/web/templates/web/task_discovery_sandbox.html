@@ -178,7 +178,7 @@
     {% endif %}
 </section>
 {% include "web/_task_editor_dialog.html" %}
-<script>
+<script{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %}>
 (() => {
     const platformInput = document.querySelector("[data-sandbox-platform-select]");
     const cityRow = document.querySelector("[data-sandbox-city-row]");

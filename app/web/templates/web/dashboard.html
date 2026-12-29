@@ -188,7 +188,7 @@
     <div data-today-workspace data-workspace-id="{{ today.workspace_id or '' }}" data-user-id="{{ today.user_id or '' }}"
          class="today-workspace-grid{% if has_today_sidebar %} has-open-sidebar{% endif %}"
          data-today-workspace-grid>
-        {% if has_today_sidebar %}<script>(function(){try{var g=document.currentScript.parentElement;if(g&&localStorage.getItem('today_inbox_sidebar_'+(g.dataset.workspaceId||'0'))==='closed'){g.classList.remove('has-open-sidebar');}}catch(_){}})();</script>{% endif %}
+        {% if has_today_sidebar %}<script{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %}>(function(){try{var g=document.currentScript.parentElement;if(g&&localStorage.getItem('today_inbox_sidebar_'+(g.dataset.workspaceId||'0'))==='closed'){g.classList.remove('has-open-sidebar');}}catch(_){}})();</script>{% endif %}
         <div class="today-top-slot">
             {% if today.include_dismissed or total_hidden > 0 or _has_hidden_plan %}
             <div data-today-toolbar class="today-toolbar">
@@ -544,7 +544,7 @@
                data-has-content="{{ 1 if has_today_sidebar else 0 }}"
                aria-label="Ответы и подключения"
                {% if not has_today_sidebar %}hidden{% endif %}>
-            {% if has_today_sidebar %}<script>(function(){try{var s=document.currentScript.parentElement,g=s&&s.parentElement;if(s&&g&&!g.classList.contains('has-open-sidebar')&&window.matchMedia('(min-width: 64rem)').matches){s.hidden=true;}}catch(_){}})();</script>{% endif %}
+            {% if has_today_sidebar %}<script{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %}>(function(){try{var s=document.currentScript.parentElement,g=s&&s.parentElement;if(s&&g&&!g.classList.contains('has-open-sidebar')&&window.matchMedia('(min-width: 64rem)').matches){s.hidden=true;}}catch(_){}})();</script>{% endif %}
 
             {% if reply_sec %}
             <section id="today-replies" data-today-section="awaiting_reply"

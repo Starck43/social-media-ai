@@ -33,7 +33,7 @@
     <iframe class="chat-task-drawer-frame" title="Разговор по задаче" data-task-chat-frame
             {% if single %}src="{{ embedded_href }}"{% endif %} loading="lazy"></iframe>
 </dialog>
-<script>
+<script{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %}>
     (function () {
         const drawer = document.getElementById('task-chat-drawer');
         if (!drawer || typeof drawer.showModal !== 'function') return;

@@ -311,8 +311,11 @@ async def test_task_picker_returns_only_explicit_pinned_list_bindings(data, upst
         assert selected.bindings == list(reversed(draft["bindings"]))
         async with async_session_maker() as session:
             checked = await validate_operation_selection(
-                session, tenant_id=args["tenant_id"], actor_id=args["actor_id"],
-                operation="disk.list_folder", bindings=selected.bindings,
+                session,
+                tenant_id=args["tenant_id"],
+                actor_id=args["actor_id"],
+                operation="disk.list_folder",
+                bindings=selected.bindings,
             )
         assert checked.selected and checked.runnable and len(set(checked.binding_ids)) == 2
         with pytest.raises(ConnectionDenied):
@@ -380,7 +383,8 @@ async def test_task_picker_rejects_stale_pin_before_io_and_policy_restore_on_ret
         fresh = directory_rows(await choices(args, client, caller=caller))["A"]
         async with async_session_maker() as session, session.begin():
             await session.execute(
-                update(WorkspaceConnection).where(WorkspaceConnection.id == args["connection_id"])
+                update(WorkspaceConnection)
+                .where(WorkspaceConnection.id == args["connection_id"])
                 .values(account_key="replacement")
             )
         with pytest.raises(ConnectionDenied):

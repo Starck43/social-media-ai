@@ -20,7 +20,16 @@ def _editor(*, enabled):
         "platforms": {"vk": "ВКонтакте"},
         "sources": [],
         "scenarios": [],
-        "connections": [{"id": 6, "is_correspondence": True, "label": "Mail", "account_key": "fixture"}],
+        "connections": [
+            {
+                "id": 6,
+                "is_correspondence": True,
+                "label": "Mail",
+                "account_key": "fixture",
+                "contact_adoption_source": enabled,
+            },
+            {"id": 8, "is_correspondence": True, "label": "Telegram", "account_key": "synthetic"},
+        ],
         "contact_adoption_workspace": 1 if enabled else None,
     }
     steps = templates.env.get_template("web/_task_editor_automation.html").render(
@@ -100,6 +109,11 @@ def test_actor_grant_picker_posts_selected_sources_and_never_auto_selects():
         expect(picker.locator("[data-contact-grant-status]")).to_contain_text("Выберите от одного")
         assert len(calls) == 2
         page.locator('input[name="mail_connection_ids"][value="6"]').press("Space")
+        page.locator('input[name="mail_connection_ids"][value="8"]').press("Space")
+        picker.locator("[data-contact-grant-refresh]").press("Enter")
+        expect(picker.locator("[data-contact-grant-status]")).to_contain_text("только почту")
+        assert len(calls) == 2
+        page.locator('input[name="mail_connection_ids"][value="8"]').press("Space")
         page.route("**/web/contacts/profiles/adoption-choices", lambda route: route.fulfill(status=403), times=1)
         picker.locator("[data-contact-grant-refresh]").press("Enter")
         expect(picker.locator("[data-contact-grant-status]")).to_contain_text("Не удалось загрузить")

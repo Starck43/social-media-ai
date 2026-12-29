@@ -849,6 +849,10 @@
                     status.textContent = "Выберите от одного до 20 почтовых аккаунтов.";
                     return;
                 }
+                if (form.querySelector('input[name="mail_connection_ids"]:checked:not([data-contact-adoption-source])')) {
+                    status.textContent = "Для разрешений профилей выберите только почту с разрешённым журналом IMAP.";
+                    return;
+                }
                 request?.abort();
                 const current = request = new AbortController();
                 const body = new URLSearchParams({

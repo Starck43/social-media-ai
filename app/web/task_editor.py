@@ -355,6 +355,17 @@ async def connection_options():
     from app.models import WorkspaceConnection
 
     can_read_messages = _allowed("unifiedmessage", ActionType.VIEW)
+    can_select_profile = can_read_messages and getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False)
+
+    def direct_mail_history(row):
+        from app.services.communications.history_intake import HistoryUnavailable, history_binding
+
+        try:
+            binding = history_binding(row)
+        except HistoryUnavailable:
+            return False
+        return bool(row.state == "verified" and binding and binding.chat_id is None and binding.folders)
+
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.VIEW)
         rows = await session.scalars(
@@ -375,6 +386,7 @@ async def connection_options():
                 "is_crm": row.provider_id in CRM_PROVIDERS,
                 "is_correspondence": bool(scope),
                 "correspondence_scope": scope,
+                **({"contact_adoption_source": True} if can_select_profile and direct_mail_history(row) else {}),
             }
             for row in rows
             if row.provider_id in PROVIDERS

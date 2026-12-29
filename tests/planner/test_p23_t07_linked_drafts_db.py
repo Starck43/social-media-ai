@@ -474,10 +474,12 @@ async def test_revision_append_retires_review_published_after_session_read(works
             old_button = _button(await asyncio.wait_for(first, timeout=10))
             assert await pending() is not None
         finally:
-            event.remove(async_engine.sync_engine, "after_cursor_execute", pause_after_read)
             publish.set()
             append_revision.set()
-            await asyncio.wait_for(asyncio.gather(first, revision), timeout=15)
+            try:
+                await asyncio.wait_for(asyncio.gather(first, revision), timeout=15)
+            finally:
+                event.remove(async_engine.sync_engine, "after_cursor_execute", pause_after_read)
         assert len(calls) == 2 and "убери сводку" in calls[-1]
         assert await pending() is None
         await send(old_button)

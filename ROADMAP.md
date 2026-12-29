@@ -37,7 +37,9 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 - [P22-T182](docs/tasks/p22-t182.md) Manual contact creation without provider import — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t182.md#owner-request) · `P1` · `C3`
 - [P22-T183](docs/tasks/p22-t183.md) Workspace-shareable connector identity links and reviewed agent proposals — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183.md#owner-request) · `P1` · `C4` · needs T182 + proven audience contract
-- [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **TODO** · unassigned · — · `P1` · `C4` · needs T183
+- [P22-T183-F1](docs/tasks/p22-t183-f1.md) Contact aggregate privacy boundary — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f1.md#owner-request) · `P1` · `C4` · needs T183
+- [P22-T183-F2](docs/tasks/p22-t183-f2.md) Explicit connector evidence sharing and safe profile linkage — **TODO** · `P1` · `C4` · needs T183-F1
+- [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t184.md#owner-request) · `P1` · `C4` · needs T183
 - [P22-T181](docs/tasks/p22-t181.md) Contact-first correspondence navigation and directory refresh — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t181.md#owner-request) · `P1` · `C3`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`

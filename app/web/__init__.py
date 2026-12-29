@@ -11,6 +11,7 @@ from .actions import router as actions_router
 from .analytics import router as analytics_router
 from .auth import router as auth_router
 from .billing import router as billing_router
+from .browser_folders import router as browser_folders_router
 from .cases import router as cases_router
 from .chat import router as chat_router
 from .commands import router as commands_router
@@ -57,6 +58,7 @@ web_router.include_router(actions_router)
 web_router.include_router(billing_router)
 web_router.include_router(analytics_router)
 web_router.include_router(dashboard_router)
+web_router.include_router(browser_folders_router)
 web_router.include_router(cases_router)
 web_router.include_router(chat_router)
 web_router.include_router(commands_router)

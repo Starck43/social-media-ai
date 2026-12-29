@@ -377,9 +377,22 @@ def test_task_editor_automation_template_uses_scenario_default_options():
             "can_digest": False,
         },
     )
-    assert '<option value="" selected>По настройкам сценария (или контакты)</option>' in html
-    assert '<option value="" selected>По настройкам сценария (только чтение для R2)</option>' in html
-    assert '<option value="" selected>По настройкам сценария (или Email)</option>' in html
+    from bs4 import BeautifulSoup
+
+    crm = BeautifulSoup(html, "html.parser").select_one('[data-task-step="crm"]')
+    for name, label in (
+        ("crm_entity_kind", "По настройкам сценария (или контакты)"),
+        ("crm_destination", "По настройкам сценария (только чтение для R2)"),
+        ("crm_dedup_key", "По настройкам сценария (или Email)"),
+    ):
+        submitted = crm.select_one(f'input[name="{name}"][data-popover-value]')
+        assert submitted["value"] == "" and not submitted.has_attr("disabled")
+        assert submitted.parent.select_one("[data-popover-label]").get_text(strip=True) == label
+        selected = submitted.parent.select('[data-popover-option][aria-selected="true"]')
+        assert [
+            (option["data-popover-option"], option.select_one("[data-popover-option-label]").text)
+            for option in selected
+        ] == [("", label)]
 
 
 @pytest.mark.asyncio

@@ -14,7 +14,7 @@ from app.core.pii import encrypt_pii
 from app.integrations.bitrix24.client import Bitrix24AccessDeniedError, Bitrix24RateLimitError
 from app.integrations.catalog import CATALOG_VERSION
 from app.integrations.catalog.task_capabilities import TaskKind, operation_ports
-from app.integrations.task_resource_pins import WorkspaceConnectionPin
+from app.integrations.task_resource_pins import WorkspaceAccountPin, WorkspaceConnectionPin
 from app.integrations.task_resources import ScopedResource
 from app.models import WorkspaceConnection
 from app.services import task_run_crm
@@ -120,8 +120,17 @@ def test_only_deal_preview_with_distinct_folders_round_trips():
     raw = _review()
     values = _decode(raw)
     assert values["crm_connection_ids"] == ["12", "11"]
+    # Discovery serializes the complete account pin, including the optional
+    # connection_id. Short-form stored wire pins must reopen as the same choice.
     assert values["disk_key"] == [
-        disk_choice_key({key: value for key, value in binding.items() if key != "name"})
+        disk_choice_key(
+            {
+                "resource_id": binding["resource_id"],
+                "capability": binding["capability"],
+                "path": binding["path"],
+                "credential_pin": asdict(WorkspaceAccountPin(binding["credential_pin"]["digest"])),
+            }
+        )
         for binding in raw["bindings"][2:]
     ]
     assert values["crm_deal_files"] == "yes" and values["disk_limit"] == "42"
@@ -210,11 +219,17 @@ def test_deal_inputs_in_editor_and_reopened_draft(width, theme):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
 
         def render(values):
-            page.set_content(f'<html data-theme="{theme}"><body class="task-editor">{_editor(values)}</body></html>')
-            for name in ("theme", "ui", "shell", "task-editor"):
-                page.add_style_tag(path=ROOT / f"app/static/css/{name}.css")
-            for name in ("shell", "task-editor", "task-folders"):
-                page.add_script_tag(path=ROOT / f"app/static/js/{name}.js")
+            css = "".join(
+                (ROOT / f"app/static/css/{name}.css").read_text() for name in ("theme", "ui", "shell", "task-editor")
+            )
+            scripts = "".join(
+                f"<script>{(ROOT / f'app/static/js/{name}.js').read_text()}</script>"
+                for name in ("shell", "task-editor", "task-folders")
+            )
+            page.set_content(
+                f'<html data-theme="{theme}"><style>{css}</style><body class="task-editor">'
+                f"{_editor(values)}{scripts}</body></html>"
+            )
 
         render({})
         crm = page.locator('[data-task-step="crm"]')

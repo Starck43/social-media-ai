@@ -1596,6 +1596,10 @@ async def save_inline_plan_if_changed(session, task_id: int, form, *, browser_se
     stored = await execution_plan_service._revision(session, task)
     if stored is None:
         return False
+    # These inputs and their schedule are edited together in the automation wizard.
+    # A pre-existing browser tab may still submit the old generic inline flag.
+    if form.get("task_type") in ("crm", "mail"):
+        return False
     if form.get("task_type") == "documents":
         projected, _ = await read_editor_plan(session, task, identity=identity, detail=True)
         if projected.get("disk_missing") and form.get("remove_unavailable") != "yes":

@@ -112,6 +112,13 @@ class ContactPrivacy:
     @with_db_session
     async def export_contact(cls, contact_id, session):
         tenant = require_contact_permission(ActionType.EXPORT)
+        # The same tenant-first lock order as share confirmation: never hold a
+        # contact lock waiting for the workspace share lock.
+        from app.services.workspace.task_surface import actor_identity
+
+        authorized_tenant, _, _ = await actor_identity(session, "contact", ActionType.EXPORT)
+        if authorized_tenant != tenant:
+            raise PermissionError("Contact access denied")
         await Contact.objects._locked(contact_id, session)
         data = await contact_detail(contact_id, session=session, action=ActionType.EXPORT)
         rows = (

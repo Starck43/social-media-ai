@@ -23,6 +23,7 @@ def upgrade():
         sa.Column("connection_id", sa.Integer, nullable=False),
         sa.Column("message_id", sa.Integer, nullable=False),
         sa.Column("contact_id", sa.Integer, nullable=False),
+        sa.Column("source_contact_id", sa.Integer, nullable=False),
         sa.Column("peer_key", sa.String(128), nullable=False),
         sa.Column("account_pin", sa.String(64), nullable=False),
         sa.Column("history_pin", sa.String(64), nullable=False),
@@ -36,6 +37,9 @@ def upgrade():
             ("tenant_id", "contact_id"), (f"{S}.contacts.tenant_id", f"{S}.contacts.id"), ondelete="CASCADE"
         ),
         sa.ForeignKeyConstraint(
+            ("tenant_id", "source_contact_id"), (f"{S}.contacts.tenant_id", f"{S}.contacts.id"), ondelete="CASCADE"
+        ),
+        sa.ForeignKeyConstraint(
             ("tenant_id", "connection_id"),
             (f"{S}.workspace_connections.tenant_id", f"{S}.workspace_connections.id"),
             ondelete="CASCADE",
@@ -45,7 +49,9 @@ def upgrade():
             (f"{S}.unified_messages.tenant_id", f"{S}.unified_messages.id"),
             ondelete="CASCADE",
         ),
-        sa.CheckConstraint("state IN ('pending', 'applied', 'revoked')", name="ck_shared_contact_profile_state"),
+        sa.CheckConstraint(
+            "state IN ('pending', 'applied', 'revoked', 'expired', 'stale')", name="ck_shared_contact_profile_state"
+        ),
         schema=S,
     )
     op.create_index(

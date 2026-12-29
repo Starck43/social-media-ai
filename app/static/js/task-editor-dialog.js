@@ -238,14 +238,14 @@
     }, true);
 
     let pendingSave = null;
-    function protectStandaloneExit(event) {
+    function protectScopedExit(event) {
         const save = pendingSave;
         pendingSave = null;
         if ((save && !save.defaultPrevented) || !dirtyLimited()) return;
         event.preventDefault();
         event.returnValue = true;
     }
-    if (limitedForms.size && window.self === window.top) {
+    if (limitedForms.size) {
         // Guard actual same-tab departures, not clicks: tabs, intercepted
         // actions and opening a link in a new tab must not prompt.
         window.addEventListener("submit", event => {
@@ -272,9 +272,10 @@
         if (saveButton) saveButton.disabled = !dirty || Boolean(dirtyForm.dataset.collectionError);
         if (window.self !== window.top) {
             window.parent.postMessage({ type: "task-editor-dirty", dirty: dirty || dirtyLimited() }, window.location.origin);
-        } else if (limitedForms.size) {
-            if (dirtyLimited()) window.addEventListener("beforeunload", protectStandaloneExit);
-            else window.removeEventListener("beforeunload", protectStandaloneExit);
+        }
+        if (limitedForms.size) {
+            if (dirtyLimited()) window.addEventListener("beforeunload", protectScopedExit);
+            else window.removeEventListener("beforeunload", protectScopedExit);
         }
     }
 
@@ -330,6 +331,9 @@
                 unsavedPrompt.querySelector("[data-unsaved-save-close]")?.focus();
                 return true;
             }
+            // The host removes the iframe src on a confirmed close; that
+            // departure has already been approved by the child dialog.
+            window.removeEventListener("beforeunload", protectScopedExit);
             window.parent.postMessage(
                 { type: "task-editor-close", refresh: modalNeedsRefresh },
                 window.location.origin

@@ -1,6 +1,7 @@
 """Real task templates and tab handlers; external navigations and POSTs use synthetic responses only."""
 
 import os
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -267,13 +268,22 @@ def test_owner_search_history_focuses_the_full_editor(initial):
         browser.close()
 
 
-@pytest.mark.parametrize("departure", ["list", "decision"])
-def test_standalone_limited_draft_guards_real_departure(departure):
+@pytest.mark.parametrize(
+    "embedded,departure", [(False, "list"), (False, "decision"), (True, "decision"), (True, "close")]
+)
+def test_limited_draft_guards_real_departure(embedded, departure):
     markup = render(
         editor=False,
         contexts=True,
-        query={"tab": "manage"},
+        embedded=embedded,
+        query={"tab": "manage", **({"embedded": "1"} if embedded else {})},
         task_overrides={"plan_values": {"task_type": "social", "plan_readonly": True}, "query_fields": [QUERY]},
+    )
+    wrapper = render().replace(
+        '<header class="shell-page-heading">',
+        '<a href="/web/tasks/135?tab=manage#task-query-editor" data-unified-task-editor>Открыть карточку</a>'
+        '<header class="shell-page-heading">',
+        1,
     )
     visits, prompts = [], []
     with sync_playwright() as pw:
@@ -286,6 +296,8 @@ def test_standalone_limited_draft_guards_real_departure(departure):
             url = urlsplit(req.url)
             if url.netloc != "task.test":
                 return route.abort()
+            if url.path == "/fixture":
+                return route.fulfill(content_type="text/html; charset=utf-8", body=wrapper)
             if url.path == "/web/tasks/135":
                 return route.fulfill(content_type="text/html; charset=utf-8", body=markup)
             asset = ROOT / "app" / url.path[1:]
@@ -297,16 +309,36 @@ def test_standalone_limited_draft_guards_real_departure(departure):
             return route.abort()
 
         page.context.route("**/*", serve)
-        page.goto(SITE + "/web/tasks/135?tab=manage#task-query-editor")
-        field = page.locator("#task-query-editor textarea")
+        if embedded:
+            page.goto(SITE + "/fixture")
+            page.get_by_role("link", name="Открыть карточку").click()
+            card = page.frame_locator("[data-unified-editor-dialog] > iframe")
+        else:
+            page.goto(SITE + "/web/tasks/135?tab=manage#task-query-editor")
+            card = page
+        field = card.locator("#task-query-editor textarea")
         field.fill("Изменено")
-        link = page.get_by_role("link", name="К списку задач", exact=True)
+        link = card.get_by_role("link", name="К списку задач", exact=True)
 
         def respond(dialog):
             prompts.append(dialog.type)
             (dialog.dismiss if len(prompts) == 1 else dialog.accept)()
 
         page.on("dialog", respond)
+        if departure == "close":
+            close = page.locator('[data-unified-editor-dialog] header form[method="dialog"] button')
+            close.click()
+            confirm = card.get_by_role("dialog", name="Оставить изменения несохранёнными?")
+            expect(confirm).to_be_visible()
+            confirm.locator("[data-confirm-cancel]").click()
+            expect(field).to_have_value("Изменено")
+            close.click()
+            confirm.locator("[data-confirm-accept]").click()
+            expect(page.locator("[data-unified-editor-dialog]")).to_be_hidden()
+            expect(page.locator("[data-unified-editor-dialog] > iframe")).not_to_have_attribute("src", re.compile(".+"))
+            assert not prompts and not visits
+            browser.close()
+            return
         if departure == "list":
             with page.context.expect_page() as other:
                 link.click(modifiers=["Control"])
@@ -317,13 +349,17 @@ def test_standalone_limited_draft_guards_real_departure(departure):
             click = link.click
             target = ("GET", "/web/tasks")
         else:
-            page.get_by_role("tab", name="Управление").click()
-            click = page.get_by_role("button", name="Принять…").click
+            card.get_by_role("tab", name="Управление").click()
+            click = card.get_by_role("button", name="Принять…").click
             target = ("POST", "/web/tasks/135/decisions/preview")
-        click()
+        with page.expect_event("dialog"):
+            click()
         assert prompts == ["beforeunload"] and not visits
         assert field.input_value() == "Изменено"
         click()
-        page.wait_for_url(SITE + target[1])
+        if embedded:
+            expect(card.get_by_text("Destination")).to_be_visible()
+        else:
+            page.wait_for_url(SITE + target[1])
         assert prompts == ["beforeunload", "beforeunload"] and visits == [target]
         browser.close()

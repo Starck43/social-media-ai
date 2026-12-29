@@ -97,7 +97,10 @@ class AgentSessionManager(BaseManager["AgentSession"]):
 
     @with_db_session
     async def patch_state(
-        self, session_id: int, updates: dict[str, Any], session: AsyncSession,
+        self,
+        session_id: int,
+        updates: dict[str, Any],
+        session: AsyncSession,
     ) -> dict[str, Any] | None:
         """Merge keys from fresh locked state; None deletes, other keys survive.
 
@@ -118,8 +121,7 @@ class AgentSessionManager(BaseManager["AgentSession"]):
             else:
                 state[key] = value
         await session.execute(
-            update(self.model).where(*criteria).values(state=state)
-            .execution_options(synchronize_session=False)
+            update(self.model).where(*criteria).values(state=state).execution_options(synchronize_session=False)
         )
         return state
 
@@ -152,7 +154,7 @@ class AgentSessionManager(BaseManager["AgentSession"]):
                 raise PermissionError("web_session_unavailable")
             state = dict(row.state or {})
             pending = state.get("pending_confirmation")
-            if isinstance(pending, dict) and pending.get("name") == "task_plan_drafts":
+            if isinstance(pending, dict) and pending.get("name") in {"task_plan_drafts", "task_launch_confirm"}:
                 auth = pending.get("authorization")
                 if isinstance(auth, dict) and _confirmation_snapshot(auth.get("actor")) == _confirmation_snapshot(
                     actor
@@ -199,7 +201,8 @@ class AgentSessionManager(BaseManager["AgentSession"]):
             state = dict(row.state or {})
             existing = state.get("pending_confirmation")
             if existing and (
-                existing.get("name") != "task_plan_drafts" or existing.get("authorization") != intent["authorization"]
+                existing.get("name") not in {"task_plan_drafts", "task_launch_confirm"}
+                or existing.get("authorization") != intent["authorization"]
             ):
                 return None
             state["pending_confirmation"] = intent
@@ -207,7 +210,9 @@ class AgentSessionManager(BaseManager["AgentSession"]):
         return state
 
     async def consume_pending_confirmation(
-        self, session_id: int, expected: dict[str, Any],
+        self,
+        session_id: int,
+        expected: dict[str, Any],
     ) -> dict[str, Any] | None:
         """Remove only the observed intent, returning state AFTER owned commit.
 
@@ -220,7 +225,9 @@ class AgentSessionManager(BaseManager["AgentSession"]):
         if snapshot is None:
             return None
         criteria = (
-            self.model.id == session_id, *self._tenant_criterion(), self.model.is_active.is_(True),
+            self.model.id == session_id,
+            *self._tenant_criterion(),
+            self.model.is_active.is_(True),
         )
         async with self._get_owned_session() as session:
             statement = select(self.model.state).where(*criteria).with_for_update()
@@ -232,8 +239,7 @@ class AgentSessionManager(BaseManager["AgentSession"]):
                 return None
             state.pop("pending_confirmation")
             await session.execute(
-                update(self.model).where(*criteria).values(state=state)
-                .execution_options(synchronize_session=False)
+                update(self.model).where(*criteria).values(state=state).execution_options(synchronize_session=False)
             )
         return state
 

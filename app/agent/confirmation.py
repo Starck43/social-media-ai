@@ -58,6 +58,10 @@ def _arguments(args: Any) -> bool:
 LEGACY_SCHEDULE_WRITES = frozenset({"task_add", "task_execute_once", "task_update", "task_remove", "task_pause"})
 # Chat-only read-only planning helpers that keep the whole turn strictly advisory.
 ADVISORY_PLANNING_TOOLS = frozenset({"task_plan_advice"})
+# Read-only assisted resource handoff and launch preview tools (never mutate or launch).
+ASSISTED_LAUNCH_READ_TOOLS = frozenset({"task_resource_handoff", "task_launch_preview"})
+LAUNCH_CONFIRM_TOOL = "task_launch_confirm"
+_LAUNCH_OPERATIONS = frozenset({"activate", "pause", "retry", "cancel"})
 
 
 def conversation_task_id(session: Any) -> str | None:
@@ -74,11 +78,39 @@ def task_command_refusal(session: Any, spec: Any, args: dict) -> str | None:
         return "Изменение старого расписания недоступно. Откройте карточку задачи и проверьте её текущую версию."
     if spec.name == "task_plan_drafts" and getattr(session, "channel", None) != "web":
         return "Подготовьте связанные черновики в веб-чате."
+    if spec.name == LAUNCH_CONFIRM_TOOL:
+        if getattr(session, "channel", None) != "web":
+            return "Подтвердите запуск связанной задачи в веб-чате."
+        target = args.get("task_id")
+        version = args.get("expected_version")
+        revision = args.get("expected_revision")
+        operation = args.get("operation")
+        if (
+            type(target) is not int
+            or target < 1
+            or type(version) is not int
+            or version < 1
+            or type(revision) is not int
+            or revision < 1
+            or operation not in _LAUNCH_OPERATIONS
+        ):
+            return "Сначала проверьте предпросмотр задачи и передайте актуальные номер, версию и ревизию плана."
     task_id = conversation_task_id(session)
     if task_id is None:
         return None
     if spec.name == "work_task_create":
         return "В чате карточки можно изменить или запустить только эту задачу. Для другой откройте основной чат."
+    if spec.name in ASSISTED_LAUNCH_READ_TOOLS:
+        if "task_id" in args and args.get("task_id") is not None:
+            target = args.get("task_id")
+            if type(target) is not int or target < 1 or str(target) != task_id:
+                return "Откройте чат нужной карточки и подготовьте действие заново."
+        return None
+    if spec.name == LAUNCH_CONFIRM_TOOL:
+        target = args.get("task_id")
+        if type(target) is not int or target < 1 or str(target) != task_id:
+            return "Откройте чат нужной карточки и подготовьте действие заново."
+        return None
     if spec.name == "task_plan_drafts" or spec.name in ADVISORY_PLANNING_TOOLS:
         steps = args.get("steps")
         steps = [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []

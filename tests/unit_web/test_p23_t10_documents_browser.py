@@ -158,7 +158,12 @@ def _build_fixture_chains() -> list[dict]:
 
 
 def _render_page(
-    *, chains: list[dict], page: int = 1, page_size: int = 2, manual_rows: list[dict] | None = None
+    *,
+    chains: list[dict],
+    page: int = 1,
+    page_size: int = 2,
+    manual_rows: list[dict] | None = None,
+    truncated: bool = False,
 ) -> str:
     env = _jinja_env()
     perms = NS(
@@ -190,7 +195,11 @@ def _render_page(
         member_level=None,
         boundary="cloud",
         evidence_rows=manual_rows if manual_rows is not None else [evidence_row("document")],
-        document_chains=dc.paginate_chains(chains, page=page, page_size=page_size),
+        document_chains={
+            **dc.paginate_chains(chains, page=page, page_size=page_size),
+            "history_truncated": truncated,
+            "history_limit": 200,
+        },
         source_types=[],
         can_create_task=True,
         entry_result=None,
@@ -222,7 +231,7 @@ def test_documents_chains_desktop_mobile_themes_pagination_and_manual_workflow(w
             qs = parse_qs(url.query)
             page_num = int(qs.get("page", ["1"])[0])
             size_num = int(qs.get("page_size", ["2"])[0])
-            body = _render_page(chains=all_chains, page=page_num, page_size=size_num)
+            body = _render_page(chains=all_chains, page=page_num, page_size=size_num, truncated=True)
             route.fulfill(body=body, content_type="text/html; charset=utf-8")
             return
         if url.path.startswith("/static/") and url.path.endswith((".css", ".js")):
@@ -269,6 +278,10 @@ def test_documents_chains_desktop_mobile_themes_pagination_and_manual_workflow(w
         # Pagination controls have accessible names and keyboard focus works
         pager = page.locator("[data-p23-t10-pagination]")
         expect(pager).to_be_visible()
+        notice = chains_section.locator("[data-p23-t10-history-limit]")
+        expect(notice).to_be_visible()
+        expect(notice).to_contain_text("200 последних запусков")
+        expect(pager.locator("[data-p23-t10-history-limit]")).to_have_count(0)
         next_link = pager.get_by_role("link", name="Следующая страница цепочек")
         expect(next_link).to_be_visible()
         next_link.focus()
@@ -294,6 +307,7 @@ def test_documents_chains_desktop_mobile_themes_pagination_and_manual_workflow(w
 
         current_page_link = page.locator('[data-p23-t10-pagination] a[aria-current="page"]')
         expect(current_page_link).to_have_text("2")
+        expect(notice).to_be_visible()
 
         overflow_p2 = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
         assert overflow_p2 <= 1, f"Horizontal overflow on page 2 at {width}x{height}: {overflow_p2}px"
@@ -328,6 +342,7 @@ def test_empty_connected_disk_state_renders_zero_rows_without_overflow(width, he
         page.goto("http://docs.test/web/documents?boundary=cloud")
 
         expect(page.locator("[data-p23-t10-chains-empty]")).to_be_visible()
+        expect(page.locator("[data-p23-t10-history-limit]")).to_have_count(0)
         expect(page.locator("[data-p23-t10-chains] tbody tr")).to_have_count(0)
         overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
         assert overflow <= 1, f"Empty state horizontal overflow at {width}x{height}: {overflow}px"

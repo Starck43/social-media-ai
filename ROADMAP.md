@@ -37,7 +37,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 - [P22-T183](docs/tasks/p22-t183.md) Workspace-shareable connector identity links and reviewed agent proposals — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183.md#owner-request) · `P1` · `C4` · needs T182 + proven audience contract
 - [P22-T183-F1](docs/tasks/p22-t183-f1.md) Contact aggregate privacy boundary — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f1.md#owner-request) · `P1` · `C4` · needs T183
 - [P22-T183-F2](docs/tasks/p22-t183-f2.md) Explicit connector evidence sharing and safe profile linkage — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f2.md#owner-request) · `P1` · `C4` · needs T183-F1
-- [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **IN_PROGRESS** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack
+- [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **READY** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack · local review only, no PR
 - [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t184.md#owner-request) · `P1` · `C4` · needs T183
 - [P22-T181](docs/tasks/p22-t181.md) Contact-first correspondence navigation and directory refresh — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t181.md#owner-request) · `P1` · `C3`
 - [P4-T01](docs/tasks/p4-t01.md) Operator recovery without duplicate delivery on authorized staging — **BLOCKED** · unassigned · — · `P1` · `C3`
@@ -79,7 +79,6 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 ### Maintenance and coverage
 
-* [P23-T09](docs/audit/p23/p23-t09.md) — Keep the historical 0159 → 0160 downgrade case (`tests/jobs/test_p22_t04_run_admission_db.py::test_migration_refuses_populated_downgrade`) on its archived graph. Do not use the entire file as an Initial gate until that case is separated.
 
 * [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
 
@@ -130,7 +129,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 * [P22-T92](docs/audit/p22/p22-t92.md) — authorize cloud activation, sync, artifacts, corpus and public migrations separately. Revisit catalog fixture redirect before replay.
 * [P22-T93](docs/audit/p22/p22-t93.md) — require authorization for live accounts, OAuth, activation, CRM writes and public migrations.
 * [P22-T95](docs/audit/p22/p22-t95.md) — authorize draft worker/tool/result wiring, live generation, upload and publication separately.
-* [P23-T10](docs/audit/p23/p23-t10.md#reservations-and-follow-up-hardening) — Add the defense-in-depth disk `state == "verified"` check and notice for the 200-run Documents scan limit when hardening chains. [T13](docs/audit/p23/p23-t13.md) is accepted for scoped same-run comparison, not record linking. Any richer transaction-key contract beyond explicit IDs needs a separately scoped follow-up.
+* [P23-T10](docs/audit/p23/p23-t10.md#reservations-and-follow-up-hardening) — The [verified disk and history checks](docs/audit/p23/p23-t10-f1.md) are complete. [T13](docs/audit/p23/p23-t13.md) covers same-run comparison. Scope richer cross-service matching separately if explicit deal or invoice IDs no longer suffice.
 
 ## Phase navigation
 

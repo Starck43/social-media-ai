@@ -333,3 +333,83 @@ async def test_http_draft_verdict_uses_typed_text_with_cloud_evidence(workspace,
             else:
                 assert "без запуска" in response["messages"][-1]["content"]
             await _inventory(workspace, 3 if choice == "approve" else 1, 2 if choice == "approve" else 0)
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_slower_proposal_cannot_replace_newer_review(workspace, monkeypatch, card):
+    import asyncio
+
+    with workspace.scope():
+        source = await task_service.create(CreateTask(title="Собрать счета"))
+        uid = workspace.user.id
+        if card:
+            await task_chat_service.ensure_task_conversation(source.id)
+        selector = f"task:{source.id}:{uid}" if card else None
+        entered, release = asyncio.Event(), asyncio.Event()
+        versions = iter(("old", "new"))
+
+        async def model(messages, specs, *, budget=None):
+            assert NAME in {schema["function"]["name"] for schema in specs}
+            version = next(versions)
+            if version == "old":
+                entered.set()
+                await release.wait()
+            steps = _steps(source.id)
+            steps[-1]["title"] = version
+            return {"tool_calls": [{"id": version, "name": NAME, "arguments": {"steps": steps}}]}
+
+        async def send(text):
+            return await runtime.handle_web_message(
+                text, tenant_id=workspace.tenants[0].id, user_id=uid, conversation_chat_id=selector
+            )
+
+        monkeypatch.setattr(runtime, "_chat", model)
+        stale = asyncio.create_task(send("Создай связанные черновики."))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=10)
+            current = await send("Пересобери черновики, измени последний шаг.")
+        finally:
+            release.set()
+            late = await asyncio.wait_for(stale, timeout=10)
+        pending = (await agent_sessions.get(channel="web", chat_id=selector or str(uid))).state["pending_confirmation"]
+        assert pending["args"]["steps"][-1]["title"] == "new"
+        assert "old" not in late and "new" in current
+        await send(_button(current))
+        await _inventory(workspace, 3, 2)
+        assert {item.title for item in (await task_service.list())["items"]} == {source.title, "Сверить счета", "new"}
+
+
+async def test_losing_cancel_never_reports_success_after_approval(workspace, monkeypatch):
+    import asyncio
+
+    from app.core.database import async_engine
+    from app.models import AgentSession
+
+    with workspace.scope():
+        source = await task_service.create(CreateTask(title="Счета"))
+        send, state = await _chat(workspace, False, source, monkeypatch)
+        button = _button(await send("Создай связанные черновики.", {"steps": _steps(source.id)}))
+        session_id = (await state())["pending_confirmation"]["authorization"]["session_id"]
+        waiting = asyncio.Queue()
+
+        def observe_consumer(conn, cursor, statement, parameters, context, executemany):
+            if "agent_sessions" in statement and "FOR UPDATE" in statement:
+                waiting.put_nowait(True)
+
+        # Queue the real consumers behind a row lock so both have seen the same review.
+        actions = []
+        try:
+            async with async_session_maker() as db, db.begin():
+                await db.scalar(select(AgentSession.id).where(AgentSession.id == session_id).with_for_update())
+                event.listen(async_engine.sync_engine, "before_cursor_execute", observe_consumer)
+                try:
+                    for answer in (button, "Отмена"):
+                        actions.append(asyncio.create_task(send(answer)))
+                        await asyncio.wait_for(waiting.get(), timeout=10)
+                finally:
+                    event.remove(async_engine.sync_engine, "before_cursor_execute", observe_consumer)
+        finally:
+            replies = await asyncio.wait_for(asyncio.gather(*actions), timeout=15)
+        assert "создан" in replies[0].lower() and replies[1] != "Отменено."
+        assert "pending_confirmation" not in await state()
+        await _inventory(workspace, 3, 2)

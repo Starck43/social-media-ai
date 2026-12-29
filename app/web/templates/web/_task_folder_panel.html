@@ -1,0 +1,41 @@
+{% from "web/_macros.html" import choice_check %}
+{% set selected = values.get('disk_key', []) %}
+{% if selected is string %}{% set selected = [selected] %}{% endif %}
+{% macro folder_row(folder, checked=false) %}
+<label class="ui-choice-control task-editor-source-item">
+    <input type="checkbox" name="disk_key" value="{{ folder.get('disk_key','') }}"
+           data-provider="{{ folder.get('provider','') }}" data-connection="{{ folder.get('binding',{}).get('resource_id','') }}"
+           {% if checked %}checked{% endif %}>{{ choice_check() }}
+    <span class="task-editor-source-name">{{ folder.get('disk_name','') }}</span>
+</label>
+{% endmacro %}
+<div class="task-editor-block" data-folder-panel data-task-inputs="disk.list_folder" data-task="{{ picker_id }}">
+    <input type="hidden" name="disk_draft" value="{{ values.get('disk_draft','') }}">
+    {% if values.get('disk_missing') %}
+    <label class="ui-choice-control"><input type="checkbox" name="remove_unavailable" value="yes">{{ choice_check() }}
+        <span>Убрать недоступные папки из задачи. Чтобы сохранить их, переподключите диск и обновите страницу.</span>
+    </label>
+    {% endif %}
+    <fieldset class="task-editor-block">
+        <legend class="task-editor-legend">Источники задачи</legend>
+        <template data-disk-row>{{ folder_row({}) }}</template>
+        <div class="task-inline-source-list" data-disk-selected>
+            {% for key in selected %}{% for folder in automation.get('disk_folders', []) if folder.disk_key == key %}{{ folder_row(folder,true) }}{% endfor %}{% endfor %}
+        </div>
+        <p class="task-editor-meta" data-disk-empty>Выберите до восьми папок. Снять отметку можно без отключения сервиса.</p>
+        <h3 class="task-editor-legend">Доступные папки</h3>
+        <div class="task-inline-source-list" data-disk-list>
+            {% for folder in automation.get('disk_folders', []) if folder.disk_key not in selected %}{{ folder_row(folder) }}{% endfor %}
+        </div>
+        <p class="task-editor-meta" role="status" data-disk-status>{% if not automation.get('disk_folders') %}Подключите диск и проверьте доступ к папке.{% elif automation.get('disk_limited') %}Показана часть подключений.{% endif %}</p>
+    </fieldset>
+    <div class="task-editor-inline-actions">
+        {% for provider, title in [('yandex_disk','Яндекс.Диск'),('mailru_cloud','Облако Mail.ru')] %}
+        <button type="button" class="ui-button ui-button-quiet" data-dialog-open="source-connect-dialog" data-source-connect="{{ provider }}" data-connect-title="{{ title }}">Подключить {{ title }}</button>
+        {% endfor %}
+        <button type="button" class="ui-button ui-button-quiet" data-refresh-disks>Обновить список</button>
+    </div>
+    <label class="task-editor-label">Лимит объектов на папку за запуск
+        <input class="ui-control task-editor-input" type="number" name="disk_limit" required min="1" max="1000" value="{{ values.get('disk_limit', '100') }}">
+    </label>
+</div>

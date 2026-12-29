@@ -49,7 +49,7 @@
             "web_mode", "web_query", "web_urls", "web_max_results", "web_fetch_top_n",
             "web_max_bytes", "web_timeout_seconds", "web_save_evidence",
             "web_data_boundary", "web_scenario_id", "web_target_brands", "web_target_competitors", "web_target_hashtags", "web_target_influencer_names", "web_target_keywords_list", "web_target_topic_list", "web_result_hint",
-            "disk_key", "disk_limit",
+            "disk_key", "disk_limit", "disk_draft",
             "work_scope", "work_status", "work_query", "work_max_items",
             "task_type", "platform", "platforms", "source_ids", "usernames",
             "queries", "queries_match", "city", "city_id",
@@ -82,6 +82,7 @@
             const data = new FormData(form);
             for (const key of DRAFT_FIELDS) {
                 if (
+                    key === "disk_key" ||
                     key === "source_ids" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
@@ -136,6 +137,7 @@
                 if (!(key in parsed)) continue;
                 const val = parsed[key];
                 if (
+                    key === "disk_key" ||
                     key === "source_ids" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
@@ -298,42 +300,12 @@
             marker.remove();
         });
 
-        const refreshDisks = form.querySelector("[data-refresh-disks]");
         const diskStatus = form.querySelector("[data-disk-status]");
-        async function reloadDisks() {
-            if (!refreshDisks || refreshDisks.disabled) return;
-            refreshDisks.disabled = true;
-            try {
-                const response = await fetch("/web/tasks/eligible-sources?task_kind=documents", {
-                    cache: "no-store", redirect: "error", mode: "same-origin",
-                });
-                if (!response.ok) throw new Error();
-                const {sources, truncated} = await response.json();
-                const selected = form.querySelector('[name="disk_key"]:checked')?.value;
-                const template = form.querySelector("[data-disk-row]");
-                const rows = sources.map(source => {
-                    const row = template.content.firstElementChild.cloneNode(true);
-                    const input = row.querySelector("input");
-                    input.value = source.disk_key;
-                    input.checked = selected === source.disk_key;
-                    row.querySelector(".task-editor-source-name").textContent = source.disk_name;
-                    return row;
-                });
-                form.querySelector("[data-disk-list]").replaceChildren(...rows);
-                diskStatus.textContent = !rows.length ? "Нет доступных папок. Проверьте подключение." :
-                    truncated ? "Показана часть подключений." : "";
-            } catch {
-                diskStatus.textContent = "Не удалось обновить список. Попробуйте ещё раз.";
-            } finally {
-                refreshDisks.disabled = false;
-            }
-        }
-        refreshDisks?.addEventListener("click", reloadDisks);
-        document.getElementById("source-connect-dialog")?.addEventListener("close", () => {
-            if (active === "documents") reloadDisks();
-        });
 
         function updateChoices() {
+            const incomplete = form.querySelector("[data-folder-draft]");
+            if (incomplete) incomplete.disabled = value("task_type") !== "documents";
+            if (field("disk_draft")) field("disk_draft").disabled = value("task_type") !== "documents";
             if (field("disk_limit")) field("disk_limit").disabled = value("task_type") !== "documents";
             for (const input of form.querySelectorAll('[name="disk_key"]')) {
                 input.disabled = value("task_type") !== "documents";
@@ -413,6 +385,27 @@
 
         }
 
+        const folderLayer = form.querySelector("[data-folder-layer]");
+        const desktop = folderLayer && window.matchMedia("(min-width: 64rem)");
+        function syncFolders() {
+            if (!folderLayer) return;
+            if (active !== "documents") {
+                if (folderLayer.open) folderLayer.close();
+                return;
+            }
+            const intro = form.querySelector("[data-folder-intro]");
+            const aside = folderLayer.querySelector("aside");
+            if (desktop.matches) folderLayer.before(intro);
+            else aside.querySelector(".task-methodology-head").after(intro);
+            if (folderLayer.open && folderLayer.matches(":modal") === desktop.matches) folderLayer.close();
+            if (!folderLayer.open) desktop.matches ? folderLayer.show() : folderLayer.showModal();
+        }
+        folderLayer?.addEventListener("cancel", event => {
+            event.preventDefault();
+            showStep("type");
+        });
+        desktop?.addEventListener("change", syncFolders);
+
         function showStep(step, focus = true) {
             const previous = active;
             active = panels.some((panel) => panel.dataset.taskStep === step) ? step : "main";
@@ -420,6 +413,7 @@
                 panel.hidden = panel.dataset.taskStep !== active && !(panel.dataset.taskStep === "options" &&
                     ["timing", "people"].includes(active));
             }
+            syncFolders();
             const details = [];
             if (date?.value) {
                 const [year, month, day] = date.value.split("-");

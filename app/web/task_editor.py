@@ -1015,40 +1015,51 @@ def editor_kind(form, *, default: TaskKind) -> TaskKind:
     return TaskKind(form.get("task_type", default))
 
 
-async def _selected_disk(session, identity, key):
-    if not key or not _allowed("source", ActionType.VIEW):
-        return None
+async def _selected_disks(session, identity, keys, *, partial=False):
+    if isinstance(keys, str):
+        keys = [keys]
+    if not keys or len(keys) > 8 or len(set(keys)) != len(keys) or not _allowed("source", ActionType.VIEW):
+        return []
     folders, _ = await disk_choices(session, identity)
-    return next((item for item in folders if item["disk_key"] == key), None)
+    available = {f["disk_key"]: f for f in folders}
+    return (
+        [available[key] for key in keys if key in available] if partial or all(key in available for key in keys) else []
+    )
 
 
-def _disk_plan(binding, limit, trigger):
+def _disk_plan(bindings, limit, trigger):
+    names = ["folder" if i == 0 else f"folder_{i+1}" for i in range(len(bindings))]
     return {
         "version": 1,
         "trigger": trigger,
-        "bindings": [{"name": "folder", **binding}],
+        "bindings": [{"name": name, **binding} for name, binding in zip(names, bindings, strict=True)],
         "steps": [
             {
                 "name": "list_files",
                 "operation": "disk.list_folder",
-                "bindings": ["folder"],
+                "bindings": names,
                 "parameters": {"max_items": limit},
             }
         ],
     }
 
 
-async def editor_plan(session, identity, form, *, task_id=None):
+async def editor_plan(session, identity, form, *, task_id=None, browser_session=None, creating=False):
     kind = editor_kind(form, default=TaskKind.SOCIAL)
     if kind == TaskKind.DOCUMENTS:
-        folder = await _selected_disk(session, identity, form.get("disk_key"))
-        if not folder:
+        keys = form.getlist("disk_key") if hasattr(form, "getlist") else form.get("disk_key")
+        folders = await _selected_disks(session, identity, keys)
+        if not folders:
             raise ValueError("disk_folder_required")
+        if task_id is not None:
+            from app.web.task_folder_picker import require_confirmed
+
+            await require_confirmed(session, identity, task_id, folders, form, browser_session, creating=creating)
         raw = str(form.get("disk_limit", "100"))
         if not re.fullmatch(r"[0-9]{1,4}", raw) or not 1 <= int(raw) <= 1000:
             raise ValueError("invalid_disk_limit")
-        plan = _disk_plan(folder["binding"], int(raw), editor_trigger(form))
-        return plan, [{"name": folder["disk_name"]}]
+        plan = _disk_plan([f["binding"] for f in folders], int(raw), editor_trigger(form))
+        return plan, [{"name": f["disk_name"]} for f in folders]
     if kind == TaskKind.WEB:
         return await web_plan(session, identity, form)
     if kind == TaskKind.MAIL:
@@ -1070,9 +1081,13 @@ def _claims(identity, task, raw):
     return [*identity[:2], task.id, task.version, hashlib.sha256(raw.encode()).hexdigest()]
 
 
-async def prepare_plan(session, task, form, *, confirmation=None, direct_publish=False):
+async def prepare_plan(
+    session, task, form, *, confirmation=None, direct_publish=False, browser_session=None, creating=False
+):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
-    plan, sources = await editor_plan(session, identity, form, task_id=task.id)
+    plan, sources = await editor_plan(
+        session, identity, form, task_id=task.id, browser_session=browser_session, creating=creating
+    )
     raw = json.dumps(plan, sort_keys=True)
     claims = [*_claims(identity, task, raw), form.get("digest_period", "no")]
     if direct_publish or confirmation is not None:
@@ -1163,17 +1178,18 @@ def _decode_editor_plan(stored) -> dict:
         "cron_expr": (plan.trigger.cron or "@once") if plan.trigger.type == "schedule" else "@once",
     }
     if len(steps) == 1 and steps[0].operation == "disk.list_folder":
-        if len(plan.bindings) != 1:
+        if not 1 <= len(plan.bindings) <= 8:
             raise ValueError("unsupported_editor_plan")
-        binding = plan.bindings[0].model_dump(mode="json", exclude={"name"})
+        bindings = [b.model_dump(mode="json", exclude={"name"}) for b in plan.bindings]
+        keys = [disk_choice_key(b) for b in bindings]
         limit = (steps[0].parameters or {}).get("max_items")
-        expected = _disk_plan(binding, limit, plan.trigger.model_dump(mode="json"))
+        expected = _disk_plan(bindings, limit, plan.trigger.model_dump(mode="json"))
         if not limit or plan != parse_execution_plan(json.dumps(expected)):
             raise ValueError("unsupported_editor_plan")
         return {
             **schedule_values,
             "task_type": "documents",
-            "disk_key": disk_choice_key(binding),
+            "disk_key": keys[0] if len(keys) == 1 else keys,
             "disk_limit": str(limit),
         }
     if any(step.operation.startswith("web.") for step in steps):
@@ -1448,10 +1464,17 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     if not detail or identity is None:
         return coarse, []
     if values.get("task_type") == "documents":
-        folder = await _selected_disk(session, identity, values["disk_key"])
-        if not folder:
+        keys = values["disk_key"]
+        folders = await _selected_disks(session, identity, keys, partial=True)
+        if isinstance(keys, list) and len(folders) != len(keys):
+            values["disk_missing"] = True
+            values["disk_key"] = [f["disk_key"] for f in folders]
+        if not folders:
             return coarse, []
-        return values, [{"name": folder["disk_name"], "source_type_label": "Папка диска", "source_type": "disk_folder"}]
+        return values, [
+            {"name": folder["disk_name"], "source_type_label": "Папка диска", "source_type": "disk_folder"}
+            for folder in folders
+        ]
     if values.get("scenario_id"):
         from app.services.task_chat import _may_view_scenario
 
@@ -1489,6 +1512,10 @@ async def load_editor_task(task_id, *, session=None):
         _allowed("plannertask", ActionType.VIEW) and _allowed("source", ActionType.VIEW)
     ):
         raise PermissionError("source_view_required")
+    if values.get("task_type") == "documents":
+        keys = values["disk_key"]
+        if isinstance(keys, list) and not await _selected_disks(session, identity, keys):
+            values["disk_missing"] = True
     if values.get("task_type") == "social":
         source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
         if source_ids:
@@ -1530,7 +1557,7 @@ def editor_trigger(form):
     return {"type": "schedule", "cron": cron, "timezone": form.get("schedule_timezone", "").strip()}
 
 
-async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
+async def save_inline_plan_if_changed(session, task_id: int, form, *, browser_session=None) -> bool:
     """Persist inline automation/search/schedule edits from the main task edit form if changed."""
     from app.core.pii import decrypt_pii
 
@@ -1539,10 +1566,20 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
     stored = await execution_plan_service._revision(session, task)
     if stored is None:
         return False
+    if form.get("task_type") == "documents":
+        projected, _ = await read_editor_plan(session, task, identity=identity, detail=True)
+        if projected.get("disk_missing") and form.get("remove_unavailable") != "yes":
+            if (
+                form.getlist("disk_key") == projected["disk_key"]
+                and form.get("disk_limit") == projected["disk_limit"]
+                and editor_trigger(form) == editor_trigger(projected)
+            ):
+                return False
+            raise ValueError("disk_removal_required")
     await save_subscription(session, task.id, form)
     old_def = json.loads(decrypt_pii(stored.definition_encrypted))
     current_raw = json.dumps(old_def["plan"], sort_keys=True)
-    plan, _ = await editor_plan(session, identity, form, task_id=task.id)
+    plan, _ = await editor_plan(session, identity, form, task_id=task.id, browser_session=browser_session)
     new_raw = json.dumps(plan, sort_keys=True)
     old_parsed = parse_execution_plan(current_raw)
     new_parsed = parse_execution_plan(new_raw)

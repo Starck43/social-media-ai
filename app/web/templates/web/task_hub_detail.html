@@ -27,7 +27,8 @@
 {% set editable = can_manage and 'edit' in refs %}
 {% set plan_values = task.get('plan_values') or {} %}
 {% set social_instruction_action = editable and plan_values.get('task_type') == 'social' %}
-{% set has_type_settings = social_instruction_action and not plan_values.get('plan_readonly') %}
+{% set folder_editor = editable and task.get('can_edit_plan') and plan_values.get('task_type') == 'documents' and not plan_values.get('plan_readonly') %}
+{% set has_type_settings = folder_editor or (social_instruction_action and not plan_values.get('plan_readonly')) %}
 {% set editor_draft = task.get('editor_draft') or {} %}
 {% set has_draft = editor_draft | length > 0 %}
 {% set draft_error = editor_draft.get('last_error', '') %}
@@ -35,7 +36,7 @@
 {% set can_plan_event = event_context|default(false) and editable and task.status in ('todo', 'in_progress')
     and not has_configured_plan and not task.get('has_scenario') and not task.get('trigger') and not task.get('recurrence')
     and task.get('recurrence_source', 'planner') == 'planner' and editor_draft.get('task_type', 'manual') == 'manual' %}
-{% set has_source_launcher = can_plan_event %}
+{% set has_source_launcher = can_plan_event or folder_editor %}
 {% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') or (plan_values.get('task_type') == 'social') %}
 {% set delegation = actions.actions | selectattr('reference', 'equalto', 'delegate_task') | first | default(none) %}
 {% set dialog = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
@@ -110,7 +111,8 @@
 {% block page_context %}{% if not embedded_editor %}{% include "web/_task_header_pills.html" %}{% endif %}{% endblock %}
 
 {% block extra_head %}
-{% if can_plan_event %}
+{% if folder_editor %}{% include "web/_task_folder_assets.html" %}{% endif %}
+{% if has_source_launcher %}
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
 <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
@@ -142,6 +144,7 @@
 {% endblock %}
 
 {% block content %}
+{% if folder_editor %}{% include "web/_task_folder_dialog.html" %}{% endif %}
 {% if embedded_editor %}
 <style>
     body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }
@@ -734,9 +737,11 @@
                             <dt>Источник</dt>
                             <dd>
                                 {% if task.get('sources') and not plan_values.get('plan_readonly') %}{{ task_source_list(task.sources) }}{% else %}Папка диска недоступна{% endif %}
-                                {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
+                                {% if plan_values.get('disk_missing') or plan_values.get('plan_readonly') %}<p role="status">Запуск недоступен. Переподключите диск или выберите другую папку.</p>{% endif %}
+                                {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит на папку за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
                                 <div class="task-panel-actions">
-                                    <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить папку диска</span></a>
+                                    {% if folder_editor %}<button type="button" class="task-methodology-toggle-btn" data-type-toggle data-task-resource-open="disk.list_folder" hidden aria-expanded="false" aria-controls="task-type-sidebar">{{ icon('folder') }}<span>Настроить источники</span></button>{% endif %}
+                                    <a class="ui-control" {% if folder_editor %}data-folder-fallback{% endif %} href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить папку диска</span></a>
                                     {% if task.get('can_scan_folder') and not plan_values.get('plan_readonly') %}
                                     <a class="ui-button ui-button-quiet" href="/web/browser-folders?task_id={{ task.id }}" target="_blank" rel="noopener">{{ icon('folder') }}<span>Поиск на локальном диске</span></a>
                                     {% endif %}
@@ -794,8 +799,9 @@
 
                     </div>
                     {% elif not plan_values.get('plan_readonly') and plan_values.get('task_type') == 'documents' %}
-                    <input type="hidden" name="disk_key" value="{{ plan_values.disk_key }}">
-                    <input type="hidden" name="disk_limit" value="{{ plan_values.disk_limit }}">
+                    {% if folder_editor %}
+                    {% with automation=_automation, values=dict(plan_values, **values), picker_id=task.id %}{% include "web/_task_folder_panel.html" %}{% endwith %}
+                    {% endif %}
                     {% elif not plan_values.get('plan_readonly') %}
                     <input type="hidden" name="platform" value="{{ plan_values.get('platform', '') }}">
                     <input type="hidden" name="scenario_id" value="{{ plan_values.get('scenario_id', '') }}">
@@ -818,6 +824,9 @@
                     {% if has_draft %}
                     <div class="task-draft-notice" data-task-draft-notice>
                         <p class="task-editor-meta"><strong>Сохранён незавершённый черновик настройки.</strong> Продолжите в мастере настройки или передайте черновик агенту — он подхватит указанные параметры.</p>
+                        {% if editor_draft.get('task_type') == 'documents' %}
+                        <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">Для запуска выберите папку</a>
+                        {% endif %}
                         {% if draft_error %}
                         <p class="task-editor-error" role="alert" data-task-draft-error>Последняя ошибка сохранения: {{ draft_error }}</p>
                         {% endif %}
@@ -970,7 +979,7 @@
     <dialog class="task-instructions-layer" aria-labelledby="task-type-title">
         <aside class="task-methodology-panel ui-side-panel" id="task-type-sidebar" data-type-sidebar hidden>
             <div class="task-methodology-head">
-                <h2 id="task-type-title">Настройки сбора</h2>
+                <h2 id="task-type-title">{{ "Источники" if folder_editor else "Настройки сбора" }}</h2>
                 {{ sidebar_close_button('Свернуть панель', 'Свернуть панель', data_attrs={'data-type-close': ''}) }}
             </div>
             <div data-type-fields>

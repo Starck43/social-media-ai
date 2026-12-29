@@ -240,6 +240,15 @@ def _deadline(due_date: str, due_time: str, timezone_name: str):
     return datetime.combine(parsed_date, parsed.time(), tzinfo=ZoneInfo(timezone_name)), None
 
 
+@router.post("/tasks/folders/{connection_id}/select")
+async def task_folder_selection(request: Request, connection_id: int):
+    from app.web.task_folder_picker import picker
+
+    form = await request.form()
+    _form_checked(request, form)
+    return await picker(request, connection_id, form)
+
+
 @router.get("/tasks/eligible-sources")
 async def task_source_choices(request: Request, task_kind: str = Query(min_length=1, max_length=32)):
     from app.services.task_source_eligibility import eligible_sources
@@ -793,6 +802,7 @@ async def task_hub_edit(
         form,
         repeated=(
             "collaborator_ids",
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -858,7 +868,7 @@ async def task_hub_edit(
                     session=session,
                 )
             if form.get("has_inline_plan") == "1":
-                await save_inline_plan_if_changed(session, task_id, form)
+                await save_inline_plan_if_changed(session, task_id, form, browser_session=request.session)
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
     except PlannerUnavailable:
@@ -1494,6 +1504,7 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -1535,6 +1546,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -1559,6 +1571,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
                 session,
                 task,
                 form,
+                browser_session=request.session,
                 confirmation=confirmation_token if (intent == "publish" and confirmation_token) else None,
                 direct_publish=(intent == "publish" and not confirmation_token),
             )
@@ -2042,6 +2055,13 @@ async def _render_create(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
     values = _form_values(form)
+    if task is not None and error and values.get("task_type") == "documents":
+        # Both compose and automation retry with submitted fields. The loss
+        # of access is server state and cannot be inferred from those fields.
+        from app.web.task_editor import load_editor_task
+
+        _, current = await _editor_target(load_editor_task(task.id))
+        values["disk_missing"] = current.get("disk_missing", False)
     selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     if form is None and task is None and context and context["kind"] == "timeline":
         # Manual by default. Only an explicit change to correspondence opts into an account-wide task.
@@ -2192,6 +2212,7 @@ async def task_quick_create_post(
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -2280,8 +2301,21 @@ async def task_quick_create_post(
                         session=session,
                     )
                     task = task.model_copy(update={"version": version})
-                preview = await prepare_plan(session, task, form, direct_publish=(intent == "publish"))
+                preview = await prepare_plan(
+                    session,
+                    task,
+                    form,
+                    direct_publish=(intent == "publish"),
+                    browser_session=request.session,
+                    creating=True,
+                )
             if intent == "publish":
+                if kind == TaskKind.DOCUMENTS and form.get("disk_draft"):
+                    request.session["task_folder_returns"] = {
+                        key: draft
+                        for key, draft in request.session.get("task_folder_returns", {}).items()
+                        if draft != form["disk_draft"]
+                    }
                 add_flash(request, "success", "Задача и настройки выполнения сохранены.")
                 if parent and not embedded:
                     return RedirectResponse(parent, status_code=303)
@@ -2330,6 +2364,18 @@ async def task_quick_create_post(
             form,
             is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
+    if kind == TaskKind.DOCUMENTS and not form.get("disk_key"):
+        from app.services.task_editor_drafts import save_draft
+
+        try:
+            await save_draft(
+                task.id, task.version, {"task_type": "documents", "disk_limit": form.get("disk_limit", "100")}
+            )
+        except (PermissionError, ValueError, PlannerConflict, PlannerUnavailable):
+            add_flash(request, "warning", "Задача создана. Настройки не сохранены. Выберите папку в мастере настройки.")
+        else:
+            add_flash(request, "success", "Черновик сохранён. Для запуска выберите папку.")
+        return _task_redirect(task.id, embedded=embedded, edit=True, saved=True, close=close)
     add_flash(request, "success", "Задача создана. Запуск не начат.")
     if kind == TaskKind.MANUAL and form.get("plan_event") == "yes":
         return _task_redirect(task.id, embedded=embedded, saved=True, plan_event=True)
@@ -2384,6 +2430,8 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "city_requires_global_search": (
             "Для поиска по городу оставьте источники пустыми " "или включите дополнительный поиск."
         ),
+        "disk_removal_required": "Подтвердите удаление недоступных папок или восстановите подключение.",
+        "disk_confirmation_required": "Снимите отметку и заново подтвердите папку Яндекс.Диска в этой задаче.",
         "disk_folder_required": "Выберите доступную папку диска. Если её нет в списке, проверьте подключение.",
         "invalid_disk_limit": "Укажите лимит от 1 до 1000.",
         "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",

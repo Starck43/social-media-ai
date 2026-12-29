@@ -189,7 +189,7 @@ async def test_per_portal_paging_dedup_and_hard_stop(monkeypatch, denied):
     assert calls == [(12, 0), (12, 2), (11, 0)]
 
 
-def _editor(values):
+def _editor(values, kind="crm"):
     options = {
         "platforms": {"vk": "ВКонтакте"},
         "sources": [],
@@ -208,10 +208,16 @@ def _editor(values):
         "erp_unavailable": True,
     }
     steps = templates.env.get_template("web/_task_editor_automation.html").render(
-        values=values, task_type="crm", human_fields=True, selected_sources=[], timezone_name="UTC", automation=options
+        values=values,
+        task_type=kind,
+        human_fields=True,
+        selected_sources=[],
+        timezone_name="UTC",
+        automation=options,
+        can_connect=True,
     )
     return (
-        '<form data-task-editor data-initial-step="crm" data-task-id="17"><input name="_csrf" value="fixture">'
+        f'<form data-task-editor data-initial-step="{kind}" data-task-id="17"><input name="_csrf" value="fixture">'
         "<div data-task-step-controls></div><div data-task-summary></div>" + steps + "</form>"
     )
 
@@ -279,4 +285,59 @@ def test_deal_inputs_in_editor_and_reopened_draft(width, theme):
         assert page.evaluate("new FormData(document.querySelector('form')).getAll('disk_key')") == []
         assert page.evaluate("new FormData(document.querySelector('form')).getAll('crm_connection_ids')") == ["11"]
         assert not errors
+        browser.close()
+
+
+def test_mail_and_telegram_connection_return_keeps_draft_and_explicit_membership():
+    choices = [{"id": 55, "label": "Mail"}]
+    accounts = templates.env.get_template("web/_task_service_inputs.html").module.accounts
+    scripts = "".join(
+        f"<script>{(ROOT / f'app/static/js/{name}.js').read_text()}</script>" for name in ("shell", "task-editor")
+    )
+    html = _editor({"mail_connection_ids": ["55"]}, "mail")
+    html += '<dialog id="source-connect-dialog" class="shell-dialog"><button type="button" data-dialog-close>Cancel</button></dialog>'
+    url = "http://editor.test/web/tasks/17/automation"
+    refresh = "http://editor.test/web/tasks/service-inputs?task_kind=mail"
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_default_timeout(4000)
+        page.route("**/*", lambda route: route.abort())
+        page.route(url, lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=html + scripts))
+        page.route(
+            refresh,
+            lambda route: route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=str(
+                    accounts("messages.read_connected", "mail_connection_ids", "Почта и мессенджеры", choices, [])
+                ),
+            ),
+        )
+        page.goto(url)
+        step = page.locator('[data-task-step="mail"]')
+
+        def close(provider):
+            step.locator(f'[data-source-connect="{provider}"]').click()
+            with page.expect_response(refresh):
+                page.locator("#source-connect-dialog [data-dialog-close]").click()
+            expect(step).to_be_visible()
+
+        close("email")
+        expect(step.locator('[value="55"]')).to_be_checked()
+        choices.append({"id": 66, "label": "Telegram"})
+        close("telegram")
+        expect(step.locator('[value="66"]')).not_to_be_checked()
+        step.locator('[value="66"]').check()
+        choices.append({"id": 77, "label": "Mail 2"})
+        close("email")
+        expect(step.locator('[value="77"]')).not_to_be_checked()
+        assert page.evaluate("new FormData(document.querySelector('form')).getAll('mail_connection_ids')") == [
+            "55",
+            "66",
+        ]
+        choices.pop(0)
+        close("telegram")
+        expect(step.locator('[value="55"]')).to_have_count(0)
+        expect(step.locator('[value="66"]')).to_be_checked()
+        expect(step.locator("[data-service-status]")).to_contain_text("Часть аккаунтов недоступна")
         browser.close()

@@ -1,10 +1,12 @@
 """Registered task editor -> publication -> worker on isolated PostgreSQL. Fixture transports only."""
 
+import json
 from urllib.parse import urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
 from httpx import ASGITransport, AsyncClient
+from playwright.async_api import async_playwright
 from sqlalchemy import select, update
 from starlette.datastructures import FormData
 
@@ -13,7 +15,7 @@ from app.integrations.catalog import CATALOG_VERSION
 from app.integrations.file_workspace import mailru_webdav
 from app.jobs.dispatcher import _execute_claimed
 from app.main import create_application
-from app.models import WorkspaceConnection, WorkspaceConnectionSecret
+from app.models import AgentScenario, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun
 from app.services import task_run_crm
@@ -156,17 +158,67 @@ async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(w
             (folder_ids[1], "unavailable"),
         ]
         assert [item["binding"] for item in provenance["files"]] == ["folder"]
+    url = f"/web/tasks/{task_id}/results"
+    selected = f"{url}?run_id={run.run_id}&partial=1"
+    async with AsyncClient(transport=ASGITransport(app=create_application()), base_url="http://testserver") as client:
+        client.cookies.set(
+            "session", session_cookie(workspace.user, workspace.tenants[0].id), domain="testserver.local"
+        )
+        response = await client.get(selected)
+        assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+        assert "data-deal-review" in (await client.get(url)).text
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            tab = await browser.new_page()
+            await tab.route("**/*", lambda route: route.abort())
+            await tab.set_content(response.text)
+            for width in (390, 1366):
+                await tab.set_viewport_size({"width": width, "height": 840})
+                review = tab.locator(f'[data-deal-review="{run.run_id}"]')
+                assert await review.is_visible()
+                visible = await review.inner_text()
+                assert all(
+                    text in visible for text in ("alpha", "beta", "Сделка №21", "deal-21.pdf", "Частичные", "Тестовые")
+                )
+                assert "/contracts" not in visible and "example.invalid" not in visible
+            await browser.close()
+        client.cookies.set(
+            "session", session_cookie(workspace.user, workspace.tenants[1].id), domain="testserver.local"
+        )
+        assert (await client.get(selected)).status_code in (403, 404)
+        client.cookies.set(
+            "session", session_cookie(workspace.other_user, workspace.tenants[0].id), domain="testserver.local"
+        )
+        assert (await client.get(selected)).status_code in (403, 404)
+        client.cookies.set(
+            "session", session_cookie(workspace.user, workspace.tenants[0].id), domain="testserver.local"
+        )
         async with async_session_maker() as session, session.begin():
             await session.execute(
                 update(WorkspaceConnection)
                 .where(WorkspaceConnection.id.in_([second, folder_ids[0]]))
                 .values(is_active=False)
             )
+        remaining = await client.get(selected)
+        assert remaining.status_code == 200 and "alpha" in remaining.text
+        assert "beta" not in remaining.text and "deal-21.pdf" not in remaining.text
+    with workspace.scope():
         after = await task_run_service.results(run.run_id, include_provenance=True)
         assert after["crm"]["summary"]["connection_ids"] == [first]
         assert not after["provenance"]["files"]
         _, values = await load_editor_task(task_id)
         assert values["disk_missing"] and values["disk_key"] == keys
+    async with async_session_maker() as session, session.begin():
+        await session.execute(
+            update(WorkspaceConnection).where(WorkspaceConnection.id == first).values(is_active=False)
+        )
+    async with AsyncClient(transport=ASGITransport(app=create_application()), base_url="http://testserver") as client:
+        client.cookies.set(
+            "session", session_cookie(workspace.user, workspace.tenants[0].id), domain="testserver.local"
+        )
+        assert (await client.get(selected)).status_code == 404
+        assert "data-deal-review" not in (await client.get(url)).text
+    assert calls == [second, first, "/contracts", "/other"]
 
 
 async def test_editor_rejects_foreign_ports_duplicates_and_unconfirmed_folder(workspace, monkeypatch):
@@ -227,3 +279,51 @@ async def test_mail_accounts_are_explicit_and_reopen_without_widening(workspace)
             with pytest.raises(ValueError, match="resource_unavailable"):
                 await editor_plan(session, identity, FormData({**data, "mail_connection_ids": str(crm)}))
             assert not await session.scalar(select(TaskRun.id).where(TaskRun.task_id == task_id))
+
+
+async def test_malformed_scenario_entity_is_not_an_editor_option(workspace, monkeypatch):
+    monkeypatch.setenv("CRM_READ_RELEASED", "1")
+    monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
+    await _portal(workspace, "alpha")
+    async with async_session_maker() as session, session.begin():
+        rows = [
+            AgentScenario(
+                tenant_id=workspace.tenants[0].id,
+                name=f"CRM {num}",
+                task_type="crm",
+                base_prompt="Read",
+                scope={"crm": {"entity_kind": kind}},
+            )
+            for num, kind in enumerate(([], {}, "deal"))
+        ]
+        session.add_all(rows)
+        await session.flush()
+        expected = {str(rows[-1].id): "deal"}
+    async with AsyncClient(transport=ASGITransport(app=create_application()), base_url="http://testserver") as client:
+        page, _ = await _editor(client, workspace)
+        assert json.loads(page.select_one("[data-scenario-entities]")["data-scenario-entities"]) == expected
+
+
+async def test_service_choices_after_connect_are_scoped_and_uncached(workspace, monkeypatch):
+    monkeypatch.setenv("CRM_READ_RELEASED", "1")
+    monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
+    async with AsyncClient(transport=ASGITransport(app=create_application()), base_url="http://testserver") as client:
+        page, _ = await _editor(client, workspace)
+        assert not page.select('[data-source-connect="bitrix24"]')
+        assert "Подключение нового портала здесь пока недоступно" in page.text
+        assert not page.select("[name=mail_connection_ids]")
+        mailbox, _ = await _connection(workspace)
+        portal = await _portal(workspace, "alpha")
+        await _portal(workspace, "disabled", active=False)
+        for kind, cid in (("mail", mailbox), ("crm", portal)):
+            response = await client.get(f"/web/tasks/service-inputs?task_kind={kind}")
+            assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+            rows = BeautifulSoup(response.text, "html.parser").select("[data-service-accounts] input")
+            assert [(node["name"], node["value"], node.has_attr("checked")) for node in rows] == [
+                (f"{kind}_connection_ids", str(cid), False)
+            ]
+        async with async_session_maker() as session, session.begin():
+            await session.execute(
+                update(WorkspaceConnection).where(WorkspaceConnection.id == mailbox).values(is_active=False)
+            )
+        assert "Synthetic inbox" not in (await client.get("/web/tasks/service-inputs?task_kind=mail")).text

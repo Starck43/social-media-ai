@@ -949,6 +949,7 @@ async def chat_send(
         if is_ajax:
             return JSONResponse({"error": "Пустое сообщение"}, status_code=400)
         return RedirectResponse("/chat", status_code=302)
+    user_request = text
     raw_is_slash = _is_slash_command(text)
 
     # Reject a task conversation combined with a new-task page intent before
@@ -1079,8 +1080,9 @@ async def chat_send(
     # The runtime reloads the owner membership before it admits a paid turn.
     try:
         extra_kwargs: dict = {}
-        # Only a task turn names a conversation, so the main-chat call keeps its
-        # historical signature for the shared runtime and its doubles.
+        # Page drafts, excerpts and task metadata are context, never action requests.
+        if text != user_request:
+            extra_kwargs["user_request"] = user_request
         if scope.is_task:
             extra_kwargs["conversation_chat_id"] = task_chat_actor_id(user.id, scope.task_id)
         if turn_attachments:

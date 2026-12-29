@@ -475,9 +475,8 @@ def _bounded_draft_preview(draft: Any) -> dict[str, Any]:
     """Keep task draft fields strictly bounded and typed as inert data."""
     if not isinstance(draft, dict):
         return {}
-    fields = draft.get("fields") if isinstance(draft.get("fields"), dict) else draft
     preview: dict[str, Any] = {}
-    for key, value in list(fields.items())[:12]:
+    for key, value in list(draft.items())[:12]:
         if not isinstance(key, str) or key.startswith("_"):
             continue
         if isinstance(value, (bool, int, float)):

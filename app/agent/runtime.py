@@ -776,6 +776,7 @@ async def handle_web_message(
     attachments: list[dict[str, Any]] | None = None,
     confirm_large_attachments: bool = False,
     conversation_chat_id: str | None = None,
+    user_request: str | None = None,
 ) -> Optional[str]:
     """Run one agent turn for a browser message in the given workspace.
 
@@ -829,6 +830,7 @@ async def handle_web_message(
         attachments=attachment_list,
         confirm_large_attachments=bool(confirm_large_attachments),
         conversation_chat_id=conversation_chat_id,
+        raw={"user_request": user_request},
     )
 
     with tenant_scope(tenant_id):
@@ -881,6 +883,11 @@ async def _handle_in_tenant(inbound: Any, resolution: Any) -> Optional[str]:
 async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: RuntimeIdentity) -> Optional[str]:
     """An admitted turn; routing and the existing injection guard are preserved."""
     text = inbound.text.strip()
+    # Only the web adapter supplies an unwrapped request. Messenger payloads
+    # and attachment contents must never select the action mode.
+    user_request = text
+    if inbound.channel == WEB_CHANNEL:
+        user_request = (getattr(inbound, "raw", None) or {}).get("user_request") or text
     if not text:
         return None
 
@@ -954,7 +961,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
 
         await agent_messages.clear(session.id)
         await _clear_pending(session, expected=pending)
-        await _patch_session_state(session, {"pending_attachment_confirmation": None})
+        await _patch_session_state(session, {"pending_attachment_confirmation": None, "advisory_exchange_active": None})
         try:
             attachment_store.cleanup_actor(tenant_id=resolution.tenant_id, user_id=identity.user_id)
         except Exception:
@@ -1125,6 +1132,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                 )
                 inbound_attachments = [pair[1] for pair in loaded_pairs]
                 text = staged_text
+                user_request = pending_att.get("user_request") or staged_text
                 confirm_large_flag = True
             except AttachmentValidationError as exc:
                 await session.append("user", text)
@@ -1229,6 +1237,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             staged_ids = [str(att.get("id")) for att in inbound_attachments if att.get("id")]
             pending_payload = {
                 "kind": "large_attachment_turn",
+                "user_request": user_request,
                 "text": text,
                 "attachment_ids": staged_ids,
                 "estimated_tokens": eval_result["total_estimated_tokens"],
@@ -1270,7 +1279,9 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     )
     if messages is None:
         return "Переписка изменилась. Отправьте сообщение ещё раз."
-    reply_out = await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity)
+    reply_out = await _run_tool_loop(
+        session, messages, tool_specs_for(identity), limit, identity, user_request=user_request
+    )
     if inbound_attachments:
         from app.services.chat_attachments import attachment_store
 
@@ -1352,25 +1363,35 @@ def _advisory_only_tools(specs: list[dict]) -> list[dict]:
 _CHAT_WRAPPER_PREFIX_RE = re.compile(r"^(?:\[[^\n]*\]\s*\n)+")
 _NON_MUTATION_ADVICE_RE = re.compile(
     r"(?:без\s+сохранени|не\s+сохраня|не\s+создава|ничего\s+не\s+меня|пока\s+не\s+меня|"
-    r"только\s+совет|просто\s+посовету|без\s+запуск|не\s+запуска|"
+    r"только\s+совет|просто\s+посовету|\bне\s+(?:переимен|измен|обнов|публику|опублик|удаля|удали|сохрани|создай)|"
     r"do\s+not\s+save|don't\s+save|don't\s+create|advice\s+only)",
     re.IGNORECASE,
+)
+_NO_LAUNCH_RE = re.compile(r"\b(?:без\s+запуск|не\s+запус|without\s+(?:running|launching)|don't\s+run)", re.I)
+_END_ADVICE_RE = re.compile(
+    r"^(?:(?:спасибо|нет)[,!\s]+)?(?:совет\s+больше\s+не\s+нужен|(?:закончим|заверши|закончи|прекрати)\s+"
+    r"(?:обсуждение|консультацию|планирование)|отказываюсь\s+от\s+предложения|отмени\s+предложение|"
+    r"не\s+надо|не\s+нужно|отмена|cancel|stop\s+planning)[.!\s]*$",
+    re.I,
 )
 _EXPLICIT_MUTATION_RE = re.compile(
     r"(?:переименуй|измени\s+(?:название|описание|срок|приоритет|статус|задач|черновик|план)|"
     r"обнови\s+(?:задач|название|описание|срок|приоритет|статус|черновик)|"
-    r"создай\s+задач|сохрани\s+(?:черновик|план|задач|изменен)|"
-    r"опубликуй|запусти\s+(?:задач|сбор|анализ)|поставь\s+расписание|"
-    r"примени\s+шаблон|удали\s+(?:задач|источник)|"
-    r"\b(?:rename|create|update|delete)\s+task\b|\bpublish\s+plan\b|\brun\s+task\b)",
+    r"создай\s+(?:новую\s+)?задач|сохрани\b|"
+    r"опубликуй|(?<!не )запусти\b|поставь\s+расписание|"
+    r"(?:закрой|заверши|открой|приостанови|возобнови)\s+задач|отмени\s+запуск|"
+    r"примени\s+(?:шаблон|изменения)|удали\s+(?:задач|источник)|"
+    r"\b(?:rename|create|update|delete|save|publish|run)\s+(?:(?:a|the)\s+)?(?:task|plan|draft)\b)",
     re.IGNORECASE,
 )
 _ADVISORY_REQUEST_RE = re.compile(
     r"(?:одна\s+задача\s+или\s+цепочк|одной\s+задачей\s+или|разби(?:ть|вать)\s+(?:эту\s+задачу\s+)?на\s+цепочк|"
-    r"стоит\s+ли\s+(?:разби|остав)|лучше\s+одна\s+задача\s+или|"
+    r"стоит\s+ли\s+(?:разби|раздел|остав)|лучше\s+одна\s+задача\s+или|"
+    r"(?:как\s+)?(?:разби(?:ть|вать)|разделить|разбей|раздели)\b.{0,160}\b(?:задач|этап|шаг|цепочк)|"
+    r"(?:как|зачем)\s+(?:мне\s+)?(?:разбить|разделить|составить\s+план)|"
     r"как\s+лучше\s+(?:построить|организовать|разбить|спланировать|настроить)|"
     r"(?:подскажи|посоветуй|предложи)\b[^\n]{0,80}(?:задач|цепочк|шаг|структур|план|как\s+лучше)|"
-    r"one\s+task\s+or\s+(?:a\s+)?chain|split\s+into\s+(?:a\s+)?chain|how\s+should\s+(?:i|we)\s+structure)",
+    r"one\s+task\s+or\s+(?:a\s+)?chain|split\b.{0,160}\b(?:chain|tasks|steps)|how\s+should\s+(?:i|we)\s+structure)",
     re.IGNORECASE,
 )
 
@@ -1389,63 +1410,36 @@ def _extract_user_utterance(content: Any) -> str:
     return _CHAT_WRAPPER_PREFIX_RE.sub("", text).strip()
 
 
-def _message_tool_names(message: dict[str, Any]) -> set[str]:
-    names: set[str] = set()
-    for call in message.get("tool_calls") or ():
-        if not isinstance(call, dict):
-            continue
-        name = call.get("name")
-        if not name and isinstance(call.get("function"), dict):
-            name = call["function"].get("name")
-        if isinstance(name, str) and name:
-            names.add(name)
-    return names
+def _request_text(messages: list[dict[str, Any]], user_request: str | None) -> str:
+    if user_request is None:
+        # Direct loop callers have no adapter context. Live turns always pass the
+        # original request separately from the model-facing transcript.
+        user_request = next(
+            (_extract_user_utterance(m.get("content")) for m in reversed(messages) if m.get("role") == "user"), ""
+        )
+    return " ".join(user_request.split())
 
 
-def _has_prior_advisory_exchange(messages: list[dict[str, Any]]) -> bool:
-    """True when the immediately preceding assistant turn invoked an advisory planning tool."""
-    last_user_idx = -1
-    for idx in range(len(messages) - 1, -1, -1):
-        if messages[idx].get("role") == "user":
-            last_user_idx = idx
-            break
-    if last_user_idx <= 0:
-        return False
-    for idx in range(last_user_idx - 1, -1, -1):
-        role = messages[idx].get("role")
-        if role == "user":
-            return False
-        if role == "assistant" and (_message_tool_names(messages[idx]) & ADVISORY_PLANNING_TOOLS):
-            return True
-    return False
+def _advisory_active(session: Any) -> bool:
+    state = getattr(session, "state", None)
+    return bool(isinstance(state, dict) and state.get("advisory_exchange_active"))
 
 
-def _is_advisory_turn(session: Any, messages: list[dict[str, Any]], *, seed_reply: Optional[str] = None) -> bool:
-    """Determine at turn entry whether this exchange is advisory planning/revision.
-
-    Covers the whole advisory exchange from entry through dispatch so even a
-    first write-only model response cannot stage confirmations or run actions,
-    while explicit task edits in separate turns continue to work normally.
-    """
+def _is_advisory_turn(
+    session: Any, messages: list[dict[str, Any]], *, user_request: str | None = None, seed_reply: str | None = None
+) -> bool:
+    """Classify the request before exposing tools, independently of the model's response."""
     if seed_reply is not None:
         return False
-    utterance = ""
-    for msg in reversed(messages):
-        if msg.get("role") == "user":
-            utterance = _extract_user_utterance(msg.get("content"))
-            break
-    if not utterance:
-        return False
-    if _NON_MUTATION_ADVICE_RE.search(utterance):
+    utterance = _request_text(messages, user_request)
+    if _NON_MUTATION_ADVICE_RE.search(utterance) or _ADVISORY_REQUEST_RE.search(utterance):
         return True
     if _EXPLICIT_MUTATION_RE.search(utterance):
         return False
-    if _ADVISORY_REQUEST_RE.search(utterance):
+    # A request to check a business outcome doesn't authorize a task write.
+    if re.search(r"\b(?:проверь(?:те)?|проверить|check)\b", utterance, re.I) or _NO_LAUNCH_RE.search(utterance):
         return True
-    if _has_prior_advisory_exchange(messages):
-        return True
-    state = getattr(session, "state", None)
-    return bool(isinstance(state, dict) and state.get("advisory_exchange_active"))
+    return _advisory_active(session)
 
 
 def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
@@ -1517,6 +1511,7 @@ async def _dispatch_or_stage(
     identity: RuntimeIdentity,
     *,
     advisory_only: bool = False,
+    no_launch: bool = False,
 ) -> tuple[str, bool]:
     """Fresh identity and declared rights for every tool, before any effect."""
     if name in LEGACY_SCHEDULE_WRITES:
@@ -1530,6 +1525,11 @@ async def _dispatch_or_stage(
         refusal = task_command_refusal(session, spec, args)
         if refusal:
             return refusal, True
+    if no_launch and (
+        name in {"work_task_run", "collect_now", "documents_entry_run", "llm_model_test"}
+        or (name == "work_task_publish" and args.get("launch_request_key") is not None)
+    ):
+        return _format_tool_result(name, {"error": "User requested no launch.", "code": "launch_blocked"}), False
     if advisory_only and _is_advisory_blocked_tool(name, spec):
         return (
             _format_tool_result(
@@ -1619,6 +1619,7 @@ async def _run_tool_loop(
     identity: RuntimeIdentity,
     *,
     seed_reply: Optional[str] = None,
+    user_request: str | None = None,
 ) -> str:
     """Model loop: ask, execute tools, ask again — bounded by AGENT_MAX_ITERATIONS.
 
@@ -1629,7 +1630,15 @@ async def _run_tool_loop(
     if getattr(session, "channel", None) == "web":
         specs = _conversation_tools(session, specs)
     reply: Optional[str] = seed_reply
-    advisory_turn = _is_advisory_turn(session, messages, seed_reply=seed_reply)
+    request = _request_text(messages, user_request) if seed_reply is None else ""
+    advisory_turn = _is_advisory_turn(session, messages, user_request=request, seed_reply=seed_reply)
+    no_launch = bool(_NO_LAUNCH_RE.search(request))
+    # Declining a proposal cannot authorize a write on the cancellation turn.
+    keep_advice = advisory_turn and not _END_ADVICE_RE.fullmatch(request)
+    # Keep revisions read-only across text-only replies and history trimming.
+    # Only chat state changes here. No proposal or task data is stored.
+    if keep_advice != _advisory_active(session):
+        await _patch_session_state(session, {"advisory_exchange_active": keep_advice or None})
     if advisory_turn:
         specs = _advisory_only_tools(specs)
     for _iteration in range(max(1, settings.AGENT_MAX_ITERATIONS)):
@@ -1697,6 +1706,7 @@ async def _run_tool_loop(
 
         if not advisory_turn and any((call.get("name") or "") in ADVISORY_PLANNING_TOOLS for call in tool_calls):
             advisory_turn = True
+            await _patch_session_state(session, {"advisory_exchange_active": True})
             specs = _advisory_only_tools(specs)
 
         stop_loop = False
@@ -1717,6 +1727,7 @@ async def _run_tool_loop(
                     call.get("id"),
                     identity,
                     advisory_only=advisory_turn,
+                    no_launch=no_launch,
                 )
                 if stop_loop:
                     stop_output = tool_output

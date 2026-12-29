@@ -265,3 +265,65 @@ def test_owner_search_history_focuses_the_full_editor(initial):
         expect(field).to_have_value("Новая подборка")
         expect(page.locator("#task-query-editor")).to_have_count(0)
         browser.close()
+
+
+@pytest.mark.parametrize("departure", ["list", "decision"])
+def test_standalone_limited_draft_guards_real_departure(departure):
+    markup = render(
+        editor=False,
+        contexts=True,
+        query={"tab": "manage"},
+        task_overrides={"plan_values": {"task_type": "social", "plan_readonly": True}, "query_fields": [QUERY]},
+    )
+    visits, prompts = [], []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None)
+        page = browser.new_page()
+        page.set_default_timeout(3500)
+
+        def serve(route):
+            req = route.request
+            url = urlsplit(req.url)
+            if url.netloc != "task.test":
+                return route.abort()
+            if url.path == "/web/tasks/135":
+                return route.fulfill(content_type="text/html; charset=utf-8", body=markup)
+            asset = ROOT / "app" / url.path[1:]
+            if url.path.startswith("/static/") and asset.is_file():
+                return route.fulfill(path=asset)
+            if url.path in {"/web/tasks", "/web/tasks/135/decisions/preview"}:
+                visits.append((req.method, url.path))
+                return route.fulfill(content_type="text/html", body="<p>Destination</p>")
+            return route.abort()
+
+        page.context.route("**/*", serve)
+        page.goto(SITE + "/web/tasks/135?tab=manage#task-query-editor")
+        field = page.locator("#task-query-editor textarea")
+        field.fill("Изменено")
+        link = page.get_by_role("link", name="К списку задач", exact=True)
+
+        def respond(dialog):
+            prompts.append(dialog.type)
+            (dialog.dismiss if len(prompts) == 1 else dialog.accept)()
+
+        page.on("dialog", respond)
+        if departure == "list":
+            with page.context.expect_page() as other:
+                link.click(modifiers=["Control"])
+            other.value.wait_for_load_state()
+            expect(field).to_have_value("Изменено")
+            assert not prompts
+            visits.clear()
+            click = link.click
+            target = ("GET", "/web/tasks")
+        else:
+            page.get_by_role("tab", name="Управление").click()
+            click = page.get_by_role("button", name="Принять…").click
+            target = ("POST", "/web/tasks/135/decisions/preview")
+        click()
+        assert prompts == ["beforeunload"] and not visits
+        assert field.input_value() == "Изменено"
+        click()
+        page.wait_for_url(SITE + target[1])
+        assert prompts == ["beforeunload", "beforeunload"] and visits == [target]
+        browser.close()

@@ -237,11 +237,44 @@
         confirmedSubmits.delete(form);
     }, true);
 
+    let pendingSave = null;
+    function protectStandaloneExit(event) {
+        const save = pendingSave;
+        pendingSave = null;
+        if ((save && !save.defaultPrevented) || !dirtyLimited()) return;
+        event.preventDefault();
+        event.returnValue = true;
+    }
+    if (limitedForms.size && window.self === window.top) {
+        // Guard actual same-tab departures, not clicks: tabs, intercepted
+        // actions and opening a link in a new tab must not prompt.
+        window.addEventListener("submit", event => {
+            const form = event.target;
+            const dest = event.submitter?.getAttribute("formtarget") ?? form.target;
+            if ((dest && dest !== "_self") || event.defaultPrevented) return;
+            if (limitedForms.has(form) || form === dirtyForm) {
+                // This real native submit has already passed the independent
+                // forms' discard guard above; do not prompt again on its unload.
+                pendingSave = event;
+                // e.g. a 204 response keeps this page. Never exempt a later exit.
+                window.setTimeout(() => { if (pendingSave === event) pendingSave = null; }, 1000);
+            }
+        });
+        const clearPending = () => { pendingSave = null; };
+        window.addEventListener("pageshow", clearPending);
+        for (const type of ["pointerdown", "keydown", "input"]) {
+            document.addEventListener(type, clearPending, true);
+        }
+    }
+
     function notifyParentDirty() {
         const dirty = isFormDirty();
         if (saveButton) saveButton.disabled = !dirty || Boolean(dirtyForm.dataset.collectionError);
         if (window.self !== window.top) {
             window.parent.postMessage({ type: "task-editor-dirty", dirty: dirty || dirtyLimited() }, window.location.origin);
+        } else if (limitedForms.size) {
+            if (dirtyLimited()) window.addEventListener("beforeunload", protectStandaloneExit);
+            else window.removeEventListener("beforeunload", protectStandaloneExit);
         }
     }
 

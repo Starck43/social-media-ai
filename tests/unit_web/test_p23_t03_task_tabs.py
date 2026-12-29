@@ -339,7 +339,7 @@ def test_limited_draft_guards_real_departure(embedded, departure):
             return
         if departure == "list":
             with page.context.expect_page() as other:
-                link.click(modifiers=["Control"])
+                link.click(modifiers=["ControlOrMeta"])
             other.value.wait_for_load_state()
             expect(field).to_have_value("Изменено")
             assert not prompts

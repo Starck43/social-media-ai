@@ -7,6 +7,7 @@ private evidence, merge contacts, send messages or mutate consent.
 import hashlib
 import json
 from dataclasses import dataclass
+from uuid import UUID
 
 
 class ContactEvidenceUnavailable(ValueError):
@@ -131,45 +132,62 @@ def collect_contact_evidence(*, run, snapshot, step_name, producer_names, output
 @dataclass(frozen=True)
 class SelectedContactGrant:
     evidence: PinnedContactEvidence
-    grant_id: int
+    grant_id: str
 
 
-def select_contact_grants(evidence, selections):
-    """Join explicit saved grants to admitted observations, never discover them.
+def validate_contact_grant_refs(refs):
+    """Only opaque UUID references belong in the shared task plan."""
+    _require(isinstance(refs, (list, tuple)) and 0 < len(refs) <= 100)
+    for ref in refs:
+        _require(isinstance(ref, str))
+        try:
+            parsed = UUID(ref)
+        except ValueError:
+            raise ContactEvidenceUnavailable("contact_evidence_unavailable") from None
+        _require(parsed.version == 4 and str(parsed) == ref)
+    _require(len(set(refs)) == len(refs))
+    return tuple(refs)
 
-    The task's saved revision must nominate each grant/message pair; a connector
-    read alone provides no permission. The resolver still must prove the grant
-    covers this exact source/actor/account and current target before any write.
-    Unselected evidence is intentionally ignored, not inferred to be shared.
-    """
+
+async def select_contact_grants(session, *, evidence, refs, resolve_grant, tenant_id, principal_id):
+    """Resolve only explicitly saved refs, never select based on private content."""
+    refs = validate_contact_grant_refs(refs)
     candidates = {}
     for item in evidence:
+        _require(item.tenant_id == tenant_id and item.principal_id == principal_id)
         _require(item.message_id not in candidates or candidates[item.message_id] == item)
         candidates[item.message_id] = item
-    _require(isinstance(selections, (list, tuple)) and 0 < len(selections) <= 100)
-    messages = set()
-    grants = set()
+    _require(bool(candidates))
     selected = []
-    for selection in selections:
-        _require(isinstance(selection, dict) and set(selection) == {"message_id", "grant_id"})
-        message_id, grant_id = selection["message_id"], selection["grant_id"]
-        _require(_positive(message_id) and message_id in candidates and message_id not in messages)
-        _require(_positive(grant_id) and grant_id not in grants)
-        messages.add(message_id)
-        grants.add(grant_id)
-        selected.append(SelectedContactGrant(candidates[message_id], grant_id))
+    seen_messages = set()
+    for ref in refs:
+        resolved = await resolve_grant(
+            session, grant_id=ref, expected_workspace_id=tenant_id, expected_principal_id=principal_id
+        )
+        _require(isinstance(resolved, dict) and resolved.get("grant_id") == ref)
+        message_id = resolved.get("message_id")
+        _require(_positive(message_id) and message_id in candidates and message_id not in seen_messages)
+        candidate = candidates[message_id]
+        _require(
+            resolved.get("connection_id") == candidate.connection_id
+            and resolved.get("account_pin") == candidate.account_pin
+            and resolved.get("history_pin") == candidate.history_pin
+        )
+        seen_messages.add(message_id)
+        selected.append(SelectedContactGrant(candidate, ref))
     return tuple(selected)
 
 
-async def apply_selected_contact_grants(session, *, evidence, selections, apply_grant):
-    """Dispatch explicitly selected grants in the caller's atomic transaction.
+async def apply_selected_contact_grants(session, *, evidence, refs, resolve_grant, apply_grant, tenant_id, principal_id):
+    """Resolve all grants before applying, atomically in the caller's transaction.
 
-    The F2 writer, not this helper, verifies share authorization, locks the
-    grant and target, and applies or creates a reviewed decision. Do not expose
-    grant/contact IDs or provider data in the generic task result. Any failure
-    must escape the worker transaction so earlier operations roll back too.
+    The F2 writer must again verify share authorization, lock the grant and
+    target and apply or create a reviewed decision. No source IDs, grant IDs or
+    contact IDs enter the generic task result. An error escapes the transaction.
     """
-    selected = select_contact_grants(evidence, selections)
+    selected = await select_contact_grants(
+        session, evidence=evidence, refs=refs, resolve_grant=resolve_grant, tenant_id=tenant_id, principal_id=principal_id
+    )
     for item in selected:
         candidate = item.evidence
         result = await apply_grant(

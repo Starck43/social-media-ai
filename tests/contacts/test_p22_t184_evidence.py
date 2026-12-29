@@ -81,32 +81,50 @@ def test_refuse_incomplete_and_unsupported_admissions(mode):
         _collect(run, snapshot, names=names)
 
 
+GRANT = "12345678-1234-4234-8234-123456789abc"
+OTHER_GRANT = "12345678-1234-4234-8234-123456789abd"
+
+
+def _resolved(**updates):
+    return {
+        "grant_id": GRANT,
+        "message_id": 7,
+        "connection_id": 6,
+        "account_pin": "a" * 64,
+        "history_pin": "b" * 64,
+        **updates,
+    }
+
+
 def test_grant_selection_never_infers_or_reuses_authority():
+    import asyncio
+    from unittest.mock import AsyncMock
+
     from app.services.task_contact_evidence import select_contact_grants
 
     run, snapshot = _fixture()
     evidence = _collect(run, snapshot, rows=((6, 7, 9), (6, 8, 10)))
-    (selected,) = select_contact_grants(evidence, [{"message_id": 8, "grant_id": 13}])
+    resolver = AsyncMock(return_value=_resolved(message_id=8))
+    session = object()
+    (selected,) = asyncio.run(
+        select_contact_grants(
+            session, evidence=evidence, refs=[GRANT], resolve_grant=resolver, tenant_id=1, principal_id=2
+        )
+    )
     assert selected.evidence.message_id == 8
-    assert selected.grant_id == 13
+    assert selected.grant_id == GRANT
+    resolver.assert_awaited_once_with(session, grant_id=GRANT, expected_workspace_id=1, expected_principal_id=2)
 
 
 @pytest.mark.parametrize(
-    "selections",
-    [
-        [],
-        [{"message_id": 8, "grant_id": 13}],
-        [{"message_id": 7, "grant_id": True}],
-        [{"message_id": 7, "grant_id": 13, "contact_id": 5}],
-        [{"message_id": 7, "grant_id": 13}, {"message_id": 7, "grant_id": 14}],
-    ],
+    "refs",
+    [[], [13], [True], [{"message_id": 7, "grant_id": GRANT}], [GRANT, GRANT], ["not-a-uuid"], [GRANT.upper()]],
 )
-def test_grant_selection_refuses_unbound_or_ambiguous_choices(selections):
-    from app.services.task_contact_evidence import select_contact_grants
+def test_grant_selection_refuses_unbound_or_ambiguous_choices(refs):
+    from app.services.task_contact_evidence import validate_contact_grant_refs
 
-    run, snapshot = _fixture()
     with pytest.raises(ContactEvidenceUnavailable):
-        select_contact_grants(_collect(run, snapshot), selections)
+        validate_contact_grant_refs(refs)
 
 
 def test_checkpoint_count_must_match_completed_read():
@@ -125,19 +143,22 @@ def test_writer_receives_exact_bound_authority_and_no_result_ids():
 
     run, snapshot = _fixture()
     evidence = _collect(run, snapshot)
-    writer = AsyncMock(return_value={"status": "applied", "grant_id": 13, "contact_id": 999})
+    resolver = AsyncMock(return_value=_resolved())
+    writer = AsyncMock(return_value={"status": "applied", "grant_id": GRANT, "contact_id": 999})
     session = object()
-    selections = [{"message_id": 7, "grant_id": 13}]
-    assert (
-        asyncio.run(
-            apply_selected_contact_grants(session, evidence=evidence, selections=selections, apply_grant=writer)
-        )
-        == 1
-    )
+    arguments = {
+        "evidence": evidence,
+        "refs": [GRANT],
+        "resolve_grant": resolver,
+        "apply_grant": writer,
+        "tenant_id": 1,
+        "principal_id": 2,
+    }
+    assert asyncio.run(apply_selected_contact_grants(session, **arguments)) == 1
     assert writer.await_args.args == (session,)
     kwargs = writer.await_args.kwargs
     assert kwargs == {
-        "grant_id": 13,
+        "grant_id": GRANT,
         "expected_workspace_id": 1,
         "expected_connection_id": 6,
         "expected_message_id": 7,
@@ -150,36 +171,62 @@ def test_writer_receives_exact_bound_authority_and_no_result_ids():
         "step_name": "adopt",
         "idempotency_key": kwargs["idempotency_key"],
     }
-    writer.return_value = {"status": "already_applied", "grant_id": 13, "contact_id": 999}
-    assert (
-        asyncio.run(
-            apply_selected_contact_grants(session, evidence=evidence, selections=selections, apply_grant=writer)
-        )
-        == 1
-    )
+    writer.return_value = {"status": "already_applied", "grant_id": GRANT, "contact_id": 999}
+    assert asyncio.run(apply_selected_contact_grants(session, **arguments)) == 1
     assert writer.await_args.kwargs == kwargs
 
 
-def test_unavailable_writer_refuses_and_invalid_selection_never_calls_writer():
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"grant_id": OTHER_GRANT},
+        {"message_id": 8},
+        {"connection_id": 8},
+        {"account_pin": "c" * 64},
+        {"history_pin": "c" * 64},
+    ],
+)
+def test_mismatched_resolver_never_calls_writer(updates):
     import asyncio
     from unittest.mock import AsyncMock
 
     from app.services.task_contact_evidence import apply_selected_contact_grants
 
     run, snapshot = _fixture()
-    evidence = _collect(run, snapshot)
-    writer = AsyncMock(return_value={"status": "unavailable", "grant_id": 13})
+    writer = AsyncMock()
     with pytest.raises(ContactEvidenceUnavailable):
         asyncio.run(
             apply_selected_contact_grants(
-                object(), evidence=evidence, selections=[{"message_id": 8, "grant_id": 13}], apply_grant=writer
+                object(),
+                evidence=_collect(run, snapshot),
+                refs=[GRANT],
+                resolve_grant=AsyncMock(return_value=_resolved(**updates)),
+                apply_grant=writer,
+                tenant_id=1,
+                principal_id=2,
             )
         )
     writer.assert_not_awaited()
+
+
+def test_unavailable_writer_refuses():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.services.task_contact_evidence import apply_selected_contact_grants
+
+    run, snapshot = _fixture()
+    writer = AsyncMock(return_value={"status": "unavailable", "grant_id": GRANT})
     with pytest.raises(ContactEvidenceUnavailable):
         asyncio.run(
             apply_selected_contact_grants(
-                object(), evidence=evidence, selections=[{"message_id": 7, "grant_id": 13}], apply_grant=writer
+                object(),
+                evidence=_collect(run, snapshot),
+                refs=[GRANT],
+                resolve_grant=AsyncMock(return_value=_resolved()),
+                apply_grant=writer,
+                tenant_id=1,
+                principal_id=2,
             )
         )
     writer.assert_awaited_once()

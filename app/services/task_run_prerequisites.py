@@ -98,6 +98,10 @@ async def _success(session, tenant, item, assessments):
         or current.inputs != json.loads(decrypt_pii(run.admitted_inputs_encrypted)).get("prerequisites")
     ):
         return "prerequisite_unavailable", None
+    return _receipt_outcome(run)
+
+
+def _receipt_outcome(run):
     if run.status in {"failed", "unknown", "cancelled"}:
         return "predecessor_failed", None
     if run.status != "done":
@@ -107,6 +111,39 @@ async def _success(session, tenant, item, assessments):
     if any(step.get("status") == "previewed" for step in (run.result or {}).get("steps", {}).values()):
         return "prerequisite_unavailable", None
     return "ready", run.id
+
+
+async def preserve_completed_activation(session, task, previous_version):
+    """Carry an existing success across the locked open-to-done transition only.
+
+    Admission and worker checks still revalidate the original inputs under the
+    join actor. A completion cannot repair consent invalidated by an earlier edit.
+    """
+    active = await activation_for(session, task)
+    if (
+        active is None
+        or active.state != "admitted"
+        or active.task_version != previous_version
+        or active.principal_id is None
+        or task.paused_at is not None
+    ):
+        return
+    run = await session.scalar(
+        select(TaskRun)
+        .where(
+            TaskRun.tenant_id == task.tenant_id,
+            TaskRun.task_id == task.id,
+            TaskRun.id == active.run_id,
+            TaskRun.revision == active.revision,
+            TaskRun.principal_id == active.principal_id,
+            TaskRun.admitted_inputs_encrypted != "",
+        )
+        .execution_options(populate_existing=True)
+    )
+    if run is not None and _receipt_outcome(run)[0] == "ready":
+        stored = await execution_plan_service._revision(session, task)
+        if stored is not None and stored.revision == active.revision:
+            active.task_version = task.version
 
 
 async def assess(session, task, *, assessments=None):

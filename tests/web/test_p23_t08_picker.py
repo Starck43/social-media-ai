@@ -77,6 +77,46 @@ async def test_draft_without_folder_has_remedy_and_no_run(workspace):
         task_id = int(urlsplit(response.headers["location"]).path.split("/")[-1])
         page = await client.get(f"/web/tasks/{task_id}?edit=1")
         assert "Для запуска выберите папку" in page.text
+        blocked = await client.post(
+            f"/web/tasks/{task_id}/run",
+            data={"_csrf": csrf, "expected_revision": "1", "request_key": "draft-check-123456789"},
+            headers={"Accept": "application/json"},
+        )
+        assert blocked.status_code == 409 and not blocked.json()["ok"] and blocked.json()["hint"]
+        with workspace.scope():
+            args = dict(tenant_id=workspace.tenants[0].id, actor_id=workspace.user.id)
+            conn = await create_yandex_connection(
+                **args, label="One", root="/first", oauth_token="fake", folder_verified=True
+            )
+            key = (await eligible_sources("documents"))["sources"][0]["disk_key"]
+        url = f"/web/tasks/folders/{conn['id']}/select"
+        payload = {"_csrf": csrf, "action": "open", "task_id": str(task_id), "key": key, "access": "list"}
+        opened = await client.post(url, data=payload)
+        assert opened.status_code == 200
+        view = opened.json()
+        async with AsyncClient(
+            transport=ASGITransport(app=create_application()), base_url="http://testserver"
+        ) as viewer:
+            viewer.cookies.set(
+                "session", session_cookie(workspace.other_user, workspace.tenants[0].id), domain="testserver.local"
+            )
+            assert (await viewer.post(url, data=payload)).status_code == 403
+        from app.models.managers.workspace_connection_manager import workspace_connections
+
+        with workspace.scope():
+            await workspace_connections.disable(**args, connection_id=conn["id"])
+        stale = await client.post(
+            url,
+            data={
+                **payload,
+                "scope": view["scope"],
+                "browser": view["csrf"],
+                "draft": view["draft"],
+                "offset": "0",
+                "action": "list",
+            },
+        )
+        assert stale.status_code == 403
         with workspace.scope():
             assert (await read_draft(task_id))["disk_limit"] == "11"
             async with async_session_maker() as session:

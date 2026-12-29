@@ -1054,7 +1054,7 @@ async def editor_plan(session, identity, form, *, task_id=None, browser_session=
         if task_id is not None:
             from app.web.task_folder_picker import require_confirmed
 
-            await require_confirmed(session, identity, 0 if creating else task_id, folders, form, browser_session)
+            await require_confirmed(session, identity, task_id, folders, form, browser_session, creating=creating)
         raw = str(form.get("disk_limit", "100"))
         if not re.fullmatch(r"[0-9]{1,4}", raw) or not 1 <= int(raw) <= 1000:
             raise ValueError("invalid_disk_limit")
@@ -1512,6 +1512,10 @@ async def load_editor_task(task_id, *, session=None):
         _allowed("plannertask", ActionType.VIEW) and _allowed("source", ActionType.VIEW)
     ):
         raise PermissionError("source_view_required")
+    if values.get("task_type") == "documents":
+        keys = values["disk_key"]
+        if isinstance(keys, list) and not await _selected_disks(session, identity, keys):
+            values["disk_missing"] = True
     if values.get("task_type") == "social":
         source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
         if source_ids:
@@ -1565,7 +1569,13 @@ async def save_inline_plan_if_changed(session, task_id: int, form, *, browser_se
     if form.get("task_type") == "documents":
         projected, _ = await read_editor_plan(session, task, identity=identity, detail=True)
         if projected.get("disk_missing") and form.get("remove_unavailable") != "yes":
-            raise ValueError("disk_folder_required")
+            if (
+                form.getlist("disk_key") == projected["disk_key"]
+                and form.get("disk_limit") == projected["disk_limit"]
+                and editor_trigger(form) == editor_trigger(projected)
+            ):
+                return False
+            raise ValueError("disk_removal_required")
     await save_subscription(session, task.id, form)
     old_def = json.loads(decrypt_pii(stored.definition_encrypted))
     current_raw = json.dumps(old_def["plan"], sort_keys=True)

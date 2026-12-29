@@ -12,7 +12,7 @@
 <div class="task-editor-block" data-folder-panel data-task-inputs="disk.list_folder" data-task="{{ picker_id }}">
     <input type="hidden" name="disk_draft" value="{{ values.get('disk_draft','') }}">
     {% if values.get('disk_missing') %}
-    <label class="ui-choice-control"><input type="checkbox" name="remove_unavailable" value="yes" required>{{ choice_check() }}
+    <label class="ui-choice-control"><input type="checkbox" name="remove_unavailable" value="yes">{{ choice_check() }}
         <span>Убрать недоступные папки из задачи. Чтобы сохранить их, переподключите диск и обновите страницу.</span>
     </label>
     {% endif %}

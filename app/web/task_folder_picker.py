@@ -36,28 +36,36 @@ async def _stamp(session, identity, task_id, revision, connection_id, key, draft
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 
-async def require_confirmed(session, identity, task_id, folders, form, browser_session):
+async def require_confirmed(session, identity, task_id, folders, form, browser_session, *, creating):
     """Existing pins survive edits. Only new Yandex inputs require a recent dialog return."""
-    from app.web.task_editor import _decode_editor_plan
+    from app.web.task_editor import _decode_editor_plan, _selected_disks
 
     revision = "new"
     existing = []
-    if task_id:
+    if not creating:
         task = await task_service._task(session, task_id, identity)
         if task.owner_user_id != identity[1]:
             raise PermissionError("task_update_denied")
         stored = await execution_plan_service._revision(session, task)
         revision = str(stored.revision if stored else 0)
         existing = _decode_editor_plan(stored).get("disk_key", [])
+        if (
+            isinstance(existing, list)
+            and len(existing) > 1
+            and form.get("remove_unavailable") != "yes"
+            and not await _selected_disks(session, identity, existing)
+        ):
+            raise ValueError("disk_removal_required")
         if isinstance(existing, str):
             existing = [existing]
+    staged = {}
     for folder in folders:
         if folder["provider"] != "yandex_disk" or folder["disk_key"] in existing:
             continue
         stamp = await _stamp(
             session,
             identity,
-            task_id,
+            0 if creating else task_id,
             revision,
             folder["binding"]["resource_id"],
             folder["disk_key"],
@@ -65,6 +73,21 @@ async def require_confirmed(session, identity, task_id, folders, form, browser_s
         )
         if (browser_session or {}).get("task_folder_returns", {}).get(stamp) != form.get("disk_draft", ""):
             raise ValueError("disk_confirmation_required")
+        if creating:
+            # A new-task preview continues through /compose on its allocated task.
+            next_stamp = await _stamp(
+                session,
+                identity,
+                task_id,
+                "0",
+                folder["binding"]["resource_id"],
+                folder["disk_key"],
+                form["disk_draft"],
+            )
+            staged[next_stamp] = form["disk_draft"]
+    if staged:
+        receipts = {**browser_session["task_folder_returns"], **staged}
+        browser_session["task_folder_returns"] = dict(list(receipts.items())[-16:])
 
 
 async def picker(request: Request, connection_id: int, form):

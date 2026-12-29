@@ -234,8 +234,25 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
                     headers={"content-type": "application/x-www-form-urlencoded"},
                 )
                 assert denied.status_code != 303 and "заново подтвердите" in denied.text
+            save_url = "/web/tasks/new"
+            if provider == "yandex_disk":
+                from bs4 import BeautifulSoup
+
+                preview = await client.post(
+                    save_url,
+                    content=body.replace("intent=publish", "intent=preview"),
+                    headers={"content-type": "application/x-www-form-urlencoded"},
+                )
+                review = BeautifulSoup(preview.text, "html.parser").select_one("[data-task-editor]")
+                save_url = review["action"]
+                body += (
+                    "&expected_version="
+                    + review.select_one("[name=expected_version]")["value"]
+                    + "&confirmation="
+                    + review.select_one("[name=confirmation]")["value"]
+                )
             saved = await client.post(
-                "/web/tasks/new", content=body, headers={"content-type": "application/x-www-form-urlencoded"}
+                save_url, content=body, headers={"content-type": "application/x-www-form-urlencoded"}
             )
             assert saved.status_code == 303
             task_id = int(urlsplit(saved.headers["location"]).path.split("/")[-1])
@@ -304,6 +321,31 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
                     await workspace_connections.disable(
                         tenant_id=tenant, actor_id=workspace.user.id, connection_id=extra["id"]
                     )
+                # Re-add a folder, then lose that permission. Basic edits must not drop its pin.
+                with workspace.scope():
+                    another = await create_mailru_connection(
+                        tenant_id=tenant, actor_id=workspace.user.id, root="/again", secret='["another@mail.ru","test"]'
+                    )
+                await page.goto(card)
+                await page.locator("[data-type-toggle]").click()
+                await panel.get_by_text("/again", exact=False).click()
+                await save_panel()
+                with workspace.scope():
+                    await workspace_connections.disable(
+                        tenant_id=tenant, actor_id=workspace.user.id, connection_id=another["id"]
+                    )
+                    before = await execution_plan_service.get_reference(task_id)
+                await page.goto(card)
+                await page.locator("#task-edit [name=title]").fill("Renamed")
+                await save_panel()
+                with workspace.scope():
+                    assert (await execution_plan_service.get_reference(task_id)).revision == before.revision
+                await page.goto(card)
+                await page.locator("[data-type-toggle]").click()
+                await panel.locator("[name=remove_unavailable]").check()
+                await save_panel()
+                with workspace.scope():
+                    assert (await load_editor_task(task_id))[1]["disk_key"] == fields["disk_key"]
             with workspace.scope():
                 await workspace_connections.disable(
                     tenant_id=tenant, actor_id=workspace.user.id, connection_id=conn["id"]

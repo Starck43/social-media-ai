@@ -18,7 +18,7 @@ from cli._tenant import run_as_workspace_member
 app = typer.Typer(
     name="worktasks",
     help=(
-        "Canonical work tasks: list, show, create, edit, draft, plan, preview, publish, "
+        "Canonical work tasks: list, show, create, edit, participant, queries, draft, plan, preview, publish, "
         "run, cancel-run, pause, close, reopen, schedule, delete, task-results, delete-results, decide"
     ),
 )
@@ -155,6 +155,65 @@ def edit_cmd(
     if tags is not None:
         changes["tags"] = [part.strip() for part in tags.split(",") if part.strip()]
     _run(lambda: tool.work_task_edit(task_id, changes))
+
+
+def _review_change(name: str, args: dict) -> None:
+    from app.agent.runtime import _human_confirmation
+    from app.agent.tool_contracts import ToolInputError
+    from app.agent.tools import TOOL_REGISTRY
+
+    spec = TOOL_REGISTRY[name]
+    try:
+        checked = spec.contract.arguments(args, spec.budget)
+    except ToolInputError:
+        raise typer.BadParameter("Invalid work task request") from None
+    typer.confirm(_human_confirmation(name, checked), default=False, abort=True, err=True)
+    run_as_workspace_member(
+        _SCOPE["tenant"],
+        _SCOPE["user"],
+        lambda: spec.handler(**checked),
+        required_permission=spec.required_permission,
+        console=console,
+    )
+
+
+@app.command("participant")
+def participant_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    expected_version: int = typer.Option(..., "--version", min=1),
+    user_id: int = typer.Option(..., "--user-id", min=1, help="Affected workspace member"),
+    role: str = typer.Option(..., "--role", help="collaborator|watcher"),
+    enabled: bool = typer.Option(..., "--enable/--disable"),
+    can_run: bool = typer.Option(False, "--can-run"),
+    can_edit_queries: bool = typer.Option(False, "--can-edit-queries"),
+):
+    """Review a role replacement or removal. Omitted rights are off."""
+    _review_change(
+        "work_task_set_participant",
+        dict(
+            task_id=task_id,
+            expected_version=expected_version,
+            user_id=user_id,
+            role=role,
+            enabled=enabled,
+            can_run=can_run,
+            can_edit_queries=can_edit_queries,
+        ),
+    )
+
+
+@app.command("queries")
+def queries_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    expected_version: int = typer.Option(..., "--version", min=1),
+    step: str = typer.Option(..., "--step", help="Existing search step"),
+    queries: list[str] = typer.Option(..., "--query", help="Repeat for each replacement query"),
+):
+    """Review replacement queries. Saving pauses the existing schedule."""
+    _review_change(
+        "work_task_update_queries",
+        dict(task_id=task_id, expected_version=expected_version, step=step, queries=queries),
+    )
 
 
 @app.command("plan")

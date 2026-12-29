@@ -360,6 +360,7 @@ async def build_task_results_payload(
     sort: str = "desc",
     can_edit: bool | None = None,
     run_id: int | None = None,
+    include_deal_reviews: bool = False,
 ) -> dict[str, Any]:
     """Build the permission-checked task results projection using an active DB session."""
     (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
@@ -408,8 +409,13 @@ async def build_task_results_payload(
                 if not isinstance(ref, dict):
                     continue
                 kind = ref.get("kind")
-                if kind in {"crm_summary", "crm_connection_result"}:
-                    if kind == "crm_summary" and can_view_source and "list_files" in run.result.get("steps", {}):
+                if include_deal_reviews and kind in {"crm_summary", "crm_connection_result"}:
+                    if (
+                        can_view_source
+                        and kind == "crm_summary"
+                        and ref.get("entity_kind") == "deal"
+                        and "list_files" in (run.result.get("steps") or {})
+                    ):
                         deal_runs[run.id] = run
                     continue
                 if kind in {"web_search", "web_coverage", "web_analysis"}:
@@ -1125,7 +1131,9 @@ async def task_results_payload(task_id: int, *, sort: str = "desc", run_id: int 
             )
             if matched is None:
                 raise ValueError("run_unavailable")
-        payload = await build_task_results_payload(session, identity, row, sort=sort, run_id=run_id)
+        payload = await build_task_results_payload(
+            session, identity, row, sort=sort, run_id=run_id, include_deal_reviews=True
+        )
         if run_id is not None and run_id not in _displayed_run_ids(payload):
             raise ValueError("run_unavailable")
         return payload
@@ -1135,7 +1143,7 @@ async def selected_run_displayed(session, identity: tuple, task_id: int, run_id:
     """Whether the selected run has authorized material actually rendered in results."""
     try:
         row = await task_service._task(session, task_id, identity)
-        payload = await build_task_results_payload(session, identity, row, run_id=run_id)
+        payload = await build_task_results_payload(session, identity, row, run_id=run_id, include_deal_reviews=True)
         return run_id in _displayed_run_ids(payload)
     except (
         PIIError,

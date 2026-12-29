@@ -23,6 +23,7 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.services.task_source_eligibility import eligible_sources
+from app.services.workspace.task_results_data import task_results_data
 from app.types import ActionType
 from app.utils.crypto import encrypt_secret
 from app.web.task_editor import editor_plan, load_editor_task
@@ -77,7 +78,8 @@ async def _basic_edit_and_reopen(client, task_id, kind):
     return BeautifulSoup(response.text, "html.parser")
 
 
-async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(workspace, monkeypatch):
+@pytest.mark.parametrize("partial", [True, False])
+async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(workspace, monkeypatch, partial):
     first, second = [await _portal(workspace, name) for name in ("alpha", "beta")]
     await _portal(workspace, "disabled", active=False)
     folder_ids = [
@@ -98,7 +100,9 @@ async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(w
         assert path in ("/contracts", "/other")
         calls.append(path)
         if path == "/other":
-            return _FakeResponse(503, b"")
+            if partial:
+                return _FakeResponse(503, b"")
+            return _FakeResponse(207, _mailru_xml(path, ("other-22.pdf",)))
         return _FakeResponse(207, _mailru_xml(path, ("deal-21.pdf",)))
 
     monkeypatch.setattr(task_run_crm.bitrix24_service, "call_method", portal)
@@ -143,7 +147,7 @@ async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(w
     job = await JobManager.claim_job(run.job_id)
     assert job is not None
     outcome = await _execute_claimed(job)
-    assert outcome["status"] == "done" and outcome["result"]["coverage"] == "partial"
+    assert outcome["status"] == "done" and outcome["result"]["coverage"] == ("partial" if partial else "complete")
     assert calls == [second, first, "/contracts", "/other"]
     with workspace.scope():
         replay = await task_run_service.admit_manual(task_id, expected_revision=ref.revision, request_key="review-1")
@@ -155,9 +159,11 @@ async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(w
         assert (provenance["task_id"], provenance["revision"], provenance["run_id"]) == (task_id, 1, run.run_id)
         assert [(row["connection_id"], row["status"]) for row in provenance["sources"]] == [
             (folder_ids[0], "done"),
-            (folder_ids[1], "unavailable"),
+            (folder_ids[1], "unavailable" if partial else "done"),
         ]
-        assert [item["binding"] for item in provenance["files"]] == ["folder"]
+        assert [item["binding"] for item in provenance["files"]] == (["folder"] if partial else ["folder", "folder_2"])
+        model = await task_results_data(task_id, run_id=run.run_id)
+        assert model["mode"] != "deal_review" and "deal-21.pdf" not in json.dumps(model)
     url = f"/web/tasks/{task_id}/results"
     selected = f"{url}?run_id={run.run_id}&partial=1"
     async with AsyncClient(transport=ASGITransport(app=create_application()), base_url="http://testserver") as client:
@@ -177,9 +183,9 @@ async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(w
                 review = tab.locator(f'[data-deal-review="{run.run_id}"]')
                 assert await review.is_visible()
                 visible = await review.inner_text()
-                assert all(
-                    text in visible for text in ("alpha", "beta", "Сделка №21", "deal-21.pdf", "Частичные", "Тестовые")
-                )
+                assert all(text in visible for text in ("alpha", "beta", "Сделка №21", "deal-21.pdf", "Тестовые"))
+                assert ("Частичные" in visible) == partial
+                assert ("other-22.pdf" in visible) != partial
                 assert "/contracts" not in visible and "example.invalid" not in visible
             await browser.close()
         client.cookies.set(
@@ -195,17 +201,23 @@ async def test_review_two_portals_cloud_metadata_reopen_replay_and_lost_access(w
         )
         async with async_session_maker() as session, session.begin():
             await session.execute(
-                update(WorkspaceConnection)
-                .where(WorkspaceConnection.id.in_([second, folder_ids[0]]))
-                .values(is_active=False)
+                update(WorkspaceConnection).where(WorkspaceConnection.id == second).values(is_active=False)
+            )
+        portal_lost = await client.get(selected)
+        assert portal_lost.status_code == 200 and "Частичные" in portal_lost.text
+        assert "beta" not in portal_lost.text and "alpha" in portal_lost.text and "deal-21.pdf" in portal_lost.text
+        async with async_session_maker() as session, session.begin():
+            await session.execute(
+                update(WorkspaceConnection).where(WorkspaceConnection.id == folder_ids[0]).values(is_active=False)
             )
         remaining = await client.get(selected)
         assert remaining.status_code == 200 and "alpha" in remaining.text
         assert "beta" not in remaining.text and "deal-21.pdf" not in remaining.text
+        assert "Частичные" in remaining.text and ("other-22.pdf" in remaining.text) != partial
     with workspace.scope():
         after = await task_run_service.results(run.run_id, include_provenance=True)
         assert after["crm"]["summary"]["connection_ids"] == [first]
-        assert not after["provenance"]["files"]
+        assert [item["binding"] for item in after["provenance"]["files"]] == ([] if partial else ["folder_2"])
         _, values = await load_editor_task(task_id)
         assert values["disk_missing"] and values["disk_key"] == keys
     async with async_session_maker() as session, session.begin():

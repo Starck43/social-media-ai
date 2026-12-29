@@ -113,12 +113,19 @@ async def deal_review(session, identity, task, run):
             continue
         records = await _observations(session, connection, source, provenance["files"])
         listings.append(_preview(source, _label(connection.label, "Облачный диск"), records))
+    # Use only the cardinality of the admitted coverage to flag later permission loss.
+    # Neither a revoked identifier nor the number of hidden sources reaches the page.
+    steps = run.result["steps"]
+    reduced = len(deals) < len(steps["crm_read"].get("sources", [])) or len(listings) < len(
+        steps["list_files"].get("sources", [])
+    )
     return {
         "run_id": run.id,
         "revision": provenance["revision"],
         "fixture": summary.get("evidence") != "live",
         "partial": run.result.get("coverage") != "complete"
         or not listings
+        or reduced
         or any(item["unavailable"] for item in deals + listings),
         "limited": len(portals) > MAX_SOURCES or len(folders) > MAX_SOURCES,
         "portals": deals,

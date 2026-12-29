@@ -398,7 +398,12 @@ def test_embedded_deadline_retry_is_unsaved_before_typing(finish):
             posts.append(parse_qs(req.post_data))
             if len(posts) == 1:
                 return route.fulfill(status=409, content_type="text/html; charset=utf-8", body=rejected)
-            return route.fulfill(status=303, headers={"Location": "/web/tasks/9?embedded=1&saved=1"})
+            # Chromium bypasses interception on a 303 follow-up. Navigate within
+            # the synthetic origin. The ASGI test verifies the actual 303 Location.
+            return route.fulfill(
+                content_type="text/html",
+                body='<script>location.replace("/web/tasks/9?embedded=1&saved=1")</script>',
+            )
         asset = ROOT / "app" / url.path[1:]
         if url.path.startswith("/static/") and asset.is_file():
             return route.fulfill(path=asset)

@@ -539,7 +539,9 @@ async def adopt_contact_profiles(session, context, step, inputs, resources):
         ContactEvidenceUnavailable,
         apply_selected_contact_grants,
         collect_contact_evidence,
+        validate_contact_reader_scopes,
     )
+    from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_execution_plans import execution_plan_service
     from app.services.task_run_admission import authorize_task_run
     from app.services.task_run_worker import TaskRunStopped, _locked_run
@@ -572,6 +574,14 @@ async def adopt_contact_profiles(session, context, step, inputs, resources):
     if snapshot.get("plan") != context.plan.model_dump(mode="json"):
         raise TaskRunStopped("contact_evidence_unavailable")
     try:
+        await validate_contact_reader_scopes(
+            session,
+            run.tenant_id,
+            run.principal_id,
+            context.plan,
+            step,
+            admitted=snapshot.get("correspondence_accounts") or {},
+        )
         evidence = collect_contact_evidence(
             run=run,
             snapshot=snapshot,
@@ -589,7 +599,7 @@ async def adopt_contact_profiles(session, context, step, inputs, resources):
             tenant_id=run.tenant_id,
             principal_id=run.principal_id,
         )
-    except (ShareUnavailable, ContactEvidenceUnavailable, PermissionError):
+    except (ShareUnavailable, ContactEvidenceUnavailable, PermissionError, ExecutionPlanError):
         raise TaskRunStopped("contact_evidence_unavailable") from None
     return StepOutput([], count)
 

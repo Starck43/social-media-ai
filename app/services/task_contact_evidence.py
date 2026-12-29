@@ -60,6 +60,51 @@ def _pin(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
+def validate_selected_account_pins(selected, accounts):
+    """Fail closed on any unsupported, duplicate, missing or malformed selected account."""
+    _require(bool(selected) and all(_positive(value) for value in selected) and len(selected) == len(set(selected)))
+    pins = {}
+    for account in accounts:
+        _require(isinstance(account, dict))
+        account_id = account.get("id")
+        pin = account.get("pin")
+        history_pin = account.get("history_pin")
+        _require(_positive(account_id) and account_id not in pins and _pin(pin) and _pin(history_pin))
+        _require(not account.get("vk_history_grant"))
+        pins[account_id] = (pin, history_pin)
+    _require(set(pins) == set(selected))
+    return pins
+
+
+def contact_reader_names(plan):
+    """The only producer scopes that must use the direct-mail profile contract."""
+    return {
+        name
+        for step in plan.steps
+        if step.operation == "contacts.adopt_profiles"
+        for name in step.inputs["messages"]
+    }
+
+
+async def validate_contact_reader_scopes(session, tenant_id, principal_id, plan, step, *, admitted=None):
+    """Revalidate all selected readers; compare the admitted full pin set at execution."""
+    from app.services.task_run_correspondence import account_scope
+
+    steps = {producer.name: producer for producer in plan.steps}
+    accounts = set()
+    for name in step.inputs["messages"]:
+        producer = steps[name]
+        _require(producer.operation == "messages.read_connected" and producer.account_scope == "selected")
+        current = validate_selected_account_pins(
+            producer.connection_ids,
+            await account_scope(session, tenant_id, principal_id, producer, direct_mail_only=True),
+        )
+        if admitted is not None:
+            _require(current == validate_selected_account_pins(producer.connection_ids, admitted.get(name, ())))
+        accounts.update((connection_id, *pins) for connection_id, pins in current.items())
+    return accounts
+
+
 def collect_contact_evidence(*, run, snapshot, step_name, producer_names, outputs):
     """Validate one direct selected messages.read_connected producer per input.
 
@@ -95,16 +140,7 @@ def collect_contact_evidence(*, run, snapshot, step_name, producer_names, output
         _require(type(outcome.get("count")) is int and outcome["count"] == len(rows))
         selected = source.get("connection_ids") or []
         _require(bool(selected) and all(_positive(value) for value in selected) and len(selected) == len(set(selected)))
-        accounts = {}
-        for account in pinned.get(name, ()):
-            account_id = account.get("id")
-            pin = account.get("pin")
-            history_pin = account.get("history_pin")
-            _require(_positive(account_id) and account_id not in accounts and _pin(pin))
-            _require(_pin(history_pin))
-            _require(not account.get("vk_history_grant"))
-            accounts[account_id] = (pin, history_pin)
-        _require(set(accounts) == set(selected))
+        accounts = validate_selected_account_pins(selected, pinned.get(name, ()))
         for row in rows:
             _require(isinstance(row, (tuple, list)) and len(row) == 3)
             connection_id, message_id, thread_id = row
@@ -184,8 +220,11 @@ async def apply_selected_contact_grants(
     """Resolve all grants before applying, atomically in the caller's transaction.
 
     The F2 writer must again verify share authorization, lock the grant and
-    target and apply or create a reviewed decision. No source IDs, grant IDs or
-    contact IDs enter the generic task result. An error escapes the transaction.
+    target and apply only an explicitly approved target grant. Ambiguous
+    provider evidence has no durable authorized decision contract yet and is
+    refused; a bare review_required status must never count as success.
+    No source IDs, grant IDs or contact IDs enter the generic task result.
+    An error escapes the transaction.
     """
     selected = await select_contact_grants(
         session,
@@ -215,7 +254,7 @@ async def apply_selected_contact_grants(
         _require(
             isinstance(result, dict)
             and result.get("grant_id") == item.grant_id
-            and result.get("status") in {"applied", "already_applied", "review_required"}
+            and result.get("status") in {"applied", "already_applied"}
         )
     # This is the saved selection count, not a count of inferred private data.
     return len(selected)
@@ -227,20 +266,11 @@ async def validate_plan_contact_grants(session, identity, plan, step):
     from app.services.contacts.shared_profiles import ShareUnavailable, resolve_shared_contact_profile
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_parameters import parse_step_parameters
-    from app.services.task_run_correspondence import account_scope
-
     if not getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False):
         raise ExecutionPlanError("sink_unavailable")
     tenant_id, principal_id = identity[:2]
-    steps = {producer.name: producer for producer in plan.steps}
-    accounts = set()
     try:
-        for name in step.inputs["messages"]:
-            producer = steps[name]
-            _require(producer.operation == "messages.read_connected" and producer.account_scope == "selected")
-            for account in await account_scope(session, tenant_id, principal_id, producer):
-                if account.get("history_pin") and not account.get("vk_history_grant"):
-                    accounts.add((account["id"], account["pin"], account["history_pin"]))
+        accounts = await validate_contact_reader_scopes(session, tenant_id, principal_id, plan, step)
         refs = parse_step_parameters(step.operation, step.parameters).grant_refs
         seen = set()
         for ref in refs:

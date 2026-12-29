@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
+from sqlalchemy import func, select
 
 from app.api.v2 import tasks as api
 from app.core.access_catalog import workspace_grants
@@ -17,8 +19,9 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.catalog import CATALOG_VERSION
+from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.dispatcher import _execute_claimed
-from app.models import UnifiedMessage, WorkspaceConnection, WorkspaceConnectionSecret
+from app.models import Job, SharedContactProfile, TenantUser, UnifiedMessage, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun
 from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
@@ -44,10 +47,10 @@ def settings_fixture(monkeypatch):
     monkeypatch.setattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", True)
 
 
-async def _prepare_grant(tenant, owner):
-    mailbox = "owner@example.invalid"
-    peer = "peer@example.invalid"
-    target = await create_manual_contact(workspace_id=tenant, name="Chosen")
+async def _prepare_grant(tenant, owner, suffix=""):
+    mailbox = f"owner{suffix}@example.invalid"
+    peer = f"peer{suffix}@example.invalid"
+    target = await create_manual_contact(workspace_id=tenant, name=f"Chosen{suffix}")
     async with async_session_maker.begin() as session:
         connection = WorkspaceConnection(
             tenant_id=tenant,
@@ -107,19 +110,21 @@ async def _prepare_grant(tenant, owner):
 
 
 def _plan(connection, ref):
+    connections = connection if isinstance(connection, list) else [connection]
+    refs = ref if isinstance(ref, list) else [ref]
     return {
         "steps": [
             {
                 "name": "read",
                 "operation": "messages.read_connected",
                 "account_scope": "selected",
-                "connection_ids": [connection],
+                "connection_ids": connections,
             },
             {
                 "name": "adopt",
                 "operation": "contacts.adopt_profiles",
                 "inputs": {"messages": ["read"]},
-                "parameters": {"grant_refs": [ref]},
+                "parameters": {"grant_refs": refs},
             },
         ],
         "bindings": [],
@@ -163,3 +168,207 @@ async def test_canonical_adoption_uses_grant_not_implicit_profile_merge(personal
                 assert run.result["steps"]["adopt"] == {"status": "done", "count": 1}
                 assert ref not in str(run.result)
                 assert "peer@example.invalid" not in str(run.result)
+
+
+async def _pending_grants(session, tenant, refs):
+    rows = await session.scalars(
+        select(SharedContactProfile).where(
+            SharedContactProfile.tenant_id == tenant,
+            SharedContactProfile.ref.in_(refs),
+        )
+    )
+    states = {row.ref: row.state for row in rows}
+    assert states == {ref: "pending" for ref in refs}
+
+
+async def _run_counts(session, tenant):
+    return (
+        await session.scalar(select(func.count()).select_from(TaskRun).where(TaskRun.tenant_id == tenant)),
+        await session.scalar(select(func.count()).select_from(Job).where(Job.tenant_id == tenant)),
+    )
+
+
+@pytest.mark.parametrize("unsupported", ["unpinned", "telegram"])
+async def test_mixed_selected_scope_is_refused_before_queuing(personal_world, unsupported):
+    require_isolated_schema()
+    tenant = personal_world.tenants[0].id
+    owner = personal_world.users[0]
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        target, _, direct, _, ref = await _prepare_grant(tenant, owner)
+        async with async_session_maker.begin() as session:
+            key = "extra@example.invalid"
+            config = {"account_login": key, "imap_folders": ["INBOX"]}
+            if unsupported == "telegram":
+                config["history_intake"] = {
+                    "active": True,
+                    "owner_user_id": owner.id,
+                    "account_key": key,
+                    "grant_id": str(uuid4()),
+                    "chat_id": -102,
+                }
+            extra = WorkspaceConnection(
+                tenant_id=tenant,
+                owner_user_id=owner.id,
+                platform="telegram" if unsupported == "telegram" else "email",
+                provider_id="telegram" if unsupported == "telegram" else "mailru_mail",
+                auth_method="bot_token" if unsupported == "telegram" else "app_password",
+                schema_version=CATALOG_VERSION,
+                label="Synthetic unsupported account",
+                account_key=key,
+                state="verified",
+                is_active=True,
+                config=config,
+            )
+            session.add(extra)
+            await session.flush()
+            extra_id = extra.id
+            baseline = await _run_counts(session, tenant)
+        task = await api.create_task(WorkTaskCreate(title="Mixed synthetic profile scope"))
+        with pytest.raises(HTTPException):
+            await api.publish_plan(
+                PlanPublication(
+                    plan=_plan([direct, extra_id], ref),
+                    expected_version=task.version,
+                    launch_request_key="mixed-t184",
+                ),
+                task.id,
+            )
+        async with async_session_maker.begin() as session:
+            assert await _run_counts(session, tenant) == baseline
+            await _pending_grants(session, tenant, [ref])
+            assert await projected_shared_profiles(session, target) == []
+
+
+async def test_previously_published_scope_rechecked_during_admission(personal_world):
+    require_isolated_schema()
+    tenant = personal_world.tenants[0].id
+    owner = personal_world.users[0]
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        target, _, direct, _, ref = await _prepare_grant(tenant, owner)
+        _, _, extra, _, extra_ref = await _prepare_grant(tenant, owner, "2")
+        task = await api.create_task(WorkTaskCreate(title="Rebound synthetic profile scope"))
+        await api.publish_plan(
+            PlanPublication(plan=_plan([direct, extra], ref), expected_version=task.version), task.id
+        )
+        async with async_session_maker.begin() as session:
+            row = await session.get(WorkspaceConnection, extra)
+            row.config = {"account_login": row.account_key, "imap_folders": ["INBOX"]}
+            baseline = await _run_counts(session, tenant)
+        with pytest.raises(HTTPException):
+            await api.run_task(task.id, "rebound-t184")
+        async with async_session_maker.begin() as session:
+            assert await _run_counts(session, tenant) == baseline
+            await _pending_grants(session, tenant, [ref, extra_ref])
+            assert await projected_shared_profiles(session, target) == []
+
+
+async def test_second_grant_failure_rolls_back_real_first_writer(personal_world, monkeypatch):
+    from app.services.contacts import shared_profiles
+
+    require_isolated_schema()
+    tenant = personal_world.tenants[0].id
+    owner = personal_world.users[0]
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        first, _, connection, _, ref = await _prepare_grant(tenant, owner)
+        second, _, extra, _, extra_ref = await _prepare_grant(tenant, owner, "2")
+        task = await api.create_task(WorkTaskCreate(title="Atomic synthetic profile adoption"))
+        await api.publish_plan(
+            PlanPublication(plan=_plan([connection, extra], [ref, extra_ref]), expected_version=task.version), task.id
+        )
+        receipt = await api.run_task(task.id, "atomic-t184")
+    actual = shared_profiles.apply_shared_contact_profile
+    applied = []
+
+    async def fail_second(session, **kwargs):
+        if kwargs["grant_id"] == extra_ref:
+            assert applied == [ref]
+            raise shared_profiles.ShareUnavailable("profile_unavailable")
+        result = await actual(session, **kwargs)
+        assert result["status"] == "applied"
+        applied.append(kwargs["grant_id"])
+        return result
+
+    monkeypatch.setattr(shared_profiles, "apply_shared_contact_profile", fail_second)
+    with history_reader_scope():
+        job = await JobManager.claim_job(receipt.job_id)
+        assert job is not None
+        result = await _execute_claimed(job, allow_retry=False)
+    assert applied == [ref]
+    assert result["status"] != "done"
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        async with async_session_maker.begin() as session:
+            await _pending_grants(session, tenant, [ref, extra_ref])
+            assert await projected_shared_profiles(session, first) == []
+            assert await projected_shared_profiles(session, second) == []
+            run = await session.get(TaskRun, receipt.run_id)
+            assert (run.result or {}).get("steps", {}).get("adopt", {}).get("status") != "done"
+            assert ref not in str(run.result) and extra_ref not in str(run.result)
+
+
+@pytest.mark.parametrize("loss", ["claim", "membership", "binding"])
+async def test_authority_loss_after_read_fences_writer(personal_world, monkeypatch, loss):
+    from app.services import task_run_worker
+    from app.services.contacts import shared_profiles
+
+    require_isolated_schema()
+    tenant = personal_world.tenants[0].id
+    owner = personal_world.users[0]
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        target, source, connection, message_id, ref = await _prepare_grant(tenant, owner)
+        task = await api.create_task(WorkTaskCreate(title="Synthetic adoption fence"))
+        await api.publish_plan(PlanPublication(plan=_plan(connection, ref), expected_version=task.version), task.id)
+        receipt = await api.run_task(task.id, f"loss-{loss}")
+    actual = task_run_worker._perform_step
+    mutation = []
+    writer_calls = []
+
+    async def change_after_read(session, run, plan, methodology, step, outputs, search=None):
+        if step.operation == "contacts.adopt_profiles":
+            assert outputs["read"]
+            async with async_session_maker.begin() as separate:
+                if loss == "claim":
+                    row = await separate.get(Job, receipt.job_id)
+                    row.attempts += 1
+                elif loss == "membership":
+                    row = await separate.scalar(
+                        select(TenantUser).where(TenantUser.tenant_id == tenant, TenantUser.user_id == owner.id)
+                    )
+                    row.is_active = False
+                else:
+                    row = await separate.get(WorkspaceConnection, connection)
+                    row.config = {
+                        **row.config,
+                        "history_intake": {**row.config["history_intake"], "grant_id": str(uuid4())},
+                    }
+            mutation.append(loss)
+        return await actual(session, run, plan, methodology, step, outputs, search)
+
+    async def unexpected_writer(*args, **kwargs):
+        writer_calls.append(True)
+        raise AssertionError("writer must not be called")
+
+    monkeypatch.setattr(task_run_worker, "_perform_step", change_after_read)
+    monkeypatch.setattr(shared_profiles, "apply_shared_contact_profile", unexpected_writer)
+    with history_reader_scope():
+        job = await JobManager.claim_job(receipt.job_id)
+        assert job is not None
+        try:
+            result = await _execute_claimed(job, allow_retry=False)
+        except JobClaimLostError:
+            assert loss == "claim"
+        else:
+            assert result["status"] != "done"
+    assert mutation == [loss]
+    assert writer_calls == []
+    # Restore membership before reading protected state; grant generation remains
+    # stale, and the raw synthetic row must still never have been applied.
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        async with async_session_maker.begin() as session:
+            if loss == "membership":
+                row = await session.scalar(
+                    select(TenantUser).where(TenantUser.tenant_id == tenant, TenantUser.user_id == owner.id)
+                )
+                row.is_active = True
+            await _pending_grants(session, tenant, [ref])
+            message = await session.get(UnifiedMessage, message_id)
+            assert (message.contact_id, message.connection_id) == (source, connection)

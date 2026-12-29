@@ -37,7 +37,14 @@ from app.services.task_source_eligibility import eligible_connection
 from app.types import ActionType
 
 
-async def account_scope(session, tenant_id, principal_id, step):
+async def account_scope(session, tenant_id, principal_id, step, *, direct_mail_only=False):
+    """Admit the whole selected direct-mail set for the opt-in contact sink.
+
+    Other correspondence readers retain their existing selection semantics.
+    A valid Telegram history pin is not an IMAP profile-sharing grant.
+    """
+    if direct_mail_only and step.account_scope != "selected":
+        raise ExecutionPlanError("sink_unavailable")
     providers = {provider.id for provider in PROVIDERS.values() if provider.correspondence}
     query = select(WorkspaceConnection).where(
         *eligible_connection(tenant_id, principal_id),
@@ -62,6 +69,10 @@ async def account_scope(session, tenant_id, principal_id, step):
             binding = history_binding(row)
         except HistoryUnavailable:
             continue
+        if direct_mail_only and (
+            binding is None or binding.chat_id is not None or not binding.folders or vk_history_grant(row)
+        ):
+            raise ExecutionPlanError("sink_unavailable")
         if binding and step.account_scope != "selected":
             # Never auto-enrol a consent-scoped journal in a legacy all-connected task.
             continue
@@ -74,7 +85,7 @@ async def account_scope(session, tenant_id, principal_id, step):
             }
         )
     if step.account_scope == "selected" and {item["id"] for item in accounts} != set(step.connection_ids):
-        raise ExecutionPlanError("resource_unavailable")
+        raise ExecutionPlanError("sink_unavailable" if direct_mail_only else "resource_unavailable")
     return accounts
 
 

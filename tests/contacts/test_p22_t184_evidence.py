@@ -230,3 +230,55 @@ def test_unavailable_writer_refuses():
             )
         )
     writer.assert_awaited_once()
+
+
+def test_ambiguous_writer_status_cannot_claim_success_even_with_private_reference():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.services.task_contact_evidence import apply_selected_contact_grants
+
+    run, snapshot = _fixture()
+    writer = AsyncMock(return_value={"status": "review_required", "grant_id": GRANT, "private_ref": "secret"})
+    with pytest.raises(ContactEvidenceUnavailable, match="^contact_evidence_unavailable$"):
+        asyncio.run(
+            apply_selected_contact_grants(
+                object(),
+                evidence=_collect(run, snapshot),
+                refs=[GRANT],
+                resolve_grant=AsyncMock(return_value=_resolved()),
+                apply_grant=writer,
+                tenant_id=1,
+                principal_id=2,
+            )
+        )
+    writer.assert_awaited_once()
+
+
+def test_second_writer_refusal_escapes_the_atomic_caller():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.services.task_contact_evidence import apply_selected_contact_grants
+
+    run, snapshot = _fixture()
+    resolver = AsyncMock(side_effect=[_resolved(), _resolved(grant_id=OTHER_GRANT, message_id=8)])
+    writer = AsyncMock(
+        side_effect=[
+            {"status": "applied", "grant_id": GRANT},
+            {"status": "review_required", "grant_id": OTHER_GRANT},
+        ]
+    )
+    with pytest.raises(ContactEvidenceUnavailable, match="^contact_evidence_unavailable$"):
+        asyncio.run(
+            apply_selected_contact_grants(
+                object(),
+                evidence=_collect(run, snapshot, rows=((6, 7, 9), (6, 8, 10))),
+                refs=[GRANT, OTHER_GRANT],
+                resolve_grant=resolver,
+                apply_grant=writer,
+                tenant_id=1,
+                principal_id=2,
+            )
+        )
+    assert resolver.await_count == writer.await_count == 2

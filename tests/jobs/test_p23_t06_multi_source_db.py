@@ -11,6 +11,7 @@ from sqlalchemy import event, func, select, text, update
 from app.core.database import async_session_maker
 from app.core.pii import decrypt_pii
 from app.integrations.email.imap_sync import ImapSyncError
+from app.integrations.file_workspace import mailru_webdav
 from app.jobs.dispatcher import _execute_claimed
 from app.models import FileCatalogObject, FileCatalogObservation, Job, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers import file_catalog_manager
@@ -27,6 +28,8 @@ from tests.jobs.test_p22_t10_store_groups_db import _second_mailbox, _two_mailbo
 from tests.jobs.test_p22_t28_disk_folder_db import (
     _disk_connection,
     _disk_plan_payload,
+    _FakeResponse,
+    _mailru_xml,
     _patch_disk_transports,
     _yandex_json,
 )
@@ -365,3 +368,63 @@ async def test_disk_partial_limit_and_authorization(workspace, monkeypatch, case
         assert data["sources"][1]["truncated"] is True
     finally:
         await client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("child", "propstat", "code"),
+    [
+        (False, False, 401),
+        (False, True, 403),
+        (True, False, 403),
+        (True, True, 401),
+    ],
+)
+async def test_webdav_multistatus_denial_stops_partial_plan(workspace, monkeypatch, child, propstat, code):
+    cid, pin = await _disk_connection(workspace, provider="mailru_cloud")
+    plan = _disk_plan_payload(
+        [
+            {
+                "name": name,
+                "capability": "mailru_cloud.folders.list",
+                "resource_id": cid,
+                "path": f"/work/{name}",
+                "workspace_account": pin,
+            }
+            for name in ("first", "second", "last")
+        ]
+    )
+    plan["steps"][0]["on_failure"] = "continue_partial"
+    calls = []
+
+    async def request_once(_protocol, request, _opener, _limit, *, success_status):
+        assert success_status == 207 and request.startswith(b"PROPFIND ")
+        path = request.split(b" ", 2)[1].decode()
+        calls.append(path)
+        if path != "/work/second/":
+            return _FakeResponse(207, _mailru_xml(path, ("allowed",)))
+        target = path + "private" if child else path
+        status = f"<status>HTTP/1.1 {code} denied</status>"
+        if propstat:
+            status = f"<propstat><prop><resourcetype/></prop>{status}</propstat>"
+        root = (
+            f"<response><href>{path}</href><propstat><prop><resourcetype><collection/></resourcetype></prop>"
+            "<status>HTTP/1.1 200 OK</status></propstat></response>"
+            if child
+            else ""
+        )
+        body = f'<multistatus xmlns="DAV:">{root}<response><href>{target}</href>{status}</response></multistatus>'
+        return _FakeResponse(207, body.encode())
+
+    monkeypatch.setattr(mailru_webdav, "_request_once", request_once)
+    receipt = await _admit(workspace, plan)
+    assert await _dispatch(receipt) == "failed"
+    assert calls == ["/work/first/", "/work/second/"]
+    async with async_session_maker() as session:
+        run = await session.get(TaskRun, receipt.run_id)
+        step = run.result["steps"]["list_disk"]
+        assert step["error"] == "reauthorization_required" and step["authorization"] is True
+        assert [(s["status"], s["admitted"]) for s in step["sources"]] == [("done", 1), ("unavailable", 0)]
+        assert "private" not in json.dumps(run.result)
+        assert (
+            await session.scalars(select(FileCatalogObject.name).where(FileCatalogObject.connection_id == cid))
+        ).all() == ["allowed"]

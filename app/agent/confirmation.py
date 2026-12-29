@@ -72,12 +72,22 @@ def task_command_refusal(session: Any, spec: Any, args: dict) -> str | None:
     """Check both model calls and persisted approvals, including those staged before an upgrade."""
     if spec.name in LEGACY_SCHEDULE_WRITES:
         return "Изменение старого расписания недоступно. Откройте карточку задачи и проверьте её текущую версию."
+    if spec.name == "task_plan_drafts" and getattr(session, "channel", None) != "web":
+        return "Подготовьте связанные черновики в веб-чате."
     task_id = conversation_task_id(session)
     if task_id is None:
         return None
     if spec.name == "work_task_create":
         return "В чате карточки можно изменить или запустить только эту задачу. Для другой откройте основной чат."
-    if spec.name in ADVISORY_PLANNING_TOOLS:
+    if spec.name == "task_plan_drafts" or spec.name in ADVISORY_PLANNING_TOOLS:
+        steps = args.get("steps")
+        steps = [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
+        reused = [step["reuse_task_id"] for step in steps if "reuse_task_id" in step]
+        if any(type(target) is not int or str(target) != task_id for target in reused) or (
+            spec.name == "task_plan_drafts"
+            and (len(reused) != 1 or any("reuse_task_id" not in step and not step.get("depends_on") for step in steps))
+        ):
+            return "В чате карточки начните цепочку с этой задачи. Для другой цепочки откройте основной чат."
         if "task_id" in args and args.get("task_id") is not None:
             target = args.get("task_id")
             if type(target) is not int or target < 1 or str(target) != task_id:

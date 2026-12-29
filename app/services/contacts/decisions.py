@@ -52,7 +52,6 @@ def _related_columns():
         (UnifiedMessage, UnifiedMessage.contact_id),
         (ContactChannelStat, ContactChannelStat.contact_id),
         (CrmEntity, CrmEntity.contact_id),
-        (SharedContactProfile, SharedContactProfile.contact_id),
         (PlannerTask, PlannerTask.contact_id),
         (PlannerEventRun, PlannerEventRun.contact_id),
         (PlannerEventClaim, PlannerEventClaim.contact_id),
@@ -87,6 +86,24 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
         linked = await session.scalar(select(column).where(model.tenant_id == tenant, column.in_(ids)).limit(1))
         if linked is not None:
             raise ContactDecisionUnavailable("contact_decision_unavailable")
+    # Terminal grants are retained as audit lineage, not active attachments.
+    if (
+        await session.scalar(
+            select(SharedContactProfile.id)
+            .where(
+                SharedContactProfile.tenant_id == tenant,
+                or_(SharedContactProfile.contact_id.in_(ids), SharedContactProfile.source_contact_id.in_(ids)),
+                or_(
+                    SharedContactProfile.state == "applied",
+                    (SharedContactProfile.state == "pending")
+                    & (SharedContactProfile.expires_at > datetime.now(timezone.utc)),
+                ),
+            )
+            .limit(1)
+        )
+        is not None
+    ):
+        raise ContactDecisionUnavailable("contact_decision_unavailable")
 
     stmt = (
         select(
@@ -151,6 +168,21 @@ def local_merge_extra_predicates():
     )
     return [
         ~ineligible,
+        ~exists(
+            select(SharedContactProfile.id)
+            .where(
+                SharedContactProfile.tenant_id == Contact.tenant_id,
+                or_(
+                    SharedContactProfile.contact_id == Contact.id, SharedContactProfile.source_contact_id == Contact.id
+                ),
+                or_(
+                    SharedContactProfile.state == "applied",
+                    (SharedContactProfile.state == "pending")
+                    & (SharedContactProfile.expires_at > datetime.now(timezone.utc)),
+                ),
+            )
+            .correlate(Contact)
+        ),
         *(
             ~exists(select(column).where(model.tenant_id == Contact.tenant_id, column == Contact.id).correlate(Contact))
             for model, column in _related_columns()

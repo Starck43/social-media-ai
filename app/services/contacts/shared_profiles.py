@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -28,6 +28,7 @@ from app.services.workspace.task_surface import actor_identity
 from app.types import ActionType
 
 MAX_ACTIVE_PER_CONTACT = 30
+GRANT_PAGE = 50
 GRANT_TTL = timedelta(days=1)
 
 
@@ -39,6 +40,7 @@ class ShareUnavailable(LookupError):
 class ShareEvidence:
     connection_id: int
     message_id: int
+    source_contact_id: int
     peer_key: str
     email: str
     account_pin: str
@@ -66,6 +68,8 @@ def direct_mail_evidence(msg, thread, account, target):
             or account.auth_method != "app_password"
             or account.state != "verified"
             or not account.is_active
+            or type(msg.contact_id) is not int
+            or msg.contact_id <= 0
         ):
             raise ShareUnavailable()
         binding = history_binding(account)
@@ -97,6 +101,7 @@ def direct_mail_evidence(msg, thread, account, target):
         return ShareEvidence(
             account.id,
             msg.id,
+            msg.contact_id,
             peer[2],
             email,
             WorkspaceAccountPin.from_connection(account).digest,
@@ -104,6 +109,7 @@ def direct_mail_evidence(msg, thread, account, target):
             _proof(
                 account.id,
                 msg.id,
+                msg.contact_id,
                 msg.content_hash,
                 msg.updated_at,
                 thread.id,
@@ -193,6 +199,81 @@ async def preview_shared_profile(session, *, message_id, contact_id):
     }
 
 
+def _same_evidence(row, evidence):
+    return (
+        evidence.peer_key,
+        evidence.connection_id,
+        evidence.message_id,
+        evidence.source_contact_id,
+        evidence.account_pin,
+        evidence.history_pin,
+        evidence.snapshot,
+    ) == (
+        row.peer_key,
+        row.connection_id,
+        row.message_id,
+        row.source_contact_id,
+        row.account_pin,
+        row.history_pin,
+        row.evidence_snapshot,
+    )
+
+
+def _live_grant(row):
+    return row.state == "applied" or (row.state == "pending" and row.expires_at > datetime.now(timezone.utc))
+
+
+async def _expire_pending(session, tenant):
+    # Tenant write lock is held by all grant mutations, including replacement.
+    # Free both unique-key and target quota slots in one transaction; retain
+    # terminal rows and their audit provenance. Never expire an applied grant by TTL.
+    await session.execute(
+        update(SharedContactProfile)
+        .where(
+            SharedContactProfile.tenant_id == tenant,
+            SharedContactProfile.state == "pending",
+            SharedContactProfile.expires_at <= datetime.now(timezone.utc),
+        )
+        .values(state="expired")
+    )
+
+
+async def _retire_stale_pending(session, tenant, actor, target_id, evidence):
+    # Revalidate the actor's bounded pending slots relevant to either key or quota.
+    # A still-valid grant for another target is NOT replaced; it requires explicit revoke.
+    rows = (
+        await session.scalars(
+            select(SharedContactProfile)
+            .where(
+                SharedContactProfile.tenant_id == tenant,
+                SharedContactProfile.grantor_id == actor,
+                SharedContactProfile.state == "pending",
+                or_(
+                    SharedContactProfile.contact_id == target_id,
+                    (SharedContactProfile.connection_id == evidence.connection_id)
+                    & (SharedContactProfile.peer_key == evidence.peer_key),
+                ),
+            )
+            .order_by(SharedContactProfile.id)
+            .limit(MAX_ACTIVE_PER_CONTACT + 1)
+            .with_for_update()
+        )
+    ).all()
+    for row in rows:
+        if row.expires_at <= datetime.now(timezone.utc):
+            row.state = "expired"
+            continue
+        try:
+            original_target = await _target(session, tenant, row.contact_id)
+            current = await _evidence(session, tenant, actor, row.message_id, original_target)
+        except ShareUnavailable:
+            row.state = "stale"
+        else:
+            if not _same_evidence(row, current):
+                row.state = "stale"
+    await session.flush()
+
+
 async def grant_shared_profile(session, *, workspace_id, message_id, contact_id, preview_snapshot):
     tenant, actor = await _authority(session, write=True)
     if workspace_id != tenant:
@@ -201,6 +282,10 @@ async def grant_shared_profile(session, *, workspace_id, message_id, contact_id,
     e = await _evidence(session, tenant, actor, message_id, target)
     if not isinstance(preview_snapshot, str) or not hmac.compare_digest(preview_snapshot, e.snapshot):
         raise ShareUnavailable("profile_unavailable")
+    await _expire_pending(session, tenant)
+    await _retire_stale_pending(session, tenant, actor, contact_id, e)
+    # Time may advance while taking evidence locks; recheck before both tests.
+    await _expire_pending(session, tenant)
     active = (
         await session.scalars(
             select(SharedContactProfile)
@@ -214,9 +299,17 @@ async def grant_shared_profile(session, *, workspace_id, message_id, contact_id,
         )
     ).all()
     for row in active:
-        if row.grantor_id == actor and row.contact_id == contact_id and row.evidence_snapshot == e.snapshot:
-            return row.ref
+        if not _live_grant(row):
+            row.state = "expired"
+            continue
+        if row.grantor_id == actor and row.contact_id == contact_id and _same_evidence(row, e):
+            if _live_grant(row):
+                return row.ref
+            row.state = "expired"
+            continue
         raise ShareUnavailable("profile_unavailable")
+    await session.flush()
+    await _expire_pending(session, tenant)
     other_target_profiles = (
         await session.scalars(
             select(SharedContactProfile.id)
@@ -237,6 +330,7 @@ async def grant_shared_profile(session, *, workspace_id, message_id, contact_id,
         connection_id=e.connection_id,
         message_id=message_id,
         contact_id=contact_id,
+        source_contact_id=e.source_contact_id,
         peer_key=e.peer_key,
         account_pin=e.account_pin,
         history_pin=e.history_pin,
@@ -265,20 +359,16 @@ async def _grant(session, tenant, actor, grant_id):
 
 
 async def _apply(session, row, *, key):
-    if row.state == "revoked" or (row.state == "pending" and row.expires_at <= datetime.now(timezone.utc)):
+    if not _live_grant(row):
         raise ShareUnavailable("profile_unavailable")
     target = await _target(session, row.tenant_id, row.contact_id)
     e = await _evidence(session, row.tenant_id, row.grantor_id, row.message_id, target)
-    if (e.peer_key, e.connection_id, e.account_pin, e.history_pin, e.snapshot) != (
-        row.peer_key,
-        row.connection_id,
-        row.account_pin,
-        row.history_pin,
-        row.evidence_snapshot,
-    ):
+    if not _same_evidence(row, e):
         raise ShareUnavailable("profile_unavailable")
     if row.state == "applied":
         return "already_applied"
+    if not _live_grant(row):
+        raise ShareUnavailable("profile_unavailable")
     row.state = "applied"
     row.applied_key = key
     await session.flush()
@@ -333,8 +423,9 @@ async def revoke_shared_profile(session, *, workspace_id, grant_id):
     if tenant != workspace_id:
         raise PermissionError("profile_share_denied")
     row = await _grant(session, tenant, actor, grant_id)
-    row.state = "revoked"
-    await session.flush()
+    if row.state in ("pending", "applied"):
+        row.state = "revoked"
+        await session.flush()
 
 
 async def resolve_shared_contact_profile(session, *, grant_id, expected_workspace_id, expected_principal_id):
@@ -342,17 +433,13 @@ async def resolve_shared_contact_profile(session, *, grant_id, expected_workspac
     if (tenant, actor) != (expected_workspace_id, expected_principal_id):
         raise PermissionError("profile_share_denied")
     row = await _grant(session, tenant, actor, grant_id)
-    if row.state == "revoked" or (row.state == "pending" and row.expires_at <= datetime.now(timezone.utc)):
+    if not _live_grant(row):
         raise ShareUnavailable("profile_unavailable")
     target = await _target(session, tenant, row.contact_id, lock=False)
     e = await _evidence(session, tenant, actor, row.message_id, target, lock=False)
-    if (e.peer_key, e.connection_id, e.account_pin, e.history_pin, e.snapshot) != (
-        row.peer_key,
-        row.connection_id,
-        row.account_pin,
-        row.history_pin,
-        row.evidence_snapshot,
-    ):
+    if not _same_evidence(row, e):
+        raise ShareUnavailable("profile_unavailable")
+    if not _live_grant(row):
         raise ShareUnavailable("profile_unavailable")
     return {
         "grant_id": row.ref,
@@ -406,46 +493,67 @@ async def projected_shared_profiles(session, contact_id, *, action=ActionType.VI
             e = await _evidence(session, tenant, row.grantor_id, row.message_id, target, lock=False)
         except ShareUnavailable:
             continue
-        if (e.peer_key, e.connection_id, e.account_pin, e.history_pin, e.snapshot) != (
-            row.peer_key,
-            row.connection_id,
-            row.account_pin,
-            row.history_pin,
-            row.evidence_snapshot,
-        ):
+        if not _same_evidence(row, e):
             continue
         output.append({"kind": "email", "value": e.email, "verified": False, "workspace_shared": True})
     return output
 
 
-async def my_grants(session):
-    tenant, actor = await _authority(session)
-    rows = (
-        await session.scalars(
-            select(SharedContactProfile)
-            .where(
-                SharedContactProfile.tenant_id == tenant,
-                SharedContactProfile.grantor_id == actor,
-                SharedContactProfile.state.in_(("pending", "applied")),
-            )
-            .order_by(SharedContactProfile.id.desc())
-            .limit(50)
+async def _grant_page(session, tenant, actor, *, before_id=None, connection_ids=()):
+    if before_id is not None and (type(before_id) is not int or not 0 < before_id <= 2147483647):
+        raise ShareUnavailable("profile_unavailable")
+    if len(connection_ids) > 20 or any(type(cid) is not int or not 0 < cid <= 2147483647 for cid in connection_ids):
+        raise ShareUnavailable("profile_unavailable")
+    stmt = (
+        select(SharedContactProfile)
+        .where(
+            SharedContactProfile.tenant_id == tenant,
+            SharedContactProfile.grantor_id == actor,
+            SharedContactProfile.state.in_(("pending", "applied")),
         )
-    ).all()
+        .order_by(SharedContactProfile.id.desc())
+    )
+    if before_id is not None:
+        stmt = stmt.where(SharedContactProfile.id < before_id)
+    if connection_ids:
+        stmt = stmt.where(SharedContactProfile.connection_id.in_(connection_ids))
+    rows = (await session.scalars(stmt.limit(GRANT_PAGE + 1))).all()
+    return rows[:GRANT_PAGE], rows[GRANT_PAGE - 1].id if len(rows) > GRANT_PAGE else None
+
+
+async def _current_choice(session, tenant, actor, row):
+    if not _live_grant(row):
+        return None
+    try:
+        target = await _target(session, tenant, row.contact_id, lock=False)
+        evidence = await _evidence(session, tenant, actor, row.message_id, target, lock=False)
+    except ShareUnavailable:
+        return None
+    if not _same_evidence(row, evidence) or not _live_grant(row):
+        return None
+    return {"ref": row.ref, "contact_id": row.contact_id, "label": target.display_name_encrypted, "state": row.state}
+
+
+async def my_grants(session, *, before_id=None):
+    tenant, actor = await _authority(session)
+    rows, next_id = await _grant_page(session, tenant, actor, before_id=before_id)
     output = []
     for row in rows:
-        state = row.state
-        try:
-            target = await _target(session, tenant, row.contact_id, lock=False)
-            e = await _evidence(session, tenant, actor, row.message_id, target, lock=False)
-            if e.snapshot != row.evidence_snapshot or (
-                state == "pending" and row.expires_at <= datetime.now(timezone.utc)
-            ):
-                state = "stale"
-        except ShareUnavailable:
-            state = "stale"
-        output.append({"ref": row.ref, "state": state, "contact_id": row.contact_id})
-    return output
+        current = await _current_choice(session, tenant, actor, row)
+        output.append(current or {"ref": row.ref, "state": "stale", "contact_id": row.contact_id})
+    return {"items": output, "next_before_id": next_id, "workspace_id": tenant}
+
+
+async def adoption_grant_choices(session, *, before_id=None, connection_ids=()):
+    """Only explicit live actor-owned grants, no provider/account/message IDs."""
+    tenant, actor = await _authority(session)
+    rows, next_id = await _grant_page(session, tenant, actor, before_id=before_id, connection_ids=connection_ids)
+    output = []
+    for row in rows:
+        item = await _current_choice(session, tenant, actor, row)
+        if item is not None:
+            output.append(item)
+    return {"items": output, "next_before_id": next_id}
 
 
 async def profile_choices(session, contact_id):

@@ -13,6 +13,7 @@ class SharedContactProfile(Base, TenantScopedMixin, TimestampMixin):
     __tablename__ = "shared_contact_profiles"
     __table_args__ = (
         contact_fk(),
+        contact_fk("source_contact_id"),
         ForeignKeyConstraint(
             ("tenant_id", "connection_id"),
             (f"{S}.workspace_connections.tenant_id", f"{S}.workspace_connections.id"),
@@ -24,7 +25,9 @@ class SharedContactProfile(Base, TenantScopedMixin, TimestampMixin):
             (f"{S}.unified_messages.tenant_id", f"{S}.unified_messages.id"),
             ondelete="CASCADE",
         ),
-        CheckConstraint("state IN ('pending', 'applied', 'revoked')", name="ck_shared_contact_profile_state"),
+        CheckConstraint(
+            "state IN ('pending', 'applied', 'revoked', 'expired', 'stale')", name="ck_shared_contact_profile_state"
+        ),
         Index(
             "uq_shared_profile_live_evidence",
             "tenant_id",
@@ -42,6 +45,7 @@ class SharedContactProfile(Base, TenantScopedMixin, TimestampMixin):
     connection_id: Mapped[int] = mapped_column(Integer, nullable=False)
     message_id: Mapped[int] = mapped_column(Integer, nullable=False)
     contact_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_contact_id: Mapped[int] = mapped_column(Integer, nullable=False)
     peer_key: Mapped[str] = mapped_column(String(128), nullable=False)
     account_pin: Mapped[str] = mapped_column(String(64), nullable=False)
     history_pin: Mapped[str] = mapped_column(String(64), nullable=False)

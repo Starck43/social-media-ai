@@ -50,16 +50,28 @@
   </form>
 </section>
 {% endif %}
-{% if can_manage %}<section class="ui-card space-y-2">
+{% if can_manage %}<section id="profile-grants" class="ui-card space-y-2">
   <h2>Мои разрешения</h2>
   {% for grant in grants %}
   <form method="post" action="/web/contacts/profiles/{{ grant.ref }}" class="flex flex-wrap items-center gap-2">
     <span>Контакт №{{ grant.contact_id }} · {{ "Ожидает применения" if grant.state == "pending" else ("Подключён" if grant.state == "applied" else "Недоступен") }}</span>
     <input type="hidden" name="_csrf" value="{{ csrf }}">
-    <input type="hidden" name="workspace_id" value="{{ selected_workspace }}">
+    <input type="hidden" name="workspace_id" value="{{ profile_workspace_id }}">
+    {% if grant_before_id %}<input type="hidden" name="grant_before_id" value="{{ grant_before_id }}">{% endif %}
     {% if grant.state == "pending" %}<button class="ui-button" name="operation" value="share">Применить</button>{% endif %}
+    {% if grant.state in ("pending", "applied") %}
+    <label class="min-w-0 text-sm">Разрешение для задачи
+      <input class="ui-control" type="text" readonly value="{{ grant.ref }}" aria-label="Идентификатор разрешения для задачи">
+    </label>
+    {% endif %}
     <button class="ui-button" name="operation" value="revoke">Отозвать</button>
   </form>
-  {% else %}<p>Нет разрешений.</p>{% endfor %}
+  {% else %}<p>Нет разрешений на этой странице.</p>{% endfor %}
+  {% if grant_before_id or next_grant_before_id %}
+  <nav class="flex flex-wrap gap-2" aria-label="Страницы разрешений">
+    {% if grant_before_id %}<a class="ui-button" href="/web/contacts/profiles">Новые разрешения</a>{% endif %}
+    {% if next_grant_before_id %}<a class="ui-button" href="/web/contacts/profiles?before_id={{ next_grant_before_id }}#profile-grants">Более ранние разрешения</a>{% endif %}
+  </nav>
+  {% endif %}
 </section>{% endif %}
 {% endblock %}

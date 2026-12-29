@@ -96,6 +96,12 @@
             </span>
         </label>
     </div>
+    {% if automation.get('erp_unavailable') %}
+    <p class="task-editor-meta">1С недоступна. Для задач нет разрешённой операции чтения из этой системы.</p>
+    {% endif %}
+    {% if automation.get('crm_unavailable') %}
+    <p class="task-editor-meta">Чтение из Битрикс24 отключено. Подключение аккаунта само по себе не даёт права на запуск.</p>
+    {% endif %}
     <footer class="task-editor-footer task-editor-footer--split">
         {% if human_fields %}{{ back_step("main") }}{% else %}<span></span>{% endif %}
         {{ next_step("platform") }}
@@ -209,26 +215,13 @@
 
 <section data-task-step="mail" class="task-editor-step">
     {{ step_header("Какие письма и сообщения собрать?", "Выберите аккаунты. Новые подключения не добавятся автоматически.") }}
-    <p class="task-editor-step-copy">Сохраняются только данные об отправителях и сообщениях, без текста переписки. Без разрешённого чтения истории доступны лишь ранее собранные данные.</p>
+    <p class="task-editor-step-copy">Из почты доступны заголовки разрешённых папок, из мессенджеров — метаданные разрешённых сообщений. Без доступа к истории и подключённого обработчика используются только сохранённые записи. Тексты и вложения не загружаются.</p>
     <input type="hidden" name="mail_select" value="selected">
     {% set raw_mail_ids = values.getlist('mail_connection_ids') if values.getlist is defined else (values.get('mail_connection_ids') or []) %}
     {% if raw_mail_ids is string %}{% set raw_mail_ids = [raw_mail_ids] %}{% endif %}
     {% set selected_mail_ids = raw_mail_ids | map('string') | list %}
-    <fieldset class="task-editor-block" data-sources-fieldset>
-        <legend class="task-editor-legend">Почта и мессенджеры</legend>
-        <div class="task-sources-group">
-            <div class="task-inline-source-list">
-                {% for connection in automation.get('connections', []) if connection.is_correspondence %}
-                <label class="ui-choice-control task-editor-source-item">
-                    <input type="checkbox" name="mail_connection_ids" value="{{ connection.id }}" {% if connection.id|string in selected_mail_ids %}checked{% endif %}>{{ choice_check() }}
-                    <span class="task-editor-source-name">{{ connection.label }} · {{ connection.account_key }}</span>
-                </label>
-                {% else %}
-                <p class="task-editor-meta">Нет доступных аккаунтов для чтения переписки.</p>
-                {% endfor %}
-            </div>
-        </div>
-    </fieldset>
+    {% from "web/_task_service_inputs.html" import accounts %}
+    {{ accounts("messages.read_connected", "mail_connection_ids", "Почта и мессенджеры", automation.get('connections', [])|selectattr('is_correspondence')|list, selected_mail_ids) }}
     <div class="task-editor-inline-actions">
         {{ connector_launcher("email", "Почта IMAP/SMTP", "Подключить почту") }}
         {{ connector_launcher("telegram", "Telegram", "Подключить Telegram") }}
@@ -277,21 +270,13 @@
 {% set crm_scenario_selected = values.get('crm_scenario_id') or (current_scenario_id if (automation.get('scenario_task_types') or {}).get(current_scenario_id) == 'crm' else '') %}
 <section data-task-step="crm" class="task-editor-step">
     {{ step_header("Настройка задачи CRM", "Выберите подключение Битрикс24 и параметры чтения. Первый запуск по умолчанию пробный — без записи в контактное ядро.") }}
-    <fieldset class="task-editor-block" data-sources-fieldset>
-        <legend class="task-editor-legend">Подключения CRM</legend>
-        <div class="task-sources-group">
-            <div class="task-inline-source-list">
-                {% for connection in automation.get('crm_connections', []) %}
-                {% if connection.ready %}
-                <label class="ui-choice-control task-editor-source-item">
-                    <input type="checkbox" name="crm_connection_ids" value="{{ connection.id }}" {% if (connection.id|string in selected_crm_ids) or (not selected_crm_ids and loop.first) %}checked{% endif %}>{{ choice_check() }}
-                    <span class="task-editor-source-name">{{ connection.label }}</span>
-                </label>
-                {% endif %}
-                {% endfor %}
-            </div>
-        </div>
-    </fieldset>
+    {% from "web/_task_service_inputs.html" import accounts %}
+    <input type="hidden" name="crm_select" value="selected">
+    {% if values.get('crm_watermark') %}<input type="hidden" name="crm_watermark" value="{{ values.crm_watermark }}">{% endif %}
+    {{ accounts("crm.read", "crm_connection_ids", "Подключения CRM", automation.get('crm_connections', [])|selectattr('ready')|list, selected_crm_ids) }}
+    {% if automation.get('crm_fixture') %}<p class="task-editor-meta">Тестовый режим CRM. Доступ к рабочим данным не подтверждён.</p>{% endif %}
+    {% if automation.get('crm_limited') %}<p class="task-editor-meta">Показана часть доступных подключений.</p>{% endif %}
+    {% if automation.get('crm_unavailable') %}<p role="status">Чтение из Битрикс24 отключено.</p>{% endif %}
     {% set crm_scenario_ns = namespace(options=[('', 'Без сценария (только параметры ниже)', '')]) %}
     {% for id, name in automation.get('scenarios', []) %}
         {% if (automation.get('scenario_task_types') or {}).get(id|string) == 'crm' %}
@@ -322,6 +307,13 @@
         <input type="checkbox" name="crm_dry_run" value="yes" {% if crm_dry_run_checked %}checked{% endif %}>{{ choice_check() }}
         <span>Пробный запуск (показать, что будет создано и какие дубликаты найдены, ничего не записывать в контактное ядро)</span>
     </label>
+    <div data-deal-folders data-scenario-entities='{{ automation.get("crm_entity_kinds", {})|tojson }}' hidden>
+        <label class="ui-choice-control task-editor-check-row">
+            <input type="checkbox" name="crm_deal_files" value="yes" {% if values.get('crm_deal_files') == 'yes' %}checked{% endif %}>{{ choice_check() }}
+            <span>Добавить список документов к проверке сделок</span>
+        </label>
+        <p class="task-editor-meta">На следующем шаге выберите облачные папки с договорами. Сверьте сделки с именами и метаданными файлов в результатах. Содержимое файлов и вложения не читаются, данные в CRM не отправляются.</p>
+    </div>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("type") }}
         {{ next_step("schedule") }}
@@ -422,7 +414,7 @@
     </footer>
 </section>
 
-<section data-task-step="sources" class="task-editor-step">
+<section data-task-step="sources" class="task-editor-step" data-task-inputs="social.collect">
     <header class="task-editor-step-head">
         <h2 tabindex="-1" data-sources-heading>Источники и параметры сбора</h2>
         <p class="task-editor-step-subtitle">В выбранных источниках фразы фильтруют публикации. Без источников VK и Telegram ищут по доступным публикациям.</p>
@@ -435,7 +427,6 @@
         {{ social.city_picker(values) }}
         <div class="task-editor-discovery-inline" data-vk-discovery>
             <button type="button" class="ui-button ui-button-soft" data-discovery-check>Проверить совпадения в VK</button>
-            {{ connector_launcher("vk", "ВКонтакте", "Подключить или обновить доступ к VK") }}
             <div data-discovery-result {% if perms and perms.can('source', 'create') %}data-save-community{% endif %} data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
             <p class="task-editor-meta">Поиск людей и сообществ идёт от имени личного аккаунта VK. Доступ проверяется в диалоге подключения. Черновик задачи останется на месте.</p>
         </div>

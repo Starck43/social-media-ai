@@ -2055,7 +2055,7 @@ async def _render_create(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
     values = _form_values(form)
-    if task is not None and error and values.get("task_type") == "documents":
+    if task is not None and error and values.get("task_type") in ("documents", "crm"):
         # Both compose and automation retry with submitted fields. The loss
         # of access is server state and cannot be inferred from those fields.
         from app.web.task_editor import load_editor_task
@@ -2310,7 +2310,7 @@ async def task_quick_create_post(
                     creating=True,
                 )
             if intent == "publish":
-                if kind == TaskKind.DOCUMENTS and form.get("disk_draft"):
+                if kind in (TaskKind.DOCUMENTS, TaskKind.CRM) and form.get("disk_draft"):
                     request.session["task_folder_returns"] = {
                         key: draft
                         for key, draft in request.session.get("task_folder_returns", {}).items()
@@ -2434,7 +2434,8 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "disk_confirmation_required": "Снимите отметку и заново подтвердите папку Яндекс.Диска в этой задаче.",
         "disk_folder_required": "Выберите доступную папку диска. Если её нет в списке, проверьте подключение.",
         "invalid_disk_limit": "Укажите лимит от 1 до 1000.",
-        "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",
+        "mail_connection_required": "Выберите доступный аккаунт почты или мессенджера в задаче.",
+        "erp_unavailable": "Для 1С нет разрешённой операции чтения в задачах.",
         "crm_connector_required": "Подключите и подтвердите CRM (Битрикс24) в настройках, чтобы создать CRM-задачу.",
         "crm_read_not_released": "Чтение данных из CRM отключено в текущей конфигурации развёртывания.",
         "ambiguous_source_platform": "Укажите ссылку vk.com или t.me для каждой платформы.",

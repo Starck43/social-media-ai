@@ -1,0 +1,251 @@
+"""Offline provider input checks. Only Bitrix HTTP is replaced by a fixture."""
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from playwright.sync_api import expect, sync_playwright
+from starlette.datastructures import FormData
+
+from app.core.pii import encrypt_pii
+from app.integrations.bitrix24.client import Bitrix24AccessDeniedError, Bitrix24RateLimitError
+from app.integrations.catalog import CATALOG_VERSION
+from app.integrations.catalog.task_capabilities import TaskKind, operation_ports
+from app.integrations.task_resource_pins import WorkspaceConnectionPin
+from app.integrations.task_resources import ScopedResource
+from app.models import WorkspaceConnection
+from app.services import task_run_crm
+from app.services.execution_plan_contracts import parse_execution_plan
+from app.services.task_editor_drafts import clean_fields
+from app.services.task_run_worker import TaskStepUnavailable
+from app.services.task_source_eligibility import disk_choice_key
+from app.web.deps import templates
+from app.web.task_editor import _decode_editor_plan, editor_kind
+from app.web.task_service_inputs import correspondence_description
+
+__source_only__ = True
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_erp_request_has_no_admitted_port_or_fallback():
+    assert not operation_ports("erp.read")
+    for key in ("erp", "onec"):
+        with pytest.raises(ValueError, match="^erp_unavailable$"):
+            editor_kind(FormData({"task_type": key}), default=TaskKind.SOCIAL)
+
+
+def test_correspondence_displays_only_approved_scope():
+    for mail in (True, False):
+        key = "test@example.invalid"
+        consent = {"grant_id": str(uuid4()), "owner_user_id": 7, "account_key": key, "active": True}
+        consent.update({"folders": ["INBOX"]} if mail else {"chat_id": -98765})
+        row = WorkspaceConnection(
+            id=21,
+            tenant_id=1,
+            owner_user_id=7,
+            state="verified",
+            is_active=True,
+            account_key=key,
+            schema_version=CATALOG_VERSION,
+            provider_id="mailru_mail" if mail else "telegram",
+            auth_method="app_password" if mail else "bot_token",
+            config={"imap_folders": ["INBOX", "Private"], "history_intake": consent},
+        )
+        expected = "Заголовки IMAP · INBOX" if mail else "Telegram · журнал разрешённого чата"
+        assert correspondence_description(row) == expected
+        consent["active"] = False
+        assert correspondence_description(row) is None
+        row.config = {}
+        assert "только сохранённые метаданные" in correspondence_description(row)
+        row.state = "reauth"
+        assert correspondence_description(row) is None
+
+
+def _review():
+    crm = [
+        {
+            "name": name,
+            "capability": "bitrix24.deals.list",
+            "resource_id": cid,
+            "credential_pin": asdict(WorkspaceConnectionPin(str(cid % 10) * 64)),
+        }
+        for name, cid in [("crm", 12), ("crm_2", 11)]
+    ]
+    disks = [
+        {
+            "name": name,
+            "capability": "mailru_cloud.folders.list",
+            "resource_id": cid,
+            "path": folder,
+            "credential_pin": {"kind": "account", "digest": str(cid % 10) * 64},
+        }
+        for name, cid, folder in [("folder", 23, "/first"), ("folder_2", 24, "/second")]
+    ]
+    return {
+        "bindings": crm + disks,
+        "steps": [
+            {
+                "name": "crm_read",
+                "operation": "crm.read",
+                "bindings": ["crm", "crm_2"],
+                "parameters": {
+                    "connection": 12,
+                    "entity_kind": "deal",
+                    "destination": "preview",
+                    "dry_run": True,
+                    "max_items": 4,
+                    "watermark": "2026-01-01T12:00:00+00:00",
+                },
+                "on_failure": "continue_partial",
+            },
+            {
+                "name": "list_files",
+                "operation": "disk.list_folder",
+                "bindings": ["folder", "folder_2"],
+                "parameters": {"max_items": 42},
+                "on_failure": "continue_partial",
+            },
+        ],
+    }
+
+
+def _decode(raw):
+    return _decode_editor_plan(SimpleNamespace(definition_encrypted=encrypt_pii(json.dumps({"plan": raw}))))
+
+
+def test_only_deal_preview_with_distinct_folders_round_trips():
+    raw = _review()
+    values = _decode(raw)
+    assert values["crm_connection_ids"] == ["12", "11"]
+    assert values["disk_key"] == [
+        disk_choice_key({key: value for key, value in binding.items() if key != "name"})
+        for binding in raw["bindings"][2:]
+    ]
+    assert values["crm_deal_files"] == "yes" and values["disk_limit"] == "42"
+    assert values["crm_watermark"] == raw["steps"][0]["parameters"]["watermark"]
+    raw["bindings"][3] = {**raw["bindings"][2], "name": "folder_2"}
+    with pytest.raises(ValueError):
+        _decode(raw)
+    raw = _review()
+    raw["steps"][0]["parameters"]["entity_kind"] = "contact"
+    for binding in raw["bindings"][:2]:
+        binding["capability"] = "bitrix24.contacts.list"
+    with pytest.raises(ValueError, match="unsupported_editor_plan"):
+        _decode(raw)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denied", [False, True])
+async def test_per_portal_paging_dedup_and_hard_stop(monkeypatch, denied):
+    monkeypatch.setenv("CRM_READ_RELEASED", "1")
+    monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
+    plan = parse_execution_plan(json.dumps(_review()))
+    calls = []
+
+    async def transport(*, tenant_id, actor_id, connection_id, method_name, params, session):
+        assert (tenant_id, actor_id, method_name) == (1, 7, "crm.deal.list")
+        assert params["filter[>DATE_MODIFY]"] == plan.steps[0].parameters["watermark"]
+        calls.append((connection_id, params["start"]))
+        if connection_id == 11:
+            raise Bitrix24AccessDeniedError() if denied else Bitrix24RateLimitError()
+        if params["start"] == 0:
+            return {"result": [{"ID": "18"}, {"ID": "19"}], "next": 2}
+        return {"result": [{"ID": "19"}, {"ID": "20"}], "next": 4}
+
+    monkeypatch.setattr(task_run_crm.bitrix24_service, "call_method", transport)
+    context = SimpleNamespace(plan=plan, tenant_id=1, principal_id=7)
+    resources = [ScopedResource(1, 7, b.capability, b.selection()) for b in plan.bindings[:2]]
+    call = task_run_crm.read_crm(None, context, plan.steps[0], {}, resources)
+    if denied:
+        with pytest.raises(TaskStepUnavailable, match="policy_revoked") as failure:
+            await call
+        assert failure.value.authorization
+    else:
+        result = await call
+        assert result.truncated and result.count == 3
+        assert [row["external_id"] for row in result.output[0]["preview_items"]] == ["18", "19", "20"]
+        assert result.coverage[0]["watermark"] is None and result.coverage[0]["pages"] == 2
+        assert result.coverage[1]["status"] == "unavailable" and result.coverage[1]["connection_id"] == 11
+        assert result.references[0]["evidence"] == "fixture"
+    assert calls == [(12, 0), (12, 2), (11, 0)]
+
+
+def _editor(values):
+    options = {
+        "platforms": {"vk": "ВКонтакте"},
+        "sources": [],
+        "scenarios": [],
+        "has_crm_connection": True,
+        "crm_connections": [
+            {"id": 11, "label": "Portal A", "ready": True, "entities": ["deal", "contact"]},
+            {"id": 12, "label": "Portal B", "ready": True, "entities": ["deal"]},
+        ],
+        "connections": [{"id": 55, "is_correspondence": True, "label": "Mail", "account_key": "fixture"}],
+        "disk_folders": [
+            {"disk_key": key, "disk_name": label, "provider": "mailru_cloud", "binding": {"resource_id": cid}}
+            for key, label, cid in [("a", "Folder A", 1), ("b", "Folder B", 2)]
+        ],
+        "crm_fixture": True,
+        "erp_unavailable": True,
+    }
+    steps = templates.env.get_template("web/_task_editor_automation.html").render(
+        values=values, task_type="crm", human_fields=True, selected_sources=[], timezone_name="UTC", automation=options
+    )
+    return (
+        '<form data-task-editor data-initial-step="crm"><input name="_csrf" value="fixture">'
+        "<div data-task-step-controls></div><div data-task-summary></div>" + steps + "</form>"
+    )
+
+
+@pytest.mark.parametrize(("width", "theme"), [(390, "dark"), (1366, "light")])
+def test_deal_inputs_in_editor_and_reopened_draft(width, theme):
+    errors = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": width, "height": 840})
+        page.set_default_timeout(4500)
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+        def render(values):
+            page.set_content(f'<html data-theme="{theme}"><body class="task-editor">{_editor(values)}</body></html>')
+            for name in ("theme", "ui", "shell", "task-editor"):
+                page.add_style_tag(path=ROOT / f"app/static/css/{name}.css")
+            for name in ("shell", "task-editor", "task-folders"):
+                page.add_script_tag(path=ROOT / f"app/static/js/{name}.js")
+
+        render({})
+        crm = page.locator('[data-task-step="crm"]')
+        assert crm.locator("input[name=crm_connection_ids]:checked").count() == 0
+        expect(crm.locator("[data-deal-folders]")).to_be_hidden()
+        expect(crm.locator('input[value="12"]')).to_be_disabled()
+        crm.locator("#task-crm-entity-trigger").click()
+        page.locator('#task-crm-entity-popover [data-popover-option="deal"]').click()
+        for cid in ("12", "11"):
+            crm.locator(f'[name=crm_connection_ids][value="{cid}"]').press("Space")
+        crm.locator("[name=crm_deal_files]").press("Space")
+        crm.locator("[data-task-next]").click()
+        layer = page.locator("[data-folder-layer]")
+        expect(layer).to_be_visible()
+        assert layer.evaluate("el => el.matches(':modal')") == (width < 1024)
+        for key in ("b", "a"):
+            layer.locator(f'[name=disk_key][value="{key}"]').press("Space")
+        layer.locator("[data-task-next]").click()
+        expect(page.locator('[data-task-step="schedule"]')).to_be_visible()
+        page.locator('[data-task-step="schedule"] .task-editor-back').click()
+        expect(layer).to_be_visible()
+        items = page.evaluate("Array.from(new FormData(document.querySelector('form')))")
+        fields = clean_fields(FormData(items))
+        assert fields["crm_connection_ids"] == ["12", "11"] and fields["disk_key"] == ["b", "a"]
+        render(fields)
+        expect(crm.locator("[name=crm_deal_files]")).to_be_checked()
+        assert crm.locator("[data-service-selected] input").evaluate_all("xs => xs.map(x=>x.value)") == ["12", "11"]
+        assert layer.locator("[data-disk-selected] input").evaluate_all("xs => xs.map(x=>x.value)") == ["b", "a"]
+        crm.locator("#task-crm-entity-trigger").click()
+        page.locator('#task-crm-entity-popover [data-popover-option="contact"]').click()
+        assert page.evaluate("new FormData(document.querySelector('form')).getAll('disk_key')") == []
+        assert page.evaluate("new FormData(document.querySelector('form')).getAll('crm_connection_ids')") == ["11"]
+        assert not errors
+        browser.close()

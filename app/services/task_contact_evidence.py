@@ -75,18 +75,23 @@ def collect_contact_evidence(*, run, snapshot, step_name, producer_names, output
     )
     plan = snapshot.get("plan") or {}
     steps = {step["name"]: step for step in plan.get("steps", ())}
+    _require(len(steps) == len(plan.get("steps", ())))
     sink = steps.get(step_name) or {}
     _require(sink.get("operation") == "contacts.adopt_profiles")
     declared = tuple((sink.get("inputs") or {}).get("messages", ()))
     _require(bool(declared) and declared == tuple(producer_names) and len(set(declared)) == len(declared))
     _require(len(outputs) == len(declared))
+    order = tuple(steps)
+    _require(all(name in steps and order.index(name) < order.index(step_name) for name in declared))
     states = (run.result or {}).get("steps", {})
     pinned = snapshot.get("correspondence_accounts") or {}
     found = {}
     for name, rows in zip(declared, outputs, strict=True):
         source = steps.get(name) or {}
         _require(source.get("operation") == "messages.read_connected" and source.get("account_scope") == "selected")
-        _require((states.get(name) or {}).get("status") == "done")
+        outcome = states.get(name) or {}
+        _require(outcome.get("status") == "done")
+        _require(type(outcome.get("count")) is int and outcome["count"] == len(rows))
         selected = source.get("connection_ids") or []
         _require(bool(selected) and all(_positive(value) for value in selected) and len(selected) == len(set(selected)))
         accounts = {}
@@ -154,3 +159,38 @@ def select_contact_grants(evidence, selections):
         grants.add(grant_id)
         selected.append(SelectedContactGrant(candidates[message_id], grant_id))
     return tuple(selected)
+
+
+async def apply_selected_contact_grants(session, *, evidence, selections, apply_grant):
+    """Dispatch explicitly selected grants in the caller's atomic transaction.
+
+    The F2 writer, not this helper, verifies share authorization, locks the
+    grant and target, and applies or creates a reviewed decision. Do not expose
+    grant/contact IDs or provider data in the generic task result. Any failure
+    must escape the worker transaction so earlier operations roll back too.
+    """
+    selected = select_contact_grants(evidence, selections)
+    for item in selected:
+        candidate = item.evidence
+        result = await apply_grant(
+            session,
+            grant_id=item.grant_id,
+            expected_workspace_id=candidate.tenant_id,
+            expected_connection_id=candidate.connection_id,
+            expected_message_id=candidate.message_id,
+            expected_account_pin=candidate.account_pin,
+            expected_history_pin=candidate.history_pin,
+            expected_principal_id=candidate.principal_id,
+            task_id=candidate.task_id,
+            run_id=candidate.run_id,
+            revision=candidate.revision,
+            step_name=candidate.step_name,
+            idempotency_key=hashlib.sha256(f"{candidate.evidence_key}:{item.grant_id}".encode()).hexdigest(),
+        )
+        _require(
+            isinstance(result, dict)
+            and result.get("grant_id") == item.grant_id
+            and result.get("status") in {"applied", "already_applied", "review_required"}
+        )
+    # This is the saved selection count, not a count of inferred private data.
+    return len(selected)

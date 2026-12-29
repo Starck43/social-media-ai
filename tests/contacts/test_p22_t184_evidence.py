@@ -8,7 +8,12 @@ from app.services.task_contact_evidence import ContactEvidenceUnavailable, colle
 
 def _fixture():
     run = SimpleNamespace(
-        tenant_id=1, principal_id=2, task_id=3, id=4, revision=5, result={"steps": {"read": {"status": "done"}}}
+        tenant_id=1,
+        principal_id=2,
+        task_id=3,
+        id=4,
+        revision=5,
+        result={"steps": {"read": {"status": "done", "count": 1}}},
     )
     snapshot = {
         "plan": {
@@ -28,6 +33,7 @@ def _fixture():
 
 
 def _collect(run, snapshot, rows=((6, 7, 9),), names=("read",)):
+    run.result["steps"]["read"]["count"] = len(rows)
     return collect_contact_evidence(
         run=run, snapshot=snapshot, step_name="adopt", producer_names=names, outputs=(rows,)
     )
@@ -97,3 +103,79 @@ def test_grant_selection_refuses_unbound_or_ambiguous_choices(selections):
     run, snapshot = _fixture()
     with pytest.raises(ContactEvidenceUnavailable):
         select_contact_grants(_collect(run, snapshot), selections)
+
+
+def test_checkpoint_count_must_match_completed_read():
+    run, snapshot = _fixture()
+    with pytest.raises(ContactEvidenceUnavailable):
+        collect_contact_evidence(
+            run=run, snapshot=snapshot, step_name="adopt", producer_names=("read",), outputs=(((6, 7, 9), (6, 8, 9)),)
+        )
+
+
+def test_writer_receives_exact_bound_authority_and_no_result_ids():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.services.task_contact_evidence import apply_selected_contact_grants
+
+    run, snapshot = _fixture()
+    evidence = _collect(run, snapshot)
+    writer = AsyncMock(return_value={"status": "applied", "grant_id": 13, "contact_id": 999})
+    session = object()
+    selections = [{"message_id": 7, "grant_id": 13}]
+    assert (
+        asyncio.run(
+            apply_selected_contact_grants(session, evidence=evidence, selections=selections, apply_grant=writer)
+        )
+        == 1
+    )
+    assert writer.await_args.args == (session,)
+    kwargs = writer.await_args.kwargs
+    assert kwargs == {
+        "grant_id": 13,
+        "expected_workspace_id": 1,
+        "expected_connection_id": 6,
+        "expected_message_id": 7,
+        "expected_account_pin": "a" * 64,
+        "expected_history_pin": None,
+        "expected_principal_id": 2,
+        "task_id": 3,
+        "run_id": 4,
+        "revision": 5,
+        "step_name": "adopt",
+        "idempotency_key": kwargs["idempotency_key"],
+    }
+    writer.return_value = {"status": "already_applied", "grant_id": 13, "contact_id": 999}
+    assert (
+        asyncio.run(
+            apply_selected_contact_grants(session, evidence=evidence, selections=selections, apply_grant=writer)
+        )
+        == 1
+    )
+    assert writer.await_args.kwargs == kwargs
+
+
+def test_unavailable_writer_refuses_and_invalid_selection_never_calls_writer():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.services.task_contact_evidence import apply_selected_contact_grants
+
+    run, snapshot = _fixture()
+    evidence = _collect(run, snapshot)
+    writer = AsyncMock(return_value={"status": "unavailable", "grant_id": 13})
+    with pytest.raises(ContactEvidenceUnavailable):
+        asyncio.run(
+            apply_selected_contact_grants(
+                object(), evidence=evidence, selections=[{"message_id": 8, "grant_id": 13}], apply_grant=writer
+            )
+        )
+    writer.assert_not_awaited()
+    with pytest.raises(ContactEvidenceUnavailable):
+        asyncio.run(
+            apply_selected_contact_grants(
+                object(), evidence=evidence, selections=[{"message_id": 7, "grant_id": 13}], apply_grant=writer
+            )
+        )
+    writer.assert_awaited_once()

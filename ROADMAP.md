@@ -25,7 +25,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### W1 · Start independently
 
-- [P23-T01](docs/tasks/p23-t01.md) Agent suggests one task or a chain — **IN_PROGRESS** · Astra (local follow-up) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · Agent · P22-T179 accepted
+- [P23-T01](docs/tasks/p23-t01.md) Agent suggests one task or a chain — **READY** · Astra (local follow-up) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · Agent · P22-T179 accepted
 
 #### W2 · Access, dependencies and execution
 

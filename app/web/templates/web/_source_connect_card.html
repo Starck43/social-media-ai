@@ -4,6 +4,15 @@
 <template data-settings-mail-projection>{% include "web/_settings_mail_card.html" %}</template>
 {% endif %}{% endblock %}
 {% block primary %}
+{% if settings_dialog|default(false) and card.plan_allowed and workspace_connection_write|default(false) %}
+    {% if card.platform == 'local_gateway' %}
+    <button type="button" class="ui-button ui-button-primary" data-folder-open="device">Разрешённые папки</button>
+    {% elif card.platform == 'yandex_disk' and file_catalog_enabled|default(false) %}
+        {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == 'yandex_disk' and row.is_active and row.state|default('') == 'verified' %}
+        <button type="button" class="ui-button ui-button-soft" data-folder-open="yandex_disk" data-folder-connection="{{ row.id }}">Папки: {{ row.label }}</button>
+        {% endfor %}
+    {% endif %}
+{% endif %}
 {% if source_connect == 'gmail' and settings_dialog|default(false) %}
     {% include 'web/_gmail_oauth_actions.html' %}
 {% endif %}

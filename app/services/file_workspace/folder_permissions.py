@@ -68,34 +68,41 @@ async def set_folder_permissions(*, tenant_id, actor_id, connection_id, path, ac
     and config commit together; failures roll back both. Existing catalog/receipt
     fingerprints invalidate queued work and cached content after any change.
     """
+    async with async_session_maker() as session, session.begin():
+        await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+        connection = await _connection(session, tenant_id, actor_id, connection_id)
+        return await _set_locked_permissions(
+            session, connection, actor_id=actor_id, path=path, access=access, expected_revision=expected_revision
+        )
+
+
+async def _set_locked_permissions(session, connection, *, actor_id, path, access, expected_revision):
+    """Internal mutation for an already authorized and exclusively locked connection."""
     if access not in {"none", "read_only"}:
         raise FolderPolicyInputError("invalid_access")
     if type(expected_revision) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_revision) is None:
         raise FolderPolicyInputError("invalid_revision")
-    async with async_session_maker() as session, session.begin():
-        await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
-        connection = await _connection(session, tenant_id, actor_id, connection_id)
-        view = policy_view(connection, path)
-        if view["revision"] != expected_revision:
-            raise FolderPolicyConflict("policy_changed")
-        rules = [rule for rule in view["rules"] if rule["path"] != view["path"]]
-        if access == "none":
-            rules.append({"path": view["path"], "deny": ["list", "read"]})
-        if len(rules) > 100:
-            raise FolderPolicyInputError("too_many_restrictions")
-        config = {"file_policy": {"version": 1, "root": view["root"], "restrictions": rules}}
-        old_policy = connection.config["file_policy"]
-        previous = {k: v for k, v in old_policy.items() if k != "epoch"}
-        if config["file_policy"] != previous:
-            config["file_policy"]["epoch"] = secrets.token_hex(16)
-            connection.config = config
-            await ActionAuditEvent.objects.record_success(
-                session=session,
-                actor_kind="user",
-                actor_id=actor_id,
-                action="files.policy_update",
-                resource_kind="workspace_connection",
-                resource_id=connection_id,
-            )
-            await session.flush()
-        return policy_view(connection, view["path"])
+    view = policy_view(connection, path)
+    if view["revision"] != expected_revision:
+        raise FolderPolicyConflict("policy_changed")
+    rules = [rule for rule in view["rules"] if rule["path"] != view["path"]]
+    if access == "none":
+        rules.append({"path": view["path"], "deny": ["list", "read"]})
+    if len(rules) > 100:
+        raise FolderPolicyInputError("too_many_restrictions")
+    config = {"file_policy": {"version": 1, "root": view["root"], "restrictions": rules}}
+    old_policy = connection.config["file_policy"]
+    previous = {k: v for k, v in old_policy.items() if k != "epoch"}
+    if config["file_policy"] != previous:
+        config["file_policy"]["epoch"] = secrets.token_hex(16)
+        connection.config = config
+        await ActionAuditEvent.objects.record_success(
+            session=session,
+            actor_kind="user",
+            actor_id=actor_id,
+            action="files.policy_update",
+            resource_kind="workspace_connection",
+            resource_id=connection.id,
+        )
+        await session.flush()
+    return policy_view(connection, view["path"])

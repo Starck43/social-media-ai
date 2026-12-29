@@ -6,7 +6,7 @@
     const viewer = {user_id: Number(page.userId), tenant_id: Number(page.tenantId)};
     const task = Number(page.taskId) || null;
     const endpoint = '/web/browser-folders/';
-    const permission = {mode: 'read'};
+    const device = window.FolderDeviceGrants;
     const unavailable = 'Нет связи или изменился доступ. Проверьте подключение и обновите страницу.';
     const denied = 'Разрешите чтение папки в браузере и повторите попытку.';
     const paused = 'Работа приостановлена. Сохранённые файлы будут использованы при продолжении.';
@@ -28,14 +28,9 @@
     }
 
     function connect() {
-        return new Promise((resolve, reject) => {
-            const request = indexedDB.open('browser-folders:' + page.userId + ':' + page.tenantId, 1);
-            request.onupgradeneeded = () => {
-                request.result.createObjectStore('folders', {keyPath: 'id'});
-                request.result.createObjectStore('files');
-            };
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
+        return device.open('browser-folders:' + page.userId + ':' + page.tenantId, db => {
+            db.createObjectStore('folders', {keyPath: 'id'});
+            db.createObjectStore('files');
         });
     }
 
@@ -178,7 +173,7 @@
         if (run.stopped || active !== run || Date.now() >= run.expires) throw new Notice(paused);
     }
     async function allowed(handle) {
-        if (await handle.queryPermission(permission) !== 'granted') throw new Notice(denied);
+        if (await device.query(handle) !== 'granted') throw new Notice(denied);
     }
     async function discover(run, handle, prefix = '', depth = 0) {
         if (depth > 12) throw new Notice(limit);
@@ -292,7 +287,7 @@
             const row = rows.find(item => item.folder_id === root.id && item.task_id === task);
             // Only an explicit new pick may retry an unresolved UUID without a visible row.
             if (!row && (previous || !root.pending)) continue;
-            if (!await root.handle.isSameEntry(handle)) continue;
+            if (!await device.same(root.handle, handle)) continue;
             if (row?.state === 'running') throw new Notice('Эту папку уже проверяют в другой вкладке.');
             existing = root;
             break;
@@ -333,7 +328,7 @@
         let run, message;
         try {
             // Permission prompts must start in the click gesture, before lock or network waits.
-            const granted = await handle.requestPermission(permission).catch(error => {
+            const granted = await device.request(handle).catch(error => {
                 if (error.name === 'NotAllowedError') return 'denied';
                 throw error;
             });
@@ -380,7 +375,7 @@
     }
     el('choose').onclick = async () => {
         try {
-            await scan(await window.showDirectoryPicker(permission));
+            await scan(await device.pick());
         } catch (error) {
             if (error.name !== 'AbortError') notify(problem(error));
         }
@@ -506,7 +501,7 @@
         notify('');
         if (!query || folder?.state !== 'complete') return;
         try {
-            if (await folder.handle.requestPermission(permission) !== 'granted') throw new Notice(denied);
+            if (await device.request(folder.handle) !== 'granted') throw new Notice(denied);
             await verifySearch(folder, epoch);
             const matches = [];
             await transaction('readonly', (_, files) => {
@@ -537,8 +532,7 @@
     async function init() {
         document.querySelector('[data-confirm-cancel]').className = 'ui-button';
         document.querySelector('[data-confirm-accept]').className = 'ui-button ui-button-danger-quiet';
-        if (!window.isSecureContext || !window.showDirectoryPicker || !window.indexedDB ||
-            !crypto.randomUUID || !AbortSignal.timeout || !navigator.locks) {
+        if (!device.supported() || !AbortSignal.timeout) {
             notify('Выбор папок недоступен. Откройте сайт по HTTPS в актуальном Chrome или Edge на компьютере.');
             return;
         }

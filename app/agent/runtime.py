@@ -1386,10 +1386,12 @@ _NON_MUTATION_ADVICE_RE = re.compile(
 _NO_LAUNCH_RE = re.compile(
     r"\b(?:без\s+(?:\w+\s+){0,2}запуск|не\s+(?:\w+\s+){0,2}запус|without\s+(?:running|launching)|don't\s+run)", re.I
 )
-_SAVE_REQUEST_RE = re.compile(r"^(?:сохрани(?:те)?|опубликуй(?:те)?|save|publish)\b", re.I)
-_LAUNCH_WITH_SAVE_RE = re.compile(
-    r"(?:[,.;]|\b(?:и|затем|потом|and|then))\s*(?:(?:сразу|тут же|немедленно|затем|потом|then)\s+)*"
-    r"(?:запусти(?:те)?|выполни(?:те)?|run|launch)\b|\bс\s+(?:немедленным\s+)?запуском\b",
+_SAVE_REQUEST_RE = re.compile(r"^(?:(?:пока )?только )?(?:сохрани(?:те)?|опубликуй(?:те)?|save|publish)\b", re.I)
+_SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?;])\s+")
+_QUESTION_RE = re.compile(r"\?(?:\s|$|[?!])")
+_LAUNCH_REQUEST_RE = re.compile(
+    r"(?:^|[,;]|\b(?:и|затем|потом|and|then))\s*(?:(?:сразу|тут же|немедленно|затем|потом|then)\s+)*"
+    r"(?:запусти(?:те)?|выполни(?:те)?\s+задачу|run|launch)\b",
     re.I,
 )
 _END_ADVICE_RE = re.compile(
@@ -1457,13 +1459,13 @@ def _is_advisory_turn(
     if seed_reply is not None:
         return False
     utterance = _request_text(messages, user_request)
-    if re.search(r"\?(?:\s|$|[?!])", utterance) or _NON_MUTATION_ADVICE_RE.search(utterance):
+    first = _SENTENCE_BREAK_RE.split(utterance, maxsplit=1)[0]
+    if _NON_MUTATION_ADVICE_RE.search(utterance) or _QUESTION_RE.search(first):
         return True
-    # A verb mentioned in a question or example cannot end a consultation.
-    # Conversely, a title may itself be a question in a direct create command.
-    if _SAVE_REQUEST_RE.match(utterance) or _EXPLICIT_MUTATION_RE.match(utterance):
+    # A follow-up question about results does not cancel a leading command.
+    if _SAVE_REQUEST_RE.match(first) or _EXPLICIT_MUTATION_RE.match(first):
         return False
-    if _ADVISORY_REQUEST_RE.search(utterance) or _NO_LAUNCH_RE.search(utterance):
+    if _QUESTION_RE.search(utterance) or _ADVISORY_REQUEST_RE.search(utterance) or _NO_LAUNCH_RE.search(utterance):
         return True
     return _advisory_active(session)
 
@@ -1538,6 +1540,7 @@ async def _dispatch_or_stage(
     *,
     advisory_only: bool = False,
     no_launch: bool = False,
+    launch_requested: bool = False,
 ) -> tuple[str, bool]:
     """Fresh identity and declared rights for every tool, before any effect."""
     if name in LEGACY_SCHEDULE_WRITES:
@@ -1551,11 +1554,15 @@ async def _dispatch_or_stage(
         refusal = task_command_refusal(session, spec, args)
         if refusal:
             return refusal, True
+    # Publishing alone never authorizes a launch, even when the request did
+    # not match a known save phrase. A save-only confirmation inherits this.
+    if name == "work_task_publish" and not launch_requested:
+        no_launch = True
     if no_launch and (
         name in {"work_task_run", "collect_now", "documents_entry_run", "llm_model_test"}
         or (name == "work_task_publish" and args.get("launch_request_key") is not None)
     ):
-        return _format_tool_result(name, {"error": "User requested no launch.", "code": "launch_blocked"}), False
+        return _format_tool_result(name, {"error": "Launch was not requested.", "code": "launch_blocked"}), False
     if advisory_only and _is_advisory_blocked_tool(name, spec):
         return (
             _format_tool_result(
@@ -1670,9 +1677,15 @@ async def _run_tool_loop(
     reply: Optional[str] = seed_reply
     request = _request_text(messages, user_request) if seed_reply is None else ""
     advisory_turn = _is_advisory_turn(session, messages, user_request=request, seed_reply=seed_reply)
-    # Saving alone never implies a launch. Carry this restriction through the
-    # confirmation continuation just like an explicit prohibition.
-    if _NO_LAUNCH_RE.search(request) or (_SAVE_REQUEST_RE.match(request) and not _LAUNCH_WITH_SAVE_RE.search(request)):
+    launch_requested = any(
+        not _QUESTION_RE.search(sentence)
+        and (
+            _LAUNCH_REQUEST_RE.search(sentence)
+            or (_SAVE_REQUEST_RE.match(sentence) and re.search(r"\bс (?:немедленным )?запуском\b", sentence, re.I))
+        )
+        for sentence in _SENTENCE_BREAK_RE.split(request)
+    )
+    if _NO_LAUNCH_RE.search(request) or (_SAVE_REQUEST_RE.match(request) and not launch_requested):
         no_launch = True
     # Declining a proposal cannot authorize a write on the cancellation turn.
     keep_advice = advisory_turn and not _END_ADVICE_RE.fullmatch(request)
@@ -1769,6 +1782,7 @@ async def _run_tool_loop(
                     identity,
                     advisory_only=advisory_turn,
                     no_launch=no_launch,
+                    launch_requested=launch_requested,
                 )
                 if stop_loop:
                     stop_output = tool_output

@@ -1324,6 +1324,7 @@ async def test_question_and_command_payload_are_distinct(monkeypatch, text, allo
     [
         ("Пока только сохрани план.", False),
         ("Мне достаточно предпросмотра.", False),
+        ("Покажи, что случилось с запуском.", False),
         ("Сохрани план без немедленного запуска.", False),
         ("Сохрани план.", False),
         ("Сохрани план «Запусти задачу».", False),
@@ -1331,6 +1332,7 @@ async def test_question_and_command_payload_are_distinct(monkeypatch, text, allo
         ("Сохрани план и сразу запусти задачу.", True),
         ("Сохрани план и запусти задачу. Когда будет результат?", True),
         ("Запусти платный анализ прямо сейчас.", True),
+        ("Сохрани план с немедленным запуском.", True),
     ],
 )
 async def test_save_requires_positive_launch_intent(monkeypatch, text, launch):

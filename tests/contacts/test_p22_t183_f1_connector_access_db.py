@@ -175,3 +175,45 @@ async def test_private_inbox_mutations_require_live_owner(personal_world, mutate
         async with async_session_maker.begin() as session:
             with pytest.raises(InboxItemUnavailable):
                 await mutate(session, **kwargs)
+
+
+async def test_greeting_status_does_not_expose_private_or_merged_contact(personal_world):
+    from app.models.crm.greeting_history import GreetingHistory
+    from app.services.crm.messaging import crm_messaging_service
+
+    tenant = personal_world.tenants[0].id
+    actor, other = personal_world.users[:2]
+    today = datetime.now(timezone.utc).date()
+    with tenant_scope(tenant), permission_scope(actor, member_grants=workspace_grants("owner")):
+        shared = await create_manual_contact(workspace_id=tenant, name="Visible")
+        async with async_session_maker.begin() as session:
+            private = Contact(tenant_id=tenant, display_name_encrypted="Unproven")
+            merged = Contact(
+                tenant_id=tenant, display_name_encrypted="Merged", workspace_shared=True, merged_into_id=shared
+            )
+            session.add_all([private, merged])
+            await session.flush()
+            rows = [
+                GreetingHistory(
+                    tenant_id=tenant,
+                    contact_id=cid,
+                    event_type="birthday",
+                    event_date=today,
+                    year=today.year,
+                    draft_text_encrypted="Synthetic",
+                )
+                for cid in (shared, private.id, merged.id)
+            ]
+            session.add_all(rows)
+            await session.flush()
+            visible, hidden, retired = (row.id for row in rows)
+    with tenant_scope(tenant), permission_scope(other, member_grants=workspace_grants("owner")):
+        status = crm_messaging_service.get_greeting_delivery_status
+        for gid in (hidden, retired):
+            with pytest.raises(Bitrix24Error) as denied:
+                await status(tenant_id=tenant, actor_id=other.id, greeting_id=gid)
+            assert denied.value.code == "greeting_not_found" and denied.value.status_code == 404
+        assert (await status(tenant_id=tenant, actor_id=other.id, greeting_id=visible))["contact_id"] == shared
+        with pytest.raises(Bitrix24Error) as spoofed:
+            await status(tenant_id=tenant, actor_id=actor.id, greeting_id=visible)
+        assert spoofed.value.status_code == 403

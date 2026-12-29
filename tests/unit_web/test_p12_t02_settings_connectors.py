@@ -345,6 +345,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     vault_mod.user_credentials = FakeVault()
     conn_mod = types.ModuleType("app.services.social.connections")
     conn_mod.CONNECTIONS = connections.CONNECTIONS
+    conn_mod.connection_status = connections.connection_status
     conn_mod.connection_statuses = fake_statuses
     conn_mod.build_workspace_connectors = connections.build_workspace_connectors
     conn_mod.credential_matches_workspace = connections.credential_matches_workspace
@@ -419,3 +420,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     assert yd_card["details"]["mounted_folders"] == ["disk:/Договоры 2026"]
     # The personal rows follow the active workspace only.
     assert [row.id for row in yd_card["rows"]] == [501]
+    req.headers = {"X-Source-Connect": "local_gateway", "X-Connector-Surface": "settings"}
+    dialog = await ns["settings_page"](req)
+    assert dialog.context["settings_dialog"] and dialog.context["card"]["platform"] == "local_gateway"
+    assert dialog.headers["Cache-Control"] == "private, no-store"

@@ -695,7 +695,7 @@ function renderSearchPauses(notices, headers, csrf) {
     const batches = [...limited.values()].some(item => item.progress);
     const volume = [...limited.values()].some(item => !item.progress);
     const heading = batches ? 'Поиск приостановлен' : 'Поиск по расписанию приостановлен';
-    for (const title of document.querySelectorAll('#search-pauses-title, .search-pause-banner strong')) {
+    for (const title of document.querySelectorAll('#search-pauses-title, .search-pause-banner[data-search-pauses] strong')) {
         title.textContent = heading;
     }
     for (const launcher of document.querySelectorAll('button[data-search-pauses]')) launcher.title = heading;

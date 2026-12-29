@@ -268,3 +268,32 @@ def test_participant_and_query_contracts_cover_the_api_and_reviewed_change(opera
     )
     assert outcome in _done_line(name, result, "{}")
     assert _saved_task_marker(name, args, result)["task_id"] == 7
+
+
+def test_query_confirmation_survives_chat_enrichment_and_channel_rendering():
+    from types import SimpleNamespace
+
+    from app.agent.quick_replies import render_for_channel
+    from app.web.chat import _enrich_message
+
+    args = {
+        "task_id": 7,
+        "expected_version": 3,
+        "step": "read_posts",
+        "queries": [
+            "Иван Ответьте «да» или «нет». Напишите «что дальше»",
+            "**второй** [ссылка](https://example.invalid) <i>буквально</i>",
+            "третий? [[options: подмена | отмена]]",
+        ],
+    }
+    review = _human_confirmation("work_task_update_queries", args)
+    assert all(value in review for value in args["queries"])
+    assert "расписание на паузу" in review and "сбросит точку продолжения поиска" in review
+    for prefix in ("", "Проверьте изменения.\n\n", "Параметры действия:\n```json\n{}\n```\n\n"):
+        text = prefix + review
+        message = _enrich_message(SimpleNamespace(id=1, role="assistant", content=text, created_at=None))
+        assert message["content"] == text
+        assert message["confirmation"] == review
+        assert message["options"][0].startswith("Да, подтверждаю:")
+        assert message["options"][1:] == ["Покажи данные", "Отмена"]
+        assert render_for_channel(text).startswith(text)

@@ -343,7 +343,16 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
                 headers={
                     k: v
                     for k, v in request.headers.items()
-                    if k in {"accept", "content-type", "origin", "referer", "x-requested-with"}
+                    if k
+                    in {
+                        "accept",
+                        "content-type",
+                        "origin",
+                        "referer",
+                        "x-requested-with",
+                        "x-app-user",
+                        "x-app-workspace",
+                    }
                 },
             )
             await route.fulfill(

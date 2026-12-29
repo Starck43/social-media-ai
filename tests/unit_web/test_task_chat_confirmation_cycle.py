@@ -288,3 +288,180 @@ async def _confirm_and_resume(runtime, sess, identity, text):
     seed = runtime._done_line(pending["name"], result, body)
     await sess.append("assistant", seed)
     return await runtime._run_tool_loop(sess, [], [], None, identity, seed_reply=seed)
+
+
+@pytest.mark.asyncio
+async def test_stale_work_task_edit_is_rejected_before_staging_and_reloads_in_same_turn(monkeypatch):
+    """A stale expected_version from old chat history must NOT stage a doomed confirmation button.
+
+    Instead, _dispatch_or_stage returns work_task_stale to the tool loop so the model
+    reloads work_task_get and stages ONE valid confirmation button with the live version.
+    """
+    from app.agent import runtime
+    from app.models import AgentMessage
+    from app.services.planner import canonical_tasks
+
+    transcript = []
+    session_state: dict = {}
+    executed_calls: list[tuple[str, dict]] = []
+
+    class FakeSession:
+        id = 78
+        tenant_id = 7
+        channel = "web"
+        chat_id = "task:1:10"
+        is_owner = True
+        is_active = True
+        state = session_state
+
+        async def append(self, role, content, tool_calls=None, tool_call_id=None, tool_name=None):
+            msg = NS(
+                id=len(transcript) + 1,
+                role=role,
+                content=content,
+                tool_name=tool_name or tool_call_id,
+                tool_calls=tool_calls,
+            )
+            transcript.append(msg)
+            return msg
+
+        async def touch(self):
+            return None
+
+    sess = FakeSession()
+
+    async def _set_pending(_sess, intent):
+        session_state["pending_confirmation"] = intent
+
+    async def _clear_pending(_sess, expected=None):
+        if expected is not None and session_state.get("pending_confirmation") != expected:
+            return False
+        session_state.pop("pending_confirmation", None)
+        return True
+
+    async def _async_ret(val):
+        return val
+
+    identity = RuntimeIdentity(
+        tenant_id=7,
+        user_id=10,
+        user_role_id=None,
+        membership_id=1,
+        membership_role_id=None,
+        workspace_role_codename="OWNER",
+        channel="web",
+        chat_id="10",
+        external_user_id="10",
+        ai_chat_enabled=True,
+        is_owner=True,
+        member_grants=frozenset({"scheduling.task.view", "scheduling.task.update"}),
+        user=NS(id=10, is_active=True),
+    )
+
+    async def _fake_task_get(task_id: int):
+        assert task_id == 1
+        return NS(id=1, version=33)
+
+    async def _fake_call_tool(name: str, args: dict):
+        executed_calls.append((name, dict(args)))
+        if name == "work_task_get":
+            return {"id": 1, "version": 33, "title": "Старая"}
+        return {"id": 1, "version": 34, "title": args["changes"]["title"]}
+
+    async def _fake_update_msg(row_id: int, *, content: str):
+        for r in transcript:
+            if r.id == row_id:
+                r.content = content
+
+    monkeypatch.setattr(AgentMessage.objects, "update_by_id", _fake_update_msg)
+    monkeypatch.setattr(canonical_tasks.task_service, "get", _fake_task_get)
+    monkeypatch.setattr(runtime, "_set_pending", _set_pending)
+    monkeypatch.setattr(runtime, "_clear_pending", _clear_pending)
+    monkeypatch.setattr(runtime, "call_tool", _fake_call_tool)
+    monkeypatch.setattr(runtime, "refresh_runtime_identity", lambda _id: _async_ret(identity))
+    monkeypatch.setattr(runtime, "_record_usage", lambda _s, _u: _async_ret(None))
+    monkeypatch.setattr(runtime, "has_permission_by_codename", lambda _u, _k: True)
+    monkeypatch.setattr(runtime, "_cost_today", lambda: _async_ret(0.0))
+    monkeypatch.setattr(runtime, "_spend_remaining", lambda: _async_ret(None))
+
+    seen_messages: list[list[dict]] = []
+    llm_responses = iter(
+        [
+            # Iteration 1: model reuses stale version 23 from old chat history
+            {
+                "content": "",
+                "usage": {},
+                "tool_calls": [
+                    {
+                        "id": "stale-1",
+                        "name": "work_task_edit",
+                        "arguments": {
+                            "task_id": 1,
+                            "changes": {
+                                "expected_version": 23,
+                                "scope": "occurrence",
+                                "title": "Активность дизайнеров Кирова",
+                            },
+                        },
+                    }
+                ],
+            },
+            # Iteration 2: model sees work_task_stale with current_version=33 and reloads task
+            {
+                "content": "",
+                "usage": {},
+                "tool_calls": [{"id": "reload-1", "name": "work_task_get", "arguments": {"task_id": 1}}],
+            },
+            # Iteration 3: model stages work_task_edit with fresh version 33
+            {
+                "content": "",
+                "usage": {},
+                "tool_calls": [
+                    {
+                        "id": "fresh-1",
+                        "name": "work_task_edit",
+                        "arguments": {
+                            "task_id": 1,
+                            "changes": {
+                                "expected_version": 33,
+                                "scope": "occurrence",
+                                "title": "Активность дизайнеров Кирова",
+                            },
+                        },
+                    }
+                ],
+            },
+            # After user's single confirmation: model summarizes
+            {
+                "content": "Задача №1 обновлена.",
+                "usage": {},
+                "tool_calls": [],
+            },
+        ]
+    )
+
+    async def _fake_chat(messages, *_a, **_kw):
+        seen_messages.append(list(messages))
+        return next(llm_responses)
+
+    monkeypatch.setattr(runtime, "_chat", _fake_chat)
+
+    reply = await runtime._run_tool_loop(sess, [], [], None, identity)
+    assert "Требуется подтверждение:" in reply
+    assert "задача изменилась" not in reply
+    assert session_state["pending_confirmation"]["args"]["changes"]["expected_version"] == 33
+    assert any("work_task_stale" in str(m.get("content", "")) for m in seen_messages[1])
+
+    done_reply = await _confirm_and_resume(runtime, sess, identity, "Да, подтверждаю: обновить задачу №1")
+    assert "Готово" in done_reply and "Задача №1 обновлена." in done_reply
+    assert executed_calls[-1] == (
+        "work_task_edit",
+        {
+            "task_id": 1,
+            "changes": {
+                "expected_version": 33,
+                "scope": "occurrence",
+                "title": "Активность дизайнеров Кирова",
+            },
+        },
+    )

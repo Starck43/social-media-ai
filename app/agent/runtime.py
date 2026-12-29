@@ -1268,6 +1268,42 @@ def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
     return visible
 
 
+async def _preflight_stale_work_task(name: str, args: dict[str, Any]) -> str | None:
+    """Reject stale expected_version before staging a doomed confirmation button.
+
+    Returns a structured tool-error payload when the live task version already
+    differs from the model-supplied expected_version so the tool loop can call
+    ``work_task_get`` and stage once with fresh data in the same turn.
+    """
+    if not name.startswith("work_task_"):
+        return None
+    task_id = args.get("task_id")
+    if type(task_id) is not int or task_id < 1:
+        return None
+    expected_version = args.get("expected_version")
+    if expected_version is None and name == "work_task_edit" and isinstance(args.get("changes"), dict):
+        expected_version = args["changes"].get("expected_version")
+    if type(expected_version) is not int or expected_version < 1:
+        return None
+    try:
+        from app.services.planner.canonical_tasks import task_service
+
+        live = await task_service.get(task_id)
+    except Exception:
+        return None
+    live_version = getattr(live, "version", None)
+    if type(live_version) is int and live_version != expected_version:
+        return _format_tool_result(
+            name,
+            {
+                "error": "The task changed; reload it with work_task_get before retrying",
+                "code": "work_task_stale",
+                "current_version": live_version,
+            },
+        )
+    return None
+
+
 async def _dispatch_or_stage(
     session: Any,
     name: str,
@@ -1323,6 +1359,9 @@ async def _dispatch_or_stage(
                 if isinstance(previous, dict) and same_review(previous.get("confirmation"), stamp):
                     stamp = previous["confirmation"]
                 args = {**args, "confirmation": stamp}
+            stale_error = await _preflight_stale_work_task(name, args)
+            if stale_error is not None:
+                return stale_error, False
             if _same_pending_intent(existing, name, args):
                 # The same action is already waiting for the owner's «да». Staging
                 # it again produced duplicate intents for one request («создай

@@ -548,7 +548,8 @@ def register_work_task_tools() -> None:
             work_task_edit,
             "Обновить существующую задачу (changes: expected_version, scope='occurrence', title, description, "
             "priority, status, visibility, category, tags, assignee_id, contact_id, parent_id, due_date, due_at, timezone, recurrence). "
-            "Устаревшая версия отклоняется.",
+            "Перед вызовом всегда получи актуальную expected_version через work_task_get в текущем ходе "
+            "(не используй version из старых сообщений); устаревшая версия отклоняется.",
             WRITE,
             True,
             {

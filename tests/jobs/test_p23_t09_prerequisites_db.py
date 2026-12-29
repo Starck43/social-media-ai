@@ -22,7 +22,7 @@ from app.services.planner.dependencies import DependencyChange, DependencyEdit, 
 from app.services.planner.tasks import PlannerConflict
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
-from app.services.task_run_prerequisites import activation_service
+from app.services.task_run_prerequisites import activation_for, activation_service
 from app.services.task_run_triggers import task_trigger_service
 from app.utils.crypto import encrypt_secret
 from tests.jobs.test_p22_t03_execution_plan_db import _connection, _vk_collect
@@ -520,7 +520,8 @@ async def _approval(workspace):
     return task, reference
 
 
-async def test_finished_activation_cannot_cover_a_new_approval(workspace, monkeypatch):
+@pytest.mark.parametrize("close_branch", [False, True])
+async def test_finished_activation_cannot_cover_a_new_approval(workspace, monkeypatch, close_branch):
     plan, calls = await _mail(workspace, monkeypatch)
     with workspace.scope():
         before = await task_service.create(CreateTask(title="Before"))
@@ -536,6 +537,8 @@ async def test_finished_activation_cannot_cover_a_new_approval(workspace, monkey
             await task_service.get(branch.id),
             (approval, {"requires": "accepted", "decision_id": int(reference.split(":")[1])}),
         )
+        if close_branch:
+            branch = (await task_service.complete(branch.id, branch.version)).task
         join = await _link(await _publish(plan), (branch, {"requires": "success"}))
         preview = await activation_service.preview(join.id, "activate")
         assert preview["reason"] != "ready"
@@ -568,3 +571,33 @@ async def test_join_excludes_waiting_scheduled_branch_before_cron(workspace):
     assert run.task_id == join.id
     with workspace.scope():
         assert await _reason(excluded) == "branch_not_taken"
+
+
+async def test_completing_successful_linked_branch_preserves_join_once(workspace, monkeypatch):
+    plan, calls = await _mail(workspace, monkeypatch)
+    success = {"requires": "success"}
+    with workspace.scope():
+        root = await task_service.create(CreateTask(title="Start"))
+        branch = await _link(await _publish({**plan, "steps": plan["steps"][:2]}, "Branch"), (root, success))
+        join = await _link(await _publish(plan, "Join"), (branch, success))
+        await _confirm(branch)
+        await _confirm(join)
+        await task_service.complete(root.id, root.version)
+    await _tick(workspace)
+    (first,) = await _runs(branch, join)
+    assert first.task_id == branch.id and await _dispatch(first) == "done"
+    with workspace.scope():
+        current = await task_service.get(branch.id)
+        async with async_session_maker() as db:
+            await task_service.complete(branch.id, current.version, session=db)
+            await db.rollback()
+            restored = await db.get(Task, branch.id)
+            assert restored.version == current.version == (await activation_for(db, restored)).task_version
+        await task_service.complete(branch.id, current.version)
+        await task_service.complete(branch.id, current.version)
+    await asyncio.gather(_tick(workspace), _tick(workspace))
+    (second,) = await _runs(join)
+    assert await _dispatch(second) == "done"
+    await _tick(workspace)
+    assert [(run.id, run.status) for run in await _runs(branch, join)] == [(first.id, "done"), (second.id, "done")]
+    assert calls == ["INBOX", "INBOX"]

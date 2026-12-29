@@ -19,7 +19,6 @@ No open items.
 
 ### Priority P1
 
-- [P18-T08](docs/tasks/p18-t08.md) Browser local disk, pause and personal recovery — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
 
 
 

@@ -9,7 +9,7 @@ Owner estimate (TZ): 6–8 weeks — not a repository commitment.
 
 ## Browser access
 
-[P18-T08](../tasks/p18-t08.md) adds an independent read-only mode in My connections, task details and chat.
+[P18-T08](../audit/p18/p18-t08.md) · **DONE 2026-12-29** · `01dfd689a` adds an independent read-only mode in My connections, task details and chat.
 Use a dedicated tab in desktop Chrome or Edge on HTTPS or localhost. Choose a text folder intentionally.
 File handles, paths and contents remain in the site's IndexedDB for this browser profile, account and workspace.
 The index is local site data, accessible to the profile. Avoid shared profiles and folders with secrets.

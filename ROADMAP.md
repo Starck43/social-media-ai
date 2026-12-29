@@ -19,15 +19,13 @@ No open items.
 
 ### Priority P1
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T10 are accepted. Follow the dependencies in each open row.
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T10, T12 and T13 are accepted. Follow the dependencies in each open row.
 W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
 Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
 
 #### W4 · Assisted launch and providers
 
 - [P23-T11](docs/tasks/p23-t11.md) Agent helps connect and launch — **IN_PROGRESS** · Owner-designated local agent · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W4 · Agent · needs T07 + T08 + T09
-- [P23-T12](docs/tasks/p23-t12.md) Local folder in the task dialog — **READY** · Local Astra (browser) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Browser · needs T06 + T08
-- [P23-T13](docs/tasks/p23-t13.md) Cross-service inputs for business tasks — **READY** · Local Astra (providers) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Adapters · needs T06 + T08
 
 #### W5 · Integration
 

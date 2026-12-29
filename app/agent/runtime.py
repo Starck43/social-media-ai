@@ -1373,13 +1373,25 @@ def _advisory_only_tools(specs: list[dict]) -> list[dict]:
 
 
 _CHAT_WRAPPER_PREFIX_RE = re.compile(r"^(?:\[[^\n]*\]\s*\n)+")
+# Keep titles, quoted examples and query strings out of intent classification.
+# The original text stays intact in both the model prompt and the transcript.
+_QUOTED_PAYLOAD_RE = re.compile(r"""«[^«»]*»|„[^„“]*“|“[^“”]*”|"[^"]*"|(?<!\w)'[^']*'(?!\w)""")
+_REQUEST_PREFIX_RE = re.compile(r"^(?:(?:теперь|тогда|пожалуйста|отдельно|да|please|now)[, ]+)+", re.I)
 _NON_MUTATION_ADVICE_RE = re.compile(
     r"(?:без\s+сохранени|не\s+сохраня|не\s+создава|ничего\s+не\s+меня|пока\s+не\s+меня|"
     r"только\s+совет|просто\s+посовету|\bне\s+(?:переимен|измен|обнов|публику|опублик|удаля|удали|сохрани|создай)|"
     r"do\s+not\s+save|don't\s+save|don't\s+create|advice\s+only)",
     re.IGNORECASE,
 )
-_NO_LAUNCH_RE = re.compile(r"\b(?:без\s+запуск|не\s+запус|without\s+(?:running|launching)|don't\s+run)", re.I)
+_NO_LAUNCH_RE = re.compile(
+    r"\b(?:без\s+(?:\w+\s+){0,2}запуск|не\s+(?:\w+\s+){0,2}запус|without\s+(?:running|launching)|don't\s+run)", re.I
+)
+_SAVE_REQUEST_RE = re.compile(r"^(?:сохрани(?:те)?|опубликуй(?:те)?|save|publish)\b", re.I)
+_LAUNCH_WITH_SAVE_RE = re.compile(
+    r"(?:[,.;]|\b(?:и|затем|потом|and|then))\s*(?:(?:сразу|тут же|немедленно|затем|потом|then)\s+)*"
+    r"(?:запусти(?:те)?|выполни(?:те)?|run|launch)\b|\bс\s+(?:немедленным\s+)?запуском\b",
+    re.I,
+)
 _END_ADVICE_RE = re.compile(
     r"^(?:(?:спасибо|нет)[,!\s]+)?(?:совет\s+больше\s+не\s+нужен|(?:закончим|заверши|закончи|прекрати)\s+"
     r"(?:обсуждение|консультацию|планирование)|отказываюсь\s+от\s+предложения|отмени\s+предложение|"
@@ -1387,28 +1399,24 @@ _END_ADVICE_RE = re.compile(
     re.I,
 )
 _EXPLICIT_MUTATION_RE = re.compile(
-    r"^(?:(?:теперь|пожалуйста|отдельно|да)[, ]+)*(?:"
     r"(?:измени|обнови|замени|поменяй)\s+(?:поисковые\s+)?запросы\b|"
     r"(?:дай|выдай|предоставь|отзови)\b.{1,80}\b(?:право|права|доступ)\b|"
-    r"(?:добавь|создай|подключи|отключи|включи)\s+(?:новый\s+)?источник\b)|"
+    r"(?:добавь|создай|подключи|отключи|включи)\s+(?:новый\s+)?источник\b|"
+    r"(?:собери(?:те)?|collect)\b.{0,60}\b(?:данн|источник|контент|пост|новост|материал|source|data)|"
     r"(?:переименуй|измени\s+(?:название|описание|срок|приоритет|статус|задач|черновик|план)|"
     r"обнови\s+(?:задач|название|описание|срок|приоритет|статус|черновик)|"
-    r"создай\s+(?:новую\s+)?задач|сохрани\b|"
-    r"опубликуй|(?<!не )запусти\b|поставь\s+расписание|"
+    r"создай(?:те)?\s+(?:новую\s+)?задач|запусти(?:те)?\b|поставь\s+расписание|"
     r"(?:закрой|заверши|открой|приостанови|возобнови)\s+задач|отмени\s+запуск|"
     r"примени\s+(?:шаблон|изменения)|удали\s+(?:задач|источник)|"
-    r"\b(?:rename|create|update|delete|save|publish|run)\s+(?:(?:a|the)\s+)?(?:task|plan|draft)\b)",
+    r"\b(?:rename|create|update|delete|run)\s+(?:(?:a|the)\s+)?(?:task|plan|draft)\b)",
     re.IGNORECASE,
 )
 _ADVISORY_REQUEST_RE = re.compile(
-    r"(?:одна\s+задача\s+или\s+цепочк|одной\s+задачей\s+или|разби(?:ть|вать)\s+(?:эту\s+задачу\s+)?на\s+цепочк|"
-    r"стоит\s+ли\s+(?:разби|раздел|остав)|лучше\s+одна\s+задача\s+или|"
-    r"(?:как\s+)?(?:разби(?:ть|вать)|разделить|разбей|раздели)\b.{0,160}\b(?:задач|этап|шаг|цепочк)|"
-    r"(?:как|зачем)\s+(?:мне\s+)?(?:разбить|разделить|составить\s+план)|"
-    r"как\s+лучше\s+(?:построить|организовать|разбить|спланировать|настроить)|"
-    r"(?:подскажи|посоветуй|предложи)\b[^\n]{0,80}(?:задач|цепочк|шаг|структур|план|как\s+лучше)|"
-    r"one\s+task\s+or\s+(?:a\s+)?chain|split\b.{0,160}\b(?:chain|tasks|steps)|how\s+should\s+(?:i|we)\s+structure)",
-    re.IGNORECASE,
+    r"^(?:как\w*|что|чем|зачем|почему|кто|где|когда|сколько|стоит ли|нужно ли|можно ли|"
+    r"нужен совет|посоветуй|предложи|подскажи|объясни|поясни|расскажи|разбей|раздели|проверь(?:те)?|проверить|"
+    r"how|what|why|which|should|advise|suggest|split|check)\b|"
+    r"\b(?:одна задача или|одной задачей или|one task or|разбить на цепочк|разделить на шаги)",
+    re.I,
 )
 
 
@@ -1433,7 +1441,8 @@ def _request_text(messages: list[dict[str, Any]], user_request: str | None) -> s
         user_request = next(
             (_extract_user_utterance(m.get("content")) for m in reversed(messages) if m.get("role") == "user"), ""
         )
-    return " ".join(user_request.split())
+    request = _QUOTED_PAYLOAD_RE.sub("…", user_request)
+    return _REQUEST_PREFIX_RE.sub("", " ".join(request.split()))
 
 
 def _advisory_active(session: Any) -> bool:
@@ -1448,12 +1457,13 @@ def _is_advisory_turn(
     if seed_reply is not None:
         return False
     utterance = _request_text(messages, user_request)
-    if _NON_MUTATION_ADVICE_RE.search(utterance) or _ADVISORY_REQUEST_RE.search(utterance):
+    if re.search(r"\?(?:\s|$|[?!])", utterance) or _NON_MUTATION_ADVICE_RE.search(utterance):
         return True
-    if _EXPLICIT_MUTATION_RE.search(utterance):
+    # A verb mentioned in a question or example cannot end a consultation.
+    # Conversely, a title may itself be a question in a direct create command.
+    if _SAVE_REQUEST_RE.match(utterance) or _EXPLICIT_MUTATION_RE.match(utterance):
         return False
-    # A request to check a business outcome doesn't authorize a task write.
-    if re.search(r"\b(?:проверь(?:те)?|проверить|check)\b", utterance, re.I) or _NO_LAUNCH_RE.search(utterance):
+    if _ADVISORY_REQUEST_RE.search(utterance) or _NO_LAUNCH_RE.search(utterance):
         return True
     return _advisory_active(session)
 
@@ -1660,7 +1670,10 @@ async def _run_tool_loop(
     reply: Optional[str] = seed_reply
     request = _request_text(messages, user_request) if seed_reply is None else ""
     advisory_turn = _is_advisory_turn(session, messages, user_request=request, seed_reply=seed_reply)
-    no_launch = no_launch or bool(_NO_LAUNCH_RE.search(request))
+    # Saving alone never implies a launch. Carry this restriction through the
+    # confirmation continuation just like an explicit prohibition.
+    if _NO_LAUNCH_RE.search(request) or (_SAVE_REQUEST_RE.match(request) and not _LAUNCH_WITH_SAVE_RE.search(request)):
+        no_launch = True
     # Declining a proposal cannot authorize a write on the cancellation turn.
     keep_advice = advisory_turn and not _END_ADVICE_RE.fullmatch(request)
     # Keep revisions read-only across text-only replies and history trimming.

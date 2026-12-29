@@ -32,13 +32,30 @@ def upgrade():
         sa.Column("applied_key", sa.String(128)),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.ForeignKeyConstraint(("tenant_id", "contact_id"), (f"{S}.contacts.tenant_id", f"{S}.contacts.id"), ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(("tenant_id", "connection_id"), (f"{S}.workspace_connections.tenant_id", f"{S}.workspace_connections.id"), ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(("tenant_id", "message_id"), (f"{S}.unified_messages.tenant_id", f"{S}.unified_messages.id"), ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ("tenant_id", "contact_id"), (f"{S}.contacts.tenant_id", f"{S}.contacts.id"), ondelete="CASCADE"
+        ),
+        sa.ForeignKeyConstraint(
+            ("tenant_id", "connection_id"),
+            (f"{S}.workspace_connections.tenant_id", f"{S}.workspace_connections.id"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("tenant_id", "message_id"),
+            (f"{S}.unified_messages.tenant_id", f"{S}.unified_messages.id"),
+            ondelete="CASCADE",
+        ),
         sa.CheckConstraint("state IN ('pending', 'applied', 'revoked')", name="ck_shared_contact_profile_state"),
         schema=S,
     )
-    op.create_index("uq_shared_profile_live_evidence", "shared_contact_profiles", ["tenant_id", "connection_id", "peer_key"], schema=S, unique=True, postgresql_where=sa.text("state IN ('pending','applied')"))
+    op.create_index(
+        "uq_shared_profile_live_evidence",
+        "shared_contact_profiles",
+        ["tenant_id", "connection_id", "peer_key"],
+        schema=S,
+        unique=True,
+        postgresql_where=sa.text("state IN ('pending','applied')"),
+    )
     op.create_index("ix_shared_profile_contact", "shared_contact_profiles", ["tenant_id", "contact_id"], schema=S)
 
 

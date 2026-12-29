@@ -243,6 +243,9 @@ class BitrixSyncService:
                 )
             ).scalar_one_or_none()
 
+        if contact_row is not None and contact_row.workspace_shared:
+            return contact_row.id, [], []
+
         if contact_row is not None and contact_row.merged_into_id is not None:
             # Never overwrite a contact that was merged into another record; keep reference stable.
             return contact_row.id, [], []

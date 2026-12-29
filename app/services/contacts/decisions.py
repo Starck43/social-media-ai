@@ -10,6 +10,7 @@ from app.core.access_catalog import workspace_grants
 from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeDecision, SharedContactProfile
 from app.models.communications.message import ContactChannelStat, MessageThread, UnifiedMessage
 from app.models.crm.entity import CrmEntity
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.contacts.reconcile import merge_contacts
 from app.services.workspace.task_surface import actor_identity
 from app.types import ActionType
@@ -33,7 +34,11 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
     if any(type(cid) is not int or cid <= 0 for cid in (source, target)) or source == target:
         raise ContactDecisionUnavailable("contact_decision_unavailable")
     ids = (source, target)
-    stmt = select(Contact).where(Contact.tenant_id == tenant, Contact.id.in_(ids)).order_by(Contact.id)
+    stmt = (
+        select(Contact)
+        .where(Contact.tenant_id == tenant, Contact.id.in_(ids), workspace_contact_predicate())
+        .order_by(Contact.id)
+    )
     if lock:
         stmt = stmt.with_for_update()
     contacts = {row.id: row for row in (await session.scalars(stmt)).all()}

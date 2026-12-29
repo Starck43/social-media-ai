@@ -22,6 +22,7 @@ from app.models.integrations.connection import WorkspaceConnection
 from app.models.managers.contact_manager import ContactUnavailable, require_contact_permission
 from app.models.managers.unified_message_manager import require_message_permission
 from app.services.communications.history_intake import HistoryUnavailable, bot_membership, history_binding
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.contacts.identity import identity_index
 from app.services.task_source_eligibility import eligible_connection
 from app.services.workspace.task_surface import actor_identity
@@ -204,6 +205,20 @@ async def contact_page(session, contact_id, *, channel=None, limit=50, before_id
     ).scalar_one_or_none()
     if contact is None:
         raise ContactUnavailable("Contact unavailable")
+
+    # Do not disclose private aggregate existence from a guessed numeric ID.
+    shared = await session.scalar(
+        select(Contact.id).where(Contact.id == contact_id, Contact.tenant_id == tenant, workspace_contact_predicate())
+    )
+    if shared is None:
+        admitted = (
+            _candidates(tenant, actor)
+            .where(UnifiedMessage.contact_id == contact_id)
+            .order_by(UnifiedMessage.id.desc())
+            .limit(100)
+        )
+        if not await _linked(session, tenant, (await session.execute(admitted)).all()):
+            raise ContactUnavailable("Contact unavailable")
 
     scope = tenant, actor, contact_id, channel
     m = UnifiedMessage

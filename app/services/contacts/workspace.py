@@ -1,5 +1,6 @@
 """Explicit contact projections shared by HTTP and privacy export."""
 
+from app.core.config import settings
 from app.core.database import async_session_maker, with_db_session
 from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeJournal
 from app.models.managers.contact_manager import ContactUnavailable, require_contact_permission
@@ -67,7 +68,7 @@ async def list_contacts(*, limit=50, before_id=None):
 
 
 async def contact_detail(contact_id, *, session=None, action=ActionType.VIEW):
-    if session is None:
+    if session is None and settings.CONTACT_PROFILE_SHARING_ENABLED:
         async with async_session_maker() as local_session:
             return await contact_detail(contact_id, session=local_session, action=action)
     tenant = require_contact_permission(action)
@@ -90,7 +91,11 @@ async def contact_detail(contact_id, *, session=None, action=ActionType.VIEW):
 
     return {
         **contact_dict(row),
-        "shared_profiles": await projected_shared_profiles(session, contact_id, action=action),
+        **(
+            {"shared_profiles": await projected_shared_profiles(session, contact_id, action=action)}
+            if settings.CONTACT_PROFILE_SHARING_ENABLED
+            else {}
+        ),
         "identities": [identity_dict(item) for item in identities],
         "consents": [consent_dict(item) for item in consents],
     }
@@ -119,7 +124,10 @@ class ContactPrivacy:
             .order_by(ContactMergeJournal.id)
             .all()
         )
-        visible_contacts = await Contact.objects.filter(workspace_contact_predicate(), tenant_id=tenant, session=session).all()
+        journal_contacts = {cid for item in rows for cid in (item.source_contact_id, item.target_contact_id)}
+        visible_contacts = await Contact.objects.filter(
+            workspace_contact_predicate(), tenant_id=tenant, id__in=journal_contacts, session=session
+        ).all()
         visible_ids = {item.id for item in visible_contacts}
         data["merge_journal"] = [
             {

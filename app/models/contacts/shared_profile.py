@@ -27,7 +27,9 @@ class SharedContactProfile(Base, TenantScopedMixin, TimestampMixin):
         CheckConstraint("state IN ('pending', 'applied', 'revoked')", name="ck_shared_contact_profile_state"),
         Index(
             "uq_shared_profile_live_evidence",
-            "tenant_id", "connection_id", "peer_key",
+            "tenant_id",
+            "connection_id",
+            "peer_key",
             unique=True,
             postgresql_where=text("state IN ('pending','applied')"),
         ),

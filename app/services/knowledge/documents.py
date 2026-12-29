@@ -471,10 +471,15 @@ class DocumentService:
                 get_current_user(), "contact", ActionType.VIEW
             ):
                 raise PermissionError("document_contact_denied")
+            from app.services.contacts.audience import workspace_contact_predicate
+
             contact = await session.scalar(
                 select(Contact.id)
                 .where(
-                    Contact.tenant_id == identity[0], Contact.id == data.contact_id, Contact.merged_into_id.is_(None)
+                    Contact.tenant_id == identity[0],
+                    Contact.id == data.contact_id,
+                    Contact.merged_into_id.is_(None),
+                    workspace_contact_predicate(),
                 )
                 .with_for_update(read=True)
             )

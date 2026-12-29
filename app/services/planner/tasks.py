@@ -13,6 +13,7 @@ from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import Contact, Tenant, TenantUser, User, WorkspaceRole
 from app.models.planner import PlannerTask, Task
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.planner.contracts import CompleteOut, TaskCreate, TaskOut, TaskReschedule, TaskUpdate
 from app.services.planner.recurrence import next_occurrence, occurrence_key
 from app.types import ActionType
@@ -151,7 +152,12 @@ class PlannerService:
     async def _active_contact(self, session, tenant_id, contact_id):
         return await session.scalar(
             select(Contact.id)
-            .where(Contact.tenant_id == tenant_id, Contact.id == contact_id, Contact.merged_into_id.is_(None))
+            .where(
+                Contact.tenant_id == tenant_id,
+                Contact.id == contact_id,
+                Contact.merged_into_id.is_(None),
+                workspace_contact_predicate(),
+            )
             .with_for_update(read=True)
         )
 

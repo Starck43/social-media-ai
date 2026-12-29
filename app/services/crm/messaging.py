@@ -53,6 +53,7 @@ from app.services.communications.outbox_store import (
 )
 from app.services.communications.outbox_store import rollup as outbox_rollup
 from app.services.communications.outbox_store import target_item as outbox_target_item
+from app.services.contacts.audience import workspace_contact_predicate
 
 UTC = timezone.utc
 ALLOWED_DELIVERY_CHANNELS: tuple[str, ...] = ("email", "telegram", "max")
@@ -667,6 +668,7 @@ class CrmMessagingService:
             await session.execute(
                 select(Contact).where(
                     Contact.id == row.contact_id,
+                    workspace_contact_predicate(),
                     Contact.tenant_id == tenant_id,
                 )
             )
@@ -955,6 +957,7 @@ class CrmMessagingService:
                     select(Contact).where(
                         Contact.tenant_id == tenant_id,
                         Contact.id.in_(dedup_contact_ids),
+                        workspace_contact_predicate(),
                         Contact.merged_into_id.is_(None),
                     )
                 )

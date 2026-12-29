@@ -19,8 +19,8 @@ from .communications import router as communications_router
 from .connections import router as connections_router
 from .connector_accounts import router as connector_accounts_router
 from .contact_create import router as contact_create_router
-from .contacts import router as contacts_router
 from .contact_profiles import router as contact_profiles_router
+from .contacts import router as contacts_router
 from .dashboard import router as dashboard_router
 from .deps import pending_approvals_badge
 from .digests import router as digests_router

@@ -30,6 +30,7 @@ from app.services.communications.vk_history import (
     vk_history_grant,
     vk_history_row_scope,
 )
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.task_parameters import parse_step_parameters
 from app.services.task_source_eligibility import eligible_connection
@@ -158,6 +159,7 @@ async def group_connected_messages(session, context, step, inputs, resources):
         select(ContactIdentity.id).where(
             ContactIdentity.tenant_id == context.tenant_id,
             ContactIdentity.contact_id == UnifiedMessage.contact_id,
+            ContactIdentity.connection_id == UnifiedMessage.connection_id,
             ContactIdentity.verified.is_(True),
         )
     )
@@ -617,6 +619,7 @@ async def triage_messages(session, context, step, inputs, resources):
                         select(Contact).where(
                             Contact.tenant_id == context.tenant_id,
                             Contact.id == any_(cast(contact_ids, ARRAY(Integer))),
+                            workspace_contact_predicate(),
                         )
                     )
                 ).all():

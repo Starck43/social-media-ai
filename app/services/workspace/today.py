@@ -613,8 +613,11 @@ class TodayRepository:
 
     async def contact_standings(self, workspace_id, ids):
         from app.models import Contact
+        from app.services.contacts.audience import workspace_contact_predicate
 
-        contacts = await Contact.objects.filter(tenant_id=workspace_id, id__in=list(ids)).all()
+        contacts = await Contact.objects.filter(
+            workspace_contact_predicate(), tenant_id=workspace_id, id__in=list(ids)
+        ).all()
         return {c.id: c.standing for c in contacts if c.tenant_id == workspace_id}
 
     async def unread_threads(

@@ -3,7 +3,7 @@
 {% block title %}Контакты — AI Assistant{% endblock %}
 {% block page_heading %}Контакты{% endblock %}
 {% block page_actions %}
-{% if perms and perms.can('contact', 'update') and perms.can('unifiedmessage', 'view') %}
+{% if profile_sharing_enabled|default(false) and perms and perms.can('contact', 'update') and perms.can('unifiedmessage', 'view') %}
 <a class="ui-button" href="/web/contacts/profiles">Подключить профиль</a>
 {% endif %}
 {% if perms and perms.can('contact', 'view') and perms.can('contact', 'create') %}
@@ -40,6 +40,6 @@
     {'items': items, 'next_before_id': next_before_id},
     can_update=can_update,
     can_view_history=perms and perms.can('unifiedmessage', 'view') and perms.can('botaction', 'view'),
-    csrf=csrf
+    csrf=csrf, can_view_profiles=profile_sharing_enabled|default(false)
 ) }}
 {% endblock %}

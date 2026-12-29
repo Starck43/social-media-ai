@@ -56,6 +56,28 @@ async def browser_folders(
     )
 
 
+@router.get("/selection-context")
+async def selection_context(request: Request):
+    """Revalidate the current Settings principal without inspecting any device folder or scan."""
+    from app.integrations.catalog.task_capabilities import connector_product_capabilities
+    from app.models.managers.workspace_connection_manager import _authorize
+    from app.services.tenancy.entitlements import decide
+    from app.core.database import async_session_maker
+
+    tenant_id, user_id = _actor(request)
+    tenant = getattr(request.state, "tenant", None)
+    if request.query_params or tenant is None or tenant.id != tenant_id:
+        raise HTTPException(403, headers=_PRIVATE)
+    if not decide(tenant, connector_product_capabilities("local_gateway")).allowed:
+        raise HTTPException(403, headers=_PRIVATE)
+    try:
+        async with async_session_maker() as session, session.begin():
+            await _authorize(session, tenant_id, user_id, write=True, require_source_view=True)
+    except PermissionError:
+        raise HTTPException(403, headers=_PRIVATE) from None
+    return JSONResponse({"tenant_id": tenant_id, "user_id": user_id}, headers=_PRIVATE)
+
+
 @router.get("/status")
 async def status(request: Request):
     tenant_id, user_id = _actor(request)

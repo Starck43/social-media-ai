@@ -177,7 +177,7 @@ class ContactManager(BaseManager):
         if source_native_id is not None and (not isinstance(source_native_id, str) or len(source_native_id) > 512):
             raise ValueError("Invalid source identifier")
         await self._locked(contact_id, session)
-        if connection_id is not None:
+        if connection_id is not None or verified or source_native_id is not None or kind not in {"email", "phone"}:
             raise ContactUnavailable("Connection profile requires an explicit grant")
         row = ContactIdentity(
             tenant_id=tenant,

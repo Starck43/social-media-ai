@@ -557,3 +557,61 @@ def test_p14_t02_pii_registry_includes_crm_entities() -> None:
     assert ("crm_entities", "title_encrypted") in registered
     assert ("crm_entities", "personal_fields_encrypted") in registered
     assert ("crm_entities", "custom_fields_encrypted") in registered
+
+
+@pytest.mark.asyncio
+async def test_crm_contact_import_never_adopts_or_overwrites_manual_aggregate():
+    from app.services.contacts.identity import identity_values
+
+    session = FakeCrmSyncSession()
+    service = BitrixSyncService()
+    manual = Contact(tenant_id=10, workspace_shared=True, display_name_encrypted="Manual name")
+    session.add(manual)
+    session.add(
+        ContactIdentity(
+            tenant_id=10,
+            contact_id=manual.id,
+            kind="email",
+            **identity_values("email", "same@example.invalid"),
+        )
+    )
+    arguments = dict(
+        tenant_id=10,
+        connection_id=12,
+        entity_kind="contact",
+        external_id="99",
+        title="Imported name",
+        birthday=None,
+        birthday_has_year=False,
+        anniversary=None,
+        anniversary_has_year=False,
+        notes="Provider comment",
+        emails=["same@example.invalid"],
+        phones=[],
+    )
+    imported_id, _, _ = await service._upsert_contact_and_identities(session, **arguments, existing_contact_id=None)
+    assert imported_id != manual.id
+    assert session.contacts[imported_id].workspace_shared is False
+    assert manual.display_name_encrypted == "Manual name" and manual.notes_encrypted is None
+    before = {identity.id: identity.contact_id for identity in session.identities.values()}
+    assert await service._upsert_contact_and_identities(session, **arguments, existing_contact_id=manual.id) == (
+        None,
+        [],
+        [],
+    )
+    assert {identity.id: identity.contact_id for identity in session.identities.values()} == before
+    assert manual.workspace_shared and manual.display_name_encrypted == "Manual name" and manual.notes_encrypted is None
+
+
+def test_workspace_contact_audience_never_infers_local_provenance_from_missing_crm_links():
+    from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.contacts.audience import workspace_contact_predicate
+
+    sql = str(select(Contact.id).where(workspace_contact_predicate()).compile(dialect=postgresql.dialect()))
+    assert "workspace_shared IS true" in sql
+    assert "source_native_id_encrypted IS NOT NULL" in sql
+    assert "connection_id IS NOT NULL" in sql
+    assert "verified IS true" in sql
+    assert "crm_entities.contact_id" in sql

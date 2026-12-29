@@ -49,7 +49,7 @@
             "web_mode", "web_query", "web_urls", "web_max_results", "web_fetch_top_n",
             "web_max_bytes", "web_timeout_seconds", "web_save_evidence",
             "web_data_boundary", "web_scenario_id", "web_target_brands", "web_target_competitors", "web_target_hashtags", "web_target_influencer_names", "web_target_keywords_list", "web_target_topic_list", "web_result_hint",
-            "disk_key", "disk_limit",
+            "disk_key", "disk_limit", "disk_draft",
             "work_scope", "work_status", "work_query", "work_max_items",
             "task_type", "platform", "platforms", "source_ids", "usernames",
             "queries", "queries_match", "city", "city_id",

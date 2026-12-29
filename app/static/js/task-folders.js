@@ -24,13 +24,14 @@
     async function choose(input) {
         const connectionId = input.dataset.connection;
         const snapshot = generation;
+        const draft = panel.querySelector("[name=disk_draft]");
         let view;
         async function send({action, signal, choices = [], choice = "", offset = 0}) {
             const response = await fetch("/web/tasks/folders/" + connectionId + "/select", {
                 method: "POST", redirect: "error", mode: "same-origin", signal,
                 body: new URLSearchParams({
                     _csrf: form.elements.namedItem("_csrf").value, task_id: panel.dataset.task,
-                    key: input.value, action, access: "list", scope: view?.scope || "",
+                    draft: view?.draft || draft.value, key: input.value, action, access: "list", scope: view?.scope || "",
                     browser: view?.csrf || "", choices: JSON.stringify(choices), choice, offset,
                 }),
             });
@@ -45,6 +46,7 @@
             },
         });
         if (refs?.length && snapshot === generation && applicable() && panel.contains(input)) {
+            draft.value = view.draft;
             input.checked = true;
             input.dispatchEvent(new Event("change", {bubbles: true}));
         }

@@ -1,5 +1,6 @@
 """LIST-only adapter between the task editor and the shared folder dialog."""
 
+import hashlib
 import json
 import re
 import secrets
@@ -9,6 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.integrations.file_workspace.yandex_disk import MetadataError
+from app.models import WorkspaceConnection
+from app.models.managers.file_catalog_manager import _policy_key
 from app.models.managers.workspace_connection_manager import ConnectionDenied
 from app.services.file_workspace.action_forms import action_token
 from app.services.file_workspace.folder_permissions import FolderPolicyConflict, FolderPolicyInputError
@@ -25,7 +28,48 @@ from app.web.folder_permissions import _selection_response
 from app.web.task_editor import _allowed, execution_plan_service, task_service
 
 
+async def _stamp(session, identity, task_id, revision, connection_id, key, draft):
+    row = await session.get(WorkspaceConnection, connection_id, populate_existing=True)
+    if row is None:
+        raise ConnectionDenied()
+    payload = [*identity[:2], task_id, revision, connection_id, key, draft, _policy_key(row.config)]
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+async def require_confirmed(session, identity, task_id, folders, form, browser_session):
+    """Existing pins survive edits. Only new Yandex inputs require a recent dialog return."""
+    from app.web.task_editor import _decode_editor_plan
+
+    revision = "new"
+    existing = []
+    if task_id:
+        task = await task_service._task(session, task_id, identity)
+        if task.owner_user_id != identity[1]:
+            raise PermissionError("task_update_denied")
+        stored = await execution_plan_service._revision(session, task)
+        revision = str(stored.revision if stored else 0)
+        existing = _decode_editor_plan(stored).get("disk_key", [])
+        if isinstance(existing, str):
+            existing = [existing]
+    for folder in folders:
+        if folder["provider"] != "yandex_disk" or folder["disk_key"] in existing:
+            continue
+        stamp = await _stamp(
+            session,
+            identity,
+            task_id,
+            revision,
+            folder["binding"]["resource_id"],
+            folder["disk_key"],
+            form.get("disk_draft", ""),
+        )
+        if stamp not in (browser_session or {}).get("task_folder_returns", []):
+            raise ValueError("disk_folder_required")
+
+
 async def picker(request: Request, connection_id: int, form):
+    if any(not isinstance(value, str) or len(value) > 2048 for value in form.values()):
+        raise HTTPException(400)
     actor = request.state.web_user
     tenant_id = request.state.tenant_id
     action = form.get("action")
@@ -45,13 +89,16 @@ async def picker(request: Request, connection_id: int, form):
     if not re.fullmatch(r"[a-f0-9]{32}", scope):
         raise HTTPException(403)
     args = dict(tenant_id=tenant_id, actor_id=actor.id, connection_id=connection_id)
-    browser = action_token(
-        request.session, f"task-list:{settings.SECRET_KEY}:{scope}:{task_id}:{form['key']}", **args, object_id=1
-    )
-    if action != "open" and not secrets.compare_digest(browser.encode(), form.get("browser", "").encode()):
+    draft = form.get("draft", "")
+    if action == "open" and not draft:
+        draft = secrets.token_hex(16)
+    if not re.fullmatch(r"[a-f0-9]{32}", draft):
         raise HTTPException(403)
+    stamp = ""
+    browser = form.get("browser", "")
 
     async def load_scope(session, *, tenant_id, actor_id, connection_id):
+        nonlocal stamp, browser
         identity = await task_service.action_actor(session, ActionType.UPDATE)
         if (
             identity[:2] != (tenant_id, actor_id)
@@ -80,13 +127,28 @@ async def picker(request: Request, connection_id: int, form):
             and row["binding"]["resource_id"] == connection_id
             and row["disk_key"] == form["key"]
         )
-        return TaskFolderScope(revision, bindings)
+        if not bindings:
+            raise ConnectionDenied()
+        stamp = await _stamp(session, identity, task_id, revision, connection_id, form["key"], draft)
+        expected = action_token(
+            request.session,
+            f"task-list:{settings.SECRET_KEY}:{scope}:{stamp}",
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            connection_id=connection_id,
+            object_id=1,
+        )
+        if action == "open":
+            browser = expected
+        elif not secrets.compare_digest(expected.encode(), browser.encode()):
+            raise ConnectionDenied()
+        return TaskFolderScope(stamp, bindings)
 
-    args.update(browser=browser, caller=TaskFolderCaller(scope, load_scope))
+    args.update(browser=scope if action == "open" else browser, caller=TaskFolderCaller(scope, load_scope))
     try:
         if action == "open":
             view = await task_folder_scope(**args)
-            return _selection_response(dict(view, csrf=browser, scope=scope))
+            return _selection_response(dict(view, csrf=browser, scope=scope, draft=draft))
         if action == "list":
             if not re.fullmatch(r"[0-9]{1,6}", form.get("offset", "")):
                 raise HTTPException(400)
@@ -97,6 +159,8 @@ async def picker(request: Request, connection_id: int, form):
         selection = await return_folder_choices(**args, tokens=tokens, access="list")
         if [disk_choice_key(b) for b in selection.bindings] != [form["key"]]:
             raise ConnectionDenied()
+        receipts = request.session.get("task_folder_returns", [])
+        request.session["task_folder_returns"] = [r for r in receipts if r != stamp][-15:] + [stamp]
         return _selection_response({"refs": selection.refs})
     except (
         ConnectionDenied,

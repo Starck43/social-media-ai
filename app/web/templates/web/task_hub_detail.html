@@ -737,6 +737,7 @@
                             <dt>Источник</dt>
                             <dd>
                                 {% if task.get('sources') and not plan_values.get('plan_readonly') %}{{ task_source_list(task.sources) }}{% else %}Папка диска недоступна{% endif %}
+                                {% if plan_values.get('disk_missing') or plan_values.get('plan_readonly') %}<p role="status">Запуск недоступен. Переподключите диск или выберите другую папку.</p>{% endif %}
                                 {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
                                 <div class="task-panel-actions">
                                     {% if folder_editor %}<button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden aria-expanded="false" aria-controls="task-type-sidebar">{{ icon('folder') }}<span>Настроить источники</span></button>{% endif %}

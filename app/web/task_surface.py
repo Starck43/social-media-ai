@@ -246,7 +246,7 @@ async def task_folder_selection(request: Request, connection_id: int):
 
     form = await request.form()
     _form_checked(request, form)
-    return await picker(request,connection_id,form)
+    return await picker(request, connection_id, form)
 
 
 @router.get("/tasks/eligible-sources")
@@ -868,7 +868,7 @@ async def task_hub_edit(
                     session=session,
                 )
             if form.get("has_inline_plan") == "1":
-                await save_inline_plan_if_changed(session, task_id, form)
+                await save_inline_plan_if_changed(session, task_id, form, browser_session=request.session)
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
     except PlannerUnavailable:
@@ -1571,6 +1571,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
                 session,
                 task,
                 form,
+                browser_session=request.session,
                 confirmation=confirmation_token if (intent == "publish" and confirmation_token) else None,
                 direct_publish=(intent == "publish" and not confirmation_token),
             )
@@ -2293,7 +2294,14 @@ async def task_quick_create_post(
                         session=session,
                     )
                     task = task.model_copy(update={"version": version})
-                preview = await prepare_plan(session, task, form, direct_publish=(intent == "publish"))
+                preview = await prepare_plan(
+                    session,
+                    task,
+                    form,
+                    direct_publish=(intent == "publish"),
+                    browser_session=request.session,
+                    creating=True,
+                )
             if intent == "publish":
                 add_flash(request, "success", "Задача и настройки выполнения сохранены.")
                 if parent and not embedded:

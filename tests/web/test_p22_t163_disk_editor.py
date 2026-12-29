@@ -216,6 +216,16 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
             submit = page.locator('[data-task-step="schedule"] [value="publish"]')
             await expect(submit).to_be_visible()
             body = await submit.evaluate("b => new URLSearchParams(new FormData(b.form,b)).toString()")
+            if provider == "yandex_disk":
+                from urllib.parse import parse_qs
+
+                original = parse_qs(body)["disk_draft"][0]
+                denied = await client.post(
+                    "/web/tasks/new",
+                    content=body.replace(original, "0" * 32),
+                    headers={"content-type": "application/x-www-form-urlencoded"},
+                )
+                assert denied.status_code != 303
             saved = await client.post(
                 "/web/tasks/new", content=body, headers={"content-type": "application/x-www-form-urlencoded"}
             )
@@ -240,12 +250,47 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
             card = f"http://testserver/web/tasks/{task_id}?edit=1{embedded}"
             await page.goto(card)
             link = page.get_by_role("link", name="Настроить папку диска")
-            await expect(page.locator("[data-folder-fallback]")).to_have_attribute("href", f"/web/tasks/{task_id}/automation?step=documents{embedded}")
+            await expect(page.locator("[data-folder-fallback]")).to_have_attribute(
+                "href", f"/web/tasks/{task_id}/automation?step=documents{embedded}"
+            )
             await page.locator("[data-type-toggle]").click()
             panel = page.locator("[data-type-sidebar] [data-folder-panel]")
             await expect(panel).to_be_visible()
             await expect(panel.locator('[name="disk_key"]')).to_be_checked()
             await expect(panel.locator('[name="disk_limit"]')).to_have_value("17")
+            if provider == "yandex_disk":
+                with workspace.scope():
+                    extra = await create_mailru_connection(
+                        tenant_id=tenant, actor_id=workspace.user.id, root="/extra", secret='["extra@mail.ru","test"]'
+                    )
+                await panel.locator("[data-refresh-disks]").click()
+                await panel.get_by_text("/extra", exact=False).click()
+                await expect(panel.locator("[data-disk-selected] input")).to_have_count(2)
+
+                async def save_panel():
+                    action, payload = await page.locator("#task-edit").evaluate(
+                        "f=>[f.action,new URLSearchParams(new FormData(f)).toString()]"
+                    )
+                    result = await client.post(
+                        action, content=payload, headers={"content-type": "application/x-www-form-urlencoded"}
+                    )
+                    assert result.status_code == 303
+
+                await save_panel()
+                with workspace.scope():
+                    _, saved_fields = await load_editor_task(task_id)
+                    assert saved_fields["disk_key"][0] == fields["disk_key"] and len(saved_fields["disk_key"]) == 2
+                await page.goto(card)
+                await page.locator("[data-type-toggle]").click()
+                await panel.get_by_text("/extra", exact=False).click()
+                await save_panel()
+                with workspace.scope():
+                    _, saved_fields = await load_editor_task(task_id)
+                    assert saved_fields["disk_key"] == fields["disk_key"]
+                    assert len((await eligible_sources("documents"))["sources"]) == 2
+                    await workspace_connections.disable(
+                        tenant_id=tenant, actor_id=workspace.user.id, connection_id=extra["id"]
+                    )
             with workspace.scope():
                 await workspace_connections.disable(
                     tenant_id=tenant, actor_id=workspace.user.id, connection_id=conn["id"]

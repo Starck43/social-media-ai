@@ -65,7 +65,7 @@
 {% set collaborator_participants = participants | selectattr('role', 'equalto', 'collaborator') | list %}
 {% set collaborators = collaborator_participants | map(attribute='username') | list %}
 {% set selected_collaborators = values.getlist('collaborator_ids') if values.getlist is defined else (values.get('collaborator_ids') if values.get('collaborator_ids') is iterable and values.get('collaborator_ids') is not string else (collaborator_participants | map(attribute='user_id') | map('string') | list)) %}
-{% set req_edit = (request is defined and request.query_params.get('edit') == '1') or (edit_step | default('') == 'main') %}
+{% set req_edit = (request is defined and request.query_params.get('edit') == '1') or (edit_step | default('') in ('main', 'timing')) %}
 {% set req_manage = (request is defined and request.query_params.get('tab') == 'manage') or (edit_step | default('') == 'manage') %}
 {% set req_results = (request is defined and request.query_params.get('tab') == 'results') or (edit_step | default('') == 'results') %}
 {% set default_tab = 'results' if (req_results and not is_new_assist) else ('edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage'))) %}
@@ -882,11 +882,11 @@
             </div>
             {% endif %}
             {% if 'reopen' in refs and not editable %}
-            <form data-limited-edit method="post" action="/web/tasks/{{ task.id }}/deadline" class="task-editor-actions">
+            <form data-limited-edit method="post" action="/web/tasks/{{ task.id }}/deadline{{ _emb_q }}" class="task-editor-actions">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_version" value="{{ task.version }}">
-                <label>Новый срок <input class="ui-control" type="date" name="due_date" value="{{ task.due_input }}"></label>
-                <label>Время <input class="ui-control" type="time" name="due_time" value="{{ task.due_time_input }}"></label>
+                <label>Новый срок <input class="ui-control" type="date" name="due_date" value="{{ values.get('due_date', task.due_input) }}"></label>
+                <label>Время <input class="ui-control" type="time" name="due_time" value="{{ values.get('due_time', task.due_time_input) }}"></label>
                 <button class="ui-control" type="submit">Сохранить срок</button>
             </form>
             {% endif %}

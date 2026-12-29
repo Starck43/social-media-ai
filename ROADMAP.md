@@ -25,7 +25,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### W3 · Drafts, picker, scheduler and documents
 
-- [P23-T07](docs/tasks/p23-t07.md) Agent creates linked drafts on approval — **READY** · Astra (local, drafts) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · Agent · needs T01 + T05
+- [P23-T07](docs/tasks/p23-t07.md) Agent creates linked drafts on approval — **IN_PROGRESS** · Astra (local, drafts) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · Agent · needs T01 + T05
 - [P23-T08](docs/tasks/p23-t08.md) Source picker in create and edit — **IN_PROGRESS** · Remote agent (task editor) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · UI · needs T02 + T03 + T04
 - [P23-T09](docs/tasks/p23-t09.md) Run prerequisites, decisions and recovery — **READY** · Astra (local, scheduler) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W3 · Scheduler · needs T05 + T06
 - [P23-T10](docs/tasks/p23-t10.md) Document chains from agent evidence — **IN_PROGRESS** · Antigravity Orchestrator (Opus 5.5 exec) · [dialogue](conversation://46b37f2d-487a-4639-8a6e-df1be9ff2b5c) · `P1` · `C4` · W3 · Documents · needs T06

@@ -474,3 +474,35 @@ async def test_join_ignores_only_decision_excluded_unconfirmed_draft(workspace, 
         assert run.task_id == join.id
     else:
         assert not await _runs(draft, join)
+
+
+@pytest.mark.parametrize("automated", [True, False])
+async def test_manual_completion_cannot_reuse_run_before_linking(workspace, monkeypatch, automated):
+    plan, calls = await _mail(workspace, monkeypatch)
+    success = {"requires": "success"}
+    with workspace.scope():
+        gate = await task_service.create(CreateTask(title="Still pending"))
+        if automated:
+            branch = await _publish(plan, "Previously run")
+            await task_run_service.admit_manual(branch.id, expected_revision=1, request_key="before-linking")
+        else:
+            branch = await task_service.create(CreateTask(title="Manual branch"))
+    if automated:
+        (run,) = await _runs(branch)
+        assert await _dispatch(run) == "done" and calls == ["INBOX"]
+    with workspace.scope():
+        branch = await _link(await task_service.get(branch.id), (gate, success))
+        await task_service.complete(branch.id, branch.version)
+        join = await _link(await _publish(plan, "Join"), (await task_service.get(branch.id), success))
+        await _confirm(join)
+    await _tick(workspace)
+    assert not await _runs(join)
+    with workspace.scope():
+        await task_service.complete(gate.id, gate.version)
+    await _tick(workspace)
+    if automated:
+        assert not await _runs(join)
+        assert len(await _runs(branch)) == 1
+    else:
+        (admitted,) = await _runs(join)
+        assert admitted.status == "pending"

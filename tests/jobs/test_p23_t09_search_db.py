@@ -94,7 +94,10 @@ async def test_one_shot_search_keeps_verified_reconnect(search, monkeypatch, sta
             calls.append(method)
             return {"error": {"error_code": 5, "error_msg": "synthetic denial"}}
 
-        assert (await _tick(search))["enqueued"] == 1
+        first_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        async with async_session_maker() as db, db.begin():
+            (await db.get(TaskTrigger, search.trigger)).next_due_at = first_at
+        assert (await _tick(search, first_at))["enqueued"] == 1
         (run,) = await _jobs(search)
         with monkeypatch.context() as patch:
             patch.setattr(BaseClient, "_make_request", deny)
@@ -108,6 +111,13 @@ async def test_one_shot_search_keeps_verified_reconnect(search, monkeypatch, sta
     assert sum(result["enqueued"] for result in ticks) == 1
     runs = await _jobs(search)
     assert len(runs) == (2 if stage == "worker" else 1)
+    if stage == "worker":
+        async with async_session_maker() as db:
+            failed = await db.get(TaskSearchBatch, runs[0].id)
+            child = await db.get(TaskSearchBatch, runs[-1].id)
+            assert child.parent_id == failed.run_id
+            assert child.snapshot["target"] == failed.snapshot["target"] == first_at.isoformat()
+            assert child.snapshot["start"] == failed.snapshot["start"]
     assert await _execute(search, runs[-1]) == "done"
     assert search.reads == [("wall.get", "test-rotated")]
     assert (await _tick(search, datetime.now(timezone.utc) + timedelta(hours=1)))["enqueued"] == 0

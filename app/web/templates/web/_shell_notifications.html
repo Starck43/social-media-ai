@@ -71,7 +71,7 @@
                                     <span :data-service-state="n.state === 'reauth' ? 'renew' : 'new'" x-text="n.state === 'reauth' ? 'Обновить доступ' : 'Подключить'"></span>
                                 </button>
                                 <template x-if="n.kind === 'browser_folder'">
-                                    <a class="ui-button ui-button-soft mt-1" :href="n.destination" target="_blank" rel="noopener">Открыть папку</a>
+                                    <button type="button" class="ui-button ui-button-soft mt-1" :data-browser-folder="n.folder_id" :data-browser-task="n.task_id">Открыть папку</button>
                                 </template>
                                 <form x-show="n.kind === 'notification' && n.destination && n.action !== 'none'" method="post" :action="n.destination">
                                     <input type="hidden" name="_csrf" value="{{ csrf }}">

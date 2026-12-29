@@ -7,6 +7,7 @@ so templates never call into session internals.
 
 from __future__ import annotations
 
+import secrets
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -344,6 +345,20 @@ def render(request: Request, name: str, status_code: int = 200, **extra: Any):
         for key, value in section_panel_meta(section_key).items():
             context.setdefault(key, value)
         context.setdefault("connector_states", {})
+    # The browser folder dialog shares the signed-in shell. Only our local
+    # scripts and the explicitly pinned shell libraries can run alongside it.
+    nonce = secrets.token_urlsafe(24) if context.get("user") and context.get("tenant") else None
+    context["shell_nonce"] = nonce
     response = templates.TemplateResponse(request=request, name=name, context=context, status_code=status_code)
+    if nonce:
+        response.headers["Referrer-Policy"] = "no-referrer"
+        # Alpine evaluates expressions. Existing inline form handlers are allowed
+        # separately from script elements. Embedded task chat is same-origin.
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; "
+            f"script-src 'self' 'nonce-{nonce}' 'unsafe-eval'; script-src-attr 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
+            "media-src 'self' blob: https:; connect-src 'self'"
+        )
     response.headers["Cache-Control"] = "private, no-store"
     return response

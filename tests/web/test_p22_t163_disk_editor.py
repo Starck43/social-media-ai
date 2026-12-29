@@ -159,6 +159,15 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
 
         async def serve(route):
             request = route.request
+            if request.resource_type == "script" and urlsplit(request.url).hostname != "testserver":
+                # A substituted CDN response must not execute beside local files.
+                assert not request.headers.get("referer")
+                await route.fulfill(
+                    content_type="application/javascript",
+                    headers={"Access-Control-Allow-Origin": "*"},
+                    body="window.untrustedScriptRan = true",
+                )
+                return
             if urlsplit(request.url).hostname != "testserver" or (
                 request.method != "GET" and "/tasks/folders/" not in request.url
             ):
@@ -171,7 +180,13 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
                 request.method, request.url, headers=headers, content=request.post_data_buffer
             )
             await route.fulfill(
-                status=response.status_code, content_type=response.headers.get("content-type"), body=response.content
+                status=response.status_code,
+                headers={
+                    k: v
+                    for k, v in response.headers.items()
+                    if k in {"content-type", "content-security-policy", "referrer-policy"}
+                },
+                body=response.content,
             )
 
         async with async_playwright() as pw:
@@ -181,6 +196,10 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
             await page.route("**/*", serve)
             response = await page.goto("http://testserver/web/tasks/new")
             assert response.status == 200
+            assert "script-src 'self'" in response.headers["content-security-policy"]
+            assert response.headers["referrer-policy"] == "no-referrer"
+            assert await page.locator("script[integrity]").count() >= 3
+            assert not await page.evaluate("Boolean(window.untrustedScriptRan)")
             await page.evaluate("theme => document.documentElement.classList.toggle('dark', theme === 'dark')", theme)
             await page.fill("#create-title", "Disk test")
             await page.click('[aria-label="Мастер настройки"]')

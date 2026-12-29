@@ -35,6 +35,9 @@
         {% endfor %}
         <button type="button" class="ui-button ui-button-quiet" data-refresh-disks>Обновить список</button>
     </div>
+    {% if task is defined and task and task.get('can_scan_folder') and task.id == picker_id and values.get('task_type') == 'documents' and not values.get('plan_readonly') %}
+    {% include "web/_task_device_action.html" %}
+    {% endif %}
     <label class="task-editor-label">Лимит объектов на папку за запуск
         <input class="ui-control task-editor-input" type="number" name="disk_limit" required min="1" max="1000" value="{{ values.get('disk_limit', '100') }}">
     </label>

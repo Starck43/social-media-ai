@@ -31,6 +31,7 @@
 {% set has_type_settings = folder_editor or (social_instruction_action and not plan_values.get('plan_readonly')) %}
 {% set editor_draft = task.get('editor_draft') or {} %}
 {% set has_draft = editor_draft | length > 0 %}
+{% set device_draft = editable and task.get('can_scan_folder') and task.get('can_edit_plan') and not plan_values and editor_draft.get('task_type') == 'documents' %}
 {% set draft_error = editor_draft.get('last_error', '') %}
 {% set has_configured_plan = plan_values | length > 0 %}
 {% set can_plan_event = event_context|default(false) and editable and task.status in ('todo', 'in_progress')
@@ -111,7 +112,7 @@
 {% block page_context %}{% if not embedded_editor %}{% include "web/_task_header_pills.html" %}{% endif %}{% endblock %}
 
 {% block extra_head %}
-{% if folder_editor %}{% include "web/_task_folder_assets.html" %}{% endif %}
+{% if folder_editor or device_draft %}{% include "web/_task_folder_assets.html" %}{% endif %}
 {% if has_source_launcher %}
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
@@ -144,7 +145,7 @@
 {% endblock %}
 
 {% block content %}
-{% if folder_editor %}{% include "web/_task_folder_dialog.html" %}{% endif %}
+{% if folder_editor or device_draft %}{% include "web/_task_folder_dialog.html" %}{% endif %}
 {% if embedded_editor %}
 <style>
     body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }
@@ -743,9 +744,6 @@
                                 <div class="task-panel-actions">
                                     {% if folder_editor %}<button type="button" class="task-methodology-toggle-btn" data-type-toggle data-task-resource-open="disk.list_folder" hidden aria-expanded="false" aria-controls="task-type-sidebar">{{ icon('folder') }}<span>Настроить источники</span></button>{% endif %}
                                     <a class="ui-control" {% if folder_editor %}data-folder-fallback{% endif %} href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить папку диска</span></a>
-                                    {% if task.get('can_scan_folder') and not plan_values.get('plan_readonly') %}
-                                    <a class="ui-button ui-button-quiet" href="/web/browser-folders?task_id={{ task.id }}" target="_blank" rel="noopener">{{ icon('folder') }}<span>Поиск на локальном диске</span></a>
-                                    {% endif %}
                                 </div>
                             </dd>
                         </div>
@@ -837,6 +835,7 @@
                     <div class="task-draft-notice" data-task-draft-notice>
                         <p class="task-editor-meta"><strong>Сохранён незавершённый черновик настройки.</strong> Продолжите в мастере настройки или передайте черновик агенту — он подхватит указанные параметры.</p>
                         {% if editor_draft.get('task_type') == 'documents' %}
+                        {% if device_draft %}{% include "web/_task_device_action.html" %}{% endif %}
                         <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">Для запуска выберите папку</a>
                         {% endif %}
                         {% if draft_error %}

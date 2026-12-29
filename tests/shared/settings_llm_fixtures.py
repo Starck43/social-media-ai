@@ -84,7 +84,7 @@ def catalog_context(mode="catalog"):
 def render(mode):
     html = BASE["environment"]().get_template("web/settings.html").render(**catalog_context(mode))
     return (
-        html.replace("https://cdn.tailwindcss.com", "http://fixture.test/static/vendor/tailwind.js")
+        html.replace("https://cdn.tailwindcss.com/3.4.17", "http://fixture.test/static/vendor/tailwind.js")
         .replace("https://unpkg.com/htmx.org@1.9.12", "http://fixture.test/static/vendor/htmx.js")
         .replace(
             "https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js",

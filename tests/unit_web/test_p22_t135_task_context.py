@@ -37,7 +37,9 @@ def render(
         static_v=lambda path: f"/static/{path}",
         url_for=lambda name, **kw: f"/static/{kw['path']}",
         section="tasks",
-        request=SimpleNamespace(query_params=query or {"edit": "1"}),
+        request=SimpleNamespace(
+            query_params=query or {"edit": "1"}, state=SimpleNamespace(tenant_id=2, web_user=SimpleNamespace(id=1))
+        ),
         csrf="fixture-csrf",
         user=shell_user(id=1, username="test"),
         tenant=SimpleNamespace(id=2, name="Тестовое пространство"),

@@ -79,6 +79,16 @@ def _criteria(window, effective_at):
     return ("SINCE", imap_date(start), "BEFORE", imap_date(end + timedelta(days=1)))
 
 
+def _check_imap_denial(status, response):
+    if status == "OK":
+        return
+    for value in response or ():
+        if isinstance(value, bytes) and value.upper().startswith((b"[NOPERM]", b"[AUTHORIZATIONFAILED]")):
+            raise ImapSyncError("folder_access_denied")
+        if isinstance(value, bytes) and value.upper().startswith((b"[AUTHENTICATIONFAILED]", b"[EXPIRED]")):
+            raise ImapSyncError("authentication_failed")
+
+
 def _read_folder(provider, login, password, folder, limit, criteria):
     """Fetch only the newest matching UIDs in the selected folder without changing flags."""
     client = _open_pinned_imap_client(provider, login, password)
@@ -91,6 +101,7 @@ def _read_folder(provider, login, password, folder, limit, criteria):
         if not isinstance(validity, bytes) or not validity.isdigit() or int(validity) <= 0:
             raise ImapSyncError("invalid_uidvalidity")
         status, response = client.uid("SEARCH", None, *criteria)
+        _check_imap_denial(status, response)
         if status != "OK" or not response or not isinstance(response[0], bytes):
             raise ImapSyncError("header_search_failed")
         raw_ids = response[0].split()
@@ -105,6 +116,7 @@ def _read_folder(provider, login, password, folder, limit, criteria):
         for start in range(0, len(uids), 32):
             batch = uids[start : start + 32]
             status, data = client.uid("FETCH", ",".join(map(str, batch)), _HEADER)
+            _check_imap_denial(status, data)
             if status != "OK":
                 raise ImapSyncError("header_fetch_failed")
             fetched = set()
@@ -204,7 +216,10 @@ async def read_headers(session, context, step, inputs, resources):
     )
     if not ciphertext:
         raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
-    password = decrypt_secret(ciphertext)
+    try:
+        password = decrypt_secret(ciphertext)
+    except (ValueError, RuntimeError):
+        raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id) from None
     if not password:
         raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
     login = str((connection.config or {}).get("account_login") or connection.account_key)

@@ -648,7 +648,7 @@ async def _execute_step(claim, plan, methodology, step, search=None):
                 outcome["truncated"] = True
         elif step.operation == "disk.list_folder":
             outputs.pop("$disk", None)
-            current.checkpoint_encrypted = _encrypted_checkpoint(outputs)
+            current.checkpoint_encrypted = _encrypted_checkpoint(outputs) if outputs else None
         result = {**(current.result or {}), "steps": steps}
         if output is not None and plan.effect_preview is None and output.evidence is not None:
             _record_evidence(result, step, output.evidence)
@@ -690,11 +690,7 @@ async def handle_task_run(_payload):
                 item["status"] == "unavailable"
                 or item.get("truncated")
                 or any(
-                    (
-                        source.get("refresh") == "reader_required"
-                        or source.get("status") == "unavailable"
-                        or source.get("truncated") is True
-                    )
+                    (source.get("refresh") == "reader_required" or source.get("status") == "unavailable")
                     for source in item.get("sources", [])
                 )
                 for item in steps.values()

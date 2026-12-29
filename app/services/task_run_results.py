@@ -285,7 +285,9 @@ async def visible_provenance(session, run, identity):
             continue
         folders = json.loads(decrypt_pii(evidence[step.name])) if step.name in evidence else []
         disk = {item["binding"]: item for item in folders}
-        for name in step.bindings:
+        selected = set(step.bindings)
+        order = [name for name in bindings if name in selected]
+        for index, name in enumerate(order):
             binding = bindings[name]
             if name not in allowed:
                 resolved = await resolve_task_resource(
@@ -324,9 +326,8 @@ async def visible_provenance(session, run, identity):
                 if connection is None or _policy_key(connection.config) != folder["policy"]:
                     continue
             entries = outcome.get("sources", [])
-            index = [b.name for b in plan.bindings if b.name in step.bindings].index(name)
             coverage = entries[index] if index < len(entries) else folder
-            if not coverage:
+            if not coverage or (coverage["admitted"] and not folder.get("policy")):
                 continue
             sources.append(
                 {

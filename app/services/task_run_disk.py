@@ -220,10 +220,23 @@ async def list_disk_folder(_session, context, step, _inputs, resources) -> StepO
         if entry["status"] == "unavailable":
             denied = entry["error"] in {"policy_revoked", "reauthorization_required"}
             if denied or step.on_failure != "continue_partial":
-                raise TaskStepUnavailable(entry["error"], coverage=tuple(coverage), authorization=denied)
+                # Preserve the historic first failure code if every attempted
+                # folder failed. The authorization flag still forces a hard stop.
+                code = (
+                    coverage[0]["error"]
+                    if all(item["status"] == "unavailable" for item in coverage)
+                    else entry["error"]
+                )
+                raise TaskStepUnavailable(code, coverage=tuple(coverage), authorization=denied)
 
     if all(entry["status"] == "unavailable" for entry in coverage):
         raise TaskStepUnavailable(coverage[0]["error"], coverage=tuple(coverage))
 
     total_admitted = sum(entry["admitted"] for entry in coverage)
-    return StepOutput(output=coverage, count=total_admitted, coverage=tuple(coverage), evidence=folders)
+    return StepOutput(
+        output=coverage,
+        count=total_admitted,
+        coverage=tuple(coverage),
+        evidence=folders,
+        truncated=any(entry["truncated"] for entry in coverage),
+    )

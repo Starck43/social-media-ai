@@ -71,7 +71,7 @@ async def _mail(workspace, monkeypatch, *, error=None):
         assert password == "synthetic"
         assert login in {"synthetic@example.invalid", "second@example.invalid"}
         calls.append(provider)
-        if provider == "mailru_mail" and error:
+        if provider == "mailru_mail" and error and error != "noperm":
             raise ImapSyncError(error)
         client = MagicMock()
         client.select.return_value = "OK", []
@@ -80,6 +80,8 @@ async def _mail(workspace, monkeypatch, *, error=None):
         def uid(command, arg, *args):
             client.select.assert_called_once_with('"INBOX"', readonly=True)
             if command == "SEARCH":
+                if error == "noperm" and provider == "mailru_mail":
+                    return "NO", [b"[NOPERM] synthetic refusal"]
                 return "OK", [b"1 2"]
             assert command == "FETCH" and "BODY.PEEK[HEADER.FIELDS" in args[0]
             header = b"From: Test <private@example.invalid>\r\nSubject: secret subject\r\nMessage-ID: <same>\r\n"
@@ -151,6 +153,7 @@ async def test_mail_identity_overlap_and_revoked_viewer(workspace, monkeypatch):
         ("service_unavailable", "continue_partial", "done"),
         ("service_unavailable", "stop", "failed"),
         ("authentication_failed", "continue_partial", "failed"),
+        ("noperm", "continue_partial", "failed"),
     ],
 )
 async def test_missing_mail_producer(workspace, monkeypatch, error, policy, expected):

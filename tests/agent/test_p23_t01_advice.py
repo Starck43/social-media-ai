@@ -1242,6 +1242,7 @@ async def test_explicit_save_cannot_stage_a_launch(monkeypatch, request_text):
         "Измени поисковые запросы задачи на договоры и счета.",
         "Дай Марии право запуска задачи.",
         "Добавь источник @orders.",
+        "Собери данные из источника №23.",
     ],
 )
 async def test_explicit_commands_recover_normal_tools_after_a_revision(monkeypatch, command):
@@ -1286,3 +1287,58 @@ async def test_decline_ends_the_exchange_without_authorizing_writes(monkeypatch)
     assert "advisory_exchange_active" not in session.state
     await _run_loop(session, [{"role": "user", "content": "Добавь источник."}], actor)
     assert "work_task_edit" in recorded["chat_specs"][-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "allow_create"),
+    [
+        ("Какие шаги нужны, чтобы оценить остатки и оплату?", False),
+        ("В какой последовательности оценивать остатки и оплату?", False),
+        ("Что означает «Создай задачу»?", False),
+        ("Как согласовать оплату без внешней системы", False),
+        ("Создай задачу „Как составить план продаж“.", True),
+        ("Создай задачу «Какие шаги нужны для проверки?»", True),
+        ('Создай задачу "Не сохраняй черновик".', True),
+    ],
+)
+async def test_question_and_command_payload_are_distinct(monkeypatch, text, allow_create):
+    actor = _actor(is_owner=True)
+    session = _FakeSession()
+    call = {"id": "first", "name": "work_task_create", "arguments": {"task": {"title": "Как составить план продаж"}}}
+    recorded = _patch_loop_boundaries(monkeypatch, actor, [{"tool_calls": [call]}, {"content": "Предлагаю два шага."}])
+    await _run_loop(session, [{"role": "user", "content": text}], actor)
+    assert ("work_task_create" in recorded["chat_specs"][0]) is allow_create
+    if allow_create:
+        assert session.state["pending_confirmation"]["args"] == call["arguments"]
+    else:
+        assert "pending_confirmation" not in session.state and not recorded["pending_writes"]
+        assert any("advisory_write_blocked" in row["content"] for row in session.history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "launch"),
+    [
+        ("Сохрани план без немедленного запуска.", False),
+        ("Сохрани план.", False),
+        ("Сохрани план «Запусти задачу».", False),
+        ("Сохрани план и не запускай его сейчас.", False),
+        ("Сохрани план и сразу запусти задачу.", True),
+    ],
+)
+async def test_save_requires_positive_launch_intent(monkeypatch, text, launch):
+    from app.services.planner import canonical_tasks
+
+    actor = _actor(is_owner=True)
+    session = _FakeSession(chat_id="task:17:10")
+    monkeypatch.setattr(canonical_tasks.task_service, "get", lambda task_id: _async_val(SimpleNamespace(version=3)))
+    args = {"task_id": 17, "expected_version": 3, "plan": {"version": 1}, "launch_request_key": "manual"}
+    call = {"id": "publish-run", "name": "work_task_publish", "arguments": args}
+    recorded = _patch_loop_boundaries(monkeypatch, actor, [{"tool_calls": [call]}, {"content": "Уточните план."}])
+    await _run_loop(session, [{"role": "user", "content": text}], actor)
+    if launch:
+        assert session.state["pending_confirmation"]["args"] == args
+    else:
+        assert "pending_confirmation" not in session.state and not recorded["pending_writes"]
+        assert any("launch_blocked" in row["content"] for row in session.history)

@@ -526,9 +526,11 @@ async def eligible_sources(task_kind: str):
     from app.integrations.bitrix24.crm_read import resolve_gate
 
     kind = TaskKind(task_kind)
-    ports = task_source_ports(kind)
-    write_ports = task_source_ports(kind, Direction.WRITE)
-    destinations: list[dict[str, Any]] = [] if not write_ports else []
+    ports = [
+        (key, cap, spec.operation)
+        for spec in task_operations(kind)
+        for key, cap, _ in operation_ports(spec.operation, task_kind=kind)
+    ]
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
         actor = get_current_user()
@@ -538,7 +540,7 @@ async def eligible_sources(task_kind: str):
             "task_kind": kind.value,
             "capabilities": [],
             "sources": [],
-            "destinations": destinations,
+            "destinations": [],
             "operations": [],
             "requires_connection": bool(ports),
             "readiness": "ready",
@@ -596,11 +598,9 @@ async def eligible_sources(task_kind: str):
                         }
                     )
                 if crm_permitted:
-                    crm_ports = [(key, cap, op) for key, cap, op in ports if key == "bitrix24.external_tasks.list"]
-                    if crm_ports:
-                        ext_sources, truncated = await _connection_choices(session, identity, crm_ports)
-                        result["sources"].extend(ext_sources)
-                        result["truncated"] = truncated
+                    ext_sources, truncated = await _connection_choices(session, identity, ports)
+                    result["sources"].extend(ext_sources)
+                    result["truncated"] = truncated
             inventory = await inventory_work_and_calendar_providers(
                 session,
                 tenant_id=identity[0],

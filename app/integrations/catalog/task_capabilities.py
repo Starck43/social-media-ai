@@ -213,7 +213,7 @@ def connector_product_capabilities(platform: str) -> tuple[str, ...]:
 
 
 def task_source_ports(kind: TaskKind, direction: Direction = Direction.READ):
-    """Declared ports, not account discovery, execution grants, or a second registry."""
+    """Connector declarations retained for reading existing plans. Use operation_ports for executable choices."""
     return tuple(
         (key, capability, port.operation)
         for key, capability in CAPABILITIES.items()
@@ -380,6 +380,15 @@ def operation_ports(
         target_op = port.capability_operation or spec.operation
         match_kind = None if port.capability_operation is not None else task_kind
         for key, capability in catalog_entries.items():
-            if capability.supports(target_op, port.resource_kind, direction, task_kind=match_kind):
-                matches.append((key, capability, port))
+            if not capability.supports(target_op, port.resource_kind, direction, task_kind=match_kind):
+                continue
+            if target_op == "crm.read":
+                # Historical plans and direct connector calls may use get/search.
+                # The task worker supplies neither an entity_id nor a search query.
+                from app.integrations.bitrix24.crm_read import READ_OPERATIONS
+
+                read = READ_OPERATIONS.get(key.removeprefix("bitrix24.")) if key.startswith("bitrix24.") else None
+                if read is None or read.one or read.search_filter:
+                    continue
+            matches.append((key, capability, port))
     return tuple(matches)

@@ -203,6 +203,18 @@ async def _account_secret_issue(session, row):
     return ResolutionIssue.REAUTH if exists is None else None
 
 
+def _available_ports(operation, direction, task_kind, operation_specs):
+    ports = task_capabilities.operation_ports(
+        operation, direction, task_kind=task_kind, operation_specs=operation_specs
+    )
+    if any(cap.kind == ResourceKind.CRM for _, cap, _ in ports):
+        from app.integrations.bitrix24.crm_read import resolve_gate
+
+        if not resolve_gate().permitted:
+            return tuple(entry for entry in ports if entry[1].kind != ResourceKind.CRM)
+    return ports
+
+
 async def resolve_task_resource(
     session,
     *,
@@ -232,16 +244,8 @@ async def resolve_task_resource(
         if direction != capability.direction:
             return ResolutionIssue.READ_ONLY
         if operation is not None:
-            allowed_keys = {
-                key
-                for key, _, _ in task_capabilities.operation_ports(
-                    operation,
-                    direction,
-                    task_kind=task_kind,
-                    operation_specs=operation_specs,
-                )
-            }
-            if capability_id not in allowed_keys:
+            ports = _available_ports(operation, direction, task_kind, operation_specs)
+            if not any(key == capability_id for key, _, _ in ports):
                 return ResolutionIssue.UNAVAILABLE
         if (
             selection is None
@@ -278,11 +282,6 @@ async def resolve_task_resource(
                 owner_id=actor_id, device_id=selection.resource_id, roots=(selection.path,)
             )
         elif capability.kind == ResourceKind.CRM:
-            if operation is not None:
-                from app.integrations.bitrix24.crm_read import resolve_gate
-
-                if not resolve_gate().permitted:
-                    return ResolutionIssue.UNAVAILABLE
             if capability.provider not in PROVIDERS:
                 return ResolutionIssue.UNAVAILABLE
             if not isinstance(pin, WorkspaceConnectionPin) or selection.path is not None:
@@ -569,6 +568,7 @@ async def validate_operation_selection(
         ResolutionIssue.UNSUPPORTED: SelectionStatus.UNSUPPORTED_OPERATION,
         ResolutionIssue.UNAVAILABLE: SelectionStatus.UNAVAILABLE,
     }
+    available = _available_ports(operation, direction, task_kind, operation_specs)
     resolve_fn = resolve_task_resource if resolver is None else resolver
     seen_names: set[str] = set()
     resolved_ids: list[str] = []
@@ -607,17 +607,7 @@ async def validate_operation_selection(
                 issue=ResolutionIssue.UNSUPPORTED,
                 failed_binding=item,
             )
-        matching_ports = [
-            port
-            for port in ports
-            if port.direction == direction
-            and capability.supports(
-                port.capability_operation or spec.operation,
-                port.resource_kind,
-                direction,
-                task_kind=None if port.capability_operation is not None else task_kind,
-            )
-        ]
+        matching_ports = [port for key, _, port in available if key == capability_id]
         if not matching_ports:
             return _selection_result(
                 operation,
@@ -636,9 +626,6 @@ async def validate_operation_selection(
             selection=selection,
             canonical_vk=canonical_vk,
             allow_expired_vk=allow_expired_vk,
-            operation=operation,
-            task_kind=task_kind,
-            operation_specs=operation_specs,
         )
         if not isinstance(outcome, ScopedResource):
             return _selection_result(

@@ -17,14 +17,8 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.pii import decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import Direction, ResourceKind
-from app.integrations.task_resources import (
-    ResolutionIssue,
-    ScopedResource,
-    resolve_task_resource,
-    validate_operation_selection,
-)
+from app.integrations.task_resources import ScopedResource, resolve_task_resource
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.progress import current_claim
 from app.models import Job, User
@@ -195,95 +189,39 @@ async def _locked_run(session, claim):
 
 
 def _input_bindings(plan, step, outputs):
-    # The plan is topologically ordered. Walk backwards from this step over
-    # the outputs it will actually use, including their original resources.
-    names = set(step.bindings)
-    upstream = {name for names in step.inputs.values() for name in names if name in outputs}
+    # Walk only the upstream outputs this step consumes. Recheck each binding
+    # against its producer's operation, including when a later step reuses it.
+    upstream = {step.name}
+    operations = {}
     for producer in reversed(plan.steps):
-        if producer.name in upstream:
-            names.update(producer.bindings)
-            upstream.update(name for names in producer.inputs.values() for name in names if name in outputs)
-    return names
+        if producer.name not in upstream:
+            continue
+        # Missing operation metadata must fail closed. None would request an
+        # unrestricted connector-level lookup from resolve_task_resource.
+        operation = getattr(producer, "operation", None) or ""
+        for name in producer.bindings:
+            operations.setdefault(name, set()).add(operation)
+        upstream.update(name for names in producer.inputs.values() for name in names if name in outputs)
+    return operations
 
 
 async def _resolve_bindings(session, run, plan, step, outputs, *, resource_owner=None):
-    from app.services.execution_plan_contracts import Binding
-
-    names = _input_bindings(plan, step, outputs)
-    actor_id = resource_owner or run.principal_id
-    bindings_by_name = {binding.name: binding for binding in plan.bindings}
-
-    async def _worker_resolver(
-        sess,
-        *,
-        tenant_id,
-        actor_id,
-        capability_id,
-        direction,
-        selection,
-        canonical_vk=True,
-        allow_expired_vk=False,
-        operation=None,
-        task_kind=None,
-        operation_specs=None,
-    ):
-        return await resolve_task_resource(
-            sess,
-            tenant_id=tenant_id,
-            actor_id=actor_id,
-            capability_id=capability_id,
-            direction=direction,
-            selection=selection,
-            canonical_vk=canonical_vk,
-            operation=operation,
-        )
-
-    validated_by_name: dict[str, ScopedResource] = {}
-    for producer in plan.steps:
-        op = getattr(producer, "operation", None)
-        producer_names = [name for name in producer.bindings if name in names and name in bindings_by_name]
-        if not producer_names or op not in task_capabilities.OPERATION_SPECS:
-            continue
-        producer_bindings = [bindings_by_name[name] for name in producer_names]
-        if not all(isinstance(item, Binding) for item in producer_bindings):
-            continue
-        check = await validate_operation_selection(
-            session,
-            tenant_id=run.tenant_id,
-            actor_id=actor_id,
-            operation=op,
-            bindings=producer_bindings,
-            direction=Direction.READ,
-            canonical_vk=True,
-            require_name=True,
-            resolver=_worker_resolver,
-        )
-        if not check.runnable:
-            failed = check.failed_binding if check.failed_binding is not None else producer_bindings[0]
-            raise binding_failure(
-                check.issue or ResolutionIssue.UNAVAILABLE,
-                failed.capability,
-                failed.selection(),
-                error_type=TaskRunStopped,
-            )
-        for item, res in zip(producer_bindings, check.resources, strict=True):
-            validated_by_name[item.name] = res
-
+    operations = _input_bindings(plan, step, outputs)
     resources = []
     for binding in plan.bindings:
-        if binding.name not in names:
+        if binding.name not in operations:
             continue
-        resolved = validated_by_name.get(binding.name)
-        if resolved is None:
-            selection = binding.selection()
+        selection = binding.selection()
+        for operation in sorted(operations[binding.name]):
             resolved = await resolve_task_resource(
                 session,
                 tenant_id=run.tenant_id,
-                actor_id=actor_id,
+                actor_id=resource_owner or run.principal_id,
                 capability_id=binding.capability,
                 direction=Direction.READ,
                 selection=selection,
                 canonical_vk=True,
+                operation=operation,
             )
             if not isinstance(resolved, ScopedResource):
                 raise binding_failure(resolved, binding.capability, selection, error_type=TaskRunStopped)

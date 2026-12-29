@@ -5,7 +5,7 @@ import hmac
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from app.core.config import settings
 from app.integrations.catalog.task_capabilities import PinKind
@@ -191,13 +191,14 @@ def binding_identity(binding: object) -> str:
         raise ValueError("invalid_resource_binding")
     if path is not None and (not isinstance(path, str) or len(path) > 1024):
         raise ValueError("invalid_resource_binding")
-    # Validate pin shape before hashing so forged or raw-secret pins are rejected.
-    parse_credential_pin(raw_pin)
+    # Compact VK service pins omit credential_id. Hash the same typed form
+    # as Binding.normalize_pin, including defaults such as credential_id=None.
+    pin = parse_credential_pin(raw_pin)
     canonical = {
         "capability": capability,
         "resource_id": resource_id,
         "path": path,
-        "credential_pin": raw_pin,
+        "credential_pin": asdict(pin) if pin is not None else None,
     }
     payload = json.dumps(canonical, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(b"task-binding-id-v1\0" + payload).hexdigest()

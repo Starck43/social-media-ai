@@ -19,13 +19,9 @@ No open items.
 
 ### Priority P1
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T06 are accepted. Follow the dependencies in each open row.
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T10 are accepted. Follow the dependencies in each open row.
 W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
 Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
-
-#### W3 · Drafts, picker, scheduler and documents
-
-- [P23-T08](docs/tasks/p23-t08.md) Source picker in create and edit — **READY** · Local Codex (task editor) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · UI · needs T02 + T03 + T04
 
 #### W4 · Assisted launch and providers
 

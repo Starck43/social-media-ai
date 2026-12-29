@@ -26,7 +26,6 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 #### W3 · Drafts, picker, scheduler and documents
 
 - [P23-T08](docs/tasks/p23-t08.md) Source picker in create and edit — **IN_PROGRESS** · Local Codex (task editor) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · UI · needs T02 + T03 + T04
-- [P23-T10](docs/tasks/p23-t10.md) Document chains from agent evidence — **IN_PROGRESS** · Antigravity Orchestrator (Opus 5.5 exec) · [dialogue](conversation://46b37f2d-487a-4639-8a6e-df1be9ff2b5c) · `P1` · `C4` · W3 · Documents · needs T06
 
 #### W4 · Assisted launch and providers
 
@@ -134,6 +133,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 * [P22-T92](docs/audit/p22/p22-t92.md) — authorize cloud activation, sync, artifacts, corpus and public migrations separately. Revisit catalog fixture redirect before replay.
 * [P22-T93](docs/audit/p22/p22-t93.md) — require authorization for live accounts, OAuth, activation, CRM writes and public migrations.
 * [P22-T95](docs/audit/p22/p22-t95.md) — authorize draft worker/tool/result wiring, live generation, upload and publication separately.
+* [P23-T10](docs/audit/p23/p23-t10.md#reservations-and-follow-up-hardening) — add defense-in-depth disk `state == "verified"` check and `max_runs=200` UI truncation notice when hardening Documents chains; coordinate structured cross-service transaction keys in T13 if needed beyond explicit deal/invoice IDs.
 
 ## Phase navigation
 

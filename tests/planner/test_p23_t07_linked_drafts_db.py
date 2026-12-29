@@ -1,0 +1,241 @@
+"""Real web conversations, actor refresh, confirmation consumption and atomic PostgreSQL writes."""
+
+from copy import deepcopy
+
+import pytest
+from sqlalchemy import event, func, select, update
+from sqlalchemy.orm import Session
+
+from app.agent import runtime
+from app.agent.quick_replies import split_quick_replies
+from app.agent.tools import ToolConfirmationRequiredError, call_tool
+from app.core.database import async_session_maker
+from app.models import TenantUser
+from app.models.managers.agent_session_manager import agent_sessions
+from app.models.planner import (
+    Task,
+    TaskDependency,
+    TaskParticipant,
+    TaskPlanBinding,
+    TaskPlanRevision,
+    TaskRun,
+    TaskTrigger,
+)
+from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
+from app.services.task_chat import task_chat_service
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+NAME = "task_plan_drafts"
+
+
+def _steps(source_id):
+    return [
+        {
+            "key": "in",
+            "title": "Недостоверное название",
+            "output": "Счета",
+            "result_kind": "collected",
+            "reuse_task_id": source_id,
+        },
+        {
+            "key": "check",
+            "title": "Сверить счета",
+            "output": "Расхождения",
+            "result_kind": "analysis",
+            "depends_on": ["in"],
+        },
+        {"key": "out", "title": "Подготовить сводку", "output": "Сводка", "depends_on": ["check"]},
+    ]
+
+
+async def _chat(workspace, card, source, monkeypatch):
+    uid = workspace.user.id
+    if card:
+        await task_chat_service.ensure_task_conversation(source.id)
+    selector = f"task:{source.id}:{uid}" if card else None
+    requests = []
+    calls = []
+
+    async def model(messages, specs, *, budget=None):
+        names = {schema["function"]["name"] for schema in specs}
+        calls.append(names)
+        assert any(m["role"] == "user" for m in messages) and requests
+        args = requests.pop(0)
+        return {"tool_calls": [{"name": NAME, "arguments": args, "id": f"draft-{len(calls)}"}]}
+
+    monkeypatch.setattr(runtime, "_chat", model)
+
+    async def send(text, args=None):
+        before = len(calls)
+        if args is not None:
+            requests.append(deepcopy(args))
+        result = await runtime.handle_web_message(
+            text, tenant_id=workspace.tenants[0].id, user_id=uid, conversation_chat_id=selector
+        )
+        assert len(calls) == before + int(args is not None)
+        if args is not None:
+            assert NAME in calls[-1] and ("work_task_create" in calls[-1]) is (not card)
+        return result
+
+    async def state():
+        return (await agent_sessions.get(channel="web", chat_id=selector or str(uid))).state
+
+    return send, state
+
+
+async def _inventory(workspace, expected_tasks, expected_links=0):
+    tenant = workspace.tenants[0].id
+    async with async_session_maker() as db:
+        for model, count in (
+            (Task, expected_tasks),
+            (TaskDependency, expected_links),
+            (TaskParticipant, 0),
+            (TaskPlanRevision, 0),
+            (TaskPlanBinding, 0),
+            (TaskTrigger, 0),
+            (TaskRun, 0),
+        ):
+            assert (
+                await db.scalar(select(func.count()).select_from(model).where(model.tenant_id == tenant)) == count
+            ), model
+
+
+def _button(review):
+    _, options = split_quick_replies(review)
+    assert len(options) == 3 and options[-1] == "Отмена" and options[0].startswith("Да, подтверждаю")
+    return options[0]
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_authorized_preview_revise_cancel_and_one_use_confirmation(workspace, monkeypatch, card):
+    with workspace.scope():
+        source = await task_service.create(CreateTask(title="Собрать счета"))
+        send, state = await _chat(workspace, card, source, monkeypatch)
+        args = {"steps": _steps(source.id)}
+        first = await send("Создай связанные черновики без запуска.", args)
+        assert f"№{source.id}" in first and source.title in first and "Недостоверное название" not in first
+        assert "Сверить счета" in first and "Подготовить сводку" in first and "Расхождения" in first
+        assert "без запуска" in first.lower()
+        old = _button(first)
+        with pytest.raises(ToolConfirmationRequiredError):
+            await call_tool(NAME, (await state())["pending_confirmation"]["args"])
+        args["steps"][2]["title"] = "Составить отчёт"
+        revised = await send("Пересобери черновики, замени сводку отчётом.", args)
+        assert "Составить отчёт" in revised and old != _button(revised)
+        await send(old)
+        assert (await state())["pending_confirmation"]["name"] == NAME
+        assert await send("Отмена") == "Отменено."
+        await send(_button(revised))
+        await _inventory(workspace, 1)
+        assert "pending_confirmation" not in await state()
+        review = await send("Создай связанные черновики.", args)
+        approved = _button(review)
+        assert approved != _button(revised)
+        await send(_button(revised))
+        await _inventory(workspace, 1)
+        receipt = await send(approved)
+        assert "создан" in receipt.lower() and "без запуска" in receipt.lower()
+        await send(approved)
+        await _inventory(workspace, 3, 2)
+        assert "pending_confirmation" not in await state() and "task_saved" not in await state()
+        assert (await task_service.get(source.id)) == source
+        tasks = {item.title: item for item in (await task_service.list())["items"]}
+        check, summary = tasks["Сверить счета"], tasks["Составить отчёт"]
+        for task in (check, summary):
+            assert task.visibility == "private" and task.version == 2 and task.status == "todo"
+            assert task.recurrence is None and task.due_at is None and task.due_date is None
+        assert "Расхождения" in check.description
+        async with async_session_maker() as db:
+            edges = await db.scalars(select(TaskDependency).where(TaskDependency.tenant_id == workspace.tenants[0].id))
+            assert {(e.predecessor_id, e.successor_id, e.requires, e.run_id) for e in edges} == {
+                (source.id, check.id, "collected", None),
+                (check.id, summary.id, "analysis", None),
+            }
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_unrelated_graph_forgery_and_cycles_never_stage(workspace, monkeypatch, card):
+    with workspace.scope(1):
+        foreign = await task_service.create(CreateTask(title="Foreign title"))
+    with workspace.scope():
+        source = await task_service.create(CreateTask(title="Счета"))
+        other = await task_service.create(CreateTask(title="Другая задача"))
+        send, state = await _chat(workspace, card, source, monkeypatch)
+        steps = _steps(source.id)
+        cases = [
+            {"steps": _steps(foreign.id)},
+            {"steps": steps, "review": {"versions": {"in": 1}}},
+            {"steps": [*steps, {"key": "side", "title": "Side", "output": "Other"}]},
+            {"steps": [*steps[:2], {**steps[2], "depends_on": ["absent"]}]},
+            {"steps": [steps[0], {**steps[1], "depends_on": ["out", "in"]}, steps[2]]},
+            {"steps": [*steps[:2], {**steps[2], "reuse_task_id": other.id}]},
+            {"steps": [*steps[:2], {**steps[2], "predecessor_id": other.id}]},
+        ]
+        if card:
+            cases.extend(
+                [
+                    {"steps": _steps(other.id)},
+                    {"steps": [{k: v for k, v in steps[0].items() if k != "reuse_task_id"}, *steps[1:]]},
+                ]
+            )
+        for args in cases:
+            reply = await send("Создай связанные черновики.", args)
+            assert "Foreign title" not in reply and "pending_confirmation" not in await state()
+        await _inventory(workspace, 2)
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_stale_final_link_rolls_back_flushed_drafts(workspace, monkeypatch, card):
+    with workspace.scope():
+        source = await task_service.create(CreateTask(title="Счета"))
+        send, state = await _chat(workspace, card, source, monkeypatch)
+        steps = _steps(source.id)
+        # Process the new-to-new link before the link to the existing, now stale card.
+        button = _button(await send("Создай связанные черновики.", {"steps": steps[::-1]}))
+        await task_service.update(
+            source.id, UpdateTask(expected_version=source.version, scope="occurrence", title="New")
+        )
+        flushed = []
+
+        def observe_flush(session, context):
+            flushed.extend(row.id for row in session.new if isinstance(row, Task))
+
+        event.listen(Session, "after_flush", observe_flush)
+        try:
+            result = await send(button)
+        finally:
+            event.remove(Session, "after_flush", observe_flush)
+        assert len(set(flushed)) == 2 and "заново" in result.lower()
+        assert "pending_confirmation" not in await state()
+        await _inventory(workspace, 1)
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_revoked_authority_blocks_pending_chain(workspace, monkeypatch, card):
+    with workspace.scope():
+        source = await task_service.create(CreateTask(title="Счета"))
+        send, state = await _chat(workspace, card, source, monkeypatch)
+        button = _button(await send("Создай связанные черновики.", {"steps": _steps(source.id)}))
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(TenantUser)
+                .where(TenantUser.tenant_id == workspace.tenants[0].id, TenantUser.user_id == workspace.user.id)
+                .values(role_id=workspace.viewer_role, ai_chat_enabled=True)
+            )
+        await send(button)
+        assert "pending_confirmation" not in await state()
+        await _inventory(workspace, 1)
+
+
+async def test_general_chat_can_create_entirely_new_chain(workspace, monkeypatch):
+    with workspace.scope():
+        steps = _steps(None)
+        del steps[0]["reuse_task_id"]
+        steps[0]["title"] = "Собрать счета"
+        send, state = await _chat(workspace, False, None, monkeypatch)
+        review = await send("Создай связанные черновики.", {"steps": steps})
+        await _inventory(workspace, 0)
+        await send(_button(review))
+        await _inventory(workspace, 3, 2)
+        assert "pending_confirmation" not in await state()

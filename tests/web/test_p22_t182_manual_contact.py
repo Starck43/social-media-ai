@@ -12,7 +12,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.admin.csrf import CSRFTokenManager
 from app.services.contacts.manual_create import ManualContactConflict
-from app.web import contact_create
+from app.web import contact_create, contacts
 from tests.shared.template_shell import shell_perms
 
 __source_only__ = True
@@ -22,6 +22,7 @@ __source_only__ = True
 def web(monkeypatch):
     app = FastAPI()
     app.include_router(contact_create.router, prefix="/web")
+    app.include_router(contacts.router, prefix="/web")
     app.mount("/static", StaticFiles(directory=Path(__file__).resolve().parents[2] / "app" / "static"), name="static")
     app.add_middleware(SessionMiddleware, secret_key="synthetic-contact-session")
     app.state.csrf_manager = CSRFTokenManager(secret_key="synthetic-contact-csrf", expire_minutes=60)
@@ -31,6 +32,10 @@ def web(monkeypatch):
         refused = set(request.headers.get("x-fixture-denied", "").split(","))
         request.state.web_perms = shell_perms(can=lambda model, action: model == "contact" and action not in refused)
         return await call_next(request)
+
+    monkeypatch.setattr(contacts, "list_contacts", AsyncMock(return_value={"items": [], "next_before_id": None}))
+    monkeypatch.setattr(contacts, "require_contact_permission", lambda *_: None)
+    monkeypatch.setattr("app.web.section_services.section_service_context", AsyncMock(return_value={}))
 
     write = AsyncMock(return_value=12)
     monkeypatch.setattr(contact_create, "create_manual_contact", write)
@@ -143,7 +148,10 @@ async def test_mobile_manual_form_keyboard_and_rollback_message(web):
             await route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
 
         await page.route("**/*", serve)
-        await page.goto("https://fixture.test/web/contacts/new", wait_until="domcontentloaded")
+        await page.goto("https://fixture.test/web/contacts", wait_until="domcontentloaded")
+        await page.get_by_role("link", name="Создать контакт", exact=True).focus()
+        await page.keyboard.press("Enter")
+        await page.wait_for_url("**/web/contacts/new")
         await page.get_by_label("Имя").fill("Синтетический")
         await page.get_by_label("Email").fill("mobile@example.invalid")
         assert await page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
@@ -154,3 +162,13 @@ async def test_mobile_manual_form_keyboard_and_rollback_message(web):
         assert methods.count("POST") == 1
         write.assert_awaited_once()
         await browser.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("denied", "visible"), [("", True), ("create", False), ("view", False)])
+async def test_directory_create_link_requires_both_permissions(web, denied, visible):
+    app, write = web
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://fixture.test") as client:
+        result = await client.get("/web/contacts", headers={"x-fixture-denied": denied})
+    assert (result.status_code == 200 and 'href="/web/contacts/new"' in result.text) is visible
+    write.assert_not_awaited()

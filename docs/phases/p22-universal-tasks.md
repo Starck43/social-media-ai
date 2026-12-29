@@ -60,7 +60,7 @@ T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration
 
 - [P22-T179](../audit/p22/p22-t179.md) — DONE 2026-12-29. Confirmed participant and search-query edits in CLI and chat (e6e3f70e9).
 
-- [P22-T180](../tasks/p22-t180.md) — Public AI Assistant landing, worked examples, and plan comparison.
+- [P22-T180](../audit/p22/p22-t180.md) — DONE 2026-12-29. Public landing, worked examples and plan limits, with the private app kept at `/web/` ([PR #782](https://github.com/Starck43/social-media-ai/pull/782), merged `bea3c0b0`).
 
 ## Baseline examined for planning
 

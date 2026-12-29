@@ -42,7 +42,6 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### Other P1 work
 
-- [P22-T180](docs/tasks/p22-t180.md) Public AI Assistant landing, worked examples, and plan comparison — **IN_PROGRESS** · Astra (remote) · [owner request](docs/tasks/p22-t180.md#owner-request) · `P1` · `C3`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One operations proof on staging — **BLOCKED** · unassigned · — · `P1` · `C4`

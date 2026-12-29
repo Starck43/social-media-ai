@@ -223,3 +223,121 @@ async def visible_effect_decision(session, run, identity):
     if config.cooldown_seconds is not None:
         limits.append(f"Интервал — {config.cooldown_seconds} с")
     return " ".join([decision, " · ".join(limits)]).strip()
+
+
+async def visible_provenance(session, run, identity):
+    """Opt-in metadata for T09/T10 and T12/T13, after the task visibility gate.
+
+    Example from task_run_service.results(19, include_provenance=True)::
+
+        {"task_id": 5, "revision": 2, "run_id": 19,
+         "sources": [{"step": "in", "binding": "a", "connection_id": 7,
+                      "kind": "mail_folder", "status": "done", "count": 1, "truncated": false}],
+         "groups": [{"step": "group", "records": [
+             {"uidvalidity": 42, "uid": 1, "origins": [{"step": "in", "binding": "a"}]}]}],
+         "files": []}
+
+    Redacted after account revocation::
+
+        {"task_id": 5, "revision": 2, "run_id": 19, "sources": [], "groups": [], "files": []}
+
+    Each origin joins to a pinned source within this run. A file observation
+    number versions catalog metadata only. Neither an object ID nor a UID
+    authorizes opening bytes or disclosing content to a model.
+    """
+    from app.integrations.task_resources import ScopedResource
+    from app.models import WorkspaceConnection
+    from app.models.managers.file_catalog_manager import _policy_key
+
+    sources, groups, files = [], [], []
+    result = {
+        "task_id": run.task_id,
+        "revision": run.revision,
+        "run_id": run.id,
+        "sources": sources,
+        "groups": groups,
+        "files": files,
+    }
+    if run.tenant_id != identity[0] or not _permits(identity, "source", ActionType.VIEW):
+        return result
+    snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+    plan = parse_execution_plan(json.dumps(snapshot["plan"]))
+    steps = (run.result or {}).get("steps", {})
+    evidence = (run.result or {}).get("evidence", {})
+    bindings = {item.name: item for item in plan.bindings}
+    allowed = {}
+    mail = {}
+    for step in plan.steps:
+        outcome = steps.get(step.name, {})
+        if step.operation == "mail.group_by_sender" and step.name in evidence:
+            for group in json.loads(decrypt_pii(evidence[step.name])):
+                records = []
+                for validity, uid, producers in group:
+                    origins = [mail[name] for name in producers if name in mail]
+                    if origins:
+                        records.append({"uidvalidity": validity, "uid": uid, "origins": origins})
+                if records:
+                    groups.append({"step": step.name, "records": records})
+            continue
+        if step.operation not in {"mail.read_headers", "disk.list_folder"} or outcome.get("status") == "previewed":
+            continue
+        if step.operation == "mail.read_headers" and not _permits(identity, "unifiedmessage", ActionType.VIEW):
+            continue
+        folders = json.loads(decrypt_pii(evidence[step.name])) if step.name in evidence else []
+        disk = {item["binding"]: item for item in folders}
+        selected = set(step.bindings)
+        order = [name for name in bindings if name in selected]
+        for index, name in enumerate(order):
+            binding = bindings[name]
+            if name not in allowed:
+                resolved = await resolve_task_resource(
+                    session,
+                    tenant_id=identity[0],
+                    actor_id=identity[1],
+                    capability_id=binding.capability,
+                    direction=Direction.READ,
+                    selection=binding.selection(),
+                    operation=step.operation,
+                )
+                allowed[name] = isinstance(resolved, ScopedResource)
+            if not allowed[name]:
+                continue
+            origin = {"step": step.name, "binding": name}
+            source = {**origin, "connection_id": binding.resource_id, "kind": binding.selection().kind.value}
+            if step.operation == "mail.read_headers":
+                if not outcome:
+                    continue
+                if outcome["status"] == "done":
+                    mail[step.name] = origin
+                sources.append(
+                    {
+                        **source,
+                        "status": outcome["status"],
+                        "count": outcome.get("count", 0),
+                        "truncated": outcome.get("truncated", False),
+                    }
+                )
+                continue
+            folder = disk.get(name, {})
+            # A denied child must not leak through an aggregate count. Hide the
+            # previous observation set on any policy change, even under the same root.
+            if folder.get("policy"):
+                connection = await session.get(WorkspaceConnection, binding.resource_id)
+                if connection is None or _policy_key(connection.config) != folder["policy"]:
+                    continue
+            entries = outcome.get("sources", [])
+            coverage = entries[index] if index < len(entries) else folder
+            if not coverage or (coverage["admitted"] and not folder.get("policy")):
+                continue
+            sources.append(
+                {
+                    **source,
+                    "status": coverage["status"],
+                    "count": coverage["admitted"],
+                    "pages": coverage["pages"],
+                    "truncated": coverage["truncated"],
+                }
+            )
+            for object_id, observation in folder.get("objects", ()):
+                files.append({**origin, "object_id": object_id, "observation": observation})
+    return result

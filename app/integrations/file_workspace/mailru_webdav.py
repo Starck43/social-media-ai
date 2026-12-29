@@ -60,6 +60,12 @@ def _items(content: bytes, requested: tuple[str, ...], policy: ReadOnlyFolderPol
         document = ElementTree.fromstring(xml)
         if document.tag != _DAV + "multistatus":
             raise ValueError
+        # HTTP 207 can mix successes with denied resources or properties.
+        # Check the entire response before accepting any successful propstat.
+        for node in document.iter(_DAV + "status"):
+            status = (node.text or "").split()
+            if len(status) >= 2 and status[0].startswith("HTTP/") and status[1] in {"401", "403"}:
+                raise MetadataError("reauthorization_required")
         entries = []
         seen = set()
         for row in document:

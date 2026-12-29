@@ -983,7 +983,7 @@ async def task_hub_deadline(
             request, task_id, form=form, error="Проверьте дату и время срока.", step="timing", status=422
         )
     add_flash(request, "success", "Срок обновлён. Запуск не начат.")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.post("/tasks/{task_id}/search-batch")

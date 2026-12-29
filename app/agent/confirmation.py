@@ -56,6 +56,8 @@ def _arguments(args: Any) -> bool:
 
 # Retired names remain only for refusing stale requests.
 LEGACY_SCHEDULE_WRITES = frozenset({"task_add", "task_execute_once", "task_update", "task_remove", "task_pause"})
+# Chat-only read-only planning helpers that keep the whole turn strictly advisory.
+ADVISORY_PLANNING_TOOLS = frozenset({"task_plan_advice"})
 
 
 def conversation_task_id(session: Any) -> str | None:
@@ -75,6 +77,12 @@ def task_command_refusal(session: Any, spec: Any, args: dict) -> str | None:
         return None
     if spec.name == "work_task_create":
         return "В чате карточки можно изменить или запустить только эту задачу. Для другой откройте основной чат."
+    if spec.name in ADVISORY_PLANNING_TOOLS:
+        if "task_id" in args and args.get("task_id") is not None:
+            target = args.get("task_id")
+            if type(target) is not int or target < 1 or str(target) != task_id:
+                return "Откройте чат нужной карточки и подготовьте действие заново."
+        return None
     if spec.name == "work_task_instruction_template_preview" or (spec.confirm and spec.name.startswith("work_task_")):
         target = args.get("task_id")
         if type(target) is not int or target < 1 or str(target) != task_id:

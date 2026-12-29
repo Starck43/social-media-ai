@@ -19,21 +19,13 @@ No open items.
 
 ### Priority P1
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · Start T01 first. T02 and T03 can start alongside it.
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01, T02 and T03 are accepted. Follow the dependencies in each open row.
 W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
 Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
-
-#### W1 · Start independently
-
-- [P23-T01](docs/tasks/p23-t01.md) Agent suggests one task or a chain — **IN_PROGRESS** · @Starck43 (remote-lane) · `remote-lane-p23-t01` · `P1` · `C3` · W1 · Agent · needs none
-- [P23-T02](docs/tasks/p23-t02.md) Compatible sources and destinations — **IN_PROGRESS** · @Starck43 (remote-lane) · `remote-lane-p23-t02` · `P1` · `C3` · W1 · Backend · needs none
-- [P23-T03](docs/tasks/p23-t03.md) Task tabs and contextual sidebar — **IN_PROGRESS** · Astra (remote) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · UI · needs none
 
 #### W2 · Access, dependencies and execution
 
 - [P23-T04](docs/tasks/p23-t04.md) Scoped folder access and connector dialogs — **IN_PROGRESS** · Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Connections · Settings independent; task integration needs T02
-- [P23-T05](docs/tasks/p23-t05.md) Task dependencies and previous results — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Planner / DB · needs T01 + T02
-- [P23-T06](docs/tasks/p23-t06.md) Multi-source execution and provenance — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Runtime · needs T02
 
 #### W3 · Drafts, picker, scheduler and documents
 

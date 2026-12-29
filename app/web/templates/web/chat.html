@@ -257,7 +257,9 @@
                             ]">
                             <div x-show="message.role !== 'user'"
                                  class="agent-msg break-words msg-prose"
-                                 x-html="renderMarkdown(message.content || '')"></div>
+                                 x-html="message.confirmation ? renderMarkdown(message.content.slice(0, -message.confirmation.length)) : renderMarkdown(message.content || '')"></div>
+                            <p x-show="message.confirmation" class="whitespace-pre-wrap break-words"
+                               x-text="message.confirmation"></p>
                             <div x-show="message.role === 'user'"
                                  class="whitespace-pre-wrap break-words"
                                  x-text="message.content || ''"></div>

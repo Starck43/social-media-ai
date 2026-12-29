@@ -6,12 +6,12 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 
 ## Plan
 
-1. [P23-T01](../tasks/p23-t01.md) — Agent suggests one task or a chain.
-2. [P23-T02](../tasks/p23-t02.md) — Compatible sources and destinations.
-3. [P23-T03](../tasks/p23-t03.md) — Task tabs and contextual sidebar.
+1. [P23-T01](../audit/p23/p23-t01.md) — DONE 2026-12-29. Chat advice and explicit launch consent (0b3ec3e77).
+2. [P23-T02](../audit/p23/p23-t02.md) — DONE 2026-12-29. Compatible resource selection and execution checks (1de6664ed).
+3. [P23-T03](../audit/p23/p23-t03.md) — DONE 2026-12-29. Task tabs, scoped search and draft protection (f45960619).
 4. [P23-T04](../tasks/p23-t04.md) — Scoped folder access and connector dialogs.
-5. [P23-T05](../tasks/p23-t05.md) — Task dependencies and previous results.
-6. [P23-T06](../tasks/p23-t06.md) — Multi-source execution and provenance.
+5. [P23-T05](../audit/p23/p23-t05.md) — DONE 2026-12-29. Task dependencies, branch decisions and authorized result references (cd161169d).
+6. [P23-T06](../audit/p23/p23-t06.md) — DONE 2026-12-29. Multi-source execution, safe resumption and authorized provenance (bea2ff971).
 7. [P23-T07](../tasks/p23-t07.md) — Agent creates linked drafts on approval.
 8. [P23-T08](../tasks/p23-t08.md) — Source picker in create and edit.
 9. [P23-T09](../tasks/p23-t09.md) — Run prerequisites, decisions and recovery.

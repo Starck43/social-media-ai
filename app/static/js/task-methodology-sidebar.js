@@ -210,10 +210,13 @@
             }
         });
         register(settings, grid.querySelector("[data-type-toggle]"));
-        if (tab === "edit" && ["#task-queries", "#task-search-options"].includes(window.location.hash)) {
+        const hash = window.location.hash;
+        const settingsTarget = hash === "#task-query-editor" && !root.querySelector("#task-query-editor")
+            ? "task-queries" : hash.slice(1);
+        if (tab === "edit" && ["task-queries", "task-search-options"].includes(settingsTarget) && settings.querySelector("#" + settingsTarget)) {
             requestAnimationFrame(() => {
                 showPanel(settings);
-                const target = document.getElementById(window.location.hash.slice(1));
+                const target = document.getElementById(settingsTarget);
                 if (target?.matches("details")) target.open = true;
                 jumpTo(target?.id);
             });

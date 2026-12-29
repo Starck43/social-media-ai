@@ -72,6 +72,7 @@ async def list_owned_folder(
     limit: int = 100,
     provider: str = "yandex_disk",
     verified_binding: tuple[str, dict] | None = None,
+    before_read=None,
 ) -> DiskPage:
     """List an authorized page without changing connection status.
 
@@ -89,6 +90,7 @@ async def list_owned_folder(
         provider=provider,
         verify_root=False,
         verified_binding=verified_binding,
+        before_read=before_read,
     )
 
 
@@ -119,6 +121,7 @@ async def _read_owned_folder(
     provider: str,
     verify_root: bool,
     verified_binding: tuple[str, dict] | None = None,
+    before_read=None,
 ) -> DiskPage:
     """Keep membership and connection locks across the bounded read and any verification write."""
     from app.integrations.file_workspace.mailru_webdav import list_mailru_folder
@@ -161,6 +164,8 @@ async def _read_owned_folder(
             folder = root
         if not policy.permits(folder, FileOperation.LIST):
             raise ConnectionDenied()
+        if before_read is not None:
+            await before_read(session, connection)
         secret = await session.get(WorkspaceConnectionSecret, connection.id)
         if not secret or not secret.secret_encrypted:
             raise ConnectionDenied()

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.agent.confirmation import (
+    ADVISORY_PLANNING_TOOLS,
     LEGACY_SCHEDULE_WRITES,
     confirmed_dispatch_scope,
     conversation_task_id,
@@ -248,6 +249,8 @@ def _format_tool_result(name: str, result: Any) -> str:
 _WORK_TASK_RECEIPTS = {
     "work_task_create": "задача создана",
     "work_task_edit": "задача обновлена",
+    "work_task_set_participant": "участие в задаче обновлено",
+    "work_task_update_queries": "запросы сохранены без запуска, расписание выключено",
     "work_task_editor_draft": "черновик настроек сохранён",
     "work_task_instruction_template_apply": "инструкция обновлена",
     "work_task_publish": "план выполнения сохранён",
@@ -277,6 +280,8 @@ _WORK_TASK_ACTIONS = {
     "work_task_preview": "проверить план задачи",
     "work_task_create": "создать задачу",
     "work_task_edit": "обновить задачу",
+    "work_task_set_participant": "изменить участие в задаче",
+    "work_task_update_queries": "изменить запросы задачи",
     "work_task_editor_draft": "сохранить черновик настроек",
     "work_task_instruction_template_preview": "посмотреть черновик инструкции",
     "work_task_instruction_template_apply": "сохранить инструкцию",
@@ -323,16 +328,72 @@ def _work_task_error_line(name: str, result: dict) -> str:
     return f"Не удалось · {action}: {reason}"
 
 
-def _tool_failure_line(name: str, error: BaseException) -> str:
-    """A task tool's bounded error, without the tool id in the transcript.
+_OTHER_TOOL_ACTIONS = {
+    "source_add": "добавить источник",
+    "source_disable": "отключить источник",
+    "source_enable": "включить источник",
+    "source_delete": "удалить источник",
+    "scenario_create": "создать сценарий",
+    "scenario_update": "изменить сценарий",
+    "scenario_clone": "создать копию сценария",
+    "scenario_delete": "удалить сценарий",
+    "digest_send_now": "отправить сводку",
+    "action_send": "выполнить действие",
+    "llm_provider_add": "добавить провайдера ИИ",
+    "llm_provider_update": "обновить провайдера ИИ",
+    "llm_provider_delete": "удалить провайдера ИИ",
+    "llm_model_add": "добавить модель ИИ",
+    "llm_model_update": "обновить модель ИИ",
+    "llm_model_delete": "удалить модель ИИ",
+}
+_OTHER_TOOL_RECEIPTS = {
+    ("scenario_create", "created"): "сценарий создан",
+    ("scenario_create", "exists"): "сценарий уже существует",
+    ("scenario_update", "updated"): "сценарий обновлён",
+    ("scenario_clone", "created"): "копия сценария создана",
+    ("scenario_delete", "deleted"): "сценарий удалён",
+    ("source_add", "created"): "источник добавлен",
+    ("source_add", "exists"): "источник уже добавлен",
+    ("source_disable", "disabled"): "источник отключён",
+    ("source_enable", "enabled"): "источник включён",
+    ("digest_send_now", "sent"): "сводка отправлена",
+    ("action_send", "sent"): "действие выполнено",
+    ("action_send", "dry_run"): "превью действия готово",
+    ("llm_provider_add", "created"): "провайдер ИИ добавлен",
+    ("llm_provider_update", "updated"): "провайдер ИИ обновлён",
+    ("llm_provider_delete", "deleted"): "провайдер ИИ удалён",
+    ("llm_model_add", "created"): "модель ИИ добавлена",
+    ("llm_model_update", "updated"): "модель ИИ обновлена",
+    ("llm_model_delete", "deleted"): "модель ИИ удалена",
+}
 
-    `call_tool` turns a handler's `{error, code}` envelope into a `ToolError`
-    whose text is the English message. For task tools that text already has a
-    Russian owner-facing equivalent; other tools keep their existing line.
-    """
+
+def _tool_failure_line(name: str, error: BaseException) -> str:
+    """A tool's bounded error, using human Russian labels for known tools."""
     if name.startswith("work_task_"):
         code = _WORK_TASK_ERRORS_BY_MESSAGE.get(str(error))
         return _work_task_error_line(name, {"code": code} if code else {})
+    known_actions = {
+        "source_add": "добавить источник",
+        "source_disable": "отключить источник",
+        "source_enable": "включить источник",
+        "source_delete": "удалить источник",
+        "scenario_create": "создать сценарий",
+        "scenario_update": "изменить сценарий",
+        "scenario_clone": "создать копию сценария",
+        "scenario_delete": "удалить сценарий",
+        "digest_send_now": "отправить сводку",
+        "action_send": "выполнить действие",
+        "llm_provider_add": "добавить провайдера ИИ",
+        "llm_provider_update": "обновить провайдера ИИ",
+        "llm_provider_delete": "удалить провайдера ИИ",
+        "llm_model_add": "добавить модель ИИ",
+        "llm_model_update": "обновить модель ИИ",
+        "llm_model_delete": "удалить модель ИИ",
+    }
+    action = known_actions.get(name)
+    if action:
+        return f"Не удалось · {action}: {error}"
     return f"Ошибка выполнения {name}: {error}"
 
 
@@ -374,6 +435,9 @@ def _done_line(name: str, result: Any, body: str) -> str:
             "exists": "уже есть",
             "saved": "сохранено",
             "sent": "отправлено",
+            "deleted": "удалено",
+            "enabled": "включено",
+            "disabled": "отключено",
         }
         scen = result.get("scenario")
         task_val = result.get("task")
@@ -383,11 +447,13 @@ def _done_line(name: str, result: Any, body: str) -> str:
             or result.get("name")
             or ""
         )
-        label = labels.get(status, status)
-        return f"Готово · {name}: {label}" + (f" «{subject}»" if subject else "")
+        receipt = _OTHER_TOOL_RECEIPTS.get((name, status)) or labels.get(status, "выполнено")
+        return f"Готово · {receipt}" + (f": «{subject}»" if subject else "")
     if isinstance(result, dict) and result.get("error"):
-        return f"Ошибка {name}: {result['error']}"
-    return f"Ошибка выполнения {name}: {body[:500]}"
+        action = _OTHER_TOOL_ACTIONS.get(name, "выполнить действие")
+        return f"Не удалось · {action}: {result['error']}"
+    action = _OTHER_TOOL_ACTIONS.get(name, "выполнить действие")
+    return f"Не удалось · {action}: {body[:500]}"
 
 
 def _join_replies(*parts: Any) -> str:
@@ -536,11 +602,14 @@ def _human_instruction_template_apply(args: dict) -> str:
 
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
+    from app.agent.toolset.work_tasks import participant_review, query_review
     from app.services.collection.source_delete_review import review_message
 
     renderers = {
         "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
         "work_task_edit": lambda a: _human_work_task_edit(a),
+        "work_task_set_participant": participant_review,
+        "work_task_update_queries": query_review,
         "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
         "work_task_instruction_template_apply": _human_instruction_template_apply,
         "work_task_publish": _human_work_task_publish,
@@ -714,6 +783,7 @@ async def handle_web_message(
     attachments: list[dict[str, Any]] | None = None,
     confirm_large_attachments: bool = False,
     conversation_chat_id: str | None = None,
+    user_request: str | None = None,
 ) -> Optional[str]:
     """Run one agent turn for a browser message in the given workspace.
 
@@ -767,6 +837,7 @@ async def handle_web_message(
         attachments=attachment_list,
         confirm_large_attachments=bool(confirm_large_attachments),
         conversation_chat_id=conversation_chat_id,
+        raw={"user_request": user_request},
     )
 
     with tenant_scope(tenant_id):
@@ -819,6 +890,11 @@ async def _handle_in_tenant(inbound: Any, resolution: Any) -> Optional[str]:
 async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: RuntimeIdentity) -> Optional[str]:
     """An admitted turn; routing and the existing injection guard are preserved."""
     text = inbound.text.strip()
+    # Only the web adapter supplies an unwrapped request. Messenger payloads
+    # and attachment contents must never select the action mode.
+    user_request = text
+    if inbound.channel == WEB_CHANNEL:
+        user_request = (getattr(inbound, "raw", None) or {}).get("user_request") or text
     if not text:
         return None
 
@@ -892,7 +968,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
 
         await agent_messages.clear(session.id)
         await _clear_pending(session, expected=pending)
-        await _patch_session_state(session, {"pending_attachment_confirmation": None})
+        await _patch_session_state(session, {"pending_attachment_confirmation": None, "advisory_exchange_active": None})
         try:
             attachment_store.cleanup_actor(tenant_id=resolution.tenant_id, user_id=identity.user_id)
         except Exception:
@@ -947,6 +1023,9 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             if not consumed:
                 return "Подтверждение уже использовано или изменилось. Попросите подготовить действие заново."
             await session.append("user", text)
+            # This one-use intent carries only the original request's continuation.
+            # A decline, replacement or unrelated new turn never reaches this path.
+            resume_options = {"no_launch": True} if pending.get("no_launch") is True else {}
             try:
                 # Consumption awaits storage; reload AFTER it, immediately before effects.
                 fresh = await refresh_runtime_identity(identity)
@@ -974,6 +1053,10 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                     # offers the return to the task card. It is not an authority
                     # for anything else, so a stale marker changes no data.
                     await _patch_session_state(session, {"task_saved": marker})
+                if not resume_options and pending.get("launch_requested") is True:
+                    created_id = result.get("id") if isinstance(result, dict) else None
+                    if pending["name"] != "work_task_create" or (type(created_id) is int and created_id > 0):
+                        resume_options["launch_requested"] = True
             except Exception as e:  # noqa: BLE001
                 _log_runtime_failure(logging.WARNING, "agent_confirmed_tool_failed", e)
                 if pending["name"] == "source_delete":
@@ -995,7 +1078,20 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             )
             if messages is None:
                 return seed
-            return await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed)
+            # Keep the receipt persisted in the UI transcript, but drop it from the
+            # resumed LLM prompt: ending the request with an assistant message causes
+            # OpenAI-compatible models (DeepSeek, Mercury) to treat the turn as
+            # already answered and emit an empty EOS reply.
+            if (
+                messages
+                and messages[-1].get("role") == "assistant"
+                and not messages[-1].get("tool_calls")
+                and messages[-1].get("content") == seed
+            ):
+                messages.pop()
+            return await _run_tool_loop(
+                session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed, **resume_options
+            )
         if text.strip().casefold() == "покажи данные":
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
                 return "Это подтверждение относится к другому пользователю."
@@ -1052,6 +1148,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                 )
                 inbound_attachments = [pair[1] for pair in loaded_pairs]
                 text = staged_text
+                user_request = pending_att.get("user_request") or staged_text
                 confirm_large_flag = True
             except AttachmentValidationError as exc:
                 await session.append("user", text)
@@ -1156,6 +1253,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             staged_ids = [str(att.get("id")) for att in inbound_attachments if att.get("id")]
             pending_payload = {
                 "kind": "large_attachment_turn",
+                "user_request": user_request,
                 "text": text,
                 "attachment_ids": staged_ids,
                 "estimated_tokens": eval_result["total_estimated_tokens"],
@@ -1197,7 +1295,9 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     )
     if messages is None:
         return "Переписка изменилась. Отправьте сообщение ещё раз."
-    reply_out = await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity)
+    reply_out = await _run_tool_loop(
+        session, messages, tool_specs_for(identity), limit, identity, user_request=user_request
+    )
     if inbound_attachments:
         from app.services.chat_attachments import attachment_store
 
@@ -1248,6 +1348,146 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
     return allowed
 
 
+_LAUNCH_PREREQUISITES = frozenset(
+    {
+        "source_add",
+        "source_enable",
+        "scenario_create",
+        "scenario_update",
+        "work_task_create",
+        "work_task_edit",
+        "work_task_editor_draft",
+        "work_task_instruction_template_apply",
+    }
+)
+
+
+_ADVISORY_BLOCKED_NON_CONFIRM_TOOLS = frozenset(
+    {
+        "collect_now",
+        "documents_entry_run",
+        "memory_set",
+        "llm_model_test",
+    }
+)
+
+
+def _is_advisory_blocked_tool(name: str, spec: Any | None) -> bool:
+    if name in LEGACY_SCHEDULE_WRITES or name in _ADVISORY_BLOCKED_NON_CONFIRM_TOOLS:
+        return True
+    return bool(spec is not None and spec.confirm)
+
+
+def _advisory_only_tools(specs: list[dict]) -> list[dict]:
+    """Remove write, launch, and confirmation tools once a turn enters advisory mode."""
+    return [
+        schema
+        for schema in specs
+        if not _is_advisory_blocked_tool(
+            (schema.get("function") or {}).get("name") or "",
+            TOOL_REGISTRY.get((schema.get("function") or {}).get("name") or ""),
+        )
+    ]
+
+
+_CHAT_WRAPPER_PREFIX_RE = re.compile(r"^(?:\[[^\n]*\]\s*\n)+")
+# Keep titles, quoted examples and query strings out of intent classification.
+# The original text stays intact in both the model prompt and the transcript.
+_QUOTED_PAYLOAD_RE = re.compile(r"""«[^«»]*»|„[^„“]*“|“[^“”]*”|"[^"]*"|(?<!\w)'[^']*'(?!\w)""")
+_REQUEST_PREFIX_RE = re.compile(r"^(?:(?:теперь|тогда|пожалуйста|отдельно|да|please|now)[, ]+)+", re.I)
+_NON_MUTATION_ADVICE_RE = re.compile(
+    r"(?:без\s+сохранени|не\s+сохраня|не\s+создава|ничего\s+не\s+меня|пока\s+не\s+меня|"
+    r"только\s+совет|просто\s+посовету|\bне\s+(?:переимен|измен|обнов|публику|опублик|удаля|удали|сохрани|создай)|"
+    r"do\s+not\s+save|don't\s+save|don't\s+create|advice\s+only)",
+    re.IGNORECASE,
+)
+_NO_LAUNCH_RE = re.compile(
+    r"\b(?:без\s+(?:\w+\s+){0,2}запуск|не\s+(?:\w+\s+){0,2}запус|without\s+(?:running|launching)|don't\s+run)", re.I
+)
+_SAVE_REQUEST_RE = re.compile(r"^(?:(?:пока )?только )?(?:сохрани(?:те)?|опубликуй(?:те)?|save|publish)\b", re.I)
+_SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?;])\s+")
+_QUESTION_RE = re.compile(r"\?(?:\s|$|[?!])")
+_LAUNCH_REQUEST_RE = re.compile(
+    r"(?:^|[,;]|\b(?:и|затем|потом|and|then))\s*(?:(?:сразу|тут же|немедленно|затем|потом|then)\s+)*"
+    r"(?:запусти(?:те)?|выполни(?:те)?\s+задачу|run|launch)\b",
+    re.I,
+)
+_END_ADVICE_RE = re.compile(
+    r"^(?:(?:спасибо|нет)[,!\s]+)?(?:совет\s+больше\s+не\s+нужен|(?:закончим|заверши|закончи|прекрати)\s+"
+    r"(?:обсуждение|консультацию|планирование)|отказываюсь\s+от\s+предложения|отмени\s+предложение|"
+    r"не\s+надо|не\s+нужно|отмена|cancel|stop\s+planning)[.!\s]*$",
+    re.I,
+)
+_EXPLICIT_MUTATION_RE = re.compile(
+    r"(?:измени|обнови|замени|поменяй)\s+(?:поисковые\s+)?запросы\b|"
+    r"(?:дай|выдай|предоставь|отзови)\b.{1,80}\b(?:право|права|доступ)\b|"
+    r"(?:добавь|создай|подключи|отключи|включи)\s+(?:новый\s+)?источник\b|"
+    r"(?:собери(?:те)?|collect)\b.{0,60}\b(?:данн|источник|контент|пост|новост|материал|source|data)|"
+    r"(?:переименуй|измени\s+(?:название|описание|срок|приоритет|статус|задач|черновик|план)|"
+    r"обнови\s+(?:задач|название|описание|срок|приоритет|статус|черновик)|"
+    r"создай(?:те)?\s+(?:новую\s+)?задач|запусти(?:те)?\b|поставь\s+расписание|"
+    r"(?:закрой|заверши|открой|приостанови|возобнови)\s+задач|отмени\s+запуск|"
+    r"примени\s+(?:шаблон|изменения)|удали\s+(?:задач|источник)|"
+    r"\b(?:rename|create|update|delete|run)\s+(?:(?:a|the)\s+)?(?:task|plan|draft)\b)",
+    re.IGNORECASE,
+)
+_ADVISORY_REQUEST_RE = re.compile(
+    r"^(?:как\w*|что|чем|зачем|почему|кто|где|когда|сколько|стоит ли|нужно ли|можно ли|"
+    r"нужен совет|посоветуй|предложи|подскажи|объясни|поясни|расскажи|разбей|раздели|проверь(?:те)?|проверить|"
+    r"how|what|why|which|should|advise|suggest|split|check)\b|"
+    r"\b(?:одна задача или|одной задачей или|one task or|разбить на цепочк|разделить на шаги)",
+    re.I,
+)
+
+
+def _extract_user_utterance(content: Any) -> str:
+    if isinstance(content, list):
+        parts = [
+            str(item.get("text") or "") for item in content if isinstance(item, dict) and item.get("type") == "text"
+        ]
+        text = "\n".join(parts)
+    else:
+        text = str(content or "")
+    text = text.strip()
+    if not text:
+        return ""
+    return _CHAT_WRAPPER_PREFIX_RE.sub("", text).strip()
+
+
+def _request_text(messages: list[dict[str, Any]], user_request: str | None) -> str:
+    if user_request is None:
+        # Direct loop callers have no adapter context. Live turns always pass the
+        # original request separately from the model-facing transcript.
+        user_request = next(
+            (_extract_user_utterance(m.get("content")) for m in reversed(messages) if m.get("role") == "user"), ""
+        )
+    request = _QUOTED_PAYLOAD_RE.sub("…", user_request)
+    return _REQUEST_PREFIX_RE.sub("", " ".join(request.split()))
+
+
+def _advisory_active(session: Any) -> bool:
+    state = getattr(session, "state", None)
+    return bool(isinstance(state, dict) and state.get("advisory_exchange_active"))
+
+
+def _is_advisory_turn(
+    session: Any, messages: list[dict[str, Any]], *, user_request: str | None = None, seed_reply: str | None = None
+) -> bool:
+    """Classify the request before exposing tools, independently of the model's response."""
+    if seed_reply is not None:
+        return False
+    utterance = _request_text(messages, user_request)
+    first = _SENTENCE_BREAK_RE.split(utterance, maxsplit=1)[0]
+    if _NON_MUTATION_ADVICE_RE.search(utterance) or _QUESTION_RE.search(first):
+        return True
+    # A follow-up question about results does not cancel a leading command.
+    if _SAVE_REQUEST_RE.match(first) or _EXPLICIT_MUTATION_RE.match(first):
+        return False
+    if _QUESTION_RE.search(utterance) or _ADVISORY_REQUEST_RE.search(utterance) or _NO_LAUNCH_RE.search(utterance):
+        return True
+    return _advisory_active(session)
+
+
 def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
     """Narrow the model's view without changing registry contracts or other conversations."""
     if conversation_task_id(session) is None:
@@ -1264,6 +1504,11 @@ def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
             required = schema["function"]["parameters"]["required"]
             if "expected_revision" not in required:
                 required.append("expected_revision")
+        elif function["name"] in ADVISORY_PLANNING_TOOLS:
+            from copy import deepcopy
+
+            schema = deepcopy(schema)
+            schema["function"]["parameters"]["properties"].pop("task_id", None)
         visible.append(schema)
     return visible
 
@@ -1310,6 +1555,10 @@ async def _dispatch_or_stage(
     args: Any,
     call_id: Any,
     identity: RuntimeIdentity,
+    *,
+    advisory_only: bool = False,
+    no_launch: bool = False,
+    launch_requested: bool = False,
 ) -> tuple[str, bool]:
     """Fresh identity and declared rights for every tool, before any effect."""
     if name in LEGACY_SCHEDULE_WRITES:
@@ -1323,6 +1572,30 @@ async def _dispatch_or_stage(
         refusal = task_command_refusal(session, spec, args)
         if refusal:
             return refusal, True
+    # Publishing alone never authorizes a launch, even when the request did
+    # not match a known save phrase. A save-only confirmation inherits this.
+    if name == "work_task_publish" and not launch_requested:
+        no_launch = True
+    if no_launch and (
+        name in {"work_task_run", "collect_now", "documents_entry_run", "llm_model_test"}
+        or (name == "work_task_publish" and args.get("launch_request_key") is not None)
+    ):
+        return _format_tool_result(name, {"error": "Launch was not requested.", "code": "launch_blocked"}), False
+    if advisory_only and _is_advisory_blocked_tool(name, spec):
+        return (
+            _format_tool_result(
+                name,
+                {
+                    "error": "Advisory planning turn cannot mutate tasks, launch work, or stage confirmations.",
+                    "code": "advisory_write_blocked",
+                },
+            ),
+            False,
+        )
+    if name in ADVISORY_PLANNING_TOOLS and getattr(session, "channel", None) == "web":
+        card_id = conversation_task_id(session)
+        if card_id is not None and args.get("task_id") is None:
+            args = {**args, "task_id": int(card_id)}
     fresh = await refresh_runtime_identity(identity)
     if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
         return "Доступ изменился. Инструмент не выполнен.", True
@@ -1359,6 +1632,15 @@ async def _dispatch_or_stage(
                 if isinstance(previous, dict) and same_review(previous.get("confirmation"), stamp):
                     stamp = previous["confirmation"]
                 args = {**args, "confirmation": stamp}
+            if name in {"work_task_set_participant", "work_task_update_queries"}:
+                from app.agent.tool_contracts import ToolInputError
+
+                try:
+                    args = spec.contract.arguments(args, spec.budget)
+                except ToolInputError:
+                    from app.agent.toolset.work_tasks import _failure
+
+                    return _format_tool_result(name, _failure("invalid")), False
             stale_error = await _preflight_stale_work_task(name, args)
             if stale_error is not None:
                 return stale_error, False
@@ -1376,6 +1658,16 @@ async def _dispatch_or_stage(
             intent = make_pending_intent(fresh, session, spec, args, call_id)
             if intent is None:
                 return "Не удалось безопасно подготовить подтверждение.", True
+            # Keep the request outside tool arguments. It permits another
+            # confirmation after setup, never the launch itself or a repeat.
+            if (
+                no_launch
+                or name == "work_task_run"
+                or (name == "work_task_publish" and args.get("launch_request_key") is not None)
+            ):
+                intent["no_launch"] = True
+            elif launch_requested and name in _LAUNCH_PREREQUISITES:
+                intent["launch_requested"] = True
             await _set_pending(session, intent)
             return _human_confirmation(name, intent["args"]), True
         try:
@@ -1397,6 +1689,9 @@ async def _run_tool_loop(
     identity: RuntimeIdentity,
     *,
     seed_reply: Optional[str] = None,
+    user_request: str | None = None,
+    no_launch: bool = False,
+    launch_requested: bool = False,
 ) -> str:
     """Model loop: ask, execute tools, ask again — bounded by AGENT_MAX_ITERATIONS.
 
@@ -1407,6 +1702,26 @@ async def _run_tool_loop(
     if getattr(session, "channel", None) == "web":
         specs = _conversation_tools(session, specs)
     reply: Optional[str] = seed_reply
+    request = _request_text(messages, user_request) if seed_reply is None else ""
+    advisory_turn = _is_advisory_turn(session, messages, user_request=request, seed_reply=seed_reply)
+    launch_requested = launch_requested or any(
+        not _QUESTION_RE.search(sentence)
+        and (
+            _LAUNCH_REQUEST_RE.search(sentence)
+            or (_SAVE_REQUEST_RE.match(sentence) and re.search(r"\bс (?:немедленным )?запуском\b", sentence, re.I))
+        )
+        for sentence in _SENTENCE_BREAK_RE.split(request)
+    )
+    if _NO_LAUNCH_RE.search(request) or (_SAVE_REQUEST_RE.match(request) and not launch_requested):
+        no_launch = True
+    # Declining a proposal cannot authorize a write on the cancellation turn.
+    keep_advice = advisory_turn and not _END_ADVICE_RE.fullmatch(request)
+    # Keep revisions read-only across text-only replies and history trimming.
+    # Only chat state changes here. No proposal or task data is stored.
+    if keep_advice != _advisory_active(session):
+        await _patch_session_state(session, {"advisory_exchange_active": keep_advice or None})
+    if advisory_turn:
+        specs = _advisory_only_tools(specs)
     for _iteration in range(max(1, settings.AGENT_MAX_ITERATIONS)):
         fresh = await refresh_runtime_identity(identity)
         if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
@@ -1470,6 +1785,11 @@ async def _run_tool_loop(
             }
         )
 
+        if not advisory_turn and any((call.get("name") or "") in ADVISORY_PLANNING_TOOLS for call in tool_calls):
+            advisory_turn = True
+            await _patch_session_state(session, {"advisory_exchange_active": True})
+            specs = _advisory_only_tools(specs)
+
         stop_loop = False
         stop_output = None
         tool_output = ""
@@ -1481,7 +1801,16 @@ async def _run_tool_loop(
                 # or replace the first staged intent in this assistant batch.
                 tool_output = "Не выполнено: обработка остановлена на предыдущем инструменте."
             else:
-                tool_output, stop_loop = await _dispatch_or_stage(session, name, args, call.get("id"), identity)
+                tool_output, stop_loop = await _dispatch_or_stage(
+                    session,
+                    name,
+                    args,
+                    call.get("id"),
+                    identity,
+                    advisory_only=advisory_turn,
+                    no_launch=no_launch,
+                    launch_requested=launch_requested,
+                )
                 if stop_loop:
                     stop_output = tool_output
             await session.append("tool", tool_output, tool_call_id=call.get("id"))

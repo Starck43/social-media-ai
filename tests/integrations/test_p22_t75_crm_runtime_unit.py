@@ -627,7 +627,9 @@ async def test_visible_crm_results_filters_revoked_connections_and_hides_empty_s
 
 @pytest.mark.asyncio
 async def test_validate_resources_checks_crm_binding_match_entity_and_contact_permission(monkeypatch):
-    pin = WorkspaceConnectionPin.from_connection(_make_conn(conn_id=11))
+    conn = _make_conn(conn_id=11)
+    session = _FakeSession(conn=conn)
+    pin = WorkspaceConnectionPin.from_connection(conn)
     pin_payload = {"kind": PinKind.CONNECTION.value, "digest": pin.digest}
 
     def _plan(
@@ -669,26 +671,38 @@ async def test_validate_resources_checks_crm_binding_match_entity_and_contact_pe
         )
 
     monkeypatch.setattr("app.services.task_execution_plans._permits", lambda _id, _res, _act: True)
-    monkeypatch.setattr(
-        "app.services.task_execution_plans.resolve_task_resource", AsyncMock(return_value=_make_crm_resource(11))
-    )
-    await _validate_resources(_FakeSession(), (1, 7, "owner"), _plan())
+    authorize = AsyncMock(return_value=None)
+    connection = AsyncMock(return_value=conn)
+    monkeypatch.setattr("app.integrations.task_resources._authorize", authorize)
+    monkeypatch.setattr("app.integrations.task_resources._connection", connection)
+
+    # Admission requires a released CRM reader even for a dry run.
+    monkeypatch.setenv("CRM_READ_RELEASED", "0")
+    with pytest.raises(ExecutionPlanError, match="^resource_unavailable$"):
+        await _validate_resources(session, (1, 7, "owner"), _plan())
+    connection.assert_not_awaited()
+
+    monkeypatch.setenv("CRM_READ_RELEASED", "1")
+    (resource,) = await _validate_resources(session, (1, 7, "owner"), _plan())
+    assert resource.selection.credential_pin == pin
+    authorize.assert_awaited_once_with(session, 1, 7, require_source_view=True)
+    connection.assert_awaited_once_with(session, 1, 7, 11)
 
     with pytest.raises(ExecutionPlanError, match="invalid_step_parameters"):
-        await _validate_resources(_FakeSession(), (1, 7, "owner"), _plan(param_conn=99))
+        await _validate_resources(session, (1, 7, "owner"), _plan(param_conn=99))
 
     with pytest.raises(ExecutionPlanError, match="invalid_step_parameters"):
         await _validate_resources(
-            _FakeSession(), (1, 7, "owner"), _plan(capability="bitrix24.deals.list", entity_kind="contact")
+            session, (1, 7, "owner"), _plan(capability="bitrix24.deals.list", entity_kind="contact")
         )
 
     monkeypatch.setattr(
         "app.services.task_execution_plans._permits",
         lambda _id, res, act: not (res == "contact" and act == ActionType.CREATE),
     )
-    await _validate_resources(_FakeSession(), (1, 7, "owner"), _plan(dry_run=True))
+    await _validate_resources(session, (1, 7, "owner"), _plan(dry_run=True))
     with pytest.raises(ExecutionPlanError, match="sink_unavailable"):
-        await _validate_resources(_FakeSession(), (1, 7, "owner"), _plan(dry_run=False))
+        await _validate_resources(session, (1, 7, "owner"), _plan(dry_run=False))
 
 
 def test_runtime_operations_registers_crm_read():

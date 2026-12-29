@@ -51,7 +51,8 @@ PAGE_CONTEXTS = frozenset({"new_task"})
 NEW_TASK_PAGE_CONTEXT = "new_task"
 _NEW_TASK_PAGE_PREFIX = (
     "[Контекст страницы: Новая задача — подбор типа задачи, источников и расписания. "
-    "Помоги создать задачу; пока не запускай выполнение без подтверждения.]\n"
+    "Если пользователь просит совета «одна задача или цепочка», сначала используй task_plan_advice "
+    "и не сохраняй и не запускай ничего без отдельной просьбы; пока не запускай выполнение без подтверждения.]\n"
 )
 
 
@@ -256,13 +257,19 @@ def _enrich_message(msg) -> dict:
     else:
         content, options = split_quick_replies(msg.content)
         content = _render_assistant_content(content)
-    return {
+    result = {
         "id": msg.id,
         "role": msg.role,
         "content": content,
         "options": options,
         "created_at": _format_message_time(msg.created_at),
     }
+    if options:
+        from app.agent.quick_replies import confirmation_line
+
+        if review := confirmation_line(content):
+            result["confirmation"] = review
+    return result
 
 
 async def _confirmation_pending(session_id: int | None) -> bool:
@@ -948,6 +955,7 @@ async def chat_send(
         if is_ajax:
             return JSONResponse({"error": "Пустое сообщение"}, status_code=400)
         return RedirectResponse("/chat", status_code=302)
+    user_request = text
     raw_is_slash = _is_slash_command(text)
 
     # Reject a task conversation combined with a new-task page intent before
@@ -1003,6 +1011,9 @@ async def chat_send(
                 + "launch_request_key, который сразу запускает задачу) прямо сообщи, что именно "
                 + "сохранено в задаче и, если запуск запрошен, что он запрошен. Не показывай служебные "
                 + "имена инструментов и коды статусов (todo, in_progress): говори по-русски о результате. "
+                + "Если пользователь просит совета по структуре (одна задача или цепочка, пересмотр шагов), "
+                + "используй task_plan_advice простым русским языком и не меняй карточку, черновик или план, "
+                + "не ставь подтверждение и не запускай выполнение в этом совещательном ходе. "
                 + "Не создавай дубликат через work_task_create; подключения требуют отдельного разрешения. "
                 + "При запросе запуска не требуй слов «с оплатой» и не предупреждай о цене модели. "
                 + "Если план уже опубликован и не меняется, не публикуй план повторно. Проверь work_task_runs "
@@ -1075,8 +1086,9 @@ async def chat_send(
     # The runtime reloads the owner membership before it admits a paid turn.
     try:
         extra_kwargs: dict = {}
-        # Only a task turn names a conversation, so the main-chat call keeps its
-        # historical signature for the shared runtime and its doubles.
+        # Page drafts, excerpts and task metadata are context, never action requests.
+        if text != user_request:
+            extra_kwargs["user_request"] = user_request
         if scope.is_task:
             extra_kwargs["conversation_chat_id"] = task_chat_actor_id(user.id, scope.task_id)
         if turn_attachments:

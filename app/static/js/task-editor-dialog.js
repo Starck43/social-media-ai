@@ -208,11 +208,74 @@
         dirtyForm.hasAttribute("data-retry-draft") || formSnapshot(dirtyForm) !== initialDirtySnapshot
     ));
 
+    const limitedForms = new Map([...document.querySelectorAll("form[data-limited-edit]")]
+        .map(form => [form, formSnapshot(form)]));
+    const dirtyLimited = (except = null) => [...limitedForms].some(
+        ([form, initial]) => form !== except && (form.hasAttribute("data-retry-draft") || formSnapshot(form) !== initial)
+    );
+    const confirmDiscard = () => window.uiConfirm?.({
+        title: "Оставить изменения несохранёнными?",
+        message: "Несохранённые правки будут потеряны.",
+        label: "Продолжить без сохранения",
+    });
+    const confirmedSubmits = new WeakSet();
+    for (const form of limitedForms.keys()) {
+        form.addEventListener("input", notifyParentDirty);
+        form.addEventListener("change", notifyParentDirty);
+    }
+    if (limitedForms.size) document.addEventListener("submit", async event => {
+        const form = event.target;
+        if (form !== dirtyForm && !limitedForms.has(form)) return;
+        if (confirmedSubmits.delete(form)) return;
+        if (!dirtyLimited(form) && (form === dirtyForm || !isFormDirty())) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const submitter = event.submitter;
+        if (!await confirmDiscard() || !form.isConnected) return;
+        confirmedSubmits.add(form);
+        form.requestSubmit(submitter || undefined);
+        confirmedSubmits.delete(form);
+    }, true);
+
+    let pendingSave = null;
+    function protectScopedExit(event) {
+        const save = pendingSave;
+        pendingSave = null;
+        if ((save && !save.defaultPrevented) || !dirtyLimited()) return;
+        event.preventDefault();
+        event.returnValue = true;
+    }
+    if (limitedForms.size) {
+        // Guard actual same-tab departures, not clicks: tabs, intercepted
+        // actions and opening a link in a new tab must not prompt.
+        window.addEventListener("submit", event => {
+            const form = event.target;
+            const dest = event.submitter?.getAttribute("formtarget") ?? form.target;
+            if ((dest && dest !== "_self") || event.defaultPrevented) return;
+            if (limitedForms.has(form) || form === dirtyForm) {
+                // This real native submit has already passed the independent
+                // forms' discard guard above; do not prompt again on its unload.
+                pendingSave = event;
+                // e.g. a 204 response keeps this page. Never exempt a later exit.
+                window.setTimeout(() => { if (pendingSave === event) pendingSave = null; }, 1000);
+            }
+        });
+        const clearPending = () => { pendingSave = null; };
+        window.addEventListener("pageshow", clearPending);
+        for (const type of ["pointerdown", "keydown", "input"]) {
+            document.addEventListener(type, clearPending, true);
+        }
+    }
+
     function notifyParentDirty() {
         const dirty = isFormDirty();
         if (saveButton) saveButton.disabled = !dirty || Boolean(dirtyForm.dataset.collectionError);
         if (window.self !== window.top) {
-            window.parent.postMessage({ type: "task-editor-dirty", dirty }, window.location.origin);
+            window.parent.postMessage({ type: "task-editor-dirty", dirty: dirty || dirtyLimited() }, window.location.origin);
+        }
+        if (limitedForms.size) {
+            if (dirtyLimited()) window.addEventListener("beforeunload", protectScopedExit);
+            else window.removeEventListener("beforeunload", protectScopedExit);
         }
     }
 
@@ -231,10 +294,7 @@
         }
         window.addEventListener("message", (event) => {
             if (event.origin !== window.location.origin || event.source !== window.parent) return;
-            if (event.data?.type === "task-editor-show-unsaved" && unsavedPrompt && isFormDirty()) {
-                unsavedPrompt.hidden = false;
-                unsavedPrompt.querySelector("[data-unsaved-save-close]")?.focus();
-            }
+            if (event.data?.type === "task-editor-show-unsaved") requestModalClose();
         });
     }
 
@@ -249,7 +309,6 @@
             initialDirtySnapshot = formSnapshot(dirtyForm);
             notifyParentDirty();
         }, { once: true });
-        notifyParentDirty();
         dirtyForm.addEventListener("submit", (event) => {
             if (saveButton && !isFormDirty()) {
                 event.preventDefault();
@@ -261,13 +320,21 @@
         });
     }
 
-    function requestModalClose(forceDiscard = false) {
+    if (dirtyForm || limitedForms.size) notifyParentDirty();
+
+    async function requestModalClose(forceDiscard = false) {
         if (window.self !== window.top) {
-            if (!forceDiscard && unsavedPrompt && isFormDirty()) {
+            if (!forceDiscard && dirtyLimited()) {
+                // Never offer Save for a different POST form.
+                if (!await confirmDiscard()) return false;
+            } else if (!forceDiscard && unsavedPrompt && isFormDirty()) {
                 unsavedPrompt.hidden = false;
                 unsavedPrompt.querySelector("[data-unsaved-save-close]")?.focus();
                 return true;
             }
+            // The host removes the iframe src on a confirmed close; that
+            // departure has already been approved by the child dialog.
+            window.removeEventListener("beforeunload", protectScopedExit);
             window.parent.postMessage(
                 { type: "task-editor-close", refresh: modalNeedsRefresh },
                 window.location.origin
@@ -282,14 +349,12 @@
         if (tabName === "agent" && root.querySelector('[data-hub-tab-btn="chat"]')) tabName = "chat";
         const buttons = root.querySelectorAll("[data-hub-tab-btn]");
         const panes = root.querySelectorAll("[data-hub-tab-pane]");
-        let matched = false;
+        if (![...panes].some(pane => pane.dataset.hubTabPane === tabName)) return;
         buttons.forEach((btn) => {
             const active = btn.getAttribute("data-hub-tab-btn") === tabName;
             btn.setAttribute("aria-selected", active ? "true" : "false");
-            if (active) matched = true;
+            btn.tabIndex = active ? 0 : -1;
         });
-        const hasPane = Array.from(panes).some((pane) => pane.getAttribute("data-hub-tab-pane") === tabName);
-        if (!matched && !hasPane) return;
         panes.forEach((pane) => {
             const active = pane.getAttribute("data-hub-tab-pane") === tabName;
             pane.hidden = !active;
@@ -695,7 +760,25 @@
     if (drawerRoot) {
         const params = new URLSearchParams(window.location.search);
         const hash = window.location.hash;
-        if (["chat", "agent"].includes(params.get("tab")) || hash === "#task-chat") {
+        const tabs = [...drawerRoot.querySelectorAll('[role="tab"][data-hub-tab-btn]')];
+        for (const item of tabs) item.tabIndex = item.getAttribute("aria-selected") === "true" ? 0 : -1;
+        drawerRoot.querySelector('[role="tablist"]')?.addEventListener("keydown", event => {
+            const i = tabs.indexOf(event.target);
+            if (i < 0 || event.altKey || event.metaKey || event.ctrlKey) return;
+            const dest = {ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i + tabs.length - 1) % tabs.length,
+                Home: 0, End: tabs.length - 1}[event.key];
+            if (dest === undefined) return;
+            event.preventDefault();
+            selectHubTab(drawerRoot, tabs[dest].dataset.hubTabBtn);
+            tabs[dest].focus();
+        });
+        const queryAnchor = ["#task-query-editor", "#task-queries"].includes(hash);
+        const limitedQuery = drawerRoot.querySelector("#task-query-editor textarea");
+        const planQuery = drawerRoot.querySelector("#task-queries");
+        if (queryAnchor && (limitedQuery || planQuery)) {
+            selectHubTab(drawerRoot, "edit");
+            if (limitedQuery) requestAnimationFrame(() => limitedQuery.focus());
+        } else if (["chat", "agent"].includes(params.get("tab")) || hash === "#task-chat") {
             selectHubTab(drawerRoot, "agent");
         } else if (params.get("tab") === "results") {
             selectHubTab(drawerRoot, "results");
@@ -1262,7 +1345,8 @@
             previousFrameDocument = null;
             watchCenteredFrame();
             setDialogLoading(false);
-            iframeDirty = false;
+            // The child's initial dirty message may arrive before iframe load.
+            iframeDirty = Boolean(doc?.querySelector("form[data-retry-draft]"));
             setInstructionsOpen(Boolean(frame.contentDocument?.querySelector(".task-workspace-grid.has-open-sidebar")));
             try {
                 if (frame.contentDocument?.body) {

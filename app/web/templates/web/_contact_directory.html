@@ -13,7 +13,7 @@
 {% for item in page.get('items') %}
     <li class="ui-card ui-surface-subtle min-w-0 break-words space-y-3" data-contact-card="{{ item.id }}">
         <div class="flex flex-wrap items-start justify-between gap-2">
-            <h3 class="min-w-0 font-semibold [overflow-wrap:anywhere]">{{ item.display_name }}</h3>
+            <h3 class="min-w-0 font-semibold [overflow-wrap:anywhere]">{{ item.display_name }} <span class="ui-muted text-xs">№{{ item.id }}</span></h3>
             {% if item.standing == 'important' %}{{ status_chip('Важный', 'warning') }}
             {% elif item.standing == 'low' %}{{ status_chip('Низкий приоритет', 'muted') }}
             {% endif %}

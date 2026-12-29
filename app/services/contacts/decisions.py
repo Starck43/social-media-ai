@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.core.access_catalog import workspace_grants
+from app.core.config import settings
 from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeDecision
 from app.models.communications.message import ContactChannelStat, MessageThread, UnifiedMessage
 from app.models.crm.entity import CrmEntity
@@ -22,7 +23,14 @@ class ContactDecisionUnavailable(LookupError):
     """Neutral denial; never explain which private source exists."""
 
 
+def local_merge_available():
+    """F1 owns the durable positive marker; never infer origin from missing relationships."""
+    return settings.CONTACT_LOCAL_MERGE_ENABLED and getattr(Contact, "workspace_shared", None) is not None
+
+
 async def _authority(session, *, write=False):
+    if not local_merge_available():
+        raise PermissionError("contact_decision_disabled")
     tenant, actor, role = await actor_identity(session, "contact", ActionType.VIEW, write_lock=write)
     if ("contact", ActionType.UPDATE) not in workspace_grants(role):
         raise PermissionError("contact_decision_denied")
@@ -32,12 +40,23 @@ async def _authority(session, *, write=False):
 async def _local_pair(session, tenant, source, target, *, lock=False):
     if any(type(cid) is not int or cid <= 0 for cid in (source, target)) or source == target:
         raise ContactDecisionUnavailable("contact_decision_unavailable")
+    if not local_merge_available():
+        raise ContactDecisionUnavailable("contact_decision_unavailable")
     ids = (source, target)
-    stmt = select(Contact).where(Contact.tenant_id == tenant, Contact.id.in_(ids)).order_by(Contact.id)
+    # getattr above prevents emitting SQL for a column not available in standalone T183.
+    stmt = (
+        select(Contact)
+        .where(Contact.tenant_id == tenant, Contact.id.in_(ids), Contact.workspace_shared.is_(True))
+        .order_by(Contact.id)
+        .execution_options(populate_existing=True)
+    )
     if lock:
         stmt = stmt.with_for_update()
     contacts = {row.id: row for row in (await session.scalars(stmt)).all()}
-    if set(contacts) != set(ids) or any(row.merged_into_id is not None for row in contacts.values()):
+    if set(contacts) != set(ids) or any(
+        row.merged_into_id is not None or getattr(row, "workspace_shared", False) is not True
+        for row in contacts.values()
+    ):
         raise ContactDecisionUnavailable("contact_decision_unavailable")
 
     for model in (ContactConsent, MessageThread, UnifiedMessage, ContactChannelStat, CrmEntity):
@@ -70,17 +89,47 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
         for _, _, kind, connection, verified, provenance, _, _ in identities
     ):
         raise ContactDecisionUnavailable("contact_decision_unavailable")
-    versions = [(cid, contacts[cid].pii_updated_at, contacts[cid].updated_at) for cid in ids]
+    versions = [
+        (cid, contacts[cid].workspace_shared, contacts[cid].pii_updated_at, contacts[cid].updated_at) for cid in ids
+    ]
     snapshot = hashlib.sha256(json.dumps([versions, identities], default=str).encode()).hexdigest()
     return snapshot, contacts
+
+
+def _describe(contact):
+    return {
+        "id": contact.id,
+        "name": contact.display_name_encrypted,
+        "created_on": contact.created_at.strftime("%d.%m.%Y") if contact.created_at else "",
+    }
 
 
 def _project(row, contacts):
     return {
         "id": row.id,
-        "source": contacts[row.source_contact_id].display_name_encrypted,
-        "target": contacts[row.target_contact_id].display_name_encrypted,
+        "source": _describe(contacts[row.source_contact_id]),
+        "target": _describe(contacts[row.target_contact_id]),
     }
+
+
+async def local_merge_choices(session, candidate_ids):
+    tenant, _ = await _authority(session)
+    ids = [cid for cid in candidate_ids if type(cid) is int and cid > 0][:50]
+    if not ids:
+        return []
+    rows = (
+        await session.scalars(
+            select(Contact)
+            .where(
+                Contact.tenant_id == tenant,
+                Contact.id.in_(ids),
+                Contact.workspace_shared.is_(True),
+                Contact.merged_into_id.is_(None),
+            )
+            .order_by(Contact.id)
+        )
+    ).all()
+    return [_describe(row) for row in rows]
 
 
 async def propose_local_merge(session, source, target):
@@ -187,7 +236,9 @@ async def decide_local_merge(session, decision_id, *, approve):
     return row.state
 
 
-async def review_context():
+async def review_context(candidate_ids=()):
+    if not local_merge_available():
+        return {}
     from sqlalchemy.exc import SQLAlchemyError
 
     from app.core.database import async_session_maker
@@ -195,8 +246,13 @@ async def review_context():
     try:
         async with async_session_maker() as session:
             rows = await list_local_merge_decisions(session)
+            choices = await local_merge_choices(session, candidate_ids) if candidate_ids else []
     except (PermissionError, SQLAlchemyError):
         return {}
     from app.core.tenant_context import current_tenant_id
 
-    return {"contact_merge_review": rows, "contact_merge_workspace": current_tenant_id()}
+    return {
+        "contact_merge_review": rows,
+        "contact_merge_workspace": current_tenant_id(),
+        "contact_merge_choices": choices,
+    }

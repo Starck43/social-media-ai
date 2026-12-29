@@ -649,6 +649,7 @@ async def test_revoked_access_cross_tenant_and_expired_runs_fail_closed(monkeypa
     suppressed = await dc.document_chains_page(boundary="cloud", page=1, page_size=10)
     assert suppressed["items"] == []
     assert suppressed["total_items"] == 0
+    assert suppressed["history_truncated"] is False
 
     # Expired / pruned run yields zero evidence without touching DB
     expired_items = await dc._collect_run_evidence(
@@ -688,7 +689,8 @@ async def test_revoked_access_cross_tenant_and_expired_runs_fail_closed(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_load_document_chains_without_session_opens_async_session(monkeypatch):
+@pytest.mark.parametrize("eligible", [1, 199, 200, 201])
+async def test_load_document_chains_without_session_opens_async_session(monkeypatch, eligible):
     """Regression: load_document_chains(session=None) opens async_session_maker cleanly without self."""
     import app.core.database as db_mod
     import app.core.permissions as perm_mod
@@ -704,7 +706,8 @@ async def test_load_document_chains_without_session_opens_async_session(monkeypa
         def all(self):
             return self._rows
 
-    fake_run = NS(id=701, task_id=55, revision=2, effective_at=None)
+    run_ids = list(range(701, 701 - eligible, -1))
+    requested = []
 
     class _FakeSession:
         async def __aenter__(self):
@@ -721,14 +724,21 @@ async def test_load_document_chains_without_session_opens_async_session(monkeypa
 
         async def scalars(self, stmt):
             lifecycle.append("scalars")
-            return _FakeExecResult([fake_run])
+            sql = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+            assert "LIMIT 201" in sql
+            projection = sql.split("FROM", 1)[0]
+            assert "admitted_inputs_encrypted" not in projection and "result" not in projection
+            return _FakeExecResult([NS(id=i, task_id=55, revision=2, effective_at=None) for i in run_ids])
 
     async def fake_actor(session, action):
         assert isinstance(session, _FakeSession)
         return (1, 42, "owner")
 
     async def fake_results(run_id, *, include_provenance=False, session=None):
-        assert run_id == 701 and include_provenance is True and isinstance(session, _FakeSession)
+        requested.append(run_id)
+        assert include_provenance is True and isinstance(session, _FakeSession)
+        if run_id != 701:
+            return {"run_id": run_id, "items": [], "sources": [], "expired": True}
         return {
             "run_id": 701,
             "items": [],
@@ -759,6 +769,22 @@ async def test_load_document_chains_without_session_opens_async_session(monkeypa
 
     result = await dc.load_document_chains(boundary="cloud", page=1, page_size=10)
     assert lifecycle == ["enter", "execute", "scalars", "exit"]
+    assert requested == run_ids[:200]
+    assert result["history_truncated"] is (eligible > 200)
+    assert result["has_next"] is False
     assert result["total_items"] == 1
     assert result["items"][0]["chain_key"] == "deal:4821"
     assert result["items"][0]["slots"]["deal"][0]["task_title"] == "CRM сверка"
+
+
+@pytest.mark.parametrize("manual_rows", [[], [evidence_row("document")]])
+@pytest.mark.parametrize("truncated", [False, True])
+def test_history_notice_on_empty_visible_results(manual_rows, truncated):
+    page = dc.paginate_chains([])
+    page.update(history_truncated=truncated, history_limit=200)
+    html = _jinja_env().get_template("web/documents.html").render(
+        **{**_base_context(), "document_chains": page, "evidence_rows": manual_rows}
+    )
+    assert html.count("data-p23-t10-history-limit") == int(truncated)
+    assert ("200 последних запусков" in html) is truncated
+    assert "data-p23-t10-pagination" not in html

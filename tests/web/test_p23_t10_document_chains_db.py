@@ -26,9 +26,9 @@ from app.jobs.dispatcher import _execute_claimed
 from app.models import FileCatalogObject, UnifiedMessage, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.file_catalog_manager import FileCatalogManager
 from app.models.managers.job_manager import JobManager
-from app.models.planner.task_run import TaskRun
+from app.models.planner import Task, TaskRun
 from app.services import task_run_crm, task_run_operations
-from app.services.knowledge.document_chains import load_document_chains
+from app.services.knowledge.document_chains import _collect_run_evidence, load_document_chains
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, dependency_service
 from app.services.task_execution_plans import execution_plan_service
@@ -426,3 +426,64 @@ async def test_deleted_evidence_and_pruned_run_handled_cleanly(workspace, monkey
         after_delete = await load_document_chains(boundary="cloud", page=1, page_size=10)
     assert after_delete["items"] == []
     assert after_delete["total_items"] == 0
+
+
+async def test_active_disk_losing_verification_hides_previously_authorized_files(workspace, monkeypatch):
+    env = await _setup_three_source_transaction(workspace, monkeypatch)
+    with workspace.scope():
+        async with async_session_maker() as session:
+            run = await session.get(TaskRun, env["disk_receipt"].run_id)
+            payload = await task_run_service.results(run.id, include_provenance=True, session=session)
+            assert payload["provenance"]["files"]
+            cached = await session.get(WorkspaceConnection, env["disk_cid"])
+            assert cached.is_active and cached.state == "verified"
+
+            async def collect():
+                return await _collect_run_evidence(
+                    session,
+                    tenant_id=run.tenant_id,
+                    actor_id=workspace.user.id,
+                    task_id=run.task_id,
+                    task_title="Disk acts run",
+                    run_id=run.id,
+                    run_revision=run.revision,
+                    run_effective_at=run.effective_at,
+                    result=payload,
+                    allowed_boundaries=("cloud",),
+                )
+
+            assert await collect()
+            # The old provenance and the identity map both predate revocation.
+            async with async_session_maker() as writer, writer.begin():
+                disk = await writer.get(WorkspaceConnection, env["disk_cid"])
+                disk.state = "unverified"
+                assert disk.is_active
+            assert await collect() == []
+
+        visible = await load_document_chains()
+    assert "act_INV-2026-014" not in json.dumps(visible, ensure_ascii=False)
+    deal = next(c for c in visible["items"] if c["chain_key"] == "deal:4821")
+    assert deal["slots"]["invoice"] and deal["slots"]["deal"] and not deal["slots"]["act"]
+
+
+async def test_history_window_excludes_private_foreign_and_pruned_runs(workspace, monkeypatch):
+    env = await _setup_three_source_transaction(workspace, monkeypatch)
+    with workspace.scope():
+        limited = await load_document_chains(max_runs=3)
+        assert limited["history_truncated"] is True and limited["history_limit"] == 3
+    with workspace.scope(index=1):
+        assert (await load_document_chains(max_runs=1))["history_truncated"] is False
+
+    # Only the two mail runs become visible to the viewer. One has expired.
+    async with async_session_maker() as session, session.begin():
+        await session.execute(update(Task).where(Task.id == env["mail_task"].id).values(visibility="workspace"))
+        await session.execute(
+            update(TaskRun).where(TaskRun.id == env["mail_repeat"].run_id).values(admitted_inputs_encrypted="")
+        )
+    with (
+        tenant_scope(workspace.tenants[0].id),
+        permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")),
+    ):
+        result = await load_document_chains(max_runs=1)
+    assert result["items"] == []
+    assert result["history_truncated"] is False

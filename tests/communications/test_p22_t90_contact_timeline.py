@@ -73,6 +73,11 @@ async def test_keyset_sql_bound_and_filtered_continuation(monkeypatch):
     now = datetime(2026, 12, 8, tzinfo=timezone.utc)
 
     class Window:
+        async def scalar(self, query):
+            sql = str(query.compile(dialect=postgresql.dialect()))
+            assert "workspace_shared IS true" in sql and "NOT (EXISTS" in sql
+            return 8
+
         async def execute(self, query):
             if query.column_descriptions[0]["entity"] is Contact:
                 return SimpleNamespace(scalar_one_or_none=lambda: object())

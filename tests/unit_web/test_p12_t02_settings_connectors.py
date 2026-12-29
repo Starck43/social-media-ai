@@ -353,6 +353,13 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     monkeypatch.setitem(sys.modules, "app.models.managers.user_credential_manager", vault_mod)
     monkeypatch.setitem(sys.modules, "app.services.social.connections", conn_mod)
 
+    # Keep this catalog fixture independent of Gmail's live credential manager.
+    gmail_mod = types.ModuleType("app.integrations.email.gmail_connection")
+    gmail_mod.METHOD = "oauth2_metadata"
+    gmail_mod.PROVIDER_ID = "gmail_api"
+    gmail_mod.gmail_configured = lambda: False
+    monkeypatch.setitem(sys.modules, "app.integrations.email.gmail_connection", gmail_mod)
+
     workspace_mod = types.ModuleType("app.models.managers.workspace_connection_manager")
 
     class Denied(PermissionError):

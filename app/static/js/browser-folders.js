@@ -1,10 +1,8 @@
 /* Local indexes never enter the progress protocol. Only a reviewed excerpt can leave this page. */
-(() => {
+window.BrowserFolderScan = function (page, task, body, onIdle) {
     'use strict';
-    const el = id => document.getElementById(id);
-    const page = document.querySelector('main').dataset;
+    const el = key => body.querySelector('[data-bf="' + key + '"]');
     const viewer = {user_id: Number(page.userId), tenant_id: Number(page.tenantId)};
-    const task = Number(page.taskId) || null;
     const endpoint = '/web/browser-folders/';
     const device = window.FolderDeviceGrants;
     const unavailable = 'Нет связи или изменился доступ. Проверьте подключение и обновите страницу.';
@@ -12,7 +10,8 @@
     const paused = 'Работа приостановлена. Сохранённые файлы будут использованы при продолжении.';
     const limit = 'Достигнут предел проверки. Выберите папку меньшего размера.';
     const storage = 'Не удалось открыть локальные данные. Проверьте свободное место и разрешения сайта.';
-    let db, selected, active;
+    let db, selected, active, insert;
+    let attached = false, scanning = false, invalid = false, canStart = false;
     let version = 0;
 
     class Notice extends Error {}
@@ -83,9 +82,10 @@
         }
     }
     async function status() {
-        const data = await api('status');
-        if (data.user_id !== viewer.user_id || data.tenant_id !== viewer.tenant_id) throw new Notice(unavailable);
-        return data.items;
+        const data = await api(task ? 'status?task_id=' + task : 'status');
+        if (invalid || data.user_id !== viewer.user_id || data.tenant_id !== viewer.tenant_id) throw new Notice(unavailable);
+        canStart = data.can_start === true;
+        return data.items.filter(row => row.task_id === task);
     }
     function clearSearch() {
         version++;
@@ -94,7 +94,8 @@
         el('query').value = '';
     }
     function busy(value) {
-        for (const id of ['choose', 'reload', 'scan', 'remove']) el(id).disabled = value;
+        for (const id of ['choose', 'granted']) el(id).disabled = value || !canStart;
+        for (const id of ['reload', 'scan', 'remove']) el(id).disabled = value;
         for (const button of el('folders').children) button.disabled = value;
     }
     function show(folder) {
@@ -122,13 +123,8 @@
         } else if (!folder.handle) {
             el('progress').textContent += '. Откройте в том браузере, где выбрали папку, или выберите её заново.';
         }
-        const sameTask = folder.task_id === task;
-        el('scan').hidden = !sameTask || !folder.handle || folder.state === 'running';
+        el('scan').hidden = !folder.handle || folder.state === 'running' || (!canStart && folder.state !== 'paused');
         el('scan').textContent = folder.state === 'complete' ? 'Обновить индекс' : 'Продолжить';
-        el('original').hidden = sameTask || !folder.handle;
-        const params = new URLSearchParams({folder_id: folder.id});
-        if (folder.task_id) params.set('task_id', folder.task_id);
-        el('original').href = '/web/browser-folders?' + params;
         el('remove').hidden = Boolean(folder.pending);
         el('remove').textContent = folder.handle || folder.state === 'orphan' ? 'Забыть папку' : 'Убрать запись';
     }
@@ -137,12 +133,13 @@
         show(null);
         el('folders').replaceChildren();
         const folders = new Map();
+        canStart = false;
         notify('');
         try {
             const {rows, local} = await withRegistry(snapshot);
             for (const root of local) {
                 if (!rows.some(row => row.folder_id === root.id && row.task_id === root.task_id)) {
-                    rows.push({folder_id: root.id, state: 'orphan', pending: root.pending});
+                    rows.push({folder_id: root.id, task_id: task, state: 'orphan', pending: root.pending});
                 }
             }
             for (const row of rows) {
@@ -154,13 +151,14 @@
                 folders.set(folder.id, folder);
                 const button = document.createElement('button');
                 button.className = 'ui-button';
+                button.type = 'button';
                 button.value = folder.id;
                 button.textContent = name;
                 button.onclick = () => { notify(''); show(folder); };
                 el('folders').append(button);
             }
-            show(folders.get(id) || [...folders.values()].find(folder => folder.task_id === task) ||
-                folders.values().next().value);
+            show(id ? folders.get(id) : folders.values().next().value);
+            if (!canStart) notify('Новая проверка доступна в задаче «Документы и файлы» с правом редактирования.');
             if (id && !folders.has(id)) notify('Папка недоступна. Проверьте пространство или выберите её заново.');
         } catch (error) {
             notify(problem(error));
@@ -170,7 +168,7 @@
     }
 
     function check(run) {
-        if (run.stopped || active !== run || Date.now() >= run.expires) throw new Notice(paused);
+        if (invalid || run.stopped || active !== run || Date.now() >= run.expires) throw new Notice(paused);
     }
     async function allowed(handle) {
         if (await device.query(handle) !== 'granted') throw new Notice(denied);
@@ -269,7 +267,7 @@
     }
     async function snapshot() {
         const rows = await status();
-        const local = await transaction('readonly', store => store.getAll());
+        const local = (await transaction('readonly', store => store.getAll())).filter(root => root.task_id === task);
         // A positive observation settles an ambiguous start. A later absence must fence that UUID.
         for (const root of local) {
             if (root.pending && rows.some(row => row.folder_id === root.id && row.task_id === root.task_id)) {
@@ -321,6 +319,8 @@
         return run;
     }
     async function scan(handle, previous) {
+        if (invalid || !attached || scanning) return;
+        scanning = true;
         busy(true);
         clearSearch();
         el('search').hidden = true;
@@ -332,8 +332,10 @@
                 if (error.name === 'NotAllowedError') return 'denied';
                 throw error;
             });
+            if (invalid) throw new Notice(unavailable);
             run = await withRegistry(() => reserve(handle, previous));
             const {folder} = run;
+            window.dispatchEvent(new Event('app:browser-folder-changed'));
             const interrupted = new Promise((_, reject) => { run.interrupt = reject; });
             active = run;
             if (granted !== 'granted') throw new Notice(denied);
@@ -341,7 +343,7 @@
             el('folder-name').textContent = folder.handle.name || 'Локальная папка';
             el('scope').textContent = task ? 'Задача №' + task : 'Личная папка';
             el('progress').textContent = 'Проверяем папку…';
-            for (const id of ['scan', 'original', 'remove']) el(id).hidden = true;
+            for (const id of ['scan', 'remove']) el(id).hidden = true;
             el('pause').hidden = false;
             notify('');
             run.timer = setInterval(() => { run.beat = heartbeat(run); }, 20000);
@@ -369,13 +371,20 @@
             active = null;
             el('pause').hidden = true;
             el('remove').hidden = false;
-            await refresh(run?.folder.id || previous?.id);
-            notify(message);
+            window.dispatchEvent(new Event('app:browser-folder-changed'));
+            if (attached && !invalid) {
+                await refresh(run?.folder.id || previous?.id);
+                notify(message);
+            }
+            scanning = false;
+            onIdle();
         }
     }
     el('choose').onclick = async () => {
         try {
-            await scan(await device.pick());
+            const epoch = version;
+            const handle = await device.pick();
+            if (epoch === version) await scan(handle);
         } catch (error) {
             if (error.name !== 'AbortError') notify(problem(error));
         }
@@ -383,8 +392,27 @@
     el('scan').onclick = () => scan(selected.handle, selected);
     el('pause').onclick = () => stop(paused);
     el('reload').onclick = () => refresh(selected?.id);
-    window.addEventListener('offline', () => stop(unavailable));
-    window.addEventListener('pagehide', () => { clearSearch(); stop(paused); });
+    el('granted').hidden = !window.FolderSelection;
+    el('granted').onclick = async () => {
+        const epoch = version;
+        const verify = async () => {
+            const data = await api('selection-context');
+            return attached && !invalid && epoch === version &&
+                data.user_id === viewer.user_id && data.tenant_id === viewer.tenant_id;
+        };
+        try {
+            const grants = device.forScope(page.userId, page.tenantId, verify);
+            const allowedRefs = (await grants.list()).filter(row => row.status === 'ready').map(row => row.ref);
+            if (!allowedRefs.length) throw new Notice('Нет доступных папок. Проверьте разрешения в «Моих подключениях».');
+            const refs = await window.FolderSelection.open({launcher: el('granted'), provider: 'device', allowedRefs});
+            if (!refs || epoch !== version) return;
+            if (refs.length !== 1) throw new Notice('Для проверки выберите одну папку.');
+            const handle = await grants.readHandle(refs[0]);
+            if (epoch === version) await scan(handle);
+        } catch (error) {
+            if (epoch === version) notify(problem(error));
+        }
+    };
 
     el('remove').onclick = async () => {
         const folder = selected;
@@ -416,6 +444,7 @@
                     files.delete(range(folder.id));
                 });
             });
+            window.dispatchEvent(new Event('app:browser-folder-changed'));
             await refresh();
             notify('Папка удалена из списка. Для отзыва разрешения откройте настройки сайта в браузере.');
         } catch (error) {
@@ -434,18 +463,6 @@
         await allowed(folder.handle);
         if (epoch !== version) throw new Notice('');
     }
-    function canInsert() {
-        try {
-            return new URLSearchParams(location.search).get('draft') === '1' && window.opener &&
-                !window.opener.closed && window.opener.location.origin === location.origin;
-        } catch { return false; }
-    }
-    window.addEventListener('message', event => {
-        if (event.origin === location.origin && event.source === window.opener &&
-            event.data?.type === 'browser-folder-draft-accepted') {
-            el('matches').textContent = 'Фрагмент вставлен в черновик. Проверьте текст перед отправкой.';
-        }
-    });
     function addMatch(folder, path, text, epoch) {
         const article = document.createElement('article');
         const heading = document.createElement('h3');
@@ -475,11 +492,10 @@
             };
             actions.append(button);
         }
-        if (canInsert()) {
+        if (insert) {
             action('Вставить фрагмент в черновик', () => {
-                if (!canInsert()) throw new Notice('Откройте поиск из чата ещё раз.');
-                el('matches').textContent = 'Проверьте черновик в исходной вкладке. Если она закрыта, скопируйте текст.';
-                window.opener.postMessage({type: 'browser-folder-draft', text, ...viewer, task_id: task}, location.origin);
+                if (!insert?.({text, ...viewer, task_id: task})) throw new Notice('Откройте поиск из этого чата ещё раз.');
+                el('matches').textContent = 'Фрагмент вставлен в черновик. Проверьте текст перед отправкой.';
             });
         }
         action('Скопировать фрагмент', async () => {
@@ -491,8 +507,13 @@
         article.append(heading, excerpt, actions);
         el('results').append(article);
     }
-    el('find').onsubmit = async event => {
-        event.preventDefault();
+    el('query').onkeydown = event => {
+        if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            el('find').click();
+        }
+    };
+    el('find').onclick = async () => {
         const query = el('query').value.trim().toLowerCase();
         const folder = selected;
         const epoch = ++version;
@@ -529,19 +550,37 @@
         }
     };
 
-    async function init() {
-        document.querySelector('[data-confirm-cancel]').className = 'ui-button';
-        document.querySelector('[data-confirm-accept]').className = 'ui-button ui-button-danger-quiet';
-        if (!device.supported() || !AbortSignal.timeout) {
-            notify('Выбор папок недоступен. Откройте сайт по HTTPS в актуальном Chrome или Edge на компьютере.');
-            return;
-        }
-        try {
-            db = await connect();
-            await refresh(page.folderId);
-        } catch (error) {
-            notify(problem(error));
-        }
-    }
-    init();
-})();
+    return {
+        async show(id, onInsert) {
+            attached = true;
+            insert = onInsert;
+            if (scanning) return;
+            if (!device?.supported() || !window.AbortSignal?.timeout) {
+                notify('Выбор папок недоступен. Откройте сайт по HTTPS в актуальном Chrome или Edge на компьютере.');
+                return;
+            }
+            try {
+                db = await connect();
+                if (!attached || invalid) return db.close();
+                await refresh(id);
+            } catch (error) {
+                notify(problem(error));
+            }
+        },
+        hide() {
+            attached = false;
+            insert = null;
+            clearSearch();
+            onIdle();
+        },
+        dispose() {
+            if (attached || scanning) return false;
+            db?.close();
+            return true;
+        },
+        interrupt(revoke = false) {
+            if (revoke) invalid = true;
+            stop(revoke ? paused : unavailable);
+        },
+    };
+};

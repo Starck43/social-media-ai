@@ -52,7 +52,12 @@ async def _consume_channel(channel) -> None:
                     reply = await _handle_safely(inbound)
                     if reply:
                         try:
-                            await channel.send(inbound.chat_id, reply, parse_mode="HTML")
+                            from app.agent.quick_replies import confirmation_line
+
+                            # A review can follow a lead-in and precede a choices hint.
+                            # Keep reviewed values literal across all provider chunks.
+                            review = any(confirmation_line(line) for line in reply.split("\n"))
+                            await channel.send(inbound.chat_id, reply, parse_mode=None if review else "HTML")
                         except Exception as e:  # noqa: BLE001
                             logger.error(f"[{name}] reply to {inbound.chat_id} failed: {e}")
         except asyncio.CancelledError:

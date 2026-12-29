@@ -17,6 +17,10 @@ async () => {
     const b = await parentB.getDirectoryHandle('same name', {create: true});
     const c = await root.getDirectoryHandle('other', {create: true});
     const dirs = {a, b, c};
+    const getDirectory = root.getDirectoryHandle.bind(root);
+    window.makeFolders = async count => {
+        for (let i = 0; i < count; i++) dirs[i] = await getDirectory('folder-' + i, {create: true});
+    };
     window.verify = async () => window.current !== false;
     window.grants = FolderDeviceGrants.forScope(4, 9, window.verify);
     window.showDirectoryPicker = async options => {
@@ -123,4 +127,45 @@ def test_device_grants_read_only_scope_revocation_and_pending_browser_prompts():
         assert page.evaluate("window.current = false; window.releasePicker(); window.pending") == "NotAllowedError"
         assert other.evaluate("grants.list()") == [restored, b]
         assert network == [("GET", ORIGIN + "/")] * 2
+        browser.close()
+
+
+def test_forget_revoked_device_grant_reclaims_capacity_without_replaying_old_refs():
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = browser.new_context()
+        context.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<title>Fixture</title>"))
+        page, other = [context.new_page() for _ in range(2)]
+        for tab in (page, other):
+            tab.goto(ORIGIN)
+            tab.add_script_tag(path=LIBRARY)
+            tab.evaluate(HARNESS)
+        page.evaluate("makeFolders(33)")
+        rows = page.evaluate("""
+        async () => {
+            const rows = [];
+            for (let i = 0; i < 32; i++) {
+                window.which = String(i);
+                rows.push(await grants.choose());
+            }
+            return rows;
+        }""")
+        revoked = page.evaluate("ref => grants.revoke(ref)", rows[0]["ref"])
+        assert other.evaluate("grants.list()")[0] == revoked
+        assert page.evaluate("window.which = '32'; outcome(grants.choose())") == "QuotaExceededError"
+        assert page.evaluate("ref => outcome(grants.forget(ref))", rows[1]["ref"]) == "NotFoundError"
+        other.evaluate("window.current = false")
+        assert other.evaluate("ref => outcome(grants.forget(ref))", revoked["ref"]) == "NotAllowedError"
+        assert page.evaluate("grants.list()")[0] == revoked
+
+        other.evaluate("window.current = true")
+        other.evaluate("ref => grants.forget(ref)", revoked["ref"])
+        assert page.evaluate("ref => outcome(grants.restore(ref))", revoked["ref"]) == "NotFoundError"
+        replacement = page.evaluate("window.which = '0'; grants.choose()")
+        assert replacement["label"] == rows[0]["label"]
+        assert replacement["ref"] not in {rows[0]["ref"], revoked["ref"]}
+        for ref in (rows[0]["ref"], revoked["ref"]):
+            assert other.evaluate("ref => outcome(grants.validate(ref))", ref) == "NotFoundError"
+            assert other.evaluate("ref => outcome(grants.forget(ref))", ref) == "NotFoundError"
+        assert other.evaluate("grants.list()") == rows[1:] + [replacement]
         browser.close()

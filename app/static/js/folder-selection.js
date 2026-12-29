@@ -80,12 +80,12 @@
         li.dataset.fsRef = item.ref;
         const input = li.querySelector('[data-fs-check]'), status = li.querySelector('[data-fs-status]');
         const buttons = li.querySelector('.folder-selection-row-actions');
-        const ok = s.device ? item.status === 'ready' : item.list_allowed && (s.access === 'list' || item.read_allowed);
+        const ok = s.device ? item.status === 'ready' : (s.access === 'list' ? item.list_allowed === true : item.read_allowed === true);
         li.querySelector('[data-fs-label]').textContent = item.label;
         input.checked = s.selected.has(item.ref);
         input.disabled = s.failed || !ok || !allowed(s,item.ref);
         status.textContent = s.device ? ({ready:'',revoked:'Не разрешена в «Моих подключениях»',stale:'Папка недоступна',
-            'permission-required':'Требуется разрешение'}[item.status] || '') : (item.read_allowed ? '' : 'Только список');
+            'permission-required':'Требуется разрешение'}[item.status] || '') : (item.read_allowed ? '' : item.list_allowed ? 'Только список' : 'Только навигация');
         input.onchange = () => {
             if (!live(s) || s.busy || s.failed || input.disabled || !ok || !allowed(s,item.ref)) {input.checked=s.selected.has(item.ref); return;}
             if (input.checked && !s.selected.has(item.ref) && s.selected.size >= 8) {
@@ -94,12 +94,17 @@
             if (input.checked) s.selected.set(item.ref, item); else s.selected.delete(item.ref);
             updateCount(s);
         };
-        if (!s.device && !isCurrent && item.list_allowed)
+        if (!s.device && !isCurrent && item.navigation_allowed === true)
             actionButton(buttons,'Открыть',()=>run(s,()=>browse(s,item.choice)));
         if (part('manage').checked && s.manage && !s.failed) {
             if (s.device) {
                 if (item.status !== 'revoked')
                     actionButton(buttons,'Убрать из разрешённых',()=>run(s,async()=>{await s.device.revoke(item.ref); s.selected.delete(item.ref); await refreshDevice(s);}));
+                if (item.status === 'revoked')
+                    actionButton(buttons,'Забыть папку',()=>run(s,async()=>{
+                        await s.device.forget(item.ref); s.selected.delete(item.ref); await refreshDevice(s);
+                        notify('Папка забыта в «Моих подключениях». Её можно выбрать заново.');
+                    }));
                 if (item.status === 'revoked' || item.status === 'permission-required')
                     actionButton(buttons,'Разрешить чтение',()=>run(s,async()=>{await s.device.restore(item.ref); await refreshDevice(s);}));
             } else if (item.list_allowed) actionButton(buttons,'Отозвать',()=>run(s,()=>changeCloud(s,item.choice,false)));
@@ -223,7 +228,16 @@
     }
     part('manage').onchange=()=>{if(session && !session.busy && !session.failed) render(session);};
     part('add').onclick=()=>{const s=session;if(s?.device && s.manage && !s.failed) run(s,async()=>{
-        try {await s.device.choose();} catch(e) {if(e.name==='AbortError') return; throw e;}
+        try {await s.device.choose();} catch(e) {
+            if(e.name==='AbortError') return;
+            if(e.name==='QuotaExceededError') {
+                part('manage').checked=true; render(s);
+                notify('Сохранено 32 папки. Чтобы освободить место, уберите одну из разрешённых, затем нажмите «Забыть папку».');
+                part('manage').focus({preventScroll:true});
+                return;
+            }
+            throw e;
+        }
         await refreshDevice(s);
     });};
     part('up').onclick=()=>{const s=session;if(s?.page?.parent && !s.failed) run(s,()=>browse(s,s.page.parent.choice));};

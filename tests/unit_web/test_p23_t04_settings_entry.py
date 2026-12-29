@@ -147,6 +147,7 @@ def test_real_settings_connector_child_modal_closes_only_itself_on_mobile():
                         "label": "Документы",
                         "choice": "c" * 43,
                         "ref": "root-ref",
+                        "navigation_allowed": True,
                         "list_allowed": True,
                         "read_allowed": True,
                     },

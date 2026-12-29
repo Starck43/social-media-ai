@@ -28,12 +28,13 @@ CSRF = "2" * 64
 REVISION = "3" * 64
 
 
-def cloud_row(label, ref, *, read=True):
+def cloud_row(label, ref, *, read=True, listing=True):
     return {
         "label": label,
         "ref": ref,
         "choice": ref[-1] * 43,
-        "list_allowed": True,
+        "navigation_allowed": True,
+        "list_allowed": listing,
         "read_allowed": read,
     }
 
@@ -60,6 +61,17 @@ window.FolderDeviceGrants = {
         return {
             supported: () => true,
             list: async () => rows,
+            choose: async () => {
+                if (!(await verify())) throw new Error('Unavailable');
+                if (window.capacityFilled) throw new DOMException('Storage cap', 'QuotaExceededError');
+                rows.push({ref: crypto.randomUUID(), label: 'Новая папка', status:'ready'});
+            },
+            forget: async ref => {
+                const i = rows.findIndex(x => x.ref === ref && x.status === 'revoked');
+                if (i < 0 || !(await verify())) throw new Error('Unavailable');
+                rows.splice(i, 1);
+                window.capacityFilled = false;
+            },
             revoke: async ref => {
                 const row=rows.find(x => x.ref === ref);
                 if (!row || !(await verify())) throw new Error('Unavailable');
@@ -383,3 +395,90 @@ def test_keyboard_navigation_focus_follows_nested_folder_and_back():
         page.keyboard.press("Enter")
         expect(heading).to_have_text("Корень")
         expect(heading).to_be_focused()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_scoped_cloud_read_without_list_and_navigation_only_ancestor(nested):
+    with dialog_page(390, provider="yandex_disk") as (page, transport):
+        current = cloud_row("Корень", ROOT_REF, read=False, listing=False)
+        folder = cloud_row("Архив", CLOUD_A, read=not nested, listing=False)
+        leaf = cloud_row("Договоры", CLOUD_B, listing=False)
+        expected = leaf if nested else folder
+        page.evaluate(
+            """({view, current, folder, leaf, expected, staleSibling})=>{
+                const launcher=document.getElementById('open');
+                window.calls=[];
+                launcher.onclick=()=>{
+                    window.result='pending';
+                    const cloudCaller={
+                        open:async()=>view,
+                        act:async({action, choice, choices, access})=>{
+                            window.calls.push({action, choice, choices, access});
+                            if(action==='list'){
+                                if(choice==='') return {revision:view.revision,current,items:[folder, staleSibling]};
+                                if(choice===folder.choice) return {revision:view.revision,current:folder,items:[leaf]};
+                            }
+                            if(action==='return' && access==='read' && choices.length===1 &&
+                                choices[0]===expected.choice) return {refs:[expected.ref]};
+                            throw new Error('Outside the trusted caller scope');
+                        }
+                    };
+                    FolderSelection.open({launcher,provider:'yandex_disk',connectionId:'22',cloudCaller,
+                        allowedRefs:[current.ref,folder.ref,expected.ref]}).then(value=>{window.result=value;});
+                };
+            }""",
+            {
+                "view": transport.view(),
+                "current": current,
+                "folder": folder,
+                "leaf": leaf,
+                "expected": expected,
+                "staleSibling": cloud_row("Другая папка", LIST_ONLY),
+            },
+        )
+        page.locator("#open").click()
+        dialog = page.get_by_role("dialog")
+        expect(get_row(page, "Корень").locator("[data-fs-check]")).to_be_disabled()
+        sibling = get_row(page, "Другая папка").locator("[data-fs-check]")
+        expect(sibling).to_be_disabled()
+        expect(dialog.locator("[data-fs-apply]")).to_be_disabled()
+        archive = get_row(page, "Архив").locator("[data-fs-check]")
+        if nested:
+            expect(archive).to_be_disabled()
+            get_row(page, "Архив").get_by_role("button", name="Открыть").click()
+            expect(dialog.locator("[data-fs-current]")).to_have_text("Архив")
+            expect(get_row(page, "Архив").locator("[data-fs-check]")).to_be_disabled()
+        else:
+            expect(archive).to_be_enabled()
+        click_option(page, expected["label"])
+        dialog.locator("[data-fs-apply]").click()
+        expect(dialog).to_be_hidden()
+        assert page.evaluate("window.result") == [expected["ref"]]
+        assert page.evaluate("window.calls")[-1] == {
+            "action": "return",
+            "choice": "",
+            "choices": [expected["choice"]],
+            "access": "read",
+        }
+        assert transport.calls == []
+        expect(page.get_by_label("Draft")).to_have_value("preserve me")
+
+
+def test_device_dialog_can_reclaim_revoked_capacity_without_reopening():
+    with dialog_page(390, provider="device") as (page, transport):
+        page.evaluate("window.capacityFilled = true")
+        page.locator("#open").click()
+        dialog = page.get_by_role("dialog")
+        dialog.locator("[data-fs-add]").click()
+        expect(dialog.locator("[data-fs-notice]")).to_contain_text("Сохранено 32 папки")
+        expect(dialog.locator("[data-fs-manage]")).to_be_checked()
+        expect(get_row(page, "Проекты").get_by_role("button", name="Забыть папку")).to_have_count(0)
+        get_row(page, "Проекты").get_by_role("button", name="Убрать из разрешённых").click()
+        get_row(page, "Проекты").get_by_role("button", name="Забыть папку").click()
+        expect(get_row(page, "Проекты")).to_have_count(0)
+        expect(get_row(page, "Договоры").locator("[data-fs-check]")).to_be_enabled()
+        dialog.locator("[data-fs-add]").click()
+        expect(get_row(page, "Новая папка")).to_be_visible()
+        expect(dialog.locator("[data-fs-count]")).to_have_text("Выбрано: 0")
+        expect(dialog.locator("[data-fs-apply]")).to_be_disabled()
+        assert all(call == ("device",) for call in transport.calls)

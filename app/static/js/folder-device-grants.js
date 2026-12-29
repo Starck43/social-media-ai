@@ -139,6 +139,17 @@
             }, true);
         }
 
+        async function forget(ref) {
+            await use(async db => {
+                const before = await read(db);
+                const row = before?.rows.find(row => row.ref === ref && row.revoked);
+                if (!row) throw failure('NotFoundError');
+                await checkCurrent();
+                await commit(db, before, before.rows.filter(row => row.ref !== ref));
+                cache.delete(ref);
+            }, true);
+        }
+
         async function validateMany(refs) {
             if (!Array.isArray(refs) || !refs.length || refs.length > 32 ||
                 refs.some(ref => typeof ref !== 'string') || new Set(refs).size !== refs.length) throw failure();
@@ -158,7 +169,7 @@
             });
         }
 
-        return Object.freeze({supported, list, choose, validateMany,
+        return Object.freeze({supported, list, choose, forget, validateMany,
             validate: async ref => (await validateMany([ref]))[0],
             restore: ref => change(ref, true), revoke: ref => change(ref, false)});
     }

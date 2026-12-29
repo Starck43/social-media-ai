@@ -121,3 +121,36 @@ def collect_contact_evidence(*, run, snapshot, step_name, producer_names, output
             _require(message_id not in found or found[message_id] == candidate)
             found[message_id] = candidate
     return tuple(found.values())
+
+
+@dataclass(frozen=True)
+class SelectedContactGrant:
+    evidence: PinnedContactEvidence
+    grant_id: int
+
+
+def select_contact_grants(evidence, selections):
+    """Join explicit saved grants to admitted observations, never discover them.
+
+    The task's saved revision must nominate each grant/message pair; a connector
+    read alone provides no permission. The resolver still must prove the grant
+    covers this exact source/actor/account and current target before any write.
+    Unselected evidence is intentionally ignored, not inferred to be shared.
+    """
+    candidates = {}
+    for item in evidence:
+        _require(item.message_id not in candidates or candidates[item.message_id] == item)
+        candidates[item.message_id] = item
+    _require(isinstance(selections, (list, tuple)) and 0 < len(selections) <= 100)
+    messages = set()
+    grants = set()
+    selected = []
+    for selection in selections:
+        _require(isinstance(selection, dict) and set(selection) == {"message_id", "grant_id"})
+        message_id, grant_id = selection["message_id"], selection["grant_id"]
+        _require(_positive(message_id) and message_id in candidates and message_id not in messages)
+        _require(_positive(grant_id) and grant_id not in grants)
+        messages.add(message_id)
+        grants.add(grant_id)
+        selected.append(SelectedContactGrant(candidates[message_id], grant_id))
+    return tuple(selected)

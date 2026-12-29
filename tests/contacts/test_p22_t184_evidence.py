@@ -69,3 +69,31 @@ def test_refuse_incomplete_and_unsupported_admissions(mode):
         snapshot["correspondence_accounts"]["read"][0]["vk_history_grant"] = 12
     with pytest.raises(ContactEvidenceUnavailable):
         _collect(run, snapshot, names=names)
+
+
+def test_grant_selection_never_infers_or_reuses_authority():
+    from app.services.task_contact_evidence import select_contact_grants
+
+    run, snapshot = _fixture()
+    evidence = _collect(run, snapshot, rows=((6, 7, 9), (6, 8, 10)))
+    (selected,) = select_contact_grants(evidence, [{"message_id": 8, "grant_id": 13}])
+    assert selected.evidence.message_id == 8
+    assert selected.grant_id == 13
+
+
+@pytest.mark.parametrize(
+    "selections",
+    [
+        [],
+        [{"message_id": 8, "grant_id": 13}],
+        [{"message_id": 7, "grant_id": True}],
+        [{"message_id": 7, "grant_id": 13, "contact_id": 5}],
+        [{"message_id": 7, "grant_id": 13}, {"message_id": 7, "grant_id": 14}],
+    ],
+)
+def test_grant_selection_refuses_unbound_or_ambiguous_choices(selections):
+    from app.services.task_contact_evidence import select_contact_grants
+
+    run, snapshot = _fixture()
+    with pytest.raises(ContactEvidenceUnavailable):
+        select_contact_grants(_collect(run, snapshot), selections)

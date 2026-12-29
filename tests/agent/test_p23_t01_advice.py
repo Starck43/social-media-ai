@@ -1365,6 +1365,9 @@ async def test_combined_publication_needs_launch_intent_at_dispatch(monkeypatch)
         session, "work_task_publish", {**save, "launch_request_key": "rogue"}, "combined", actor
     )
     assert not stop and json.loads(output)["code"] == "launch_blocked"
+    forged = {**save, "launch_request_key": "rogue", "launch_requested": True}
+    output, stop = await _dispatch(session, "work_task_publish", forged, "forged", actor)
+    assert not stop and json.loads(output)["code"] == "launch_blocked"
     assert not recorded["pending_writes"]
     _, stop = await _dispatch(session, "work_task_publish", save, "save", actor)
     assert stop and session.state["pending_confirmation"]["args"] == save

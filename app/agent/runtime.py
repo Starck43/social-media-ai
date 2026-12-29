@@ -1023,6 +1023,9 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             if not consumed:
                 return "Подтверждение уже использовано или изменилось. Попросите подготовить действие заново."
             await session.append("user", text)
+            # This one-use intent carries only the original request's continuation.
+            # A decline, replacement or unrelated new turn never reaches this path.
+            resume_options = {"no_launch": True} if pending.get("no_launch") is True else {}
             try:
                 # Consumption awaits storage; reload AFTER it, immediately before effects.
                 fresh = await refresh_runtime_identity(identity)
@@ -1050,6 +1053,8 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                     # offers the return to the task card. It is not an authority
                     # for anything else, so a stale marker changes no data.
                     await _patch_session_state(session, {"task_saved": marker})
+                if not resume_options and pending.get("launch_requested") is True:
+                    resume_options["launch_requested"] = True
             except Exception as e:  # noqa: BLE001
                 _log_runtime_failure(logging.WARNING, "agent_confirmed_tool_failed", e)
                 if pending["name"] == "source_delete":
@@ -1082,9 +1087,6 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                 and messages[-1].get("content") == seed
             ):
                 messages.pop()
-            # A confirmation continues the original request, including its launch
-            # restriction. A later, separate request starts with fresh intent.
-            resume_options = {"no_launch": True} if pending.get("no_launch") is True else {}
             return await _run_tool_loop(
                 session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed, **resume_options
             )
@@ -1342,6 +1344,20 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
             if permission_key is not None and has_permission_by_codename(identity.user, permission_key):
                 allowed.append(schema)
     return allowed
+
+
+_LAUNCH_PREREQUISITES = frozenset(
+    {
+        "source_add",
+        "source_enable",
+        "scenario_create",
+        "scenario_update",
+        "work_task_create",
+        "work_task_edit",
+        "work_task_editor_draft",
+        "work_task_instruction_template_apply",
+    }
+)
 
 
 _ADVISORY_BLOCKED_NON_CONFIRM_TOOLS = frozenset(
@@ -1640,8 +1656,16 @@ async def _dispatch_or_stage(
             intent = make_pending_intent(fresh, session, spec, args, call_id)
             if intent is None:
                 return "Не удалось безопасно подготовить подтверждение.", True
-            if no_launch:
+            # Keep the request outside tool arguments. It permits another
+            # confirmation after setup, never the launch itself or a repeat.
+            if (
+                no_launch
+                or name == "work_task_run"
+                or (name == "work_task_publish" and args.get("launch_request_key") is not None)
+            ):
                 intent["no_launch"] = True
+            elif launch_requested and name in _LAUNCH_PREREQUISITES:
+                intent["launch_requested"] = True
             await _set_pending(session, intent)
             return _human_confirmation(name, intent["args"]), True
         try:
@@ -1665,6 +1689,7 @@ async def _run_tool_loop(
     seed_reply: Optional[str] = None,
     user_request: str | None = None,
     no_launch: bool = False,
+    launch_requested: bool = False,
 ) -> str:
     """Model loop: ask, execute tools, ask again — bounded by AGENT_MAX_ITERATIONS.
 
@@ -1677,7 +1702,7 @@ async def _run_tool_loop(
     reply: Optional[str] = seed_reply
     request = _request_text(messages, user_request) if seed_reply is None else ""
     advisory_turn = _is_advisory_turn(session, messages, user_request=request, seed_reply=seed_reply)
-    launch_requested = any(
+    launch_requested = launch_requested or any(
         not _QUESTION_RE.search(sentence)
         and (
             _LAUNCH_REQUEST_RE.search(sentence)

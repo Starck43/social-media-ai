@@ -114,6 +114,7 @@ async def save_existing(request, task_id):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",

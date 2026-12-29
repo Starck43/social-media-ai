@@ -82,6 +82,7 @@
             const data = new FormData(form);
             for (const key of DRAFT_FIELDS) {
                 if (
+                    key === "disk_key" ||
                     key === "source_ids" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
@@ -136,6 +137,7 @@
                 if (!(key in parsed)) continue;
                 const val = parsed[key];
                 if (
+                    key === "disk_key" ||
                     key === "source_ids" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
@@ -298,40 +300,7 @@
             marker.remove();
         });
 
-        const refreshDisks = form.querySelector("[data-refresh-disks]");
         const diskStatus = form.querySelector("[data-disk-status]");
-        async function reloadDisks() {
-            if (!refreshDisks || refreshDisks.disabled) return;
-            refreshDisks.disabled = true;
-            try {
-                const response = await fetch("/web/tasks/eligible-sources?task_kind=documents", {
-                    cache: "no-store", redirect: "error", mode: "same-origin",
-                });
-                if (!response.ok) throw new Error();
-                const {sources, truncated} = await response.json();
-                const selected = form.querySelector('[name="disk_key"]:checked')?.value;
-                const template = form.querySelector("[data-disk-row]");
-                const rows = sources.map(source => {
-                    const row = template.content.firstElementChild.cloneNode(true);
-                    const input = row.querySelector("input");
-                    input.value = source.disk_key;
-                    input.checked = selected === source.disk_key;
-                    row.querySelector(".task-editor-source-name").textContent = source.disk_name;
-                    return row;
-                });
-                form.querySelector("[data-disk-list]").replaceChildren(...rows);
-                diskStatus.textContent = !rows.length ? "Нет доступных папок. Проверьте подключение." :
-                    truncated ? "Показана часть подключений." : "";
-            } catch {
-                diskStatus.textContent = "Не удалось обновить список. Попробуйте ещё раз.";
-            } finally {
-                refreshDisks.disabled = false;
-            }
-        }
-        refreshDisks?.addEventListener("click", reloadDisks);
-        document.getElementById("source-connect-dialog")?.addEventListener("close", () => {
-            if (active === "documents") reloadDisks();
-        });
 
         function updateChoices() {
             if (field("disk_limit")) field("disk_limit").disabled = value("task_type") !== "documents";

@@ -146,18 +146,30 @@ async def test_manual_folder_requires_explicit_successful_check(workspace, monke
 
 
 @pytest.mark.parametrize("width,theme,provider", [(375, "dark", "yandex_disk"), (1280, "light", "mailru_cloud")])
-async def test_disk_wizard(workspace, width, theme, provider):
+async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
+    def metadata(request):
+        assert request.url.params["path"] == "disk:/docs"
+        return Response(200, json={"type": "dir", "path": "disk:/docs", "_embedded": {"items": [], "offset": 0}})
+
+    upstream = AsyncClient(transport=MockTransport(metadata))
+    monkeypatch.setattr(yandex_reader, "YandexMetadataClient", lambda: upstream)
     tenant = workspace.tenants[0].id
     async with AsyncClient(transport=ASGITransport(app=create_application()), base_url="http://testserver") as client:
         client.cookies.set("session", session_cookie(workspace.user, tenant), domain="testserver.local")
 
         async def serve(route):
             request = route.request
-            if urlsplit(request.url).hostname != "testserver" or request.method != "GET":
+            if urlsplit(request.url).hostname != "testserver" or (
+                request.method != "GET" and "/tasks/folders/" not in request.url
+            ):
                 await route.abort()
                 return
             headers = {k: v for k, v in request.headers.items() if k == "x-source-connect"}
-            response = await client.get(request.url, headers=headers)
+            if request.method == "POST":
+                headers["content-type"] = request.headers["content-type"]
+            response = await client.request(
+                request.method, request.url, headers=headers, content=request.post_data_buffer
+            )
             await route.fulfill(
                 status=response.status_code, content_type=response.headers.get("content-type"), body=response.content
             )
@@ -192,6 +204,12 @@ async def test_disk_wizard(workspace, width, theme, provider):
             await expect(radio).to_have_count(1)
             await radio.focus()
             await page.keyboard.press("Space")
+            if provider == "yandex_disk":
+                await page.locator("[data-fs-cancel]").click()
+                await expect(radio).not_to_be_checked()
+                await radio.press("Space")
+                await page.locator("[data-fs-list] label").first.click()
+                await page.locator("[data-fs-apply]").click()
             await expect(radio).to_be_checked()
             await section.locator('[name="disk_limit"]').fill("17")
             await section.locator("[data-task-next]").click()
@@ -223,10 +241,11 @@ async def test_disk_wizard(workspace, width, theme, provider):
             await page.goto(card)
             link = page.get_by_role("link", name="Настроить папку диска")
             await expect(link).to_have_attribute("href", f"/web/tasks/{task_id}/automation?step=documents{embedded}")
-            await link.click()
-            await expect(section).to_be_visible()
-            await expect(radio).to_be_checked()
-            await expect(section.locator('[name="disk_limit"]')).to_have_value("17")
+            await page.locator("[data-type-toggle]").click()
+            panel = page.locator("[data-type-sidebar] [data-folder-panel]")
+            await expect(panel).to_be_visible()
+            await expect(panel.locator('[name="disk_key"]')).to_be_checked()
+            await expect(panel.locator('[name="disk_limit"]')).to_have_value("17")
             with workspace.scope():
                 await workspace_connections.disable(
                     tenant_id=tenant, actor_id=workspace.user.id, connection_id=conn["id"]
@@ -259,3 +278,4 @@ async def test_disk_wizard(workspace, width, theme, provider):
                 assert new_resource.selection.resource_id == replacement["id"]
                 assert new_resource.selection.path == "/new"
             await browser.close()
+    await upstream.aclose()

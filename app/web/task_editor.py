@@ -1015,23 +1015,27 @@ def editor_kind(form, *, default: TaskKind) -> TaskKind:
     return TaskKind(form.get("task_type", default))
 
 
-async def _selected_disk(session, identity, key):
-    if not key or not _allowed("source", ActionType.VIEW):
-        return None
+async def _selected_disks(session, identity, keys):
+    if isinstance(keys, str):
+        keys = [keys]
+    if not keys or len(keys) > 8 or len(set(keys)) != len(keys) or not _allowed("source", ActionType.VIEW):
+        return []
     folders, _ = await disk_choices(session, identity)
-    return next((item for item in folders if item["disk_key"] == key), None)
+    available = {f["disk_key"]: f for f in folders}
+    return [available[key] for key in keys] if all(key in available for key in keys) else []
 
 
-def _disk_plan(binding, limit, trigger):
+def _disk_plan(bindings, limit, trigger):
+    names = ["folder" if i == 0 else f"folder_{i+1}" for i in range(len(bindings))]
     return {
         "version": 1,
         "trigger": trigger,
-        "bindings": [{"name": "folder", **binding}],
+        "bindings": [{"name": name, **binding} for name, binding in zip(names, bindings, strict=True)],
         "steps": [
             {
                 "name": "list_files",
                 "operation": "disk.list_folder",
-                "bindings": ["folder"],
+                "bindings": names,
                 "parameters": {"max_items": limit},
             }
         ],
@@ -1041,14 +1045,15 @@ def _disk_plan(binding, limit, trigger):
 async def editor_plan(session, identity, form, *, task_id=None):
     kind = editor_kind(form, default=TaskKind.SOCIAL)
     if kind == TaskKind.DOCUMENTS:
-        folder = await _selected_disk(session, identity, form.get("disk_key"))
-        if not folder:
+        keys = form.getlist("disk_key") if hasattr(form, "getlist") else form.get("disk_key")
+        folders = await _selected_disks(session, identity, keys)
+        if not folders:
             raise ValueError("disk_folder_required")
         raw = str(form.get("disk_limit", "100"))
         if not re.fullmatch(r"[0-9]{1,4}", raw) or not 1 <= int(raw) <= 1000:
             raise ValueError("invalid_disk_limit")
-        plan = _disk_plan(folder["binding"], int(raw), editor_trigger(form))
-        return plan, [{"name": folder["disk_name"]}]
+        plan = _disk_plan([f["binding"] for f in folders], int(raw), editor_trigger(form))
+        return plan, [{"name": f["disk_name"]} for f in folders]
     if kind == TaskKind.WEB:
         return await web_plan(session, identity, form)
     if kind == TaskKind.MAIL:
@@ -1163,17 +1168,18 @@ def _decode_editor_plan(stored) -> dict:
         "cron_expr": (plan.trigger.cron or "@once") if plan.trigger.type == "schedule" else "@once",
     }
     if len(steps) == 1 and steps[0].operation == "disk.list_folder":
-        if len(plan.bindings) != 1:
+        if not 1 <= len(plan.bindings) <= 8:
             raise ValueError("unsupported_editor_plan")
-        binding = plan.bindings[0].model_dump(mode="json", exclude={"name"})
+        bindings = [b.model_dump(mode="json", exclude={"name"}) for b in plan.bindings]
+        keys = [disk_choice_key(b) for b in bindings]
         limit = (steps[0].parameters or {}).get("max_items")
-        expected = _disk_plan(binding, limit, plan.trigger.model_dump(mode="json"))
+        expected = _disk_plan(bindings, limit, plan.trigger.model_dump(mode="json"))
         if not limit or plan != parse_execution_plan(json.dumps(expected)):
             raise ValueError("unsupported_editor_plan")
         return {
             **schedule_values,
             "task_type": "documents",
-            "disk_key": disk_choice_key(binding),
+            "disk_key": keys[0] if len(keys) == 1 else keys,
             "disk_limit": str(limit),
         }
     if any(step.operation.startswith("web.") for step in steps):
@@ -1448,10 +1454,13 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     if not detail or identity is None:
         return coarse, []
     if values.get("task_type") == "documents":
-        folder = await _selected_disk(session, identity, values["disk_key"])
-        if not folder:
+        folders = await _selected_disks(session, identity, values["disk_key"])
+        if not folders:
             return coarse, []
-        return values, [{"name": folder["disk_name"], "source_type_label": "Папка диска", "source_type": "disk_folder"}]
+        return values, [
+            {"name": folder["disk_name"], "source_type_label": "Папка диска", "source_type": "disk_folder"}
+            for folder in folders
+        ]
     if values.get("scenario_id"):
         from app.services.task_chat import _may_view_scenario
 

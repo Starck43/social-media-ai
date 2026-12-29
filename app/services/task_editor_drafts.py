@@ -71,6 +71,8 @@ def clean_fields(form):
     if hasattr(form, "getlist"):
         if "mail_connection_ids" in form:
             raw_fields["mail_connection_ids"] = form.getlist("mail_connection_ids")
+        if "disk_key" in form:
+            raw_fields["disk_key"] = form.getlist("disk_key")
         if "source_ids" in form:
             raw_fields["source_ids"] = form.getlist("source_ids")
         if "source_types" in form:

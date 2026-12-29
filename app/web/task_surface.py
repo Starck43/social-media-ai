@@ -240,6 +240,15 @@ def _deadline(due_date: str, due_time: str, timezone_name: str):
     return datetime.combine(parsed_date, parsed.time(), tzinfo=ZoneInfo(timezone_name)), None
 
 
+@router.post("/tasks/folders/{connection_id}/select")
+async def task_folder_selection(request: Request, connection_id: int):
+    from app.web.task_folder_picker import picker
+
+    form = await request.form()
+    _form_checked(request, form)
+    return await picker(request,connection_id,form)
+
+
 @router.get("/tasks/eligible-sources")
 async def task_source_choices(request: Request, task_kind: str = Query(min_length=1, max_length=32)):
     from app.services.task_source_eligibility import eligible_sources
@@ -793,6 +802,7 @@ async def task_hub_edit(
         form,
         repeated=(
             "collaborator_ids",
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -1494,6 +1504,7 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -1535,6 +1546,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -2192,6 +2204,7 @@ async def task_quick_create_post(
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",

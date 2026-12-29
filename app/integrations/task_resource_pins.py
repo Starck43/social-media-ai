@@ -1,10 +1,11 @@
 """Secret-free resource pins for plan revisions and run admissions."""
 
+import hashlib
 import hmac
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from app.core.config import settings
 from app.integrations.catalog.task_capabilities import PinKind
@@ -144,3 +145,60 @@ def read_credential_pin(raw, *, admission=False) -> CredentialPin | None:
         telegram_grant=grant,
         workspace_account=account,
     )
+
+
+_BINDING_IDENTITY_KEYS = frozenset({"name", "capability", "resource_id", "path", "credential_pin"})
+_CANONICAL_BINDING_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_MAX_RESOURCE_ID = 2147483647
+
+
+def validate_binding_name(name: object) -> str:
+    """Validate canonical execution-plan binding name (`^[a-z][a-z0-9_]{0,63}$`)."""
+    if not isinstance(name, str) or _CANONICAL_BINDING_NAME_RE.fullmatch(name) is None:
+        raise ValueError("invalid_resource_binding")
+    return name
+
+
+def binding_identity(binding: object) -> str:
+    """Deterministic secret-free identity for one explicit or canonical resource binding.
+
+    Accepts either a discovery binding mapping or a canonical plan `Binding`
+    (dict or model with validated `name`). Hashes capability, resource_id, path,
+    and credential_pin so discovery and canonical plan bindings share one identity,
+    two permitted folders in the same account keep distinct identities, and pin
+    rotations change the identity.
+    """
+    if isinstance(binding, Mapping):
+        if set(binding) - _BINDING_IDENTITY_KEYS:
+            raise ValueError("invalid_resource_binding")
+        if "name" in binding:
+            validate_binding_name(binding["name"])
+        capability = binding.get("capability")
+        resource_id = binding.get("resource_id")
+        path = binding.get("path")
+        raw_pin = binding.get("credential_pin")
+    elif all(hasattr(binding, attr) for attr in ("name", "capability", "resource_id", "path", "credential_pin")):
+        validate_binding_name(getattr(binding, "name"))
+        capability = getattr(binding, "capability")
+        resource_id = getattr(binding, "resource_id")
+        path = getattr(binding, "path")
+        raw_pin = getattr(binding, "credential_pin")
+    else:
+        raise ValueError("invalid_resource_binding")
+    if not isinstance(capability, str) or not capability or len(capability) > 80:
+        raise ValueError("invalid_resource_binding")
+    if type(resource_id) is not int or resource_id <= 0 or resource_id > _MAX_RESOURCE_ID:
+        raise ValueError("invalid_resource_binding")
+    if path is not None and (not isinstance(path, str) or len(path) > 1024):
+        raise ValueError("invalid_resource_binding")
+    # Compact VK service pins omit credential_id. Hash the same typed form
+    # as Binding.normalize_pin, including defaults such as credential_id=None.
+    pin = parse_credential_pin(raw_pin)
+    canonical = {
+        "capability": capability,
+        "resource_id": resource_id,
+        "path": path,
+        "credential_pin": asdict(pin) if pin is not None else None,
+    }
+    payload = json.dumps(canonical, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(b"task-binding-id-v1\0" + payload).hexdigest()

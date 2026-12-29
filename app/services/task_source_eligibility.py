@@ -7,7 +7,9 @@ No network reads, credential decryption or automatic connection are required.
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import asdict
+from typing import Any
 
 from sqlalchemy import or_, select
 
@@ -16,10 +18,15 @@ from app.core.permissions import get_current_user, has_permission
 from app.integrations.catalog import PROVIDERS
 from app.integrations.catalog.task_capabilities import (
     Direction,
+    OperationInputPort,
+    OperationSpec,
     PinKind,
     ResourceKind,
     TaskKind,
+    operation_ports,
+    operation_spec,
     selectable_social_capabilities,
+    task_operations,
     task_source_ports,
 )
 from app.integrations.task_resource_pins import (
@@ -27,6 +34,7 @@ from app.integrations.task_resource_pins import (
     VKCredentialPin,
     WorkspaceAccountPin,
     WorkspaceConnectionPin,
+    binding_identity,
 )
 from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
 from app.models import Platform, Source, WorkspaceConnection
@@ -209,24 +217,30 @@ async def _connection_choices(session, identity, ports):
                         direction=Direction.READ,
                         selection=selection,
                         canonical_vk=True,
+                        operation=operation,
                     ),
                     ScopedResource,
                 ):
                     continue
                 if len(items) >= MAX_CHOICES:
                     return items, True
+                binding = {
+                    "resource_id": row.id,
+                    "capability": key,
+                    "path": path,
+                    "credential_pin": asdict(pin),
+                }
                 items.append(
                     {
                         "label": row.label or cap.provider,
                         "provider": cap.provider,
                         "resource_kind": cap.kind.value,
+                        "direction": cap.direction.value,
                         "operations": [operation],
-                        "binding": {
-                            "resource_id": row.id,
-                            "capability": key,
-                            "path": path,
-                            "credential_pin": asdict(pin),
-                        },
+                        "binding_id": binding_identity(binding),
+                        "selected": False,
+                        "readiness": "ready",
+                        "binding": binding,
                     }
                 )
                 if cap.kind == ResourceKind.DISK_FOLDER:
@@ -273,22 +287,284 @@ def public_search_choice(identity):
     }
 
 
-async def eligible_sources(task_kind: str):
-    """Project explicit binding choices, not implicit account reads or provider readiness."""
+def _port_descriptor(port: OperationInputPort) -> dict[str, Any]:
+    return {
+        "name": port.name,
+        "resource_kind": port.resource_kind.value,
+        "direction": port.direction.value,
+        "required": port.required,
+    }
+
+
+async def _has_reauth_connection(session, identity, providers: set[str]) -> bool:
+    """Check whether the actor's own connection requires reconnection without revealing any account details."""
+    if not providers:
+        return False
+    rows = list(
+        await session.scalars(
+            select(WorkspaceConnection)
+            .where(
+                WorkspaceConnection.tenant_id == identity[0],
+                WorkspaceConnection.owner_user_id == identity[1],
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "reauth",
+                WorkspaceConnection.provider_id.in_(providers),
+            )
+            .limit(1)
+        )
+    )
+    return any(
+        getattr(row, "tenant_id", None) == identity[0]
+        and getattr(row, "owner_user_id", None) == identity[1]
+        and getattr(row, "is_active", False)
+        and getattr(row, "state", None) == "reauth"
+        and getattr(row, "provider_id", None) in providers
+        for row in rows
+    )
+
+
+def _operation_discovery_entry(
+    spec: OperationSpec,
+    *,
+    sources: list[dict[str, Any]],
+    destinations: list[dict[str, Any]],
+    reauth_required: bool = False,
+    unavailable: bool = False,
+    connectionless_ready: bool = True,
+) -> dict[str, Any]:
+    """Build one operation's discovery summary. Discovery never marks a resource as selected."""
+    available_kinds = {item.get("resource_kind") for item in sources}
+    required_ports_covered = all(port.resource_kind.value in available_kinds for port in spec.required_inputs)
+    if unavailable:
+        readiness = "unavailable"
+        next_action = "check_access"
+        remedy: str | None = "Подключение этого типа сейчас недоступно."
+    elif not spec.requires_connection and not spec.required_inputs:
+        if connectionless_ready:
+            readiness = "ready"
+            next_action = "none"
+            remedy = None
+        else:
+            readiness = "unavailable"
+            next_action = "check_access"
+            remedy = "Ресурс сейчас недоступен. Проверьте настройки."
+    elif sources and required_ports_covered:
+        readiness = "ready"
+        next_action = "select_resource"
+        remedy = "Выберите ресурс для этой операции."
+    elif reauth_required:
+        readiness = "reauth_required"
+        next_action = "reconnect_account"
+        remedy = "Требуется повторно подключить аккаунт."
+    else:
+        readiness = "missing_required_input"
+        next_action = "connect_account"
+        remedy = "Подключите подходящий аккаунт и выберите ресурс."
+    return {
+        "operation": spec.operation,
+        "requires_connection": spec.requires_connection,
+        "required_inputs": [_port_descriptor(port) for port in spec.required_inputs],
+        "optional_inputs": [_port_descriptor(port) for port in spec.optional_inputs],
+        "permitted_directions": [direction.value for direction in spec.permitted_directions],
+        "sources": sources,
+        "destinations": destinations,
+        "selected": False,
+        "readiness": readiness,
+        "next_action": next_action,
+        "remedy": remedy,
+    }
+
+
+def _summarize_operations(
+    operations: list[dict[str, Any]], *, requires_connection: bool
+) -> tuple[str, str, str | None]:
+    if not operations:
+        return ("ready", "none", None) if not requires_connection else ("unavailable", "check_access", None)
+    if any(op["readiness"] == "ready" and op["next_action"] == "none" for op in operations):
+        return "ready", "none", None
+    if any(op["sources"] for op in operations):
+        return "ready", "select_resource", "Выберите ресурс для этой операции."
+    if any(op["readiness"] == "reauth_required" for op in operations):
+        return "reauth_required", "reconnect_account", "Требуется повторно подключить аккаунт."
+    if any(op["readiness"] == "unavailable" for op in operations):
+        return "unavailable", "check_access", "Подключение этого типа сейчас недоступно."
+    return "missing_required_input", "connect_account", "Подключите подходящий аккаунт и выберите ресурс."
+
+
+async def eligible_operation_resources(
+    operation: str,
+    *,
+    task_kind: str | None = None,
+    direction: Direction = Direction.READ,
+    operation_specs: Mapping[str, OperationSpec] | None = None,
+) -> dict[str, Any]:
+    """One server-side discovery answer for which resources a specific operation can use."""
     from app.integrations.bitrix24.crm_read import resolve_gate
 
-    kind = TaskKind(task_kind)
-    ports = task_source_ports(kind)
+    kind = TaskKind(task_kind) if task_kind is not None else None
+    spec = operation_spec(operation, operation_specs=operation_specs)
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
         actor = get_current_user()
         if not has_permission(actor, "plannertask", ActionType.VIEW):
             raise PermissionError("task_view_denied")
-        result = {"task_kind": kind.value, "capabilities": [], "sources": [], "truncated": False}
+        if spec is None or (kind is not None and kind not in spec.task_kinds):
+            return {
+                "operation": operation,
+                "direction": direction.value,
+                "requires_connection": False,
+                "required_inputs": [],
+                "optional_inputs": [],
+                "permitted_directions": [],
+                "sources": [],
+                "destinations": [],
+                "selected": False,
+                "readiness": "unsupported_operation",
+                "next_action": "unsupported_operation",
+                "remedy": "Операция не поддерживается.",
+                "truncated": False,
+            }
+        if direction == Direction.WRITE and not spec.destinations:
+            return {
+                "operation": spec.operation,
+                "direction": direction.value,
+                "requires_connection": spec.requires_connection,
+                "required_inputs": [_port_descriptor(port) for port in spec.required_inputs],
+                "optional_inputs": [_port_descriptor(port) for port in spec.optional_inputs],
+                "permitted_directions": [d.value for d in spec.permitted_directions],
+                "sources": [],
+                "destinations": [],
+                "selected": False,
+                "readiness": "read_only",
+                "next_action": "read_only_operation",
+                "remedy": "Операция поддерживает только чтение.",
+                "truncated": False,
+            }
+        if spec.operation == "web.search":
+            choice = await search_choice(session, identity)
+            if choice is None:
+                raise PermissionError("source_view_denied")
+            entry = _operation_discovery_entry(
+                spec,
+                sources=[],
+                destinations=[],
+                connectionless_ready=bool(choice.get("available")),
+            )
+            return {**entry, "direction": direction.value, "public_search": choice, "truncated": False}
+        if spec.operation == "planner.read_calendar":
+            from app.services.work_sources.inventory import first_party_planner_choices
+
+            planner_choices = await first_party_planner_choices(session, tenant_id=identity[0], actor_id=identity[1])
+            entry = _operation_discovery_entry(
+                spec, sources=planner_choices, destinations=[], connectionless_ready=True
+            )
+            return {**entry, "direction": direction.value, "truncated": False}
+        if not has_permission(actor, "source", ActionType.VIEW):
+            raise PermissionError("source_view_denied")
+        declared = operation_ports(spec.operation, direction, task_kind=kind, operation_specs=operation_specs)
+        social_ports = [(key, cap, port) for key, cap, port in declared if cap.kind == ResourceKind.SOCIAL_SOURCE]
+        conn_ports = [(key, cap, port) for key, cap, port in declared if cap.kind != ResourceKind.SOCIAL_SOURCE]
+        crm_permitted = resolve_gate().permitted
+        if not crm_permitted:
+            conn_ports = [(key, cap, port) for key, cap, port in conn_ports if cap.kind != ResourceKind.CRM]
+        sources: list[dict[str, Any]] = []
+        truncated = False
+        if social_ports:
+            allowed_keys = {key for key, _, _ in social_ports}
+            rows = await social_sources(session, identity, limit=MAX_CHOICES + 1)
+            for row in rows[:MAX_CHOICES]:
+                if row["capability"] not in allowed_keys:
+                    continue
+                binding = {
+                    "resource_id": row["id"],
+                    "capability": row["capability"],
+                    "credential_pin": row["pin"],
+                }
+                sources.append(
+                    {
+                        "label": row["name"],
+                        "provider": row["platform"],
+                        "resource_kind": ResourceKind.SOCIAL_SOURCE.value,
+                        "direction": direction.value,
+                        "operations": [spec.operation],
+                        "binding_id": binding_identity(binding),
+                        "selected": False,
+                        "readiness": "ready",
+                        "binding": binding,
+                    }
+                )
+            truncated |= len(rows) > MAX_CHOICES
+        if conn_ports:
+            # Group declared connection ports by resource kind so CRM + disk operations stay distinct.
+            query_ports = [(key, cap, port.capability_operation or spec.operation) for key, cap, port in conn_ports]
+            conn_choices, conn_truncated = await _connection_choices(session, identity, query_ports)
+            for choice in conn_choices:
+                if spec.operation not in choice["operations"]:
+                    choice["operations"] = [*choice["operations"], spec.operation]
+            sources.extend(conn_choices)
+            truncated |= conn_truncated
+        gate_blocked = not crm_permitted and any(
+            port.resource_kind == ResourceKind.CRM for port in spec.required_inputs
+        )
+        reauth_required = False
+        if not sources and not gate_blocked and conn_ports:
+            reauth_required = await _has_reauth_connection(
+                session, identity, {cap.provider for _, cap, _ in conn_ports}
+            )
+        entry = _operation_discovery_entry(
+            spec,
+            sources=sources,
+            destinations=[],
+            reauth_required=reauth_required,
+            unavailable=gate_blocked,
+        )
+        return {**entry, "direction": direction.value, "truncated": truncated}
+
+
+async def eligible_sources(task_kind: str):
+    """Project explicit binding choices, not implicit account reads or provider readiness."""
+    from app.integrations.bitrix24.crm_read import resolve_gate
+
+    kind = TaskKind(task_kind)
+    ports = [
+        (key, cap, spec.operation)
+        for spec in task_operations(kind)
+        for key, cap, _ in operation_ports(spec.operation, task_kind=kind)
+    ]
+    async with async_session_maker() as session:
+        identity = await task_service.action_actor(session, ActionType.UPDATE)
+        actor = get_current_user()
+        if not has_permission(actor, "plannertask", ActionType.VIEW):
+            raise PermissionError("task_view_denied")
+        result: dict[str, Any] = {
+            "task_kind": kind.value,
+            "capabilities": [],
+            "sources": [],
+            "destinations": [],
+            "operations": [],
+            "requires_connection": bool(ports),
+            "readiness": "ready",
+            "next_action": "none",
+            "remedy": None,
+            "truncated": False,
+        }
         if kind == TaskKind.WEB:
             choice = await search_choice(session, identity)
             if choice is None:
                 raise PermissionError("source_view_denied")
+            web_spec = operation_spec("web.search")
+            if web_spec is not None:
+                op_entry = _operation_discovery_entry(
+                    web_spec,
+                    sources=[],
+                    destinations=[],
+                    connectionless_ready=bool(choice.get("available")),
+                )
+                result["operations"] = [op_entry]
+                result["readiness"] = op_entry["readiness"]
+                result["next_action"] = op_entry["next_action"]
+                result["remedy"] = op_entry["remedy"]
+            result["requires_connection"] = False
             return {**result, "public_search": choice}
         if kind == TaskKind.WORK:
             from app.services.work_sources.inventory import (
@@ -308,6 +584,8 @@ async def eligible_sources(task_kind: str):
             )
             result["sources"].extend(planner_choices)
             can_view_sources = has_permission(actor, "source", ActionType.VIEW)
+            crm_permitted = resolve_gate().permitted
+            ext_sources: list[dict[str, Any]] = []
             if can_view_sources:
                 for key, cap, operation in ports:
                     result["capabilities"].append(
@@ -319,12 +597,10 @@ async def eligible_sources(task_kind: str):
                             "direction": cap.direction.value,
                         }
                     )
-                if resolve_gate().permitted:
-                    crm_ports = [(key, cap, op) for key, cap, op in ports if key == "bitrix24.external_tasks.list"]
-                    if crm_ports:
-                        ext_sources, truncated = await _connection_choices(session, identity, crm_ports)
-                        result["sources"].extend(ext_sources)
-                        result["truncated"] = truncated
+                if crm_permitted:
+                    ext_sources, truncated = await _connection_choices(session, identity, ports)
+                    result["sources"].extend(ext_sources)
+                    result["truncated"] = truncated
             inventory = await inventory_work_and_calendar_providers(
                 session,
                 tenant_id=identity[0],
@@ -332,6 +608,34 @@ async def eligible_sources(task_kind: str):
                 include_external_connections=can_view_sources,
             )
             result["provider_inventory"] = [entry.to_dict() for entry in inventory]
+            planner_spec = operation_spec("planner.read_calendar")
+            if planner_spec is not None:
+                result["operations"].append(
+                    _operation_discovery_entry(
+                        planner_spec,
+                        sources=list(planner_choices),
+                        destinations=[],
+                        connectionless_ready=True,
+                    )
+                )
+            crm_spec = operation_spec("crm.read")
+            if can_view_sources and crm_spec is not None:
+                reauth = False
+                if crm_permitted and not ext_sources:
+                    reauth = await _has_reauth_connection(session, identity, {"bitrix24"})
+                result["operations"].append(
+                    _operation_discovery_entry(
+                        crm_spec,
+                        sources=ext_sources,
+                        destinations=[],
+                        reauth_required=reauth,
+                        unavailable=not crm_permitted,
+                    )
+                )
+            result["requires_connection"] = False
+            result["readiness"], result["next_action"], result["remedy"] = _summarize_operations(
+                result["operations"], requires_connection=False
+            )
             return result
         if not ports:
             # Manual tasks have no source. Web discovery remains a plan input,
@@ -350,6 +654,13 @@ async def eligible_sources(task_kind: str):
                 }
             )
         if kind == TaskKind.CRM and not resolve_gate().permitted:
+            result["operations"] = [
+                _operation_discovery_entry(spec, sources=[], destinations=[], unavailable=True)
+                for spec in task_operations(kind)
+            ]
+            result["readiness"], result["next_action"], result["remedy"] = _summarize_operations(
+                result["operations"], requires_connection=True
+            )
             return result
         if kind == TaskKind.SOCIAL:
             rows = await social_sources(session, identity, limit=MAX_CHOICES + 1)
@@ -357,20 +668,49 @@ async def eligible_sources(task_kind: str):
                 operations = [op for key, _, op in ports if key == row["capability"]]
                 if not operations:
                     continue
+                binding = {
+                    "resource_id": row["id"],
+                    "capability": row["capability"],
+                    "credential_pin": row["pin"],
+                }
                 result["sources"].append(
                     {
                         "label": row["name"],
                         "provider": row["platform"],
                         "resource_kind": ResourceKind.SOCIAL_SOURCE.value,
+                        "direction": Direction.READ.value,
                         "operations": operations,
-                        "binding": {
-                            "resource_id": row["id"],
-                            "capability": row["capability"],
-                            "credential_pin": row["pin"],
-                        },
+                        "binding_id": binding_identity(binding),
+                        "selected": False,
+                        "readiness": "ready",
+                        "binding": binding,
                     }
                 )
             result["truncated"] = len(rows) > MAX_CHOICES
+            result["operations"] = [
+                _operation_discovery_entry(
+                    spec,
+                    sources=[item for item in result["sources"] if spec.operation in item.get("operations", ())],
+                    destinations=[],
+                )
+                for spec in task_operations(kind)
+            ]
         else:
             result["sources"], result["truncated"] = await _connection_choices(session, identity, ports)
+            providers = {cap.provider for _, cap, _ in ports}
+            reauth_required = False
+            if not result["sources"]:
+                reauth_required = await _has_reauth_connection(session, identity, providers)
+            result["operations"] = [
+                _operation_discovery_entry(
+                    spec,
+                    sources=[item for item in result["sources"] if spec.operation in item.get("operations", ())],
+                    destinations=[],
+                    reauth_required=reauth_required,
+                )
+                for spec in task_operations(kind)
+            ]
+        result["readiness"], result["next_action"], result["remedy"] = _summarize_operations(
+            result["operations"], requires_connection=True
+        )
         return result

@@ -189,35 +189,42 @@ async def _locked_run(session, claim):
 
 
 def _input_bindings(plan, step, outputs):
-    # The plan is topologically ordered. Walk backwards from this step over
-    # the outputs it will actually use, including their original resources.
-    names = set(step.bindings)
-    upstream = {name for names in step.inputs.values() for name in names if name in outputs}
+    # Walk only the upstream outputs this step consumes. Recheck each binding
+    # against its producer's operation, including when a later step reuses it.
+    upstream = {step.name}
+    operations = {}
     for producer in reversed(plan.steps):
-        if producer.name in upstream:
-            names.update(producer.bindings)
-            upstream.update(name for names in producer.inputs.values() for name in names if name in outputs)
-    return names
+        if producer.name not in upstream:
+            continue
+        # Missing operation metadata must fail closed. None would request an
+        # unrestricted connector-level lookup from resolve_task_resource.
+        operation = getattr(producer, "operation", None) or ""
+        for name in producer.bindings:
+            operations.setdefault(name, set()).add(operation)
+        upstream.update(name for names in producer.inputs.values() for name in names if name in outputs)
+    return operations
 
 
 async def _resolve_bindings(session, run, plan, step, outputs, *, resource_owner=None):
-    names = _input_bindings(plan, step, outputs)
+    operations = _input_bindings(plan, step, outputs)
     resources = []
     for binding in plan.bindings:
-        if binding.name not in names:
+        if binding.name not in operations:
             continue
         selection = binding.selection()
-        resolved = await resolve_task_resource(
-            session,
-            tenant_id=run.tenant_id,
-            actor_id=resource_owner or run.principal_id,
-            capability_id=binding.capability,
-            direction=Direction.READ,
-            selection=selection,
-            canonical_vk=True,
-        )
-        if not isinstance(resolved, ScopedResource):
-            raise binding_failure(resolved, binding.capability, selection, error_type=TaskRunStopped)
+        for operation in sorted(operations[binding.name]):
+            resolved = await resolve_task_resource(
+                session,
+                tenant_id=run.tenant_id,
+                actor_id=resource_owner or run.principal_id,
+                capability_id=binding.capability,
+                direction=Direction.READ,
+                selection=selection,
+                canonical_vk=True,
+                operation=operation,
+            )
+            if not isinstance(resolved, ScopedResource):
+                raise binding_failure(resolved, binding.capability, selection, error_type=TaskRunStopped)
         resources.append(resolved)
     if plan.social_plan is not None and any(
         item.operation.startswith("social.") and not item.bindings and not item.inputs for item in plan.steps

@@ -64,6 +64,46 @@ _RUN_ADMISSION_MESSAGES = {
 }
 
 
+_ACTIVATION_REASONS = {
+    "activation_required": "Для запуска по условиям нужно отдельное подтверждение.",
+    "activation_changed": "Задача изменилась. Проверьте актуальную версию и подтвердите запуск заново.",
+    "approval_pending": "Ждём решения по предыдущей задаче.",
+    "approval_denied": "Согласование отклонено. Эта ветка пропущена.",
+    "branch_not_taken": "По результату решения выбрана другая ветка.",
+    "prerequisite_pending": "Ждём завершения предыдущих задач.",
+    "prerequisite_unavailable": "Проверьте доступ и версию результата предыдущей задачи.",
+    "result_required": "Укажите конкретный результат предыдущей задачи.",
+    "predecessor_failed": "Предыдущий запуск не завершён успешно. Проверьте его результат.",
+    "predecessor_cancelled": "Предыдущая задача отменена.",
+    "predecessor_partial": "Предыдущая задача выполнена частично. Нужен полный результат.",
+    "task_paused": "Задача приостановлена.",
+    "task_closed": "Задача закрыта.",
+    "run_denied": "Нет права управлять запуском по условиям.",
+    "plan_required": "Сначала сохраните настройки выполнения.",
+    "task_authorization_lost": "Доступ изменился. Проверьте права и подключения.",
+    "ready": "Условия выполнены. Запуск ждёт проверки планировщика.",
+    "paused": "Ожидание приостановлено.",
+    "cancelled": "Запуск отменён.",
+    "done": "Запуск завершён.",
+    "running": "Задача выполняется.",
+    "pending": "Задача в очереди.",
+    "failed": "Не удалось выполнить задачу. Проверьте историю запуска.",
+    "unknown": "Результат требует проверки.",
+    "payer_unavailable": "Проверьте доступ к оплате модели.",
+    "source_busy": "Ждём освобождения источника.",
+}
+_ACTIVATION_ACTIONS = {
+    "activate": "Включить запуск по условиям",
+    "pause": "Приостановить ожидание",
+    "retry": "Возобновить запуск по условиям",
+    "cancel": "Отменить запуск по условиям",
+}
+
+
+def _activation_reason(reason):
+    return _ACTIVATION_REASONS.get(reason) or _RUN_ADMISSION_MESSAGES.get(reason) or "Проверьте условия запуска."
+
+
 def _error_code(error: Exception, fallback: str) -> str:
     """Only a short machine code leaves the server; free text stays internal."""
     raw = getattr(error, "code", None) or str(error)
@@ -78,7 +118,7 @@ def _run_error(code: str, task_id: int, *, auth_provider: str | None = None) -> 
         "ok": False,
         "code": code,
         "title": title,
-        "message": _RUN_ADMISSION_MESSAGES.get(code, ""),
+        "message": _RUN_ADMISSION_MESSAGES.get(code) or _ACTIVATION_REASONS.get(code, ""),
         "hint": hint,
         "task_url": f"/web/tasks/{task_id}",
     }
@@ -641,6 +681,8 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         automation=automation,
         methodology_panel=methodology_panel,
         methodology_state=methodology_state,
+        activation_reason=_activation_reason,
+        activation_actions=_ACTIVATION_ACTIONS,
         event_context=event_context,
         plan_event=query_params.get("plan_event") == "1",
         members=(await hub.members() if data["task"].get("can_share") and is_editable else []),
@@ -1148,6 +1190,71 @@ def _confirm_page(request, task_id, kind, heading, description, lines, action, c
         embedded_editor=embedded_editor,
         **extra,
     )
+
+
+@router.post("/tasks/{task_id}/activation/{operation}/preview")
+async def task_activation_preview(
+    request: Request, operation: Literal["activate", "pause", "retry", "cancel"], task_id: int = Path(gt=0)
+):
+    from app.services.task_run_prerequisites import activation_service
+
+    form = await request.form()
+    _form_checked(request, form)
+    try:
+        preview = await activation_service.preview(task_id, operation)
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Нет доступа к запуску") from None
+    except (PlannerConflict, ValueError):
+        raise HTTPException(409, "Условия изменились. Обновите карточку задачи.") from None
+    description = (
+        "Задача запустится один раз после выполнения условий и наступления срока по расписанию."
+        if preview["scheduled"]
+        else "Задача запустится один раз после выполнения условий."
+    )
+    if operation in {"pause", "cancel"}:
+        description = "Ожидание остановится. Уже выполненные задачи и их результаты сохранятся."
+    response = _confirm_page(
+        request,
+        task_id,
+        "activation",
+        _ACTIVATION_ACTIONS[operation] + "?",
+        description,
+        {
+            "Задача": f"№{task_id}",
+            "Версия плана": preview["revision"],
+            "Условия": _activation_reason(preview["reason"]),
+        },
+        f"/web/tasks/{task_id}/activation/{operation}",
+        preview["confirmation"],
+        "Подтвердить",
+        embedded_editor=_is_embedded(request, form),
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@router.post("/tasks/{task_id}/activation/{operation}")
+async def task_activation_confirm(
+    request: Request,
+    operation: Literal["activate", "pause", "retry", "cancel"],
+    task_id: int = Path(gt=0),
+    confirmation: str = Form(..., max_length=1024),
+    confirm: str = Form(""),
+):
+    from app.services.task_run_prerequisites import activation_service
+
+    form = await request.form()
+    _form_checked(request, form)
+    if confirm != "yes":
+        raise HTTPException(422, "Подтвердите действие")
+    try:
+        await activation_service.confirm(task_id, operation, confirmation)
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Нет доступа к запуску") from None
+    except (PlannerConflict, ValueError) as error:
+        code = _error_code(error, "activation_changed")
+        add_flash(request, "error", _activation_reason(code))
+    return _task_redirect(task_id, embedded=_is_embedded(request, form))
 
 
 @router.post("/tasks/{task_id}/delete/preview")

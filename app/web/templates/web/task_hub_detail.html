@@ -21,6 +21,9 @@
 {% if task.get('search_preview') and (task.search_preview.review or task.search_preview.waiting or task.search_preview.stopped) %}
 {% set refs = refs | reject('in', ['run', 'retry_run']) | list %}
 {% endif %}
+{% if task.get('activation') %}
+{% set refs = refs | reject('in', ['run', 'retry_run', 'schedule']) | list %}
+{% endif %}
 {% set editable = can_manage and 'edit' in refs %}
 {% set plan_values = task.get('plan_values') or {} %}
 {% set social_instruction_action = editable and plan_values.get('task_type') == 'social' %}
@@ -287,7 +290,7 @@
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Запуск</dt>
-                        <dd>{% if task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or task.trigger.cron }}{% if task.trigger.timezone %} · {{ task.trigger.timezone }}{% endif %}{% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза){% else %}Автоматическое выполнение не настроено{% endif %}</dd>
+                        <dd>{% if task.get('activation') and not (task.trigger and task.trigger.enabled) %}По условиям{% elif task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or task.trigger.cron }}{% if task.trigger.timezone %} · {{ task.trigger.timezone }}{% endif %}{% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза){% else %}Автоматическое выполнение не настроено{% endif %}</dd>
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Последний запуск</dt>
@@ -306,6 +309,7 @@
                 </dl>
             </div>
 
+            {% if task.get('activation') %}{% include "web/_task_activation.html" %}{% endif %}
             {% if can_plan_event %}{% include "web/_task_event.html" %}{% endif %}
 
             {% set _commitment = task.get('commitment') if task is mapping else none %}

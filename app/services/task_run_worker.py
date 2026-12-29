@@ -272,7 +272,8 @@ async def _resolve_bindings(session, run, plan, step, outputs, *, resource_owner
 
 async def _authorize_step(session, run, plan, step, outputs, search=None):
     from app.services.task_execution_plans import _active_scenarios, _permits, validate_plan_payer
-    from app.services.task_run_admission import authorize_task_run
+    from app.services.task_run_admission import TaskRunAdmissionError, authorize_task_run
+    from app.services.task_run_prerequisites import require_prerequisites
 
     user = await session.scalar(select(User).where(User.id == run.principal_id, User.is_active.is_(True)))
     if user is None:
@@ -283,6 +284,11 @@ async def _authorize_step(session, run, plan, step, outputs, search=None):
         task = await authorize_task_run(session, run.task_id, member_channel="web")
         if task.status in {"done", "cancelled"}:
             raise TaskRunStopped("task_authorization_lost")
+        try:
+            await require_prerequisites(session, task, scheduled=run.trigger_id is not None, run=run)
+        except TaskRunAdmissionError as error:
+            code = "activation_changed" if error.code == "activation_changed" else "prerequisite_unavailable"
+            raise TaskRunStopped(code) from None
         if search:
             from app.services.task_search_recovery import worker_binding_current
 

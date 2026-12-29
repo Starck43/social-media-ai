@@ -35,17 +35,33 @@ async def _actor(session, tenant_id, user_id):
     return identity
 
 
-async def authorize_folder(tenant_id: int, user_id: int, task_id: int | None, folder_id: UUID | None):
+async def _compatible(session, row, identity) -> bool:
+    from app.services.task_editor_drafts import read_draft
+    from app.services.workspace.task_hub import OPEN_STATUSES, may_edit_plan
+    from app.web.task_editor import read_editor_plan
+
+    if row.status not in OPEN_STATUSES or not await may_edit_plan(session, row, identity):
+        return False
+    # A private Documents draft is sufficient. It never authorizes an automated run.
+    plan, _ = await read_editor_plan(session, row, identity=identity, detail=True)
+    fields = plan or await read_draft(row.id, session=session)
+    return fields.get("task_type") == "documents" and not fields.get("plan_readonly")
+
+
+async def authorize_folder(tenant_id: int, user_id: int, task_id: int | None, folder_id: UUID | None) -> bool:
+    """Authorize a bookmark or scope and independently report permission for new scans."""
     async with async_session_maker() as session:
         identity = await _actor(session, tenant_id, user_id)
-        if task_id is not None:
-            await task_service.execution_task(session, task_id, identity, lock=False)
         if folder_id is not None and not await session.scalar(
             select(runs.c.folder_id).filter_by(
                 tenant_id=tenant_id, user_id=user_id, folder_id=folder_id, task_id=task_id
             )
         ):
             raise PlannerUnavailable
+        if task_id is None:
+            return True
+        row = await task_service.execution_task(session, task_id, identity, lock=False)
+        return await _compatible(session, row, identity)
 
 
 def _visible(identity):
@@ -120,9 +136,14 @@ async def transition(
 ) -> dict:
     async with async_session_maker() as session, session.begin():
         identity = await _actor(session, tenant_id, user_id)
-        if task_id is not None:
-            await task_service.execution_task(session, task_id, identity)
         key = dict(tenant_id=tenant_id, user_id=user_id, folder_id=folder_id, task_id=task_id)
+        if task_id is not None:
+            task = await task_service.execution_task(session, task_id, identity)
+            if operation == "start" and not await _compatible(session, task, identity):
+                # An old incident may outlive a change of task type. Never create a new row on recovery.
+                prior = await session.scalar(select(runs.c.state).filter_by(**key).with_for_update())
+                if prior not in {"paused", "running"}:
+                    raise PlannerUnavailable
         if operation == "remove":
             await session.execute(runs.delete().filter_by(**key))
             return {"state": "removed", "lease": "", "processed": 0}

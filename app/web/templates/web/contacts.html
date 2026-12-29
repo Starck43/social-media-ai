@@ -8,7 +8,7 @@
 {% if perms and perms.can('contact', 'view') and perms.can('contact', 'create') %}
 <a class="ui-button ui-button--primary" href="/web/contacts/new" data-contact-create-link>Создать контакт</a>
 {% endif %}
-{% if perms and perms.can('unifiedmessage', 'view') and perms.can('botaction', 'view') %}
+{% if perms and perms.can('unifiedmessage', 'view') %}
 <a class="ui-button" href="/web/communications?tab=contacts">Переписка</a>
 {% endif %}
 {% endblock %}
@@ -39,7 +39,7 @@
 {{ contact_directory(
     {'items': items, 'next_before_id': next_before_id},
     can_update=can_update,
-    can_view_history=perms and perms.can('unifiedmessage', 'view') and perms.can('botaction', 'view'),
+    can_view_history=perms and perms.can('unifiedmessage', 'view'),
     csrf=csrf
 ) }}
 {% endblock %}

@@ -1,0 +1,32 @@
+{% if deal_reviews_limited %}
+<p class="task-results-hint">Здесь показаны последние пять запусков сверки. Для более ранней сверки откройте её запуск.</p>
+{% endif %}
+{% for review in deal_reviews %}
+<section class="ui-card task-results-summary" data-deal-review="{{ review.run_id }}" aria-label="Сверка сделок и файлов">
+    <div class="task-results-summary-main">
+        <h2>Сверка сделок и файлов · запуск №{{ review.run_id }}</h2>
+        <p class="task-results-hint">Версия задачи №{{ review.revision }}. Сверьте номера сделок с названиями файлов вручную. Содержимое файлов не читалось.</p>
+        {% if review.fixture %}<p role="status">Тестовые данные CRM. Доступ к рабочим данным не подтверждён.</p>{% endif %}
+        {% if review.partial %}<p role="status">Частичные результаты. Доступны не все данные запуска.</p>{% endif %}
+        {% if review.limited %}<p role="status">Показаны первые восемь подключений каждого типа.</p>{% endif %}
+        {% for group, title in [(review.portals, 'Сделки Битрикс24'), (review.folders, 'Файлы и папки')] %}
+        <h3>{{ title }}</h3>
+        {% set crm = loop.first %}
+        {% for source in group %}
+        <h4 class="break-words">{{ 'Портал' if crm else 'Папка' }} №{{ loop.index }} · <bdi>{{ source.label }}</bdi></h4>
+        {% if source.unavailable %}<p class="task-results-hint">При запуске источник был недоступен.</p>{% endif %}
+        {% if source.limited %}<p class="task-results-hint">Показана часть записей. Для просмотра доступно до 20 записей из источника.</p>{% endif %}
+        {% if source.rows %}
+        <ul>
+            {% for row in source.rows %}
+            {% if crm %}<li>Сделка №{{ row }}</li>
+            {% else %}<li class="break-words">{{ 'Папка' if row.directory else 'Файл' }} · <bdi>{{ row.name }}</bdi> · наблюдение №{{ row.observation }}</li>
+            {% endif %}
+            {% endfor %}
+        </ul>
+        {% elif not source.unavailable %}<p class="task-results-hint">Нет доступных записей.</p>{% endif %}
+        {% else %}<p class="task-results-hint">Нет доступных источников.</p>{% endfor %}
+        {% endfor %}
+    </div>
+</section>
+{% endfor %}

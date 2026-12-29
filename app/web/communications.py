@@ -106,9 +106,9 @@ async def communications_page(
     # usable; an explicitly supplied archive filter must constrain selection.
     archive_filter = False if is_archived is None else is_archived
     contact_page = {"items": [], "next_cursor": None}
-    if tab in {"outbox", "contacts", "contacts_merge"} and not perms_can(request, "unifiedmessage", "view"):
-        raise HTTPException(403, "Message access denied")
     if tab == "contacts":
+        if not perms_can(request, "unifiedmessage", "view"):
+            raise HTTPException(403, "Message access denied")
         if not perms_can(request, "contact", "view"):
             raise HTTPException(403, "Contact access denied")
         try:

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
+from sqlalchemy import select
 
 from app.agent.toolset.communications import contact_timeline
 from app.api.v1.endpoints.communication import get_communication_contact_messages
@@ -17,6 +18,7 @@ from app.models.managers.contact_manager import ContactUnavailable
 from app.services.communications.inbox import list_contact_messages
 from app.services.communications.ingest import IngestMessageInput, ingest, ingest_telegram_update
 from app.services.contacts.identity import identity_values
+from app.services.contacts.manual_create import create_manual_contact
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.workspace.task_surface import quick_origin
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
@@ -327,3 +329,32 @@ async def test_personal_directory_distinguishes_manual_and_unproven_unbound_iden
         async with async_session_maker() as session:
             with pytest.raises(ContactUnavailable):
                 await list_contact_messages(session, private)
+
+
+async def test_manual_identity_preserves_bound_history_and_origin(workspace, monkeypatch):
+    with workspace.scope():
+        fixture = await _seed(workspace, monkeypatch)
+        tenant = workspace.tenants[0].id
+        origin = dict(origin="timeline", origin_id=fixture.ids[-1], thread_id=fixture.thread)
+        assert (await quick_origin(**origin))["connection_id"] == fixture.mail
+
+        manual = await create_manual_contact(workspace_id=tenant, name="New contact", email="A@EXAMPLE.ORG")
+        assert manual != fixture.contact
+        async with async_session_maker() as session:
+            assert (await list_contact_messages(session, manual))["items"] == []
+            page = await list_contact_messages(session, fixture.contact)
+            assert [row["id"] for row in page["items"]] == fixture.ids
+        assert (await quick_origin(**origin))["connection_id"] == fixture.mail
+
+        # A verified conflicting owner remains an ambiguity, even with an exact mailbox match.
+        async with async_session_maker() as session, session.begin():
+            identity = await session.scalar(
+                select(ContactIdentity).where(ContactIdentity.tenant_id == tenant, ContactIdentity.contact_id == manual)
+            )
+            assert identity.connection_id is None and not identity.verified
+            identity.verified = True
+        async with async_session_maker() as session:
+            page = await list_contact_messages(session, fixture.contact)
+            assert [row["id"] for row in page["items"]] == fixture.ids[::2]
+        with pytest.raises(PlannerUnavailable):
+            await quick_origin(**origin)

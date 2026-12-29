@@ -319,6 +319,34 @@
         chatFrame.addEventListener("load", pushSuggestionsToFrame);
         if (chatFrame.contentDocument?.readyState === "complete") pushSuggestionsToFrame();
     }
+    if (chatFrame) {
+        const announceResourceHost = () => {
+            if (!chatFrame.hasAttribute("src")) return;
+            chatFrame.contentWindow?.postMessage(
+                { type: "task-chat:resource-host-ready", taskId: Number(taskId), operations: ["disk.list_folder"] },
+                location.origin
+            );
+        };
+        chatFrame.addEventListener("load", announceResourceHost);
+        if (chatFrame.contentDocument?.readyState === "complete") announceResourceHost();
+        window.addEventListener("message", event => {
+            if (event.origin !== location.origin || event.source !== chatFrame.contentWindow) return;
+            if (event.data?.type === "task-chat:probe-resource-host") {
+                if (Number(event.data.taskId) === Number(taskId)) announceResourceHost();
+                return;
+            }
+            if (event.data?.type !== "task-chat:open-resource-picker") return;
+            if (Number(event.data.taskId) !== Number(taskId) || event.data.operation !== "disk.list_folder") return;
+            const control = grid.querySelector('[data-task-resource-open="disk.list_folder"]');
+            if (control) {
+                grid.querySelector('[data-hub-tab-btn="edit"]')?.click();
+                if (control.getAttribute("aria-expanded") !== "true") control.click();
+                return;
+            }
+            const suffix = embedded ? "&embedded=1" : "";
+            location.assign(`/web/tasks/${taskId}/automation?step=documents${suffix}`);
+        });
+    }
     const questions = context?.querySelector("[data-task-chat-suggestions]");
     if (questions && canSendTaskSuggestions) {
         questions.dispatchEvent(new CustomEvent("task-chat:questions-mount", {

@@ -16,9 +16,11 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 8. [P23-T08](../audit/p23/p23-t08.md) — DONE 2026-12-30. Shared task folder picker and recovery (4af886dec).
 9. [P23-T09](../audit/p23/p23-t09.md) — DONE 2026-12-30. Explicit activation, dependency checks and one-shot recovery (0de6329d7).
 10. [P23-T10](../audit/p23/p23-t10.md) — DONE 2026-12-30. Document chains from agent evidence (8f9a0cc49).
-11. [P23-T11](../tasks/p23-t11.md) — Agent helps connect and launch.
-12. [P23-T12](../tasks/p23-t12.md) — Local folder in the task dialog.
-13. [P23-T13](../tasks/p23-t13.md) — Cross-service inputs for business tasks.
+11. [P23-T11](../audit/p23/p23-t11.md) — DONE 2026-12-30. Assisted launch with locked confirmation and resource recovery. (a9c40e25c).
+12. [P23-T12](../audit/p23/p23-t12.md) — DONE 2026-12-30. Scoped local scans in the shared dialog with lease recovery and local cleanup. (b59889af7).
+13. [P23-T13](../audit/p23/p23-t13.md) — DONE 2026-12-30. Explicit service inputs and authorized same-run deals and file metadata. (9d1be1425).
+   - [P23-T09-F1](../audit/p23/p23-t09-f1.md) — DONE 2026-12-30. Isolated historical 0160 regression. (c9672f793).
+   - [P23-T10-F1](../audit/p23/p23-t10-f1.md) — DONE 2026-12-30. Verified disk state and bounded Documents notice. (d40b79a92).
 14. [P23-T14](../tasks/p23-t14.md) — End-to-end task and process journeys.
 15. [P23-T15](../tasks/p23-t15.md) — Approved file and business writes.
 16. [P23-T16](../tasks/p23-t16.md) — Visual process editor.

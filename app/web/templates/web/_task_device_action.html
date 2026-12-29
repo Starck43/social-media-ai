@@ -1,0 +1,6 @@
+{% if task.status in ('todo', 'in_progress') %}
+    <div class="task-editor-inline-actions">
+        <button type="button" class="ui-button ui-button-soft" data-browser-folder data-browser-task="{{ task.id }}">Поиск на локальном диске</button>
+        <span class="task-editor-meta">Вручную, только в этом браузере. В расписание не входит.</span>
+    </div>
+{% endif %}

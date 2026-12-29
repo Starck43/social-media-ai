@@ -375,7 +375,7 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             await page.add_init_script(PICKER)
             await page.route("**/*", serve)
             card = f"{ROOT}/web/tasks/{j.local.id}"
-            assert (await page.goto(card + "?edit=1")).status == 200
+            assert (await page.goto(card + "?edit=1", wait_until="networkidle")).status == 200
             title = page.locator("#task-edit-name")
             await title.fill("Несохранённая проверка")
             launch = page.locator(f'[data-browser-task="{j.local.id}"][data-browser-folder=""]')
@@ -407,7 +407,9 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             await expect(title).to_have_value("Несохранённая проверка")
             banner = page.locator("[data-browser-pauses]")
             await expect(banner).to_contain_text("Обработано файлов: 1")
-            assert (await page.goto(ROOT + "/web/")).status == 200
+            # Let the final status/notification requests finish before navigating away.
+            await page.wait_for_load_state("networkidle")
+            assert (await page.goto(ROOT + "/web/", wait_until="networkidle")).status == 200
             await expect(banner).to_contain_text(f"Задача №{j.local.id}")
             await banner.get_by_role("button", name="Открыть папку").click()
             resume = page.locator("[data-bf=scan]")
@@ -431,14 +433,16 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             assert item["state"] == "complete" and item["processed"] == 2
             assert not await _rows(TaskRun, tenant)
             run = await _finish(j)
-            assert (await page.goto(f"{ROOT}/web/tasks/{run.task_id}?tab=manage")).status == 200
+            assert (
+                await page.goto(f"{ROOT}/web/tasks/{run.task_id}?tab=manage", wait_until="networkidle")
+            ).status == 200
             receipt = page.locator(f"#run-{run.id}")
             await expect(receipt).to_be_visible()
             await expect(receipt).to_have_attribute("data-run-state", "done")
             await expect(page.locator(".task-run-history .task-run-card")).to_have_count(1)
             url = f"/web/tasks/{run.task_id}/results?run_id={run.id}"
             await expect(receipt.locator("[data-task-run-view-result]")).to_have_attribute("href", url)
-            result = await page.goto(ROOT + url)
+            result = await page.goto(ROOT + url, wait_until="networkidle")
             assert result.status == 200 and "no-store" in result.headers["cache-control"]
             review = page.locator(f'[data-deal-review="{run.id}"]')
             await expect(review).to_be_visible()

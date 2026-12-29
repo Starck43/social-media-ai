@@ -22,12 +22,32 @@ WorkTaskVersion = TaskVersion
 WorkTaskDeleted = DeletedOut
 
 
+TaskResourceDirection = Literal["read", "write"]
+TaskDiscoveryReadiness = Literal[
+    "ready",
+    "missing_required_input",
+    "reauth_required",
+    "unsupported_operation",
+    "read_only",
+    "unavailable",
+]
+TaskDiscoveryNextAction = Literal[
+    "none",
+    "select_resource",
+    "connect_account",
+    "reconnect_account",
+    "unsupported_operation",
+    "read_only_operation",
+    "check_access",
+]
+
+
 class TaskSourcePort(BusinessSchema):
     provider: str
     capability: str
     operation: str
     resource_kind: str
-    direction: Literal["read"]
+    direction: TaskResourceDirection
 
 
 class TaskSourceBinding(BusinessSchema):
@@ -43,6 +63,33 @@ class TaskSourceChoice(BusinessSchema):
     resource_kind: str
     operations: list[str]
     binding: TaskSourceBinding
+    direction: TaskResourceDirection | None = None
+    binding_id: str | None = None
+    selected: bool | None = None
+    readiness: TaskDiscoveryReadiness | None = None
+    disk_key: str | None = None
+    disk_name: str | None = None
+
+
+class TaskOperationInputPort(BusinessSchema):
+    name: str
+    resource_kind: str
+    direction: TaskResourceDirection
+    required: bool
+
+
+class TaskOperationDiscovery(BusinessSchema):
+    operation: str
+    requires_connection: bool
+    required_inputs: list[TaskOperationInputPort]
+    optional_inputs: list[TaskOperationInputPort]
+    permitted_directions: list[TaskResourceDirection]
+    sources: list[TaskSourceChoice]
+    destinations: list[TaskSourceChoice]
+    selected: bool
+    readiness: TaskDiscoveryReadiness
+    next_action: TaskDiscoveryNextAction
+    remedy: str | None = None
 
 
 class PublicSearchChoice(BusinessSchema):
@@ -78,6 +125,12 @@ class TaskSourceList(BusinessSchema):
     task_kind: str
     capabilities: list[TaskSourcePort]
     sources: list[TaskSourceChoice]
+    destinations: list[TaskSourceChoice] = Field(default_factory=list)
+    operations: list[TaskOperationDiscovery] = Field(default_factory=list)
+    requires_connection: bool = False
+    readiness: TaskDiscoveryReadiness = "ready"
+    next_action: TaskDiscoveryNextAction = "none"
+    remedy: str | None = None
     truncated: bool
     provider_inventory: list[WorkProviderInventorySchema] | None = None
 

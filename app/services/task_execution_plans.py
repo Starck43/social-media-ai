@@ -29,6 +29,7 @@ from app.integrations.task_resources import (
     ResourceSelection,
     ScopedResource,
     resolve_task_resource,
+    validate_operation_selection,
 )
 from app.models import AgentScenario, Platform, Source, User
 from app.models.planner.execution_plan import TaskPlanBinding, TaskPlanRevision
@@ -934,11 +935,35 @@ async def _validate_plan_resources(session, identity, plan):
                 raise ExecutionPlanError("resource_unavailable")
         resolved.extend(await _dynamic_sources(session, identity, social))
     binding_methods = _binding_vk_required_methods(plan)
+
+    async def _plan_step_resolver(sess, *, capability_id, selection, **_):
+        return await _resolve(sess, identity, capability_id, selection)
+
+    validated_by_name: dict[str, ScopedResource] = {}
+    for step in plan.steps:
+        if not step.bindings:
+            continue
+        step_bindings = [bindings_by_name[name] for name in step.bindings]
+        check = await validate_operation_selection(
+            session,
+            tenant_id=identity[0],
+            actor_id=identity[1],
+            operation=step.operation,
+            bindings=step_bindings,
+            direction=Direction.READ,
+            canonical_vk=True,
+            require_name=True,
+            resolver=_plan_step_resolver,
+        )
+        if not check.runnable:
+            failed = check.failed_binding if check.failed_binding is not None else step_bindings[0]
+            raise binding_failure(check.issue or ResolutionIssue.UNAVAILABLE, failed.capability, failed.selection())
+        for step_binding, res in zip(step_bindings, check.resources, strict=True):
+            validated_by_name[step_binding.name] = res
+
     for binding in plan.bindings:
         selection = binding.selection()
-        resource = await _resolve(session, identity, binding.capability, selection)
-        if isinstance(resource, ResolutionIssue):
-            raise binding_failure(resource, binding.capability, selection)
+        resource = validated_by_name[binding.name]
         capability = task_capabilities.CAPABILITIES.get(binding.capability)
         pin = selection.credential_pin
         if capability is not None and capability.provider == "vk" and isinstance(pin, VKCredentialPin):

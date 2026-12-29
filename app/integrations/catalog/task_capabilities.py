@@ -1,5 +1,6 @@
 """Task operation catalog. Provider setup descriptors do not authorize operations."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
@@ -212,7 +213,7 @@ def connector_product_capabilities(platform: str) -> tuple[str, ...]:
 
 
 def task_source_ports(kind: TaskKind, direction: Direction = Direction.READ):
-    """Declared ports, not account discovery, execution grants, or a second registry."""
+    """Connector declarations retained for reading existing plans. Use operation_ports for executable choices."""
     return tuple(
         (key, capability, port.operation)
         for key, capability in CAPABILITIES.items()
@@ -237,3 +238,157 @@ def dynamic_social_capabilities():
 def selectable_social_capabilities():
     """MAX requires an explicit, verified chat. Never expand an all-authorized plan to MAX."""
     return {**dynamic_social_capabilities(), "max": ("max.posts.read", CAPABILITIES["max.posts.read"])}
+
+
+@dataclass(frozen=True)
+class OperationInputPort:
+    """Explicit input or destination resource slot declared by one operation."""
+
+    name: str
+    resource_kind: ResourceKind
+    direction: Direction = Direction.READ
+    required: bool = True
+    # Only used when an operation explicitly declares a secondary port backed by
+    # another capability operation (e.g. a deal review declaring a separate disk folder).
+    capability_operation: str | None = None
+
+
+@dataclass(frozen=True)
+class OperationSpec:
+    """Operation-level resource contract: required inputs, permitted directions, and destinations."""
+
+    operation: str
+    task_kinds: tuple[TaskKind, ...]
+    inputs: tuple[OperationInputPort, ...] = ()
+    destinations: tuple[OperationInputPort, ...] = ()
+    requires_connection: bool = True
+    permitted_directions: tuple[Direction, ...] = (Direction.READ,)
+
+    @property
+    def required_inputs(self) -> tuple[OperationInputPort, ...]:
+        return tuple(port for port in self.inputs if port.required)
+
+    @property
+    def optional_inputs(self) -> tuple[OperationInputPort, ...]:
+        return tuple(port for port in self.inputs if not port.required)
+
+
+# Canonical per-operation resource declarations. Keep CRM, disk, mail, and social
+# strictly separate; no operation has a supported write destination port yet.
+OPERATION_SPECS: Mapping[str, OperationSpec] = MappingProxyType(
+    {
+        "social.collect": OperationSpec(
+            operation="social.collect",
+            task_kinds=(TaskKind.SOCIAL,),
+            inputs=(OperationInputPort("source", ResourceKind.SOCIAL_SOURCE, Direction.READ, required=True),),
+            destinations=(),
+            requires_connection=True,
+            permitted_directions=(Direction.READ,),
+        ),
+        "social.cached": OperationSpec(
+            operation="social.cached",
+            task_kinds=(TaskKind.SOCIAL,),
+            inputs=(OperationInputPort("source", ResourceKind.SOCIAL_SOURCE, Direction.READ, required=True),),
+            destinations=(),
+            requires_connection=True,
+            permitted_directions=(Direction.READ,),
+        ),
+        "mail.read_headers": OperationSpec(
+            operation="mail.read_headers",
+            task_kinds=(TaskKind.MAIL,),
+            inputs=(OperationInputPort("mail_folder", ResourceKind.MAIL_FOLDER, Direction.READ, required=True),),
+            destinations=(),
+            requires_connection=True,
+            permitted_directions=(Direction.READ,),
+        ),
+        "disk.list_folder": OperationSpec(
+            operation="disk.list_folder",
+            task_kinds=(TaskKind.DOCUMENTS,),
+            inputs=(OperationInputPort("disk_folder", ResourceKind.DISK_FOLDER, Direction.READ, required=True),),
+            destinations=(),
+            requires_connection=True,
+            permitted_directions=(Direction.READ,),
+        ),
+        "crm.read": OperationSpec(
+            operation="crm.read",
+            task_kinds=(TaskKind.CRM, TaskKind.WORK),
+            inputs=(OperationInputPort("crm_connection", ResourceKind.CRM, Direction.READ, required=True),),
+            destinations=(),
+            requires_connection=True,
+            permitted_directions=(Direction.READ,),
+        ),
+        "web.search": OperationSpec(
+            operation="web.search",
+            task_kinds=(TaskKind.WEB,),
+            inputs=(),
+            destinations=(),
+            requires_connection=False,
+            permitted_directions=(Direction.READ,),
+        ),
+        "planner.read_calendar": OperationSpec(
+            operation="planner.read_calendar",
+            task_kinds=(TaskKind.WORK,),
+            inputs=(),
+            destinations=(),
+            requires_connection=False,
+            permitted_directions=(Direction.READ,),
+        ),
+    }
+)
+
+
+def operation_spec(
+    operation: str,
+    *,
+    operation_specs: Mapping[str, OperationSpec] | None = None,
+) -> OperationSpec | None:
+    specs = OPERATION_SPECS if operation_specs is None else operation_specs
+    return specs.get(operation)
+
+
+def task_operations(
+    kind: TaskKind,
+    *,
+    operation_specs: Mapping[str, OperationSpec] | None = None,
+) -> tuple[OperationSpec, ...]:
+    specs = OPERATION_SPECS if operation_specs is None else operation_specs
+    return tuple(spec for spec in specs.values() if kind in spec.task_kinds)
+
+
+def operation_ports(
+    operation: str,
+    direction: Direction = Direction.READ,
+    *,
+    task_kind: TaskKind | None = None,
+    capabilities: Mapping[str, Capability] | None = None,
+    operation_specs: Mapping[str, OperationSpec] | None = None,
+) -> tuple[tuple[str, Capability, OperationInputPort], ...]:
+    """Return declared `(capability_id, capability, port)` entries for one operation and direction."""
+    spec = operation_spec(operation, operation_specs=operation_specs)
+    if spec is None:
+        return ()
+    if task_kind is not None and task_kind not in spec.task_kinds:
+        return ()
+    ports = spec.inputs if direction == Direction.READ else spec.destinations
+    if not ports:
+        return ()
+    catalog_entries = CAPABILITIES if capabilities is None else capabilities
+    matches: list[tuple[str, Capability, OperationInputPort]] = []
+    for port in ports:
+        if port.direction != direction:
+            continue
+        target_op = port.capability_operation or spec.operation
+        match_kind = None if port.capability_operation is not None else task_kind
+        for key, capability in catalog_entries.items():
+            if not capability.supports(target_op, port.resource_kind, direction, task_kind=match_kind):
+                continue
+            if target_op == "crm.read":
+                # Historical plans and direct connector calls may use get/search.
+                # The task worker supplies neither an entity_id nor a search query.
+                from app.integrations.bitrix24.crm_read import READ_OPERATIONS
+
+                read = READ_OPERATIONS.get(key.removeprefix("bitrix24.")) if key.startswith("bitrix24.") else None
+                if read is None or read.one or read.search_filter:
+                    continue
+            matches.append((key, capability, port))
+    return tuple(matches)

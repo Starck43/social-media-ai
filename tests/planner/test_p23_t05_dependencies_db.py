@@ -405,8 +405,13 @@ async def test_digest_requires_authorized_sources_on_bind_and_read(workspace, vk
 
         async def set_refs(refs):
             async with async_session_maker() as db, db.begin():
-                run = await db.get(TaskRun, receipt.run_id)
-                run.result = {**run.result, "artifacts": {**run.result["artifacts"], "digest": refs}}
+                original = await db.scalar(select(TaskRun.result).where(TaskRun.id == receipt.run_id))
+                result = {**original, "artifacts": {**original["artifacts"], "digest": refs}}
+                # ORM dirty checking treats [1.0] and [1] as equal. Force a JSON write
+                # and verify the stored representation before testing authorization.
+                await db.execute(update(TaskRun).where(TaskRun.id == receipt.run_id).values(result=result))
+                stored = await db.scalar(select(TaskRun.result).where(TaskRun.id == receipt.run_id))
+                assert json.dumps(stored["artifacts"]["digest"], sort_keys=True) == json.dumps(refs, sort_keys=True)
 
         def bind(target):
             return _edit([previous, target], _edge(previous, target, "digest", pin=pin))

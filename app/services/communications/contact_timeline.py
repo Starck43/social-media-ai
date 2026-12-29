@@ -7,11 +7,11 @@ import hmac
 import json
 from datetime import datetime
 from email.utils import getaddresses
-from itertools import batched
+from itertools import batched, groupby
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import and_, case, func, or_, select, tuple_
 from sqlalchemy.orm import load_only
 
 from app.core.access_catalog import workspace_grants
@@ -239,6 +239,49 @@ def _peer_label(msg):
     return "Telegram · " + msg.original_id.partition(":")[0]
 
 
+async def _personal_witnesses(session, tenant, base, batch):
+    """Find the newest admitted message per contact, continuing past filtered windows."""
+    m = UnifiedMessage
+    matches = {}
+    before = {}
+    pending = batch
+    window = 100
+    while pending:
+        remaining = base.where(m.contact_id.in_(pending))
+        if before:
+            remaining = remaining.where(m.id < case(before, value=m.contact_id))
+        ranked = remaining.with_only_columns(
+            m.id,
+            func.row_number().over(partition_by=m.contact_id, order_by=m.id.desc()).label("witness_rank"),
+            maintain_column_froms=True,
+        ).subquery()
+        candidates = (
+            base.join(ranked, ranked.c.id == m.id)
+            .where(ranked.c.witness_rank <= window)
+            .order_by(m.contact_id.desc(), m.id.desc())
+            .options(
+                load_only(
+                    m.id, m.contact_id, m.channel, m.direction, m.sender_encrypted, m.recipient_encrypted, m.original_id
+                ),
+                load_only(MessageThread.thread_key, MessageThread.participants_encrypted),
+            )
+        )
+        rows = (await session.execute(candidates)).all()
+        for msg, _, account in await _linked(session, tenant, rows):
+            matches.setdefault(msg.contact_id, (msg, account))
+
+        # Only a full, unresolved window can have older evidence. Each contact
+        # advances independently because message IDs from different peers interleave.
+        before = {}
+        for cid, group in groupby(rows, key=lambda row: row[0].contact_id):
+            if cid not in matches:
+                messages = list(group)
+                if len(messages) == window:
+                    before[cid] = messages[-1][0].id
+        pending = tuple(before)
+    return matches
+
+
 async def personal_contact_page(session, *, limit=50, cursor=None):
     tenant, actor = await _actor(session)
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -249,8 +292,6 @@ async def personal_contact_page(session, *, limit=50, cursor=None):
     base = _candidates(tenant, actor)
     if anchor is not None:
         base = base.where(m.contact_id < anchor)
-    # Scan bounded distinct contacts, then at most the same 100 recent candidates
-    # used by contact_page for each. The exact identity check is batched in _linked.
     window = min(100, max(32, 2 * limit))
     ids_stmt = (
         base.with_only_columns(m.contact_id, maintain_column_froms=True)
@@ -267,32 +308,14 @@ async def personal_contact_page(session, *, limit=50, cursor=None):
     # At most 1,000 peers per identity lookup. Five binds per peer stay below
     # asyncpg's 32,767-argument limit even if every candidate has a distinct key.
     for batch in batched(selected, 10):
-        ranked = (
-            base.where(m.contact_id.in_(batch))
-            .with_only_columns(
-                m.id,
-                func.row_number().over(partition_by=m.contact_id, order_by=m.id.desc()).label("witness_rank"),
-                maintain_column_froms=True,
-            )
-            .subquery()
-        )
-        candidates = (
-            base.join(ranked, ranked.c.id == m.id)
-            .where(ranked.c.witness_rank <= 100)
-            .order_by(m.contact_id.desc(), m.id.desc())
-            .options(
-                load_only(
-                    m.id, m.contact_id, m.channel, m.direction, m.sender_encrypted, m.recipient_encrypted, m.original_id
-                ),
-                load_only(MessageThread.thread_key, MessageThread.participants_encrypted),
-            )
-        )
-        rows = await _linked(session, tenant, (await session.execute(candidates)).all())
-        for msg, _, account in rows:
-            if msg.contact_id in by_contact:
+        matches = await _personal_witnesses(session, tenant, base, batch)
+        # Preserve directory order even when a higher ID required a deeper scan.
+        for cid in batch:
+            if cid not in matches:
                 continue
-            by_contact[msg.contact_id] = {
-                "id": msg.contact_id,
+            msg, account = matches[cid]
+            by_contact[cid] = {
+                "id": cid,
                 "display_name": _peer_label(msg),
                 "channel": msg.channel,
                 "account_label": account.label,
@@ -332,19 +355,13 @@ async def contact_page(session, contact_id, *, channel=None, limit=50, before_id
     shared = await session.scalar(
         select(Contact.id).where(Contact.id == contact_id, Contact.tenant_id == tenant, workspace_contact_predicate())
     )
-    if shared is None:
-        admitted = (
-            _candidates(tenant, actor)
-            .where(UnifiedMessage.contact_id == contact_id)
-            .order_by(UnifiedMessage.id.desc())
-            .limit(100)
-        )
-        if not await _linked(session, tenant, (await session.execute(admitted)).all()):
-            raise ContactUnavailable("Contact unavailable")
+    base = _candidates(tenant, actor)
+    if shared is None and not await _personal_witnesses(session, tenant, base, (contact_id,)):
+        raise ContactUnavailable("Contact unavailable")
 
     scope = tenant, actor, contact_id, channel
     m = UnifiedMessage
-    query = _candidates(tenant, actor).where(m.contact_id == contact_id)
+    query = base.where(m.contact_id == contact_id)
     if channel is not None:
         query = query.where(m.channel == channel)
     anchor = None

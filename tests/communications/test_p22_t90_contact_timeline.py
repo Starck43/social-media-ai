@@ -313,6 +313,11 @@ async def test_personal_directory_bounds_identity_parameters_across_filtered_bat
             params = stmt.compile().params
             keys = next(value for value in params.values() if isinstance(value, list))
             if "witness_rank" in str(stmt):
+                if "id < CASE" in str(stmt):
+                    # All 100 messages per unbound contact were already examined.
+                    assert not {70, 1}.intersection(keys)
+                    assert all(cid * 100 in params.values() for cid in keys)
+                    return SimpleNamespace(all=lambda: [])
                 rows = []
                 for cid in keys:
                     for mid in range(cid * 100 + 99, cid * 100 - 1, -1):

@@ -79,10 +79,7 @@ def validate_selected_account_pins(selected, accounts):
 def contact_reader_names(plan):
     """The only producer scopes that must use the direct-mail profile contract."""
     return {
-        name
-        for step in plan.steps
-        if step.operation == "contacts.adopt_profiles"
-        for name in step.inputs["messages"]
+        name for step in plan.steps if step.operation == "contacts.adopt_profiles" for name in step.inputs["messages"]
     }
 
 
@@ -266,6 +263,7 @@ async def validate_plan_contact_grants(session, identity, plan, step):
     from app.services.contacts.shared_profiles import ShareUnavailable, resolve_shared_contact_profile
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_parameters import parse_step_parameters
+
     if not getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False):
         raise ExecutionPlanError("sink_unavailable")
     tenant_id, principal_id = identity[:2]

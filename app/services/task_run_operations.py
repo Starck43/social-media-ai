@@ -535,13 +535,13 @@ async def adopt_contact_profiles(session, context, step, inputs, resources):
         apply_shared_contact_profile,
         resolve_shared_contact_profile,
     )
+    from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_contact_evidence import (
         ContactEvidenceUnavailable,
         apply_selected_contact_grants,
         collect_contact_evidence,
         validate_contact_reader_scopes,
     )
-    from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_execution_plans import execution_plan_service
     from app.services.task_run_admission import authorize_task_run
     from app.services.task_run_worker import TaskRunStopped, _locked_run

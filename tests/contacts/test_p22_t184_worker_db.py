@@ -21,7 +21,14 @@ from app.core.tenant_context import tenant_scope
 from app.integrations.catalog import CATALOG_VERSION
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.dispatcher import _execute_claimed
-from app.models import Job, SharedContactProfile, TenantUser, UnifiedMessage, WorkspaceConnection, WorkspaceConnectionSecret
+from app.models import (
+    Job,
+    SharedContactProfile,
+    TenantUser,
+    UnifiedMessage,
+    WorkspaceConnection,
+    WorkspaceConnectionSecret,
+)
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun
 from app.schemas.work_tasks import PlanPublication, WorkTaskCreate

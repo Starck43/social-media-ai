@@ -7,6 +7,22 @@ Owner estimate (TZ): 6–8 weeks — not a repository commitment.
 
 **Goal:** An installable desktop connector that indexes user-selected folders locally (including OCR) and answers federated search from the cloud with metadata and snippets only, uploading a file only on explicit request.
 
+## Browser access
+
+[P18-T08](../tasks/p18-t08.md) adds an independent read-only mode in My connections, task details and chat.
+Use a dedicated tab in desktop Chrome or Edge on HTTPS or localhost. Choose a text folder intentionally.
+File handles, paths and contents remain in the site's IndexedDB for this browser profile, account and workspace.
+The index is local site data, accessible to the profile. Avoid shared profiles and folders with secrets.
+Forgetting the folder removes its local index and server status. Clear stale site data separately on other devices.
+Revoke access in the browser's site permissions. Source files are unchanged.
+
+A manual refresh compares size and modification time. Pausing preserves completed file reads.
+After an interruption, open the dashboard, notifications or linked task, then continue in the original browser.
+A stalled scan can take 90 seconds after the last heartbeat to expire. The next status read reports the pause.
+The browser may request access again. Lost site data requires selecting the folder again.
+Only a reviewed excerpt can be inserted into a draft. Sending the draft is a separate user action.
+Desktop pairing, unattended schedules, OCR and platform checks remain separate.
+
 ## Baseline: done and arriving
 
 - In `dev`: `LOCAL_GATEWAY` descriptor (certificate fingerprint), `local_only`/`company`/`cloud` boundaries with chat refusal for local-only content (P12-T11), local-connector constraints in [PRODUCT_PLAN](../product/PRODUCT_PLAN.md#extension-contracts).

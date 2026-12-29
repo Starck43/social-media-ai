@@ -55,7 +55,7 @@ from app.integrations.oauth import (
 )
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
-from app.models.notifications.notification import Notification
+from app.models.notifications.notification import Notification, NotificationReplay
 from tests.shared.oauth_notifications import OAuthNotificationSession
 
 
@@ -65,6 +65,10 @@ class _ScalarResult:
 
     def scalar_one_or_none(self) -> Any:
         return self._rows[0] if self._rows else None
+
+    def scalar_one(self) -> Any:
+        (row,) = self._rows
+        return row
 
     def all(self):
         return self._rows
@@ -107,7 +111,9 @@ class FakeOAuthDBSession(OAuthNotificationSession):
                 self._next_conn_id += 1
                 self.connections[obj.id] = obj
 
-    async def get(self, model_cls: Any, pk: int) -> Any:
+    async def get(self, model_cls: Any, pk: int | tuple[int, str]) -> Any:
+        if model_cls is NotificationReplay:
+            return self.notification_replays.get(pk)
         if model_cls is WorkspaceConnectionSecret:
             return self.secrets.get(pk)
         if model_cls is WorkspaceConnection:
@@ -115,10 +121,22 @@ class FakeOAuthDBSession(OAuthNotificationSession):
         return None
 
     async def execute(self, stmt: Any) -> _ScalarResult:
+        if stmt.is_update:
+            return self.resolve_reauth_notifications(stmt)
         if stmt.is_insert:
             return self.insert_notification(stmt)
         params = stmt.compile().params
         tables = {getattr(f, "name", "") for f in stmt.get_final_froms()}
+
+        if "notifications" in tables:
+            column = "dedup_key" if "dedup_key_1" in params else "id"
+            return _ScalarResult(
+                [
+                    row
+                    for row in self.notifications
+                    if row.tenant_id == params["tenant_id_1"] and getattr(row, column) == params[f"{column}_1"]
+                ]
+            )
 
         if "users" in tables:
             uid = params.get("id_1")

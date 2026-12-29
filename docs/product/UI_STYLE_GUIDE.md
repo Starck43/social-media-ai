@@ -50,6 +50,11 @@ order. Pages extending this base inherit the shared layers. Standalone readers l
 5. **Page-specific CSS** (`{% block extra_head %}`) — layout and page-unique
    components only; never re-declare global tokens or override `.ui-*` radii.
 
+The public promo shell follows the same theme and shared UI layers without the
+private navigation, connector layer or polling. `web/promo/base.html` loads
+`theme.css`, `ui.css`, then `promo.css` (presentation and layout only). Its
+initial dark fallback does not change a saved light, dark or system preference.
+
 ### Canonical Geometry & Surface Tokens
 
 | Token | Value | Use for |

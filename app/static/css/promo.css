@@ -46,7 +46,12 @@ html:not(.dark) .promo-figure img { filter: brightness(.64) saturate(1.45); }
 .promo-stage-panel h3 { font-size: clamp(1.3rem, 2.3vw, 2rem); line-height: 1.18; letter-spacing: -.028em; margin-block: .85rem .5rem; }
 .promo-mini-flow { list-style: none; margin: .9rem 0 0; padding: 0; display: flex; gap: .55rem; }
 .promo-mini-flow li { display: grid; gap: .2rem; flex: 1; padding: .6rem .75rem; min-width: 0; overflow-wrap: anywhere; font-size: .92rem; }
-.promo-reveal { animation: promo-reveal .25s ease-out both; }
+/* Panels are inserted as one live announcement. Only their visual steps stagger. */
+.promo-reveal,
+.promo-reveal :is(.promo-mini-flow, .promo-transcript) > * { animation: promo-reveal .25s ease-out both; }
+.promo-reveal .promo-mini-flow > :nth-child(2),
+.promo-reveal .promo-transcript > :nth-child(2) { animation-delay: .13s; }
+.promo-reveal .promo-transcript > :nth-child(3) { animation-delay: .26s; }
 @keyframes promo-reveal { from { opacity: .25; transform: translateY(.28rem); } to { opacity: 1; transform: none; } }
 .promo-feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1rem, 2.6vw, 2.4rem); margin-block-start: 2.35rem; }
 .promo-feature-grid article { border-block-start: 1px solid var(--color-border); padding-block-start: .9rem; }
@@ -102,4 +107,7 @@ html:not(.dark) .promo-figure img { filter: brightness(.64) saturate(1.45); }
     .promo-result dl > div { grid-template-columns: minmax(0, 1fr); gap: .14rem; }
     .promo-result dd { text-align: start; }
 }
-@media (prefers-reduced-motion: reduce) { .promo-reveal { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .promo-reveal,
+    .promo-reveal :is(.promo-mini-flow, .promo-transcript) > * { animation: none; }
+}

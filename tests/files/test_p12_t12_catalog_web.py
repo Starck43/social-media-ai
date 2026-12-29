@@ -44,9 +44,9 @@ async def web(data, monkeypatch):
                 },
             )
             assert response.status_code in (302, 303)
-            assert response.headers["location"] == "/"
+            assert response.headers["location"] == "/web/"
             assert any("secure" in value.lower() for value in response.headers.get_list("set-cookie"))
-            authenticated = await client.get("/")
+            authenticated = await client.get("/web/")
             assert authenticated.status_code == 200
 
         await login(0)

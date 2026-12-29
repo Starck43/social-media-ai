@@ -194,7 +194,7 @@ async def test_platform_operators_read_the_selected_workspace_only(role, monkeyp
             await _login(client, user.username)
             # Login activates the first membership; the operator switches the
             # active workspace through the real selection endpoint.
-            token = await _csrf(client, "/")
+            token = await _csrf(client, "/web/")
             selected = await client.post(
                 "/workspaces/select",
                 data={"tenant_id": str(second.id), "_csrf": token},

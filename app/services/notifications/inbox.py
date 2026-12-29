@@ -203,7 +203,7 @@ class PersonalInbox:
                 return "/web/settings?tab=tariff#account-tariff"
             return None
         if event.related_entity_type is None:
-            return "/"
+            return "/web/"
         if (
             event.related_entity_type == "platform"
             and event.related_entity_id is None

@@ -19,6 +19,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi_pagination import add_pagination
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import PlainTextResponse, Response
+from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket
 
 from app.admin.csrf import AdminCSRFMiddleware, CSRFTokenManager
@@ -201,6 +202,9 @@ def create_application() -> FastAPI:
         from app.admin.setup import setup_admin
 
         setup_admin(application)
+    else:
+        # Public and client-facing assets do not depend on the operator console.
+        application.mount("/static", StaticFiles(directory=str(_PROJECT_ROOT / "app" / "static")), name="static")
 
     # Apply legacy navigation redirects before tenant resolution, including in
     # app factories used by tests. Old app links still lead to the app.

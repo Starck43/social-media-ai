@@ -159,7 +159,7 @@ async def test_signed_navigation_is_user_bound_and_not_an_acknowledgement(person
         client.cookies.set("session", cookie(w.users[0], w.tenants[0].id), domain="testserver.invalid")
         assert (await client.get(f"/notifications/open/{event.id}?intent=invalid")).status_code == 403
         response = await client.get(link)
-        assert response.status_code == 303 and response.headers["location"] == "/"
+        assert response.status_code == 303 and response.headers["location"] == "/web/"
         session = json.loads(
             base64.b64decode(TimestampSigner(settings.SECRET_KEY).unsign(client.cookies.get("session")))
         )

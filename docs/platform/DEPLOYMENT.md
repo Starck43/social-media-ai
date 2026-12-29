@@ -1,5 +1,15 @@
 # Deployment Guide
 
+## Public website and application paths
+
+The same FastAPI service serves the public pages `/`, `/example` and
+`/tariffs`; `/web/` is still the authenticated app entry. Do not redirect `/`
+to the dashboard in the proxy or cache these HTML pages: a verified session can
+personalize the header, so the application sends `Cache-Control: private,
+no-store`. The existing catch-all `location /` proxy rule covers the public and
+app routes. Keep `/static/` available even when the operator console is disabled.
+Use `/readyz` (not the public page) to check runtime readiness.
+
 ## Test server quick start
 
 **Keeping the existing site and data? Start with 1. For a separate empty test

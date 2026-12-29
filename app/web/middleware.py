@@ -94,7 +94,7 @@ class TenantUIMiddleware:
             # identity may personalize the header, including for invite-only users.
             # Clear any outer platform bypass before evaluating the request.
             with tenant_scope():
-                request.state.web_user = await self._resolve_user(request)
+                request.state.web_user = await self._resolve_user(request, with_permissions=False)
                 await self.app(scope, receive, send)
             return
 
@@ -280,7 +280,7 @@ class TenantUIMiddleware:
         return tenant_id
 
     @staticmethod
-    async def _resolve_user(request: Request) -> User | None:
+    async def _resolve_user(request: Request, *, with_permissions: bool = True) -> User | None:
         token = request.session.get("token")
         if not token:
             return None
@@ -291,7 +291,8 @@ class TenantUIMiddleware:
             # `role.permissions` eager: `WebPerms.can()` reads the role's model
             # rights, and the session this row came from is already closed — a
             # lazy walk would raise DetachedInstanceError in the middle of a page.
-            user = await User.objects.prefetch_related("role.permissions").get(id=int(payload["sub"]))
+            users = User.objects.prefetch_related("role.permissions") if with_permissions else User.objects
+            user = await users.get(id=int(payload["sub"]))
         except (JWTError, KeyError, ValueError, TypeError):
             return None
         if user is None or not user.is_active:

@@ -133,7 +133,7 @@ async def client():
 
 
 async def test_unauthenticated_redirects_to_login(client: AsyncClient) -> None:
-    resp = await client.get("/")
+    resp = await client.get("/web/")
     assert resp.status_code == 200
     assert "/login" in [r.url for r in resp.history] or "Вход" in resp.text
 
@@ -205,7 +205,7 @@ async def test_register_creates_workspace_and_membership(client: AsyncClient) ->
         tenant = await tenants.get(id=memberships[0].tenant_id)
         assert tenant.name == "Test Studio"
 
-        page = await client.get("/")
+        page = await client.get("/web/")
         assert page.status_code == 200 and "Test Studio" in page.text
     finally:
         if user is not None:
@@ -229,9 +229,9 @@ async def test_logout_clears_session(client: AsyncClient) -> None:
     )
     try:
         assert reg.status_code == 200
-        csrf2 = await _csrf(client, "/")
+        csrf2 = await _csrf(client, "/web/")
         await client.post("/logout", data={"_csrf": csrf2})
-        resp = await client.get("/")
+        resp = await client.get("/web/")
         assert "Вход" in resp.text or "/login" in str(resp.url)
     finally:
         user = await User.objects.get(username=username)
@@ -320,7 +320,7 @@ async def test_dashboard_shows_compact_overview(client: AsyncClient) -> None:
     )
     user = await User.objects.get(username=username)
     try:
-        resp = await client.get("/")
+        resp = await client.get("/web/")
         assert resp.status_code == 200
         assert "Последние результаты" in resp.text
         assert "data-home-chat" in resp.text
@@ -492,7 +492,7 @@ async def test_dashboard_keeps_results_without_the_analytical_sidebar(client: As
             analysis_date=date.today(),
             summary_data={"multi_llm_analysis": {"text_analysis": {"toxicity_score": 0.9}}},
         )
-        resp = await client.get("/")
+        resp = await client.get("/web/")
         assert resp.status_code == 200
         assert "Последние результаты" in resp.text
         assert "Overview Channel" in resp.text

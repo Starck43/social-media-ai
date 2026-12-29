@@ -7,11 +7,14 @@ Production UI refresh must wait for the P8-T34 transport/route integration revie
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
+from app.integrations.file_workspace.yandex_disk import DiskItem
 from app.models.managers.file_catalog_manager import (
     CLOUD_DISK_PROVIDERS,
     CatalogInputError,
+    CatalogScanChanged,
     FileCatalogManager,
 )
 from app.models.managers.workspace_connection_manager import ConnectionDenied
@@ -29,6 +32,7 @@ async def refresh_catalog_page(
     limit: int = 100,
     provider: str = "yandex_disk",
     include_admitted: bool = False,
+    previous: DiskItem | None = None,
     before_read=None,
     on_admitted=None,
 ) -> dict:
@@ -64,6 +68,12 @@ async def refresh_catalog_page(
         provider=provider,
         before_read=before_read,
     )
+    if previous is not None:
+        # The same provider response must contain the verified boundary and
+        # the unread rows. Never re-admit or count the overlapping item.
+        if not page.items or page.items[0] != previous:
+            raise CatalogScanChanged()
+        page = replace(page, items=page.items[1:])
     result = await catalog.admit_page(
         tenant_id=tenant_id,
         actor_id=actor_id,

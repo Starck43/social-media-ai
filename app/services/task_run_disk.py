@@ -19,7 +19,12 @@ from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import ResourceKind
 from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.integrations.file_workspace.yandex_http import YandexMetadataClient
-from app.models.managers.file_catalog_manager import CatalogCapacityError, CatalogInputError, _policy_key
+from app.models.managers.file_catalog_manager import (
+    CatalogCapacityError,
+    CatalogInputError,
+    CatalogScanChanged,
+    _policy_key,
+)
 from app.models.managers.workspace_connection_manager import ConnectionDenied
 from app.services.file_workspace.catalog_refresh import refresh_catalog_page
 from app.services.file_workspace.yandex_reader import list_owned_folder
@@ -114,34 +119,50 @@ def _page_entry(entry, page, observations, offset, limit, maximum):
     }
 
 
-def _prefix_page(page):
+def _prefix_page(page, size):
     # Hidden entries occupy provider offset slots but have no local identity.
     # Their relative order cannot be verified on recovery.
-    if len(page.items) != _MAX_PAGE_SIZE or page.truncated:
+    if len(page.items) != size or page.truncated:
         return None
     ordered = [(item.path, item.kind) for item in page.items]
-    return hashlib.sha256(json.dumps(ordered, separators=(",", ":")).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(ordered, separators=(",", ":")).encode()).hexdigest()
+    return [size, digest]
 
 
 async def _verify_prefix(prefix, offset, request):
     """Validate every committed page of this interrupted folder without catalog writes."""
     from app.services.task_run_worker import TaskRunStopped
 
-    if len(prefix) * _MAX_PAGE_SIZE != offset or not all(prefix):
+    if not prefix or not all(prefix):
         raise TaskRunStopped("task_step_outcome_requires_review")
-    for index, expected in enumerate(prefix):
-        start = index * _MAX_PAGE_SIZE
+    start = 0
+    for expected in prefix:
+        if (
+            not isinstance(expected, list)
+            or len(expected) != 2
+            or expected[0] not in (_MAX_PAGE_SIZE - 1, _MAX_PAGE_SIZE)
+        ):
+            raise TaskRunStopped("task_step_outcome_requires_review")
+        size = expected[0]
+        if start + size > offset:
+            raise TaskRunStopped("task_step_outcome_requires_review")
         try:
-            page = await list_owned_folder(**request, offset=start, limit=_MAX_PAGE_SIZE)
+            page = await list_owned_folder(**request, offset=start, limit=size)
         except MetadataError as error:
             if _bounded_disk_error(error) in {"policy_revoked", "reauthorization_required"}:
                 raise
             raise TaskRunStopped("task_step_outcome_requires_review") from None
-        if page.next_offset != start + _MAX_PAGE_SIZE or _prefix_page(page) != expected:
+        start += size
+        if page.next_offset != start or _prefix_page(page, size) != expected:
             raise TaskRunStopped("task_step_outcome_requires_review")
+    if start != offset:
+        raise TaskRunStopped("task_step_outcome_requires_review")
+    return page.items[-1]
 
 
 async def _walk_folder(context, resource, step, binding, folders, entry, offset, maximum):
+    from app.services.task_run_worker import TaskRunStopped
+
     factory = DISK_PROVIDER_FACTORIES.get(entry["provider"])
     if factory is None:
         return {**entry, "status": "unavailable", "error": "provider_unavailable"}
@@ -164,18 +185,25 @@ async def _walk_folder(context, resource, step, binding, folders, entry, offset,
     )
     prefix = (context.disk_progress or {}).get("prefix", []) if offset else []
     recovering = bool(offset)
+    # Recheck the boundary in the response containing unread rows. A
+    # successful prefix check alone cannot rule out a subsequent deletion.
+    overlap = int(recovering)
+    previous = None
     while offset < maximum:
-        limit = min(_MAX_PAGE_SIZE, maximum - offset)
+        limit = min(_MAX_PAGE_SIZE - overlap, maximum - offset)
         admitted = None
+        boundary = None
 
         async def checkpoint(session, connection, counts, page, observations):
-            nonlocal admitted
+            nonlocal admitted, boundary
             await authorize(session, connection)
             result = {**counts, "next_offset": page.next_offset, "truncated": page.truncated}
             admitted = _page_entry(entry, result, observations, offset, limit, maximum)
             admitted["policy"] = _policy_key(connection.config)
             if admitted["status"] == "pending":
-                prefix.append(_prefix_page(page))
+                prefix.append(_prefix_page(page, limit))
+                if page.items:
+                    boundary = page.items[-1]
             progress = {
                 "step": step.name,
                 "prefix": prefix if admitted["status"] == "pending" else [],
@@ -186,26 +214,34 @@ async def _walk_folder(context, resource, step, binding, folders, entry, offset,
 
         try:
             if recovering:
-                await _verify_prefix(prefix, offset, request)
+                previous = await _verify_prefix(prefix, offset, request)
                 recovering = False
             page = await refresh_catalog_page(
                 **request,
-                offset=offset,
-                limit=limit,
+                offset=offset - overlap,
+                limit=limit + overlap,
+                previous=previous,
                 include_admitted=True,
                 on_admitted=checkpoint if context.disk_checkpoint else None,
             )
+        except CatalogScanChanged:
+            raise TaskRunStopped("task_step_outcome_requires_review") from None
         except (CatalogCapacityError, ConnectionDenied, CatalogInputError, MetadataError) as error:
-            return {**entry, "status": "unavailable", "error": _bounded_disk_error(error)}
+            code = _bounded_disk_error(error)
+            if overlap and code in {"folder_unavailable", "provider_unavailable"}:
+                raise TaskRunStopped("task_step_outcome_requires_review") from None
+            return {**entry, "status": "unavailable", "error": code}
         if context.disk_checkpoint is None:
             admitted = _page_entry(entry, page, (), offset, limit, maximum)
         if admitted is None:
-            from app.services.task_run_worker import TaskRunStopped
-
             raise TaskRunStopped("task_step_outcome_requires_review")
         entry = admitted
         if entry["status"] != "pending":
             return entry
+        if overlap:
+            if not prefix[-1] or boundary is None:
+                raise TaskRunStopped("task_step_outcome_requires_review")
+            previous = boundary
         offset = page["next_offset"]
 
 
@@ -228,7 +264,7 @@ async def list_disk_folder(_session, context, step, _inputs, resources) -> StepO
         or type(offset) is not int
         or not 0 <= offset < maximum
         or bool(offset) != bool(saved and saved[-1]["status"] == "pending")
-        or (offset and offset != saved[-1]["pages"] * _MAX_PAGE_SIZE)
+        or (offset and len(progress.get("prefix", [])) != saved[-1]["pages"])
     ):
         raise TaskRunStopped("task_step_outcome_requires_review")
     folders = []

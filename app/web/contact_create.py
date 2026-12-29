@@ -89,7 +89,10 @@ async def contact_create_submit(request: Request):
         )
     except ManualContactConflict:
         return _form_page(
-            request, workspace, can_add_details, status=409,
+            request,
+            workspace,
+            can_add_details,
+            status=409,
             error="Такие контактные данные уже сохранены. Новый контакт не создан.",
         )
     except ManualContactUnavailable:

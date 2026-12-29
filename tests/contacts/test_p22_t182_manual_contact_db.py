@@ -48,9 +48,7 @@ async def test_two_owners_same_normalized_identifier_only_one_full_write(persona
     workspace = world.tenants[0].id
     assert await _contacts(workspace) == [contact_id]
     async with async_session_maker() as session:
-        identifiers = list(
-            await session.scalars(select(ContactIdentity).where(ContactIdentity.tenant_id == workspace))
-        )
+        identifiers = list(await session.scalars(select(ContactIdentity).where(ContactIdentity.tenant_id == workspace)))
         assert {i.kind for i in identifiers} == {"email", "phone"}
         assert all(i.contact_id == contact_id and i.connection_id is None and not i.verified for i in identifiers)
         raw = await session.scalar(

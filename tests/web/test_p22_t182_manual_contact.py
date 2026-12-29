@@ -39,7 +39,12 @@ def web(monkeypatch):
 
 
 def payload(app, **overrides):
-    return {"workspace_id": "19", "_csrf": app.state.csrf_manager.generate_token(), "name": "Синтетический", **overrides}
+    return {
+        "workspace_id": "19",
+        "_csrf": app.state.csrf_manager.generate_token(),
+        "name": "Синтетический",
+        **overrides,
+    }
 
 
 @pytest.mark.asyncio
@@ -117,7 +122,9 @@ async def test_mobile_manual_form_keyboard_and_rollback_message(web):
         AsyncClient(transport=ASGITransport(app=app), base_url="https://fixture.test") as client,
         async_playwright() as playwright,
     ):
-        browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"), args=["--no-sandbox"])
+        browser = await playwright.chromium.launch(
+            executable_path=os.environ.get("CHROMIUM_PATH"), args=["--no-sandbox"]
+        )
         page = await browser.new_page(viewport={"width": 390, "height": 820})
         methods = []
 

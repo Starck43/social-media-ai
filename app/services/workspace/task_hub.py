@@ -785,6 +785,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         except (AttributeError, TypeError, PermissionError, LookupError, ValueError):
             commitment_info = {"is_commitment": False}
         has_notes = await has_visible_notes(session, row, identity[1])
+        from app.services.task_run_prerequisites import activation_service
         from app.services.task_search_batches import preview
 
         search_preview = await preview(session, row, identity)
@@ -795,6 +796,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "is_commitment": bool(commitment_info.get("is_commitment")),
             "has_notes": has_notes,
             "search_preview": search_preview,
+            "activation": await activation_service.for_card(session, row, identity),
             "can_scan_folder": await task_service.can_run(session, row, identity),
             "href": f"/web/tasks/{item.id}",
             "can_share": row.owner_user_id == identity[1],

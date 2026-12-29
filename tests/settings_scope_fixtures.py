@@ -91,7 +91,7 @@ for name, tab, manage, workspace, operator in [
     }
     rendered = env.get_template("web/settings.html").render(**context)
     (out / f"settings-{name}.html").write_text(
-        rendered.replace("https://cdn.tailwindcss.com", "http://fixture.test/static/vendor/tailwind.js")
+        rendered.replace("https://cdn.tailwindcss.com/3.4.17", "http://fixture.test/static/vendor/tailwind.js")
         .replace(
             "https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js",
             "http://fixture.test/static/vendor/alpine.js",

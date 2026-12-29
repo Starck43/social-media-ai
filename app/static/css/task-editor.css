@@ -3859,3 +3859,16 @@ a.task-note-tile-body:hover {
         right: -7px;
     }
 }
+
+/* Same document inputs in the wizard and the Edit sidebar. */
+[data-folder-panel] fieldset { min-width: 0; }
+[data-folder-panel] .task-editor-source-name { overflow-wrap: anywhere; }
+@media (min-width: 64rem) {
+    .task-folder-layout:not([hidden]) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(20rem, 46%);
+        border-top: 1px solid var(--color-border);
+    }
+    .task-folder-layout > [data-folder-intro] { padding: 1rem 1rem 0 0; }
+    .task-folder-layout .task-methodology-panel { border-left: 1px solid var(--color-border); }
+}

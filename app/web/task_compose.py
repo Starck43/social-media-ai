@@ -114,6 +114,7 @@ async def save_existing(request, task_id):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -157,7 +158,9 @@ async def save_existing(request, task_id):
             from app.web.task_editor import load_editor_task
 
             await load_editor_task(task_id, session=session)
-            await prepare_plan(session, task, form, confirmation=confirmation_token)
+            await prepare_plan(
+                session, task, form, browser_session=getattr(request, "session", None), confirmation=confirmation_token
+            )
         if "title" in form or "collaborators_present" in form or "collaborator_ids" in form:
             async with async_session_maker() as session, session.begin():
                 task = await task_service.get(task_id, session=session)
@@ -176,10 +179,12 @@ async def save_existing(request, task_id):
             task = await _apply_task_updates(session, task_id, task, version, form, timezone_name, hub)
         if intent == "publish":
             async with async_session_maker() as session, session.begin():
-                await prepare_plan(session, task, form, direct_publish=True)
+                await prepare_plan(
+                    session, task, form, browser_session=getattr(request, "session", None), direct_publish=True
+                )
         elif intent == "preview":
             async with async_session_maker() as session, session.begin():
-                preview = await prepare_plan(session, task, form)
+                preview = await prepare_plan(session, task, form, browser_session=getattr(request, "session", None))
     is_embedded = form.get("embedded") == "1" or (getattr(request, "query_params", {}) or {}).get("embedded") == "1"
     close_after_save = form.get("close_after_save") == "1"
     if intent in {"preview", "publish"}:

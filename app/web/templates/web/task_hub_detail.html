@@ -21,18 +21,23 @@
 {% if task.get('search_preview') and (task.search_preview.review or task.search_preview.waiting or task.search_preview.stopped) %}
 {% set refs = refs | reject('in', ['run', 'retry_run']) | list %}
 {% endif %}
+{% if task.get('activation') %}
+{% set refs = refs | reject('in', ['run', 'retry_run', 'schedule']) | list %}
+{% endif %}
 {% set editable = can_manage and 'edit' in refs %}
 {% set plan_values = task.get('plan_values') or {} %}
 {% set social_instruction_action = editable and plan_values.get('task_type') == 'social' %}
-{% set has_type_settings = social_instruction_action and not plan_values.get('plan_readonly') %}
+{% set folder_editor = editable and task.get('can_edit_plan') and plan_values.get('task_type') == 'documents' and not plan_values.get('plan_readonly') %}
+{% set has_type_settings = folder_editor or (social_instruction_action and not plan_values.get('plan_readonly')) %}
 {% set editor_draft = task.get('editor_draft') or {} %}
 {% set has_draft = editor_draft | length > 0 %}
+{% set device_draft = editable and task.get('can_scan_folder') and task.get('can_edit_plan') and not plan_values and editor_draft.get('task_type') == 'documents' %}
 {% set draft_error = editor_draft.get('last_error', '') %}
 {% set has_configured_plan = plan_values | length > 0 %}
 {% set can_plan_event = event_context|default(false) and editable and task.status in ('todo', 'in_progress')
     and not has_configured_plan and not task.get('has_scenario') and not task.get('trigger') and not task.get('recurrence')
     and task.get('recurrence_source', 'planner') == 'planner' and editor_draft.get('task_type', 'manual') == 'manual' %}
-{% set has_source_launcher = can_plan_event %}
+{% set has_source_launcher = can_plan_event or folder_editor %}
 {% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') or (plan_values.get('task_type') == 'social') %}
 {% set delegation = actions.actions | selectattr('reference', 'equalto', 'delegate_task') | first | default(none) %}
 {% set dialog = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
@@ -107,7 +112,8 @@
 {% block page_context %}{% if not embedded_editor %}{% include "web/_task_header_pills.html" %}{% endif %}{% endblock %}
 
 {% block extra_head %}
-{% if can_plan_event %}
+{% if folder_editor or device_draft %}{% include "web/_task_folder_assets.html" %}{% endif %}
+{% if has_source_launcher %}
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
 <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
@@ -139,6 +145,7 @@
 {% endblock %}
 
 {% block content %}
+{% if folder_editor or device_draft %}{% include "web/_task_folder_dialog.html" %}{% endif %}
 {% if embedded_editor %}
 <style>
     body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }
@@ -287,7 +294,7 @@
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Запуск</dt>
-                        <dd>{% if task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or task.trigger.cron }}{% if task.trigger.timezone %} · {{ task.trigger.timezone }}{% endif %}{% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза){% else %}Автоматическое выполнение не настроено{% endif %}</dd>
+                        <dd>{% if task.get('activation') and not (task.trigger and task.trigger.enabled) %}По условиям{% elif task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or task.trigger.cron }}{% if task.trigger.timezone %} · {{ task.trigger.timezone }}{% endif %}{% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза){% else %}Автоматическое выполнение не настроено{% endif %}</dd>
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Последний запуск</dt>
@@ -306,6 +313,7 @@
                 </dl>
             </div>
 
+            {% if task.get('activation') %}{% include "web/_task_activation.html" %}{% endif %}
             {% if can_plan_event %}{% include "web/_task_event.html" %}{% endif %}
 
             {% set _commitment = task.get('commitment') if task is mapping else none %}
@@ -695,7 +703,8 @@
                     {% set edit_scenario_id = (plan_values.get('scenario_id') or '')|string %}
                     {% set edit_platforms_catalog = _automation.get('platforms') or {'vk': 'ВКонтакте', 'telegram': 'Telegram', 'max': 'MAX'} %}
                     {% import "web/_social_fields.html" as social %}
-                    <input type="hidden" name="has_inline_plan" value="{{ '0' if plan_values.get('plan_readonly') else '1' }}">
+                    {% set service_wizard = plan_values.get('task_type') in ['crm', 'mail'] %}
+                    <input type="hidden" name="has_inline_plan" value="{{ '0' if service_wizard or plan_values.get('plan_readonly') else '1' }}">
                     <input type="hidden" name="task_type" value="{{ plan_values.get('task_type', 'manual') }}">
                     <input type="hidden" name="pay_with_own_account" value="{{ plan_values.get('pay_with_own_account', '') }}">
 
@@ -730,12 +739,11 @@
                             <dt>Источник</dt>
                             <dd>
                                 {% if task.get('sources') and not plan_values.get('plan_readonly') %}{{ task_source_list(task.sources) }}{% else %}Папка диска недоступна{% endif %}
-                                {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
+                                {% if plan_values.get('disk_missing') or plan_values.get('plan_readonly') %}<p role="status">Запуск недоступен. Переподключите диск или выберите другую папку.</p>{% endif %}
+                                {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит на папку за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
                                 <div class="task-panel-actions">
-                                    <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить папку диска</span></a>
-                                    {% if task.get('can_scan_folder') and not plan_values.get('plan_readonly') %}
-                                    <a class="ui-button ui-button-quiet" href="/web/browser-folders?task_id={{ task.id }}" target="_blank" rel="noopener">{{ icon('folder') }}<span>Поиск на локальном диске</span></a>
-                                    {% endif %}
+                                    {% if folder_editor %}<button type="button" class="task-methodology-toggle-btn" data-type-toggle data-task-resource-open="disk.list_folder" hidden aria-expanded="false" aria-controls="task-type-sidebar">{{ icon('folder') }}<span>Настроить источники</span></button>{% endif %}
+                                    <a class="ui-control" {% if folder_editor %}data-folder-fallback{% endif %} href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить папку диска</span></a>
                                 </div>
                             </dd>
                         </div>
@@ -746,6 +754,17 @@
                             <dd>
                                 <span class="task-editor-fact-scenario-name">{{ automation_scenario_label }}</span>
                                 {% if not social_instruction_action %}{{ instructions_launcher(methodology_panel | default(none)) }}{% endif %}
+                            </dd>
+                        </div>
+                        {% endif %}
+                        {% if service_wizard and task.get('can_edit_plan') %}
+                        <div>
+                            <dt>Настройки задачи</dt>
+                            <dd>
+                                {% if plan_values.get('disk_missing') or plan_values.get('plan_readonly') %}
+                                <p role="status">Проверьте подключение и заново выберите доступные источники.</p>
+                                {% endif %}
+                                <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step={{ plan_values.task_type }}{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>{{ "Настроить источники и расписание" if plan_values.task_type == "crm" else "Настроить почту и переписку" }}</span></a>
                             </dd>
                         </div>
                         {% endif %}
@@ -790,14 +809,15 @@
 
                     </div>
                     {% elif not plan_values.get('plan_readonly') and plan_values.get('task_type') == 'documents' %}
-                    <input type="hidden" name="disk_key" value="{{ plan_values.disk_key }}">
-                    <input type="hidden" name="disk_limit" value="{{ plan_values.disk_limit }}">
+                    {% if folder_editor %}
+                    {% with automation=_automation, values=dict(plan_values, **values), picker_id=task.id %}{% include "web/_task_folder_panel.html" %}{% endwith %}
+                    {% endif %}
                     {% elif not plan_values.get('plan_readonly') %}
                     <input type="hidden" name="platform" value="{{ plan_values.get('platform', '') }}">
                     <input type="hidden" name="scenario_id" value="{{ plan_values.get('scenario_id', '') }}">
                     {% endif %}
 
-                    {% if not plan_values.get('plan_readonly') %}
+                    {% if not service_wizard and not plan_values.get('plan_readonly') %}
                     <div class="task-inline-schedule task-drawer-automation-schedule" data-inline-schedule>
                         <span class="task-editor-label task-drawer-automation-schedule-title">Расписание автозапуска</span>
                         {{ legacy_schedule_block(plan_values.get('cron_expr', '@once'), plan_values.get('schedule_timezone') or task.timezone, hide_manual_preview=true) }}
@@ -814,6 +834,10 @@
                     {% if has_draft %}
                     <div class="task-draft-notice" data-task-draft-notice>
                         <p class="task-editor-meta"><strong>Сохранён незавершённый черновик настройки.</strong> Продолжите в мастере настройки или передайте черновик агенту — он подхватит указанные параметры.</p>
+                        {% if editor_draft.get('task_type') == 'documents' %}
+                        {% if device_draft %}{% include "web/_task_device_action.html" %}{% endif %}
+                        <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">Для запуска выберите папку</a>
+                        {% endif %}
                         {% if draft_error %}
                         <p class="task-editor-error" role="alert" data-task-draft-error>Последняя ошибка сохранения: {{ draft_error }}</p>
                         {% endif %}
@@ -966,7 +990,7 @@
     <dialog class="task-instructions-layer" aria-labelledby="task-type-title">
         <aside class="task-methodology-panel ui-side-panel" id="task-type-sidebar" data-type-sidebar hidden>
             <div class="task-methodology-head">
-                <h2 id="task-type-title">Настройки сбора</h2>
+                <h2 id="task-type-title">{{ "Источники" if folder_editor else "Настройки сбора" }}</h2>
                 {{ sidebar_close_button('Свернуть панель', 'Свернуть панель', data_attrs={'data-type-close': ''}) }}
             </div>
             <div data-type-fields>

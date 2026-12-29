@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+from .document_chains import (
+    AuthorizedEvidence,
+    build_crm_deal_evidence,
+    build_disk_evidence,
+    build_mail_evidence,
+    document_chains_page,
+    extract_crm_evidence_from_result,
+    load_document_chains,
+    paginate_chains,
+    project_document_chains,
+)
 from .documents import (
     STATUS_APPROVED,
     STATUS_DRAFT,
@@ -40,4 +51,13 @@ __all__ = [
     "update_document_body",
     "approve_document",
     "reject_document",
+    "AuthorizedEvidence",
+    "build_crm_deal_evidence",
+    "build_disk_evidence",
+    "build_mail_evidence",
+    "document_chains_page",
+    "extract_crm_evidence_from_result",
+    "load_document_chains",
+    "paginate_chains",
+    "project_document_chains",
 ]

@@ -124,7 +124,7 @@ async def test_directory_and_correspondence_are_same_contact_navigation(web):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tab", "missing"),
-    [("contacts", "contact"), ("contacts", "unifiedmessage"), ("outbox", "unifiedmessage")],
+    [("contacts", "contact"), ("contacts", "unifiedmessage")],
 )
 async def test_denied_tabs_do_not_load_projections(web, tab, missing):
     async with AsyncClient(transport=ASGITransport(app=web.app), base_url="http://fixture.test") as client:
@@ -133,6 +133,42 @@ async def test_denied_tabs_do_not_load_projections(web, tab, missing):
     assert "Анна" not in result.text
     web.directory.assert_not_awaited()
     web.evidence.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_outbox_uses_evidence_boundary_without_message_permission(web):
+    async with AsyncClient(transport=ASGITransport(app=web.app), base_url="http://fixture.test") as client:
+        result = await client.get(
+            "/web/communications?tab=outbox&boundary=local_only", headers={"x-fixture-denied": "unifiedmessage"}
+        )
+    assert result.status_code == 200
+    web.evidence.assert_awaited_once_with("communication", "local_only")
+    web.inbox.assert_not_awaited()
+    web.directory.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", ["contact", "unifiedmessage"])
+async def test_merge_tab_delegates_to_reconciliation_permission(web, monkeypatch, missing):
+    suggestions = AsyncMock(return_value=[])
+    monkeypatch.setattr(communications, "suggest_contact_merges", suggestions)
+    async with AsyncClient(transport=ASGITransport(app=web.app), base_url="http://fixture.test") as client:
+        result = await client.get("/web/communications?tab=contacts_merge", headers={"x-fixture-denied": missing})
+    assert result.status_code == 200 and "data-contacts-merge-panel" in result.text
+    suggestions.assert_awaited_once()
+    web.inbox.assert_not_awaited()
+    web.evidence.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("missing", "visible"), [("botaction", True), ("unifiedmessage", False)])
+async def test_directory_history_does_not_require_scheduling_permission(web, missing, visible):
+    async with AsyncClient(transport=ASGITransport(app=web.app), base_url="http://fixture.test") as client:
+        result = await client.get("/web/contacts", headers={"x-fixture-denied": missing})
+    assert result.status_code == 200
+    assert ('href="/web/communications?tab=contacts"' in result.text) is visible
+    assert ('href="/web/communications/contacts/12"' in result.text) is visible
+    web.directory.assert_awaited_once_with(limit=50, before_id=None)
 
 
 @pytest.mark.asyncio

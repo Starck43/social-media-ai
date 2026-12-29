@@ -4,13 +4,13 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.services.browser_folders import FolderConflict, FolderLimit, authorize_folder, folder_status, transition
 from app.services.planner.tasks import PlannerUnavailable
 
-from .deps import csrf_token, ensure_csrf, templates
+from .deps import ensure_csrf
 
 router = APIRouter(prefix="/browser-folders")
 _PRIVATE = {"Cache-Control": "private, no-store"}
@@ -33,26 +33,17 @@ async def browser_folders(
 ):
     tenant_id, user_id = _actor(request)
     try:
-        await authorize_folder(tenant_id, user_id, task_id, folder_id)
+        can_start = await authorize_folder(tenant_id, user_id, task_id, folder_id)
+        if not can_start and folder_id is None:
+            raise PlannerUnavailable
     except (PermissionError, PlannerUnavailable):
         raise HTTPException(404) from None
-    return templates.TemplateResponse(
-        request=request,
-        name="web/browser_folders.html",
-        context={
-            "csrf": csrf_token(request),
-            "browser_user_id": user_id,
-            "browser_tenant_id": tenant_id,
-            "browser_task_id": task_id,
-            "browser_folder_id": str(folder_id) if folder_id else "",
-        },
-        headers={
-            **_PRIVATE,
-            "Content-Security-Policy": (
-                "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
-            ),
-            "Referrer-Policy": "no-referrer",
-        },
+    # Preserve old scoped bookmarks and notifications without forwarding draft or other caller input.
+    page = f"/web/tasks/{task_id}" if task_id else "/web/"
+    return RedirectResponse(
+        f"{page}?browser_folder={folder_id or 'open'}",
+        status_code=303,
+        headers={**_PRIVATE, "Referrer-Policy": "no-referrer"},
     )
 
 
@@ -79,13 +70,18 @@ async def selection_context(request: Request):
 
 
 @router.get("/status")
-async def status(request: Request):
+async def status(request: Request, task_id: int | None = Query(None, gt=0, le=_MAX_INT)):
     tenant_id, user_id = _actor(request)
     try:
+        can_start = task_id is None or await authorize_folder(tenant_id, user_id, task_id, None)
         items = await folder_status(tenant_id, user_id)
-    except PermissionError:
+        if task_id is not None:
+            items = [item for item in items if item["task_id"] == task_id]
+    except (PermissionError, PlannerUnavailable):
         raise HTTPException(403) from None
-    return JSONResponse({"items": items, "user_id": user_id, "tenant_id": tenant_id}, headers=_PRIVATE)
+    return JSONResponse(
+        {"items": items, "user_id": user_id, "tenant_id": tenant_id, "can_start": can_start}, headers=_PRIVATE
+    )
 
 
 class _Progress(BaseModel):

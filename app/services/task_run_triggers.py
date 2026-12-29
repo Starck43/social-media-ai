@@ -7,17 +7,19 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Date, and_, cast, func, or_, select
 
+from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker, with_db_session
 from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
 from app.models import Tenant, User
 from app.models.planner import Task, TaskRun
-from app.models.planner.task_run import TaskTrigger
+from app.models.planner.task_run import TaskActivation, TaskTrigger
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits, execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service, validate_admissible_plan
+from app.services.task_run_prerequisites import SKIPS, WAITING, activation_for, linked
 from app.services.task_search_recovery import hold_search, is_scheduled_search, verified_reconnect
 from app.tasks.cron import next_run_at
 from app.types import ActionType
@@ -43,6 +45,7 @@ class _DueTrigger:
     task_id: int
     principal_id: int | None
     occurrence_at: datetime | None
+    activation_version: int | None = None
 
 
 def _next_occurrence(cron: str, zone: str, now: datetime) -> datetime:
@@ -175,8 +178,19 @@ class TaskTriggerService:
         if task.owner_user_id != identity[1] and trigger and trigger.enabled and trigger.principal_id != identity[1]:
             raise PermissionError("scheduled_principal_unavailable")
         # Pause is authoritative even when a caller republishes or explicitly configures a plan.
-        enabled = enabled and task.paused_at is None
+        # Editor saves and ordinary schedule toggles never enroll a linked task.
+        # Only the separate activation confirmation may arm its first occurrence.
+        enabled = enabled and task.paused_at is None and not await linked(session, task)
         if enabled:
+            # Only a new explicit schedule on a now-unlinked task transfers
+            # ownership of its old one-shot cursor back to normal cron.
+            active = await activation_for(session, task)
+            if active and active.scheduled:
+                if trigger is not None:
+                    _deactivate(trigger)
+                    trigger.search_hold = trigger.search_from = None
+                    await session.flush()
+                active.scheduled = False
             trigger = await self._arm(session, identity, task, trigger, stored, datetime.now(timezone.utc))
         elif trigger is not None and (trigger.enabled or trigger.search_hold):
             trigger.search_hold = None
@@ -224,6 +238,16 @@ class TaskTriggerService:
                 .order_by(TaskTrigger.next_due_at, TaskTrigger.id)
             )
             due = [_DueTrigger(*row) for row in rows]
+            waiting = await session.execute(
+                select(TaskActivation.task_id, TaskActivation.principal_id, TaskActivation.task_version)
+                .where(
+                    TaskActivation.tenant_id == tenant_id,
+                    TaskActivation.state == "waiting",
+                    TaskActivation.scheduled.is_(False),
+                )
+                .order_by(TaskActivation.task_id)
+            )
+            due.extend(_DueTrigger(task, task, actor, None, version) for task, actor, version in waiting)
 
         stats = {"due": len(due), "enqueued": 0, "failed": 0}
         from app.services.social.vk_connections import CanonicalVKRefreshPending, with_run_vk_renewal
@@ -256,6 +280,67 @@ class TaskTriggerService:
             await compact_tenant_history(session, tenant_id)
         return stats
 
+    @staticmethod
+    def _hold(activation, error, trigger=None):
+        reason = str(error)
+        if reason in WAITING or reason in {"active_run", "source_busy"}:
+            activation.reason = reason
+            return None
+        if trigger is not None:
+            _deactivate(trigger)
+        if activation.run_id is not None:
+            # Never replace an admitted receipt with a pre-admission refusal.
+            activation.reason = "activation_changed"
+            return "failed"
+        if reason in SKIPS:
+            activation.state, activation.reason = "skipped", reason
+            return None
+        activation.state = "blocked"
+        activation.reason = (
+            reason
+            if reason
+            in {
+                "activation_changed",
+                "predecessor_cancelled",
+                "prerequisite_unavailable",
+                "payer_unavailable",
+                "payer_consent_required",
+                "resource_unavailable",
+                "reauth_required",
+            }
+            else "task_authorization_lost"
+        )
+        return "failed"
+
+    async def _consume_activation(self, session, task, observed, principal, identity):
+        active = await activation_for(session, task)
+        if (
+            active is None
+            or active.scheduled
+            or active.state != "waiting"
+            or active.task_version != observed.activation_version
+            or active.principal_id != observed.principal_id
+        ):
+            return None
+        if task.deleted_at or task.paused_at or task.version != active.task_version or not await linked(session, task):
+            return self._hold(active, "activation_changed")
+        if not identity:
+            return self._hold(active, "task_authorization_lost")
+        try:
+            with permission_scope(principal, member_grants=workspace_grants(identity[2])):
+                async with session.begin_nested():
+                    receipt = await task_run_service.admit_manual(
+                        task.id,
+                        expected_revision=active.revision,
+                        session=session,
+                        request_key=f"linked-{task.tenant_id}-{task.id}-{active.task_version}",
+                    )
+                    if receipt.replayed:
+                        raise TaskRunAdmissionError("request_key_conflict")
+        except (TaskRunAdmissionError, ExecutionPlanError, PermissionError, PlannerUnavailable) as error:
+            return self._hold(active, error)
+        return "enqueued"
+
     async def _consume(self, session, tenant_id: int, observed: _DueTrigger, now: datetime) -> str | None:
         # Lock order matches task edits and admission: user, workspace, member,
         # role, task, trigger. The cursor is reread after locking the task.
@@ -273,15 +358,13 @@ class TaskTriggerService:
         if workspace is None:
             return None
 
-        principal_authorized = False
+        identity = None
         if principal is not None:
             with permission_scope(principal):
                 try:
-                    await task_service._actor(session, ActionType.VIEW, member_channel="web")
+                    identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
                 except PermissionError:
                     pass
-                else:
-                    principal_authorized = True
 
         task = await session.scalar(
             select(Task)
@@ -290,6 +373,8 @@ class TaskTriggerService:
         )
         if task is None:
             return None
+        if observed.activation_version is not None:
+            return await self._consume_activation(session, task, observed, principal, identity)
         trigger = await session.scalar(
             select(TaskTrigger)
             .where(
@@ -307,6 +392,38 @@ class TaskTriggerService:
         if trigger is None or (recovering and not trigger.search_hold):
             return None
 
+        active = await activation_for(session, task)
+        continuation_id = None
+        if await linked(session, task):
+            if active is None or not active.scheduled or active.state not in {"waiting", "admitted"}:
+                _deactivate(trigger)
+                trigger.search_hold = None
+                return None
+            if active.state == "admitted":
+                from app.services.task_search_batches import latest
+
+                # Keep the cursor alive only for the *same* bounded window.
+                # A successful terminal run never grants a new cron occurrence.
+                batch = await latest(session, task, active.revision)
+                if batch and batch.run_id == active.run_id and batch.principal_id == active.principal_id:
+                    if batch.status in {"pending", "running"}:
+                        return None
+                    if batch.status in {"slice", "approved"} or (
+                        recovering and batch.status == "failure" and trigger.search_hold.get("run_id") == active.run_id
+                    ):
+                        continuation_id = active.run_id
+                if continuation_id is None:
+                    _deactivate(trigger)
+                    return None
+        elif active and active.scheduled:
+            # Removing the last edge does not convert a one-shot activation
+            # into a recurring schedule, even after its first admission.
+            _deactivate(trigger)
+            trigger.search_hold = None
+            return None
+        else:
+            active = None
+
         stored = await execution_plan_service._revision(session, task)
         if (
             task.deleted_at is not None
@@ -314,9 +431,11 @@ class TaskTriggerService:
             or task.paused_at is not None
             or stored is None
             or stored.revision != trigger.revision
-            or not principal_authorized
+            or not identity
             or stored.scheduled_principal_id not in (trigger.principal_id, task.owner_user_id)
         ):
+            if active:
+                return self._hold(active, "task_authorization_lost" if not identity else "activation_changed", trigger)
             if recovering:
                 return None
             _deactivate(trigger)
@@ -377,7 +496,12 @@ class TaskTriggerService:
                     trigger.enabled, trigger.next_due_at = True, occurrence
                     await session.flush()
                 receipt = await task_run_service.admit_scheduled(
-                    trigger, occurrence_at=occurrence, now=now, session=session, reconnect=reconnect
+                    trigger,
+                    occurrence_at=occurrence,
+                    now=now,
+                    session=session,
+                    reconnect=reconnect,
+                    continuation_id=continuation_id,
                 )
                 if recovering and (receipt.job_id is None or receipt.replayed):
                     raise TaskRunAdmissionError("occurrence_conflict")
@@ -399,6 +523,8 @@ class TaskTriggerService:
                 await session.refresh(trigger)
                 await hold_search(session, trigger, plan, occurrence, error)
                 return "failed"
+            if active:
+                return self._hold(active, error, trigger)
             # A denied occurrence is not replayed on every poll. A restored
             # grant can be used at the next configured occurrence.
             trigger.next_due_at = following
@@ -407,7 +533,10 @@ class TaskTriggerService:
 
         # Advance once for both a job and a durable skip due to overlap. After
         # downtime, consume the persisted occurrence and resume future fires.
-        trigger.next_due_at = following
+        if active and not search:
+            _deactivate(trigger)
+        else:
+            trigger.next_due_at = following
         if receipt.job_id is not None and not receipt.replayed:
             logger.info(
                 "canonical_trigger_enqueued tenant_id=%s trigger_id=%s run_id=%s",

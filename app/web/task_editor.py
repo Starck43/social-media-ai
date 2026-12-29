@@ -29,6 +29,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.services.task_source_eligibility import disk_choice_key, disk_choices
 from app.tasks.cron import cron_to_human
 from app.types import ActionType, SourceType
+from app.web.task_service_inputs import CRM_ENTITY_CAPABILITY, correspondence_description, crm_choices
 
 PLATFORMS = {"vk": "ВКонтакте", "telegram": "Telegram", "max": "MAX"}
 PLATFORM_ORDER = ("vk", "telegram", "max")
@@ -271,6 +272,7 @@ async def editor_options():
         scenarios = []
         scenario_descriptions: dict[str, str] = {}
         scenario_task_types: dict[str, str] = {}
+        crm_entity_kinds = {}
         scenario_defaults: dict[str, dict[str, bool]] = {}
         can_analyze = _allowed("source", ActionType.ANALYZE) and _allowed("agentscenario", ActionType.VIEW)
         if can_analyze:
@@ -282,6 +284,7 @@ async def editor_options():
                         AgentScenario.description,
                         AgentScenario.task_type,
                         AgentScenario.content_types,
+                        AgentScenario.scope,
                     )
                     .where(AgentScenario.tenant_id == identity[0], AgentScenario.is_active.is_(True))
                     .order_by(AgentScenario.name, AgentScenario.id)
@@ -291,6 +294,12 @@ async def editor_options():
             scenario_descriptions = {str(row.id): (row.description or "").strip() for row in rows}
             scenario_task_types = {str(row.id): (getattr(row, "task_type", None) or "social") for row in rows}
             scenario_defaults = {str(row.id): _scenario_collection_defaults(row.content_types) for row in rows}
+            for row in rows:
+                if scenario_task_types[str(row.id)] == "crm" and isinstance(row.scope, dict):
+                    crm = row.scope.get("crm")
+                    kind = crm.get("entity_kind") if isinstance(crm, dict) else None
+                    if isinstance(kind, str) and kind in CRM_ENTITY_CAPABILITY:
+                        crm_entity_kinds[str(row.id)] = kind
     from app.services.task_source_eligibility import search_choice
     from app.services.work_sources.inventory import inventory_work_and_calendar_providers
 
@@ -307,15 +316,14 @@ async def editor_options():
         ]
 
     connections = await connection_options()
-    crm_connections = [conn for conn in connections if conn.get("is_crm")]
     return {
         "platforms": PLATFORMS,
         "source_types": PLATFORM_SOURCE_TYPES,
         "connections": connections,
         "disk_folders": folders,
         "disk_limited": folders_limited,
-        "crm_connections": crm_connections,
-        "has_crm_connection": any(conn.get("ready") for conn in crm_connections),
+        **await crm_choices(),
+        "crm_entity_kinds": crm_entity_kinds,
         "work_inventory": work_inventory,
         "sources": sources,
         "scenarios": scenarios,
@@ -332,21 +340,8 @@ async def connection_options():
     from app.integrations.catalog import PROVIDERS
     from app.integrations.catalog.crm_gate import CRM_PROVIDERS
     from app.models import WorkspaceConnection
-    from app.services.communications.history_intake import HistoryUnavailable, history_binding
 
-    def selectable_mail(row):
-        if (
-            not PROVIDERS[row.provider_id].correspondence
-            or row.state != "verified"
-            or not _allowed("unifiedmessage", ActionType.VIEW)
-        ):
-            return False
-        try:
-            history_binding(row)
-        except HistoryUnavailable:
-            return False
-        return True
-
+    can_read_messages = _allowed("unifiedmessage", ActionType.VIEW)
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.VIEW)
         rows = await session.scalars(
@@ -365,10 +360,12 @@ async def connection_options():
                 "account_key": row.account_key,
                 "ready": row.state == "verified",
                 "is_crm": row.provider_id in CRM_PROVIDERS,
-                "is_correspondence": selectable_mail(row),
+                "is_correspondence": bool(scope),
+                "correspondence_scope": scope,
             }
             for row in rows
             if row.provider_id in PROVIDERS
+            for scope in [correspondence_description(row) if can_read_messages else None]
         ]
 
 
@@ -1012,49 +1009,77 @@ def editor_kind(form, *, default: TaskKind) -> TaskKind:
     values = form.getlist("task_type") if hasattr(form, "getlist") else []
     if len(values) > 1:
         raise ValueError("invalid_task_kind")
+    if form.get("task_type") in ("erp", "onec"):
+        raise ValueError("erp_unavailable")
     return TaskKind(form.get("task_type", default))
 
 
-async def _selected_disk(session, identity, key):
-    if not key or not _allowed("source", ActionType.VIEW):
-        return None
+async def _selected_disks(session, identity, keys, *, partial=False):
+    if isinstance(keys, str):
+        keys = [keys]
+    if not keys or len(keys) > 8 or len(set(keys)) != len(keys) or not _allowed("source", ActionType.VIEW):
+        return []
     folders, _ = await disk_choices(session, identity)
-    return next((item for item in folders if item["disk_key"] == key), None)
+    available = {f["disk_key"]: f for f in folders}
+    return (
+        [available[key] for key in keys if key in available] if partial or all(key in available for key in keys) else []
+    )
 
 
-def _disk_plan(binding, limit, trigger):
+def _disk_plan(bindings, limit, trigger):
+    names = ["folder" if i == 0 else f"folder_{i+1}" for i in range(len(bindings))]
     return {
         "version": 1,
         "trigger": trigger,
-        "bindings": [{"name": "folder", **binding}],
+        "bindings": [{"name": name, **binding} for name, binding in zip(names, bindings, strict=True)],
         "steps": [
             {
                 "name": "list_files",
                 "operation": "disk.list_folder",
-                "bindings": ["folder"],
+                "bindings": names,
                 "parameters": {"max_items": limit},
             }
         ],
     }
 
 
-async def editor_plan(session, identity, form, *, task_id=None):
+async def editor_plan(session, identity, form, *, task_id=None, browser_session=None, creating=False):
     kind = editor_kind(form, default=TaskKind.SOCIAL)
-    if kind == TaskKind.DOCUMENTS:
-        folder = await _selected_disk(session, identity, form.get("disk_key"))
-        if not folder:
+    if kind in (TaskKind.DOCUMENTS, TaskKind.CRM):
+        crm = kind == TaskKind.CRM
+        keys = form.getlist("disk_key") if hasattr(form, "getlist") else form.get("disk_key")
+        if crm:
+            plan, labels = await crm_plan(session, identity, form)
+            if form.get("crm_deal_files") != "yes":
+                if keys:
+                    raise ExecutionPlanError("invalid_step_parameters")
+                return plan, labels
+            params = plan["steps"][0]["parameters"]
+            if params["entity_kind"] != "deal" or params["destination"] != "preview" or not params["dry_run"]:
+                raise ExecutionPlanError("invalid_step_parameters")
+        folders = await _selected_disks(session, identity, keys)
+        if not folders:
             raise ValueError("disk_folder_required")
+        if task_id is not None:
+            from app.web.task_folder_picker import require_confirmed
+
+            await require_confirmed(session, identity, task_id, folders, form, browser_session, creating=creating)
         raw = str(form.get("disk_limit", "100"))
         if not re.fullmatch(r"[0-9]{1,4}", raw) or not 1 <= int(raw) <= 1000:
             raise ValueError("invalid_disk_limit")
-        plan = _disk_plan(folder["binding"], int(raw), editor_trigger(form))
-        return plan, [{"name": folder["disk_name"]}]
+        disks = _disk_plan([f["binding"] for f in folders], int(raw), editor_trigger(form))
+        names = [{"name": f["disk_name"]} for f in folders]
+        if not crm:
+            return disks, names
+        # The two independent read ports never pass folder contents to the CRM.
+        disks["steps"][0]["on_failure"] = "continue_partial"
+        plan["steps"].extend(disks["steps"])
+        plan["bindings"].extend(disks["bindings"])
+        return plan, labels + names
     if kind == TaskKind.WEB:
         return await web_plan(session, identity, form)
     if kind == TaskKind.MAIL:
         return await mail_plan(session, identity, form)
-    if kind == TaskKind.CRM:
-        return await crm_plan(session, identity, form)
     if kind == TaskKind.WORK:
         return await work_plan(session, identity, form)
     if kind == TaskKind.SOCIAL:
@@ -1070,9 +1095,13 @@ def _claims(identity, task, raw):
     return [*identity[:2], task.id, task.version, hashlib.sha256(raw.encode()).hexdigest()]
 
 
-async def prepare_plan(session, task, form, *, confirmation=None, direct_publish=False):
+async def prepare_plan(
+    session, task, form, *, confirmation=None, direct_publish=False, browser_session=None, creating=False
+):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
-    plan, sources = await editor_plan(session, identity, form, task_id=task.id)
+    plan, sources = await editor_plan(
+        session, identity, form, task_id=task.id, browser_session=browser_session, creating=creating
+    )
     raw = json.dumps(plan, sort_keys=True)
     claims = [*_claims(identity, task, raw), form.get("digest_period", "no")]
     if direct_publish or confirmation is not None:
@@ -1163,17 +1192,18 @@ def _decode_editor_plan(stored) -> dict:
         "cron_expr": (plan.trigger.cron or "@once") if plan.trigger.type == "schedule" else "@once",
     }
     if len(steps) == 1 and steps[0].operation == "disk.list_folder":
-        if len(plan.bindings) != 1:
+        if not 1 <= len(plan.bindings) <= 8:
             raise ValueError("unsupported_editor_plan")
-        binding = plan.bindings[0].model_dump(mode="json", exclude={"name"})
+        bindings = [b.model_dump(mode="json", exclude={"name"}) for b in plan.bindings]
+        keys = [disk_choice_key(b) for b in bindings]
         limit = (steps[0].parameters or {}).get("max_items")
-        expected = _disk_plan(binding, limit, plan.trigger.model_dump(mode="json"))
+        expected = _disk_plan(bindings, limit, plan.trigger.model_dump(mode="json"))
         if not limit or plan != parse_execution_plan(json.dumps(expected)):
             raise ValueError("unsupported_editor_plan")
         return {
             **schedule_values,
             "task_type": "documents",
-            "disk_key": disk_choice_key(binding),
+            "disk_key": keys[0] if len(keys) == 1 else keys,
             "disk_limit": str(limit),
         }
     if any(step.operation.startswith("web.") for step in steps):
@@ -1252,34 +1282,53 @@ def _decode_editor_plan(stored) -> dict:
             "work_max_items": str(work_params.max_items),
             **schedule_values,
         }
-    if [step.operation for step in steps] == ["crm.read"]:
+    if [step.operation for step in steps] in (["crm.read"], ["crm.read", "disk.list_folder"]):
         crm_step = steps[0]
         crm_params = parse_step_parameters("crm.read", crm_step.parameters)
-        crm_binding_ids = [str(binding.resource_id) for binding in plan.bindings]
+        crm_bindings = [binding for binding in plan.bindings if binding.name in crm_step.bindings]
+        crm_binding_ids = [str(binding.resource_id) for binding in crm_bindings]
+        expected_steps = [
+            {
+                "name": crm_step.name,
+                "operation": "crm.read",
+                "bindings": list(crm_step.bindings),
+                "parameters": dict(crm_step.parameters or {}),
+                "on_failure": crm_step.on_failure,
+                **({"scenario_id": crm_step.scenario_id} if crm_step.scenario_id is not None else {}),
+            }
+        ]
+        expected_bindings = [binding.model_dump(mode="json") for binding in crm_bindings]
+        disk_fields = {}
+        if len(steps) == 2:
+            if crm_params.entity_kind != "deal" or crm_params.destination != "preview" or not crm_params.dry_run:
+                raise ValueError("unsupported_editor_plan")
+            bindings = [
+                b.model_dump(mode="json", exclude={"name"}) for b in plan.bindings if b.name in steps[1].bindings
+            ]
+            keys = [disk_choice_key(b) for b in bindings]
+            limit = (steps[1].parameters or {}).get("max_items")
+            if not limit or not 1 <= len(keys) <= 8 or len(keys) != len(set(keys)):
+                raise ValueError("unsupported_editor_plan")
+            disks = _disk_plan(bindings, limit, plan.trigger.model_dump(mode="json"))
+            expected_bindings.extend(disks["bindings"])
+            expected_steps.append({**disks["steps"][0], "on_failure": "continue_partial"})
+            disk_fields = {"crm_deal_files": "yes", "disk_key": keys, "disk_limit": str(limit)}
         expected = parse_execution_plan(
             json.dumps(
                 {
-                    "bindings": [binding.model_dump(mode="json") for binding in plan.bindings],
-                    "steps": [
-                        {
-                            "name": crm_step.name,
-                            "operation": "crm.read",
-                            "bindings": list(crm_step.bindings),
-                            "parameters": dict(crm_step.parameters or {}),
-                            "on_failure": crm_step.on_failure,
-                            **({"scenario_id": crm_step.scenario_id} if crm_step.scenario_id is not None else {}),
-                        }
-                    ],
+                    "bindings": expected_bindings,
+                    "steps": expected_steps,
                     "trigger": plan.trigger.model_dump(mode="json"),
                     "dry_run": plan.dry_run,
                 }
             )
         )
-        if plan != expected or not crm_binding_ids:
+        if plan != expected or not crm_binding_ids or len(set(crm_binding_ids)) != len(crm_binding_ids):
             raise ValueError("unsupported_editor_plan")
         values = {
             "task_type": "crm",
             "crm_connection_ids": crm_binding_ids,
+            **disk_fields,
             "crm_entity_kind": crm_params.entity_kind,
             "crm_dedup_key": crm_params.dedup_key,
             "crm_destination": crm_params.destination,
@@ -1447,16 +1496,23 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     }
     if not detail or identity is None:
         return coarse, []
-    if values.get("task_type") == "documents":
-        folder = await _selected_disk(session, identity, values["disk_key"])
-        if not folder:
-            return coarse, []
-        return values, [{"name": folder["disk_name"], "source_type_label": "Папка диска", "source_type": "disk_folder"}]
     if values.get("scenario_id"):
         from app.services.task_chat import _may_view_scenario
 
         if not _may_view_scenario(identity[2]) or not _allowed("agentscenario", ActionType.VIEW):
             return coarse, []
+    if "disk_key" in values:
+        keys = values["disk_key"]
+        folders = await _selected_disks(session, identity, keys, partial=True)
+        if isinstance(keys, list) and len(folders) != len(keys):
+            values["disk_missing"] = True
+            values["disk_key"] = [f["disk_key"] for f in folders]
+        if not folders:
+            return coarse, []
+        return values, [
+            {"name": folder["disk_name"], "source_type_label": "Папка диска", "source_type": "disk_folder"}
+            for folder in folders
+        ]
     source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
     sources = await _sources(session, identity, source_ids) if source_ids else []
     if {source["id"] for source in sources} != set(source_ids):
@@ -1485,10 +1541,12 @@ async def load_editor_task(task_id, *, session=None):
     item = task_service.project(task)
     stored = await execution_plan_service._revision(session, task)
     values = _decode_editor_plan(stored)
-    if values.get("task_type") == "documents" and not (
-        _allowed("plannertask", ActionType.VIEW) and _allowed("source", ActionType.VIEW)
-    ):
+    if "disk_key" in values and not (_allowed("plannertask", ActionType.VIEW) and _allowed("source", ActionType.VIEW)):
         raise PermissionError("source_view_required")
+    if "disk_key" in values:
+        keys = values["disk_key"]
+        if isinstance(keys, list) and not await _selected_disks(session, identity, keys):
+            values["disk_missing"] = True
     if values.get("task_type") == "social":
         source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
         if source_ids:
@@ -1530,7 +1588,7 @@ def editor_trigger(form):
     return {"type": "schedule", "cron": cron, "timezone": form.get("schedule_timezone", "").strip()}
 
 
-async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
+async def save_inline_plan_if_changed(session, task_id: int, form, *, browser_session=None) -> bool:
     """Persist inline automation/search/schedule edits from the main task edit form if changed."""
     from app.core.pii import decrypt_pii
 
@@ -1539,10 +1597,24 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
     stored = await execution_plan_service._revision(session, task)
     if stored is None:
         return False
+    # These inputs and their schedule are edited together in the automation wizard.
+    # A pre-existing browser tab may still submit the old generic inline flag.
+    if form.get("task_type") in ("crm", "mail"):
+        return False
+    if form.get("task_type") == "documents":
+        projected, _ = await read_editor_plan(session, task, identity=identity, detail=True)
+        if projected.get("disk_missing") and form.get("remove_unavailable") != "yes":
+            if (
+                form.getlist("disk_key") == projected["disk_key"]
+                and form.get("disk_limit") == projected["disk_limit"]
+                and editor_trigger(form) == editor_trigger(projected)
+            ):
+                return False
+            raise ValueError("disk_removal_required")
     await save_subscription(session, task.id, form)
     old_def = json.loads(decrypt_pii(stored.definition_encrypted))
     current_raw = json.dumps(old_def["plan"], sort_keys=True)
-    plan, _ = await editor_plan(session, identity, form, task_id=task.id)
+    plan, _ = await editor_plan(session, identity, form, task_id=task.id, browser_session=browser_session)
     new_raw = json.dumps(plan, sort_keys=True)
     old_parsed = parse_execution_plan(current_raw)
     new_parsed = parse_execution_plan(new_raw)
@@ -1670,13 +1742,6 @@ async def mail_plan(session, identity, form):
     return plan_payload, [{"name": f"Переписка · выбрано аккаунтов: {len(ids)}"}]
 
 
-_CRM_ENTITY_CAPABILITY = {
-    "contact": "bitrix24.contacts.list",
-    "deal": "bitrix24.deals.list",
-    "external_task": "bitrix24.external_tasks.list",
-}
-
-
 async def work_plan(session, identity, form):
     """Build a strictly read-only `planner.read_calendar` execution plan for TaskKind.WORK."""
     raw_scope = str(form.get("work_scope", "mine") or "mine").strip().lower()
@@ -1755,13 +1820,20 @@ async def crm_plan(session, identity, form):
         if not text.isdigit() or int(text) not in rows_by_id:
             raise ExecutionPlanError("select_resource")
         cid = int(text)
-        if cid not in selected_ids:
-            selected_ids.append(cid)
+        if cid in selected_ids:
+            raise ExecutionPlanError("select_resource")
+        selected_ids.append(cid)
     if not selected_ids:
-        if len(rows) == 1:
+        # Only a legacy programmatic scenario expansion can supply an implicit single portal.
+        if len(rows) == 1 and not hasattr(form, "getlist") and "crm_select" not in form and form.get("crm_scenario_id"):
             selected_ids = [rows[0].id]
         else:
             raise ExecutionPlanError("select_resource")
+    if hasattr(form, "getlist") or "crm_select" in form:
+        from app.integrations.bitrix24.crm_read import resolve_gate
+
+        if not resolve_gate().permitted:
+            raise ExecutionPlanError("crm_read_not_released")
     selected = [rows_by_id[cid] for cid in selected_ids]
 
     raw_scenario = (
@@ -1840,7 +1912,7 @@ async def crm_plan(session, identity, form):
             raw_params["watermark"] = overrides["watermark"]
         crm_params = parse_step_parameters("crm.read", raw_params)
 
-    capability_id = _CRM_ENTITY_CAPABILITY.get(crm_params.entity_kind)
+    capability_id = CRM_ENTITY_CAPABILITY.get(crm_params.entity_kind)
     if capability_id is None:
         raise ExecutionPlanError("invalid_step_parameters")
 

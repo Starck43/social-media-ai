@@ -8,7 +8,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 
 1. [P23-T01](../tasks/p23-t01.md) — Agent suggests one task or a chain.
 2. [P23-T02](../tasks/p23-t02.md) — Compatible sources and destinations.
-3. [P23-T03](../tasks/p23-t03.md) — Task tabs and contextual sidebar.
+3. [P23-T03](../audit/p23/p23-t03.md) — DONE 2026-12-29. Task tabs, scoped search and draft protection (f45960619).
 4. [P23-T04](../tasks/p23-t04.md) — Scoped folder access and connector dialogs.
 5. [P23-T05](../tasks/p23-t05.md) — Task dependencies and previous results.
 6. [P23-T06](../tasks/p23-t06.md) — Multi-source execution and provenance.

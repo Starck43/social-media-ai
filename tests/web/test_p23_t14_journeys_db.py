@@ -366,6 +366,7 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             )
 
         browser = await driver.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None)
+        page = None
         try:
             page = await browser.new_page(
                 viewport={"width": width, "height": 844}, is_mobile=width < 600, has_touch=width < 600
@@ -451,4 +452,9 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
                     assert denied.status_code in (403, 404)
                     assert "deal-21.pdf" not in denied.text and "/contracts" not in denied.text
         finally:
-            await browser.close()
+            # Finish ASGI callbacks (including the private inbox poll) before destroying the page.
+            try:
+                if page is not None:
+                    await page.unroute_all(behavior="wait")
+            finally:
+                await browser.close()

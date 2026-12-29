@@ -320,7 +320,7 @@ def test_communications_jinja_template_strict_rendering():
     rendered = template.render(**context)
     assert 'data-p12-communications="communications-outbox"' in rendered
     assert "Входящие" in rendered
-    context["perms"] = shell_perms(can=lambda model, action: model == "plannertask")
+    context["perms"] = shell_perms(can=lambda model, action: model == "botaction")
     history = template.render(**context)
     assert 'href="/knowledge/followups?boundary=cloud"' in history
     assert 'href="/tasks?filter=commitments' not in history

@@ -126,6 +126,49 @@ class AgentSessionManager(BaseManager["AgentSession"]):
         """Merge keys into state atomically (pass value=None to drop a key)."""
         await self.patch_state(session_id, updates)
 
+    async def stage_draft_confirmation(
+        self, session_id: int, request_id: int | None, intent: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Publish a draft review only for the latest persisted user turn.
+
+        The session row serializes this check with consumption and replacement.
+        Check the transcript too: a newer turn may have cancelled or consumed
+        its review already, leaving no pending snapshot to compare against.
+        """
+        from ..agent.agent_message import AgentMessage
+
+        if type(request_id) is not int or request_id < 1:
+            return None
+        async with self._get_owned_session() as db:
+            row = await db.scalar(
+                select(self.model)
+                .where(self.model.id == session_id, *self._tenant_criterion(), self.model.is_active.is_(True))
+                .with_for_update()
+            )
+            if row is None:
+                return None
+            latest = await db.scalar(
+                select(AgentMessage.id)
+                .where(
+                    AgentMessage.tenant_id == row.tenant_id,
+                    AgentMessage.session_id == session_id,
+                    AgentMessage.role == "user",
+                )
+                .order_by(AgentMessage.id.desc())
+                .limit(1)
+            )
+            if latest != request_id:
+                return None
+            state = dict(row.state or {})
+            existing = state.get("pending_confirmation")
+            if existing and (
+                existing.get("name") != "task_plan_drafts" or existing.get("authorization") != intent["authorization"]
+            ):
+                return None
+            state["pending_confirmation"] = intent
+            row.state = state
+        return state
+
     async def consume_pending_confirmation(
         self, session_id: int, expected: dict[str, Any],
     ) -> dict[str, Any] | None:

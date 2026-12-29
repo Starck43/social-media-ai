@@ -1153,9 +1153,11 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
         if is_confirmation_verdict(text, agree=False):
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
                 return "Это подтверждение относится к другому пользователю."
-            await _clear_pending(session, expected=pending)
+            cancelled = await _clear_pending(session, expected=pending)
             await session.append("user", text)
             reply = "Отменено."
+            if draft_pending and not cancelled:
+                reply = "Подтверждение уже использовано или изменилось. Отмена не выполнена."
             await session.append("assistant", reply)
             await session.touch()
             return reply
@@ -1343,8 +1345,10 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     )
     if messages is None:
         return "Переписка изменилась. Отправьте сообщение ещё раз."
+    request_id = getattr(current, "id", None)
+    draft_scope = {"draft_request_id": request_id} if inbound.channel == WEB_CHANNEL and request_id is not None else {}
     reply_out = await _run_tool_loop(
-        session, messages, tool_specs_for(identity), limit, identity, user_request=user_request
+        session, messages, tool_specs_for(identity), limit, identity, user_request=user_request, **draft_scope
     )
     if inbound_attachments:
         from app.services.chat_attachments import attachment_store
@@ -1614,6 +1618,7 @@ async def _dispatch_or_stage(
     identity: RuntimeIdentity,
     *,
     advisory_only: bool = False,
+    draft_request_id: int | None = None,
     no_launch: bool = False,
     launch_requested: bool = False,
 ) -> tuple[str, bool]:
@@ -1740,7 +1745,15 @@ async def _dispatch_or_stage(
                 intent["no_launch"] = True
             elif launch_requested and name in _LAUNCH_PREREQUISITES:
                 intent["launch_requested"] = True
-            await _set_pending(session, intent)
+            if name == "task_plan_drafts":
+                from app.models.managers.agent_session_manager import agent_sessions
+
+                state = await agent_sessions.stage_draft_confirmation(session.id, draft_request_id, intent)
+                if state is None:
+                    return "Запрос изменился. Чтобы увидеть текущее предложение, отправьте «Покажи данные».", True
+                session.state = state
+            else:
+                await _set_pending(session, intent)
             return _human_confirmation(name, intent["args"]), True
         try:
             with memory_actor_scope(fresh.user_id, fresh.is_owner):
@@ -1762,6 +1775,7 @@ async def _run_tool_loop(
     *,
     seed_reply: Optional[str] = None,
     user_request: str | None = None,
+    draft_request_id: int | None = None,
     no_launch: bool = False,
     launch_requested: bool = False,
 ) -> str:
@@ -1881,6 +1895,7 @@ async def _run_tool_loop(
                     call.get("id"),
                     identity,
                     advisory_only=advisory_turn or (draft_batch and name != "task_plan_drafts"),
+                    draft_request_id=draft_request_id,
                     no_launch=no_launch,
                     launch_requested=launch_requested,
                 )

@@ -41,7 +41,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 - [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t184.md#owner-request) · `P1` · `C4` · needs T183
 - [P22-T181](docs/tasks/p22-t181.md) Contact-first correspondence navigation and directory refresh — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t181.md#owner-request) · `P1` · `C3`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
-- [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
+- [P6-T01](docs/tasks/p6-t01.md) Retention rollout after separate cutoff, impact and restore review — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One operations proof on staging — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 ### Priority P2

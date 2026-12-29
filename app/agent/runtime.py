@@ -249,6 +249,8 @@ def _format_tool_result(name: str, result: Any) -> str:
 _WORK_TASK_RECEIPTS = {
     "work_task_create": "задача создана",
     "work_task_edit": "задача обновлена",
+    "work_task_set_participant": "участие в задаче обновлено",
+    "work_task_update_queries": "запросы сохранены без запуска, расписание выключено",
     "work_task_editor_draft": "черновик настроек сохранён",
     "work_task_instruction_template_apply": "инструкция обновлена",
     "work_task_publish": "план выполнения сохранён",
@@ -278,6 +280,8 @@ _WORK_TASK_ACTIONS = {
     "work_task_preview": "проверить план задачи",
     "work_task_create": "создать задачу",
     "work_task_edit": "обновить задачу",
+    "work_task_set_participant": "изменить участие в задаче",
+    "work_task_update_queries": "изменить запросы задачи",
     "work_task_editor_draft": "сохранить черновик настроек",
     "work_task_instruction_template_preview": "посмотреть черновик инструкции",
     "work_task_instruction_template_apply": "сохранить инструкцию",
@@ -598,11 +602,14 @@ def _human_instruction_template_apply(args: dict) -> str:
 
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
+    from app.agent.toolset.work_tasks import participant_review, query_review
     from app.services.collection.source_delete_review import review_message
 
     renderers = {
         "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
         "work_task_edit": lambda a: _human_work_task_edit(a),
+        "work_task_set_participant": participant_review,
+        "work_task_update_queries": query_review,
         "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
         "work_task_instruction_template_apply": _human_instruction_template_apply,
         "work_task_publish": _human_work_task_publish,
@@ -1590,6 +1597,15 @@ async def _dispatch_or_stage(
                 if isinstance(previous, dict) and same_review(previous.get("confirmation"), stamp):
                     stamp = previous["confirmation"]
                 args = {**args, "confirmation": stamp}
+            if name in {"work_task_set_participant", "work_task_update_queries"}:
+                from app.agent.tool_contracts import ToolInputError
+
+                try:
+                    args = spec.contract.arguments(args, spec.budget)
+                except ToolInputError:
+                    from app.agent.toolset.work_tasks import _failure
+
+                    return _format_tool_result(name, _failure("invalid")), False
             stale_error = await _preflight_stale_work_task(name, args)
             if stale_error is not None:
                 return stale_error, False

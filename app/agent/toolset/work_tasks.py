@@ -12,7 +12,7 @@ import json
 from typing import Any
 
 from app.services.execution_plan_contracts import ExecutionPlanError
-from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
+from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, UpdateTask, task_service
 from app.services.planner.contracts import TaskReschedule
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError
@@ -161,6 +161,59 @@ async def work_task_edit(task_id: int, changes: dict[str, Any]) -> dict:
         return _failure("invalid")
     result = await _call(task_service.reschedule(task_id, reschedule_req))
     return result if _failed(result) else _dump(result)
+
+
+async def work_task_set_participant(
+    task_id: int,
+    expected_version: int,
+    user_id: int,
+    role: str,
+    enabled: bool,
+    can_run: bool = False,
+    can_edit_queries: bool = False,
+) -> dict:
+    try:
+        request = UpdateParticipation(
+            expected_version=expected_version,
+            user_id=user_id,
+            role=role,
+            enabled=enabled,
+            can_run=can_run,
+            can_edit_queries=can_edit_queries,
+        )
+    except ValueError:
+        return _failure("invalid")
+    return _outcome(await _call(task_service.set_participant(task_id, request)))
+
+
+async def work_task_update_queries(task_id: int, expected_version: int, step: str, queries: list[str]) -> dict:
+    from app.services.task_query_edit import QueryEdit, edit_queries
+
+    try:
+        request = QueryEdit(expected_version=expected_version, step=step, queries=queries)
+    except ValueError:
+        return _failure("invalid")
+    return _outcome(await _call(edit_queries(task_id, request)))
+
+
+def participant_review(args: dict) -> str:
+    role = "соисполнитель" if args["role"] == "collaborator" else "наблюдатель"
+    target = f'в задаче №{args["task_id"]} (версия {args["expected_version"]}) для пользователя №{args["user_id"]}'
+    if not args["enabled"]:
+        return f"снять роль «{role}» {target}. Права этой роли на запуск и изменение запросов будут сняты"
+    run = "да" if args.get("can_run") else "нет"
+    edit = "да" if args.get("can_edit_queries") else "нет"
+    return f"установить роль «{role}» {target}. Запрашиваемые права на запуск — {run}, изменение запросов — {edit}"
+
+
+def query_review(args: dict) -> str:
+    step = json.dumps(args["step"], ensure_ascii=False)
+    queries = ", ".join(json.dumps(value, ensure_ascii=False) for value in args["queries"])
+    return (
+        f'заменить запросы шага {step} задачи №{args["task_id"]} (версия {args["expected_version"]}) на {queries}. '
+        "Сохранение создаст новую версию плана без запуска, поставит существующее расписание на паузу "
+        "и сбросит точку продолжения поиска"
+    )
 
 
 async def work_task_plan_get(task_id: int, revision: int | None = None) -> dict:
@@ -776,6 +829,39 @@ def register_work_task_tools() -> None:
                 },
             },
             ["task_id", "changes"],
+        ),
+        (
+            "work_task_set_participant",
+            work_task_set_participant,
+            "Владелец задаёт роль соисполнителя и оба права целиком (по умолчанию выключены). "
+            "Наблюдение доступно только за себя без дополнительных прав. enabled=false снимает роль.",
+            WRITE,
+            True,
+            {
+                "task_id": integer,
+                "expected_version": integer,
+                "user_id": integer,
+                "role": {"type": "string", "enum": ["collaborator", "watcher"]},
+                "enabled": {"type": "boolean"},
+                "can_run": {"type": "boolean", "default": False},
+                "can_edit_queries": {"type": "boolean", "default": False},
+            },
+            ["task_id", "expected_version", "user_id", "role", "enabled"],
+        ),
+        (
+            "work_task_update_queries",
+            work_task_update_queries,
+            "Заменить только поисковые запросы существующего шага. Требуется право изменения запросов. "
+            "Новая версия плана приостановит расписание без запуска.",
+            WRITE,
+            True,
+            {
+                "task_id": integer,
+                "expected_version": integer,
+                "step": string,
+                "queries": {"type": "array", "items": string},
+            },
+            ["task_id", "expected_version", "step", "queries"],
         ),
         (
             "work_task_plan_get",

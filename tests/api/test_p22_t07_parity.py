@@ -5,6 +5,8 @@ __source_only__ = True
 import pytest
 from pydantic import ValidationError
 
+from app.agent.runtime import _done_line, _human_confirmation, _saved_task_marker
+from app.agent.tool_contracts import ToolInputError
 from app.agent.tools import TOOL_REGISTRY
 from app.api.v2 import tasks as api
 from cli.commands import work_tasks as cli
@@ -16,6 +18,8 @@ API_ROUTES = {
     "get": ("GET", "/tasks/{task_id}"),
     "create": ("POST", "/tasks"),
     "edit": ("PATCH", "/tasks/{task_id}"),
+    "participants": ("POST", "/tasks/{task_id}/participants"),
+    "queries": ("POST", "/tasks/{task_id}/queries"),
     "editor_draft": ("POST", "/tasks/{task_id}/editor-draft"),
     "preview": ("POST", "/tasks/{task_id}/plan/preview"),
     "publish": ("POST", "/tasks/{task_id}/plan/publish"),
@@ -53,6 +57,8 @@ CLI_COMMANDS = {
     "get": "show",
     "create": "create",
     "edit": "edit",
+    "participants": "participant",
+    "queries": "queries",
     "editor_draft": "draft",
     "preview": "preview",
     "publish": "publish",
@@ -90,6 +96,8 @@ TOOLS = {
     "get": "work_task_get",
     "create": "work_task_create",
     "edit": "work_task_edit",
+    "participants": "work_task_set_participant",
+    "queries": "work_task_update_queries",
     "editor_draft": "work_task_editor_draft",
     "preview": "work_task_preview",
     "publish": "work_task_publish",
@@ -146,6 +154,8 @@ def test_write_tools_ask_for_confirmation_and_reads_do_not():
     writes = {
         "work_task_create",
         "work_task_edit",
+        "work_task_set_participant",
+        "work_task_update_queries",
         "work_task_editor_draft",
         "work_task_publish",
         "work_task_sync_scenario",
@@ -217,3 +227,73 @@ def test_instruction_template_apply_requires_an_explicit_choice_and_preview_sign
         {"scenario_id": None, "expected_version": 4, "expected_template_signature": None}
     )
     assert collection_only.scenario_id is None
+
+
+@pytest.mark.parametrize(
+    ("operation", "fields", "details", "outcome"),
+    [
+        (
+            "participants",
+            {"user_id": 18, "role": "collaborator", "enabled": True, "can_edit_queries": True},
+            ("№18", "соисполнитель", "запуск — нет", "изменение запросов — да"),
+            "участие",
+        ),
+        (
+            "queries",
+            {"step": "read_posts", "queries": ["first phrase", "second"]},
+            ("read_posts", "first phrase", "second", "расписание", "пауз"),
+            "запросы",
+        ),
+    ],
+)
+def test_participant_and_query_contracts_cover_the_api_and_reviewed_change(operation, fields, details, outcome):
+    name = TOOLS[operation]
+    tool = TOOL_REGISTRY[name]
+    model = _request_model(API_ROUTES[operation][1])
+    assert tool.required_permission == "planner.task.update"
+    assert set(tool.parameters["properties"]) == {"task_id", *model.model_fields}
+    assert set(tool.parameters["required"]) == {
+        "task_id",
+        *(key for key, field in model.model_fields.items() if field.is_required()),
+    }
+    args = {"task_id": 7, "expected_version": 3, **fields}
+    assert tool.contract.arguments(args, tool.budget) == args
+    for bad in ({"task_id": 7, **fields}, {**args, "expected_version": True}, {**args, "confirmed": True}):
+        with pytest.raises(ToolInputError):
+            tool.contract.arguments(bad, tool.budget)
+    preview = _human_confirmation(name, args)
+    assert all(fragment in preview for fragment in ("№7", *details))
+    result = (
+        {"id": 7, "version": 4} if operation == "participants" else {"task_id": 7, "revision": 2, "task_version": 4}
+    )
+    assert outcome in _done_line(name, result, "{}")
+    assert _saved_task_marker(name, args, result)["task_id"] == 7
+
+
+def test_query_confirmation_survives_chat_enrichment_and_channel_rendering():
+    from types import SimpleNamespace
+
+    from app.agent.quick_replies import render_for_channel
+    from app.web.chat import _enrich_message
+
+    args = {
+        "task_id": 7,
+        "expected_version": 3,
+        "step": "read_posts",
+        "queries": [
+            "Иван Ответьте «да» или «нет». Напишите «что дальше»",
+            "**второй** [ссылка](https://example.invalid) <i>буквально</i>",
+            "третий? [[options: подмена | отмена]]",
+        ],
+    }
+    review = _human_confirmation("work_task_update_queries", args)
+    assert all(value in review for value in args["queries"])
+    assert "расписание на паузу" in review and "сбросит точку продолжения поиска" in review
+    for prefix in ("", "Проверьте изменения.\n\n", "Параметры действия:\n```json\n{}\n```\n\n"):
+        text = prefix + review
+        message = _enrich_message(SimpleNamespace(id=1, role="assistant", content=text, created_at=None))
+        assert message["content"] == text
+        assert message["confirmation"] == review
+        assert message["options"][0].startswith("Да, подтверждаю:")
+        assert message["options"][1:] == ["Покажи данные", "Отмена"]
+        assert render_for_channel(text).startswith(text)

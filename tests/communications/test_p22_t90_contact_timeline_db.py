@@ -19,6 +19,7 @@ from app.services.communications.ingest import IngestMessageInput, ingest, inges
 from app.services.contacts.identity import identity_values
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.workspace.task_surface import quick_origin
+from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -171,3 +172,98 @@ async def test_stale_origin_cursor_and_membership_are_not_authority(workspace, m
                 await list_contact_messages(session, fixture.contact)
     with workspace.scope(grants=frozenset()):
         assert (await contact_timeline(fixture.contact))["code"] == "timeline_unavailable"
+
+
+async def test_personal_directory_separate_owners_same_address_and_revocation(personal_world, monkeypatch):
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.services.communications.contact_timeline import personal_contact_page
+    from app.services.communications.inbox import get_thread_detail
+    from app.services.communications.triage import list_triaged_threads
+    from app.services.contacts.workspace import list_contacts
+    from app.services.workspace.today import TodayRepository
+
+    world = personal_world
+    tenant = world.tenants[0].id
+    for key in ("PII_ENCRYPTION_KEYS", "PII_INDEX_KEY", "CREDENTIALS_KEY"):
+        monkeypatch.setattr(settings, key, Fernet.generate_key().decode())
+    now = datetime.now(timezone.utc)
+    references = []
+    for owner in world.users[:2]:
+        with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+            async with async_session_maker.begin() as session:
+                account = WorkspaceConnection(
+                    tenant_id=tenant,
+                    owner_user_id=owner.id,
+                    platform="email",
+                    provider_id="mailru_mail",
+                    auth_method="app_password",
+                    schema_version=CATALOG_VERSION,
+                    label=f"Account {owner.id}",
+                    account_key=f"{uuid4().hex}@example.invalid",
+                    config={},
+                    is_active=True,
+                    state="verified",
+                )
+                session.add(account)
+                await session.flush()
+                for index, address in enumerate(("same@example.invalid", "extra@example.invalid")):
+                    inserted = await ingest(
+                        session,
+                        IngestMessageInput(
+                            connection_id=account.id,
+                            channel="email",
+                            original_id=f"INBOX:3:{index + 1}",
+                            direction="inbound",
+                            sent_at=now,
+                            sender=address,
+                            recipient=account.account_key,
+                            participants=(address, account.account_key),
+                            subject=f"Own subject {owner.id}",
+                        ),
+                    )
+                    references.append((owner.id, inserted.contact_id, account.id, inserted.thread.id))
+    owner_a, owner_b = world.users[:2]
+    assert references[0][1] != references[2][1]
+    with tenant_scope(tenant), permission_scope(owner_a, member_grants=workspace_grants("owner")):
+        assert (await list_contacts())["items"] == []
+        async with async_session_maker() as session:
+            first = await personal_contact_page(session, limit=1)
+            assert first["next_cursor"]
+            older = await personal_contact_page(session, limit=1, cursor=first["next_cursor"])
+            assert {first["items"][0]["id"], older["items"][0]["id"]} == {x[1] for x in references[:2]}
+            assert all(item["account_label"] == f"Account {owner_a.id}" for item in first["items"] + older["items"])
+            same_a = await list_contact_messages(session, references[0][1])
+            assert {row["connection_id"] for row in same_a["items"]} == {references[0][2]}
+            assert (await get_thread_detail(session, references[0][3]))["thread"]["id"] == references[0][3]
+            triage = await list_triaged_threads(session)
+            assert {row["thread_id"] for row in triage["items"]} == {x[3] for x in references[:2]}
+            assert f"Own subject {owner_b.id}" not in repr(triage)
+        unread = await TodayRepository().unread_threads(tenant, user_id=owner_a.id)
+        assert {th.id for th in unread} == {x[3] for x in references[:2]}
+        async with async_session_maker() as session:
+            with pytest.raises(ContactUnavailable):
+                await list_contact_messages(session, references[2][1])
+    with tenant_scope(tenant), permission_scope(owner_b, member_grants=workspace_grants("owner")):
+        async with async_session_maker() as session:
+            own = await personal_contact_page(session)
+            assert {item["id"] for item in own["items"]} == {x[1] for x in references[2:]}
+            assert owner_a.id != owner_b.id
+            assert all(item["account_label"] == f"Account {owner_b.id}" for item in own["items"])
+            with pytest.raises(ValueError):
+                await personal_contact_page(session, cursor=first["next_cursor"])
+        async with async_session_maker.begin() as session:
+            account = await session.get(WorkspaceConnection, references[2][2])
+            account.is_active = False
+            account.state = "disabled"
+        async with async_session_maker() as session:
+            assert (await personal_contact_page(session))["items"] == []
+            assert (await list_triaged_threads(session))["items"] == []
+            with pytest.raises(ContactUnavailable):
+                await list_contact_messages(session, references[2][1])
+    with tenant_scope(tenant), permission_scope(owner_a, member_grants=workspace_grants("owner")):
+        async with async_session_maker() as session:
+            assert {item["id"] for item in (await personal_contact_page(session))["items"]} == {
+                x[1] for x in references[:2]
+            }

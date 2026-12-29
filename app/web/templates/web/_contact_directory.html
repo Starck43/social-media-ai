@@ -4,21 +4,21 @@
 {% macro contact_directory(page, compact=false, can_update=false, can_view_history=false, csrf='') %}
 {% set standing_labels = {'normal': 'Обычный', 'important': 'Важный', 'low': 'Низкий'} %}
 {% set channels = {'email': 'Почта', 'telegram': 'Telegram', 'max': 'MAX', 'vk': 'ВКонтакте', 'phone': 'Телефон', 'bitrix24': 'Битрикс24'} %}
-{% if page.get('items') %}
+{% if page.get('items') or (compact and page.get('next_cursor')) %}
 {% call section_banner(
     'История по контактам' if compact else 'Адресная книга',
-    'Выберите контакт, чтобы увидеть сообщения из доступных аккаунтов.' if compact else 'Контакт не означает согласие на рассылку.'
+    'Личная история из ваших подключённых аккаунтов. Выберите собеседника.' if compact else 'Контакт не означает согласие на рассылку.'
 ) %}
 <ul class="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label="Список контактов" data-contact-directory>
 {% for item in page.get('items') %}
     <li class="ui-card ui-surface-subtle min-w-0 break-words space-y-3" data-contact-card="{{ item.id }}">
         <div class="flex flex-wrap items-start justify-between gap-2">
             <h3 class="min-w-0 font-semibold [overflow-wrap:anywhere]">{{ item.display_name }} <span class="ui-muted text-xs">№{{ item.id }}</span></h3>
-            {% if item.standing == 'important' %}{{ status_chip('Важный', 'warning') }}
-            {% elif item.standing == 'low' %}{{ status_chip('Низкий приоритет', 'muted') }}
+            {% if not compact and item.standing == 'important' %}{{ status_chip('Важный', 'warning') }}
+            {% elif not compact and item.standing == 'low' %}{{ status_chip('Низкий приоритет', 'muted') }}
             {% endif %}
         </div>
-        {% if item.preferred_channel %}<p class="ui-muted text-sm">Предпочтительный канал: {{ channels.get(item.preferred_channel, item.preferred_channel) }}</p>{% endif %}
+        {% if compact %}<p class="ui-muted text-sm">{{ channels.get(item.channel, item.channel) }} · {{ item.account_label }}</p>{% elif item.preferred_channel %}<p class="ui-muted text-sm">Предпочтительный канал: {{ channels.get(item.preferred_channel, item.preferred_channel) }}</p>{% endif %}
         <div class="flex flex-wrap items-center gap-2">
             {% if compact or can_view_history %}<a class="ui-button{% if compact %} ui-button-primary{% endif %}" href="/web/communications/contacts/{{ item.id }}">История сообщений</a>{% endif %}
             {% if can_update and not compact %}
@@ -34,9 +34,9 @@
     </li>
 {% endfor %}
 </ul>
-{% if page.next_before_id %}
+{% if (compact and page.get("next_cursor")) or (not compact and page.next_before_id) %}
 <nav class="mt-4" aria-label="Страницы контактов">
-    <a class="ui-button" href="{% if compact %}/web/communications?tab=contacts&amp;{% else %}/web/contacts?{% endif %}before_id={{ page.next_before_id }}">Следующие контакты</a>
+    <a class="ui-button" href="{% if compact %}/web/communications?tab=contacts&amp;cursor={{ page.next_cursor | urlencode }}{% else %}/web/contacts?before_id={{ page.next_before_id }}{% endif %}">Следующие контакты</a>
 </nav>
 {% endif %}
 {% endcall %}

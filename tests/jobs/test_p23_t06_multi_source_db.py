@@ -212,15 +212,19 @@ async def _disk(workspace, monkeypatch, *, limit=150, status=200, mutation=None)
         assert folder in ("/work/first", "/work/second")
         if folder == "/work/second" and status != 200:
             return httpx.Response(status)
-        assert offset in (0, 100)
-        count = 1 if offset or folder == "/work/first" else min(100, limit)
-        names = tuple(f"file-{i:03d}" for i in range(offset, offset + count))
+        size = int(request.url.params["limit"])
+        assert 1 <= size <= 100
+        total = 1 if folder == "/work/first" else (201 if mutation == "long" else 101)
+        listing = [f"file-{i:03d}" for i in range(total)]
         if folder == "/work/second" and len(calls) > 3:
-            if mutation == "deleted":
-                # Deleting the first row shifts file-100 onto the first page.
-                names = tuple(f"file-{i:03d}" for i in range(1, 101)) if offset == 0 else ()
+            if mutation == "deleted" or (mutation == "boundary_deleted" and len(calls) > 4):
+                # Deletion before or immediately after prefix verification shifts file-100 to index 99.
+                listing.pop(0)
+            elif mutation == "boundary_missing" and len(calls) > 4:
+                listing = []
             elif mutation == "reordered":
-                names = tuple(reversed(names))
+                listing.reverse()
+        names = tuple(listing[offset : offset + size])
         return httpx.Response(200, json=_yandex_json(folder, names, offset=offset))
 
     receipt = await _admit(workspace, plan)
@@ -228,7 +232,10 @@ async def _disk(workspace, monkeypatch, *, limit=150, status=200, mutation=None)
     return cid, receipt, calls, client
 
 
-@pytest.mark.parametrize("recovery", ["resume", "revoked", "uncertain", "deleted", "reordered", "quota"])
+@pytest.mark.parametrize(
+    "recovery",
+    ["resume", "revoked", "uncertain", "deleted", "reordered", "quota", "boundary_deleted", "boundary_missing"],
+)
 async def test_catalog_page_rollback_and_resume(workspace, monkeypatch, recovery):
     cid, receipt, calls, client = await _disk(workspace, monkeypatch, mutation=recovery)
 
@@ -287,7 +294,10 @@ async def test_catalog_page_rollback_and_resume(workspace, monkeypatch, recovery
                 ).all()
             )
             if recovery not in {"resume", "quota"}:
-                if recovery in {"deleted", "reordered"}:
+                if recovery in {"boundary_deleted", "boundary_missing"}:
+                    assert calls[3:] == [("/work/second", 0), ("/work/second", 99)]
+                    assert len(data["files"]) == 101
+                elif recovery in {"deleted", "reordered"}:
                     assert calls[3:] == [("/work/second", 0)]
                     assert len(data["files"]) == 101
                 else:
@@ -297,7 +307,7 @@ async def test_catalog_page_rollback_and_resume(workspace, monkeypatch, recovery
                 else:
                     assert run.result["code"] == "task_step_outcome_requires_review"
                 return
-            assert calls[3:] == [("/work/second", 0), ("/work/second", 100)]
+            assert calls[3:] == [("/work/second", 0), ("/work/second", 99)]
             if recovery == "quota":
                 assert run.result["coverage"] == "partial"
                 assert run.result["steps"]["list_disk"]["sources"][1]["error"] == "catalog_quota"
@@ -428,3 +438,34 @@ async def test_webdav_multistatus_denial_stops_partial_plan(workspace, monkeypat
         assert (
             await session.scalars(select(FileCatalogObject.name).where(FileCatalogObject.connection_id == cid))
         ).all() == ["allowed"]
+
+
+async def test_repeated_interruption_after_overlapping_page(workspace, monkeypatch):
+    cid, receipt, calls, client = await _disk(workspace, monkeypatch, limit=250, mutation="long")
+    try:
+        for start in (100, 199):
+
+            def interrupt(_mapper, connection, row):
+                if row.connection_id == cid and row.name == f"file-{start}":
+                    connection.execute(text("DO $$ BEGIN RAISE EXCEPTION 'rollback' USING ERRCODE = '40001'; END $$"))
+
+            event.listen(FileCatalogObject, "after_insert", interrupt)
+            try:
+                assert await _dispatch(receipt) == "pending"
+            finally:
+                event.remove(FileCatalogObject, "after_insert", interrupt)
+            async with async_session_maker() as session, session.begin():
+                run = await session.get(TaskRun, receipt.run_id)
+                assert json.loads(decrypt_pii(run.checkpoint_encrypted))["$disk"]["offset"] == start
+                job = await session.get(Job, receipt.job_id)
+                job.run_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        assert await _dispatch(receipt) == "done"
+        data = await _provenance(workspace, receipt)
+        assert [(s["binding"], s["pages"], s["count"]) for s in data["sources"]] == [
+            ("first", 1, 1),
+            ("second", 3, 201),
+        ]
+        assert len(data["files"]) == len({item["object_id"] for item in data["files"]}) == 202
+        assert [offset for folder, offset in calls if folder == "/work/second"] == [0, 100, 0, 99, 198, 0, 100, 198]
+    finally:
+        await client.aclose()

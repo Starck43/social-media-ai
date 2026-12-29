@@ -25,7 +25,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### W1 · Start independently
 
-- [P22-T179](docs/tasks/p22-t179.md) Participant and query commands across task surfaces — **READY** · Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · before T01 acceptance
+- [P22-T179](docs/tasks/p22-t179.md) Participant and query commands across task surfaces — **IN_PROGRESS** · Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · before T01 acceptance
 - [P23-T01](docs/tasks/p23-t01.md) Agent suggests one task or a chain — **IN_PROGRESS** · Astra (local follow-up) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W1 · Agent · acceptance needs P22-T179
 - [P23-T02](docs/tasks/p23-t02.md) Compatible sources and destinations — **IN_PROGRESS** · @Starck43 (remote-lane) · `remote-lane-p23-t02` · `P1` · `C3` · W1 · Backend · needs none
 

@@ -4,11 +4,13 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import delete, select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models.planner import TaskTrigger
 from app.models.planner.task_run import TaskSearchBatch
+from app.models.tenancy.service_plan import SearchDailyUsage
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, dependency_service
 from app.services.social.vk_client import BaseClient
@@ -19,6 +21,18 @@ from tests.jobs.test_p22_t166_batches_db import provider
 
 pytest_plugins = ("tests.jobs.test_p22_t165_schedule_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest.fixture(autouse=True)
+async def _cleanup_search_usage(search):
+    # The sponsor ledger outlives its synthetic tenant and user.
+    owned = SearchDailyUsage.holder_id == search.owner
+    try:
+        yield
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(SearchDailyUsage).where(owned))
+            assert await db.scalar(select(SearchDailyUsage.holder_id).where(owned)) is None
 
 
 async def _edit(search, before, operation):

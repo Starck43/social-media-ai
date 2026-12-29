@@ -19,6 +19,7 @@ from app.services.contacts.decisions import (
     ContactDecisionUnavailable,
     decide_local_merge,
     list_local_merge_decisions,
+    list_local_merge_outcomes,
     propose_local_merge,
 )
 from app.services.contacts.manual_create import create_manual_contact
@@ -110,6 +111,8 @@ async def test_merge_decision_is_private_and_approval_is_exactly_once(personal_w
         _call(world, decide_local_merge, review, approve=True),
     ) == ["approved", "approved"]
     assert await _call(world, list_local_merge_decisions) == []
+    assert await _call(world, list_local_merge_outcomes) == [{"id": review, "state": "approved"}]
+    assert await _call(world, list_local_merge_outcomes, actor=1) == []
     async with async_session_maker() as session:
         assert await session.scalar(select(Contact.merged_into_id).where(Contact.id == source)) == target
         assert (
@@ -192,3 +195,50 @@ async def test_disconnected_crm_contact_remains_unproven_and_cannot_be_merged(pe
             with pytest.raises(ContactDecisionUnavailable):
                 await propose_local_merge(session, source, target)
             assert row.merged_into_id is None
+
+
+async def test_event_attachment_after_proposal_refuses_merge(personal_world):
+    from app.models.planner.events import PlannerEventRun
+
+    world = personal_world
+    source, target = await _pair(world)
+    review = await _call(world, propose_local_merge, source, target)
+    tenant = world.tenants[0].id
+    async with async_session_maker.begin() as session:
+        session.add(PlannerEventRun(tenant_id=tenant, contact_id=source, event_type="birthday", year=2026))
+    assert await _call(world, decide_local_merge, review, approve=True) == "stale"
+    async with async_session_maker() as session:
+        assert await session.scalar(select(Contact.merged_into_id).where(Contact.id == source)) is None
+        assert (
+            await session.scalar(select(PlannerEventRun.contact_id).where(PlannerEventRun.tenant_id == tenant))
+            == source
+        )
+
+
+async def test_expiry_while_waiting_for_contact_lock_refuses_merge(personal_world, monkeypatch):
+    from app.models import ContactMergeDecision
+    from app.services.contacts import decisions
+
+    world = personal_world
+    source, target = await _pair(world)
+    monkeypatch.setattr(decisions, "DECISION_TTL", timedelta(seconds=3))
+    review = await _call(world, propose_local_merge, source, target)
+    entered = asyncio.Event()
+    original_pair = decisions._local_pair
+
+    async def signal_pair(*args, **kwargs):
+        entered.set()
+        return await original_pair(*args, **kwargs)
+
+    monkeypatch.setattr(decisions, "_local_pair", signal_pair)
+    async with async_session_maker.begin() as blocking:
+        await blocking.scalar(select(Contact).where(Contact.id == source).with_for_update())
+        expires_at = await blocking.scalar(
+            select(ContactMergeDecision.expires_at).where(ContactMergeDecision.id == review)
+        )
+        task = asyncio.create_task(_call(world, decide_local_merge, review, approve=True))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        await asyncio.sleep(max(0, (expires_at - datetime.now(timezone.utc)).total_seconds()) + 0.15)
+    assert await asyncio.wait_for(task, timeout=5) == "stale"
+    async with async_session_maker() as session:
+        assert await session.scalar(select(Contact.merged_into_id).where(Contact.id == source)) is None

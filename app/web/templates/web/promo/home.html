@@ -1,0 +1,41 @@
+{% extends "web/promo/base.html" %}
+{% from "web/_macros.html" import icon %}
+{% from "web/_ui_components.html" import status_chip %}
+{% block content %}
+<section class="promo-wrap promo-hero" aria-labelledby="promo-title">
+    <div class="promo-hero-copy">
+        <div class="promo-meta promo-accent">{{ icon('sparkles') }} ИИ-агент для работы</div>
+        <h1 id="promo-title">От задачи<br>к <strong>результату.</strong></h1>
+        <p class="promo-lead">Следите за рынком, анализируйте материалы и ведите задачи. Настройте сбор один раз, чтобы получать сводки по запросу или расписанию.</p>
+        <div class="promo-actions">
+            <a class="ui-button ui-button-primary" href="/web/">{{ icon('panel-left') }} Начать сейчас</a>
+            <a class="ui-button ui-button-quiet" href="{{ promo_example_href }}">Посмотреть пример</a>
+        </div>
+    </div>
+    <figure class="ui-card promo-figure" aria-label="Поток источников сходится в один результат">
+        <div class="promo-figure-meta promo-meta"><span>{{ icon('circle') }} От задачи к результату</span><span>Иллюстрация</span></div>
+        <img src="{{ static_v('img/promo-wave.svg') }}" width="500" height="295" alt="">
+        <figcaption class="promo-figure-meta promo-meta">
+            <span>Источники</span>{{ icon('arrow-right') }}<span>Анализ</span>{{ icon('arrow-right') }}<strong>Результат</strong>
+        </figcaption>
+    </figure>
+</section>
+<section class="promo-walk" aria-labelledby="promo-walk-title">
+    <div class="promo-wrap">
+        <div class="promo-section-head">
+            <div><div class="promo-meta">Как это работает</div><h2 id="promo-walk-title">Разберём на примере.</h2></div>
+            <p class="promo-lead">Выберите этап: покажем, как агент превращает обсуждения клиентов в сводку для команды.</p>
+        </div>
+        {% include "web/promo/_stages.html" %}
+        <div id="features" class="promo-feature-grid">
+            <article><h3>{{ icon('calendar') }} Работа по расписанию</h3><p class="ui-muted">Настройте повторяющийся сбор, чтобы не возвращаться к нему вручную.</p></article>
+            <article><h3>{{ icon('chart') }} Свой сценарий анализа</h3><p class="ui-muted">Задайте, какие темы и детали агенту стоит выделить в материалах.</p></article>
+            <article><h3>{{ icon('chat') }} Обсуждение в чате</h3><p class="ui-muted">Уточните задачу или обсудите полученный результат с агентом.</p></article>
+        </div>
+    </div>
+</section>
+<section class="promo-wrap promo-end" aria-labelledby="promo-end-title">
+    <div><h2 id="promo-end-title">С какой задачи начнёте?</h2><p class="ui-muted">Откройте рабочее пространство и выберите, что поручить агенту.</p></div>
+    <a class="ui-button ui-button-primary" href="/web/">{{ icon('panel-left') }} Начать сейчас</a>
+</section>
+{% endblock %}

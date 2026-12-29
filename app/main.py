@@ -35,6 +35,7 @@ from app.core.tenant_context import PlatformScopeMiddleware, tenant_scope
 from app.version import __version__
 from app.web import chat_root_router, web_router
 from app.web.middleware import TenantUIMiddleware
+from app.web.promo import router as promo_router
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -130,9 +131,8 @@ def create_application() -> FastAPI:
     # Kept out of OpenAPI docs — it is HTML, not a machine API.
     # Canonical web prefix is /web; the unprefixed routes stay as the in-app
     # compatibility alias until every template link carries the prefix.
-    application.add_api_route(
-        "/", lambda: RedirectResponse("/web/"), methods=["GET"], include_in_schema=False, name="root"
-    )
+    # Register the public root before the historical bare dashboard alias.
+    application.include_router(promo_router)
     application.include_router(web_router, prefix="/web", include_in_schema=False)
     # The same pages also answer on their bare paths, so a stale link, an old
     # bookmark or any helper still writing `/tasks` or `/settings` opens the
@@ -202,43 +202,24 @@ def create_application() -> FastAPI:
 
         setup_admin(application)
 
-    # The pre-console analytics pages are gone (P22-T31). Added last, so this is
-    # the outermost layer: an old bookmark reaches the redirect before tenant or
-    # console middleware can answer with a sign-in page.
+    # Apply legacy navigation redirects before tenant resolution, including in
+    # app factories used by tests. Old app links still lead to the app.
     @application.middleware("http")
-    async def legacy_analytics_dashboard(request: Request, call_next):
-        if request.url.path in ("/dashboard", "/dashboard/topic-chains"):
-            return RedirectResponse("/", status_code=301)
+    async def legacy_web_redirects(request: Request, call_next):
+        path = request.url.path
+        if path in ("/dashboard", "/dashboard/topic-chains"):
+            return RedirectResponse("/web/", status_code=301)
+        if path == "/app" or (path.startswith("/app/") and not path.startswith("/app/static/")):
+            target = "/web" + (path[4:] or "/")
+            if request.url.query:
+                target = f"{target}?{request.url.query}"
+            return RedirectResponse(target, status_code=301)
         return await call_next(request)
 
     return application
 
 
 app = create_application()
-
-
-@app.middleware("http")
-async def legacy_app_prefix(request: Request, call_next):
-    """301 the old /app/... web prefix onto the root-level routes."""
-    path = request.url.path
-    prefix = ""
-    if path.startswith("/app/") and not path.startswith("/app/static/"):
-        prefix, path = "/web", path[4:]
-    if prefix:
-        target = f"{prefix}{path}" if path else f"{prefix}/"
-        if request.url.query:
-            target = f"{target}?{request.url.query}"
-        return RedirectResponse(target, status_code=301)
-    return await call_next(request)
-
-
-@app.get("/", tags=["Root"])
-async def root():
-    return RedirectResponse("/web/")
-
-
-# "/" is served by the dashboard route in the web router; the old /app/ redirect
-# would now be a self-loop.
 
 
 # Только для разработки

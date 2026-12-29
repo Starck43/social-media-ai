@@ -34,6 +34,7 @@ from app.services.tenancy import member_roles
 
 from .nav import allows, section_of
 from .perms import WebPerms
+from .promo_routes import PROMO_READ_PATHS
 from .workspace_preference import COOKIE, cookie_matches, preferred_workspace, workspace_cookie_header
 
 # Paths outside the web UI: infrastructure and the operator console. The console
@@ -83,17 +84,20 @@ class TenantUIMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if (
-            scope["type"] != "http"
-            or path == "/"
-            or path == "/admin"
-            or path in PROBE_PATHS
-            or path.startswith(SKIP_PREFIXES)
-        ):
+        if scope["type"] != "http" or path == "/admin" or path in PROBE_PATHS or path.startswith(SKIP_PREFIXES):
             await self.app(scope, receive, send)
             return
 
         request = Request(scope)
+        if path in PROMO_READ_PATHS and request.method in {"GET", "HEAD"}:
+            # Public presentation owns no workspace. Only the existing verified
+            # identity may personalize the header, including for invite-only users.
+            # Clear any outer platform bypass before evaluating the request.
+            with tenant_scope():
+                request.state.web_user = await self._resolve_user(request)
+                await self.app(scope, receive, send)
+            return
+
         user = await self._resolve_user(request)
         personal_connector = _is_personal_connector_path(path, request.method)
         personal_summary = request.method == "GET" and path in ACCOUNT_SUMMARY_PATHS

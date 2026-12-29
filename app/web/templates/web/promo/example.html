@@ -1,0 +1,67 @@
+{% extends "web/promo/base.html" %}
+{% from "web/_macros.html" import icon %}
+{% from "web/_ui_components.html" import status_chip %}
+{% block title %}Пример работы · AI Assistant{% endblock %}
+{% block content %}
+{% set samples = [
+    ('social', 'Мониторинг соцсетей',
+        'Какие вопросы о доставке чаще всего задавали клиенты за неделю?',
+        'Соберу упоминания из выбранных источников, уберу повторы и сгруппирую вопросы. В сводке отмечу, что стоит проверить вручную.',
+        'Главная тема: сроки доставки',
+        [('Сроки доставки', '9 из 16 примеров'), ('Самовывоз', '4 из 16'), ('Возврат заказа', '3 из 16')],
+        'Уточнить условия доставки в разделе вопросов и ответов.'),
+    ('research', 'Веб-исследование',
+        'Проверь, где в каталогах ещё указан старый адрес мастерской.',
+        'Отдельно отмечу перенаправления и страницы, которые не удалось открыть. Изменения на сторонних сайтах не выполняю.',
+        'Черновик проверки адреса',
+        [('Каталог «Мастерские города»', 'Адрес устарел'), ('Афиша «Гид выходного дня»', 'Адрес совпадает'), ('Справочник «Район рядом»', 'Не удалось проверить')],
+        'Передать одну подтверждённую правку на согласование.'),
+    ('team', 'Задача команды',
+        'Помоги подготовить сдачу макета в типографию к пятнице.',
+        'Предложу шаги и отмечу, что требует решения команды. В этом примере никому ничего не поручаю и не отправляю.',
+        'План подготовки макета',
+        [('Проверить вылеты и цветовой профиль', 'Дизайн'), ('Уточнить тираж и вид бумаги', 'Клиент'), ('Подготовить PDF к согласованию', 'До пятницы')],
+        'Сначала утвердить тираж, затем подготовить финальный PDF.')
+] %}
+{% macro transcript(sample) %}
+{% set key, label, prompt, answer, title, rows, next_step = sample %}
+<div>
+    <header class="promo-panel-meta promo-transcript-head"><span class="promo-meta">{{ label }}</span>{{ status_chip('Демопример', 'muted') }}</header>
+    <div class="promo-transcript">
+        <section class="ui-card ui-surface-subtle promo-user-message" aria-label="Пример запроса">
+            <div class="promo-meta">Вы · пример</div><p>{{ prompt }}</p>
+        </section>
+        <section class="ui-card promo-agent-message" aria-label="Пример ответа агента">
+            <div class="promo-meta">Агент · пример</div><p>{{ answer }}</p>
+        </section>
+        <section class="ui-card promo-result" aria-labelledby="promo-result-{{ key }}">
+            <div class="promo-meta">Результат · вымышленные данные</div>
+            <h2 id="promo-result-{{ key }}">{{ title }}</h2>
+            <dl>{% for item, badge in rows %}<div><dt>{{ item }}</dt><dd>{{ badge }}</dd></div>{% endfor %}</dl>
+            <p class="ui-muted"><strong>Следующий шаг:</strong> {{ next_step }}</p>
+        </section>
+    </div>
+</div>
+{% endmacro %}
+<section class="promo-wrap promo-page-head">
+    <div class="promo-meta promo-accent">{{ icon('chat') }} Демо на вымышленных данных</div>
+    <h1>Пример работы</h1>
+    <p class="promo-lead">Выберите тип задачи и посмотрите пример запроса, ответ агента и результат. Демо ничего не подключает, не запускает и не отправляет.</p>
+</section>
+<section class="promo-wrap promo-play" aria-label="Интерактивные сценарии">
+    <div>
+        <p class="promo-meta">Тип задачи</p>
+        <div class="promo-choices" data-promo-choices="promo-example-result" role="group" aria-label="Тип задачи">
+            {% for sample in samples %}
+            <button type="button" class="ui-segment" data-promo-choice="promo-example-{{ sample[0] }}" aria-controls="promo-example-result" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ sample[1] }}</button>
+            {% endfor %}
+        </div>
+    </div>
+    <div id="promo-example-result" class="ui-card promo-transcript-card" aria-live="polite" aria-atomic="true">{{ transcript(samples[0]) }}</div>
+    {% for sample in samples %}<template id="promo-example-{{ sample[0] }}">{{ transcript(sample) }}</template>{% endfor %}
+</section>
+<section class="promo-wrap promo-end" aria-labelledby="promo-try">
+    <div><h2 id="promo-try">Попробуйте на своей задаче.</h2><p class="ui-muted">Перейдите в приложение, когда будете готовы.</p></div>
+    <a class="ui-button ui-button-primary" href="/web/">{{ icon('panel-left') }} Начать сейчас</a>
+</section>
+{% endblock %}

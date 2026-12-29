@@ -38,6 +38,7 @@ from .workspace_preference import remember_workspace, write_workspace_cookie
 router = APIRouter()
 
 _NO_STORE = {"Cache-Control": "private, no-store"}
+_APP_HOME = "/web/"
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -74,7 +75,11 @@ def _user_id_of(request: Request) -> int:
 
 def _login_target(raw: str | None) -> str | None:
     # Return only to known pages, never replay a fragment or a submitted action.
-    if raw in ("/web/", "/app", "/app/"):
+    if raw in ("/", "/web", "/web/", "/app", "/app/"):
+        return _APP_HOME
+    # The onboarding route accepts only the generated invite identifier here.
+    # Other queries still cannot be replayed after authentication.
+    if raw and re.fullmatch(r"/(?:web/)?invite(?:\?code=[A-Za-z0-9]{4}-[A-Za-z0-9]{4})?", raw):
         return raw
     if raw and "#" not in raw and "?" not in raw:
         path = raw.removesuffix("/")
@@ -88,9 +93,10 @@ def _login_target(raw: str | None) -> str | None:
 
 @router.get("/login")
 async def login_page(request: Request):
+    target = _login_target(request.query_params.get("next"))
     if getattr(request.state, "web_user", None) is not None:
-        return RedirectResponse("/", status_code=302, headers=_NO_STORE)
-    return render(request, "web/login.html", next=_login_target(request.query_params.get("next")))
+        return RedirectResponse(target or _APP_HOME, status_code=302, headers=_NO_STORE)
+    return render(request, "web/login.html", next=target)
 
 
 @router.post("/login")
@@ -133,7 +139,7 @@ async def login_submit(
     request.session.pop("app_tenant_id", None)
     request.session.pop("_flashes", None)
     request.session.pop("evidence_context", None)
-    return RedirectResponse(_login_target(next) or "/", status_code=302, headers=_NO_STORE)
+    return RedirectResponse(_login_target(next) or _APP_HOME, status_code=302, headers=_NO_STORE)
 
 
 @router.post("/logout")
@@ -157,7 +163,7 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
 @router.get("/register")
 async def register_page(request: Request):
     if getattr(request.state, "web_user", None) is not None:
-        return RedirectResponse("/", status_code=302, headers=_NO_STORE)
+        return RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE)
     return render(request, "web/register.html")
 
 
@@ -207,7 +213,9 @@ async def register_submit(
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
     add_flash(request, "success", "Workspace создан. Добавьте первый источник, когда будете готовы.")
-    return remember_workspace(request, RedirectResponse("/", status_code=302, headers=_NO_STORE), user.id, tenant_id)
+    return remember_workspace(
+        request, RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE), user.id, tenant_id
+    )
 
 
 # -------------------------------------------------------------- invite ----
@@ -248,7 +256,7 @@ async def invite_submit(request: Request, code: str = Form(...), token: str = Fo
     add_flash(request, "success", "Вы присоединены к workspace.")
     return remember_workspace(
         request,
-        RedirectResponse("/", status_code=302, headers=_NO_STORE),
+        RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE),
         _user_id_of(request),
         result["tenant_id"],
     )
@@ -271,7 +279,7 @@ async def new_workspace(request: Request, name: str = Form(""), token: str = For
         return RedirectResponse("/invite", status_code=302, headers=_NO_STORE)
     add_flash(request, "success", "Workspace создан.")
     return remember_workspace(
-        request, RedirectResponse("/", status_code=302, headers=_NO_STORE), _user_id_of(request), tenant_id
+        request, RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE), _user_id_of(request), tenant_id
     )
 
 
@@ -279,13 +287,13 @@ async def new_workspace(request: Request, name: str = Form(""), token: str = For
 async def select_workspace(request: Request, tenant_id: int = Form(...), token: str = Form("", alias="_csrf")):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/", status_code=302, headers=_NO_STORE)
+        return RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE)
     if any(m.tenant_id == tenant_id for m in request.state.memberships):
         request.session.pop("evidence_context", None)
         return remember_workspace(
             request,
-            RedirectResponse("/", status_code=302, headers=_NO_STORE),
+            RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE),
             _user_id_of(request),
             tenant_id,
         )
-    return RedirectResponse("/", status_code=302, headers=_NO_STORE)
+    return RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE)

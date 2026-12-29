@@ -43,9 +43,7 @@ async def test_legacy_profiles_do_not_become_public_when_connection_disappears(p
             )
             for user in world.users[:2]
         ]
-        private = [
-            Contact(tenant_id=tenant, display_name_encrypted=f"Private {i}") for i in range(2)
-        ]
+        private = [Contact(tenant_id=tenant, display_name_encrypted=f"Private {i}") for i in range(2)]
         session.add_all(connections + private)
         await session.flush()
         ids = [row.id for row in private]

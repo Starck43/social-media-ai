@@ -24,8 +24,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.services.contacts.audience import workspace_contact_predicate
 from app.schemas.business import BusinessSchema
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.knowledge.document_contracts import Boundary, DocumentOut, DocumentType
 from app.services.knowledge.documents import (
     STATUS_DRAFT,

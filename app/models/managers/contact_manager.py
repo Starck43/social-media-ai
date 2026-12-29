@@ -107,7 +107,9 @@ class ContactManager(BaseManager):
     @with_db_session
     async def create(self, session, **values):
         tenant = require_contact_permission(ActionType.CREATE)
-        return await super().create(session=session, tenant_id=tenant, workspace_shared=True, **contact_values(values, creating=True))
+        return await super().create(
+            session=session, tenant_id=tenant, workspace_shared=True, **contact_values(values, creating=True)
+        )
 
     async def bulk_create(self, *args, **kwargs):
         raise ValueError("Use contact aggregate writers")
@@ -156,7 +158,11 @@ class ContactManager(BaseManager):
             ContactIdentity.blind_index == identity_index(kind, value),
             ContactIdentity.connection_id == connection_id,
         )
-        return await self.filter(workspace_contact_predicate(), Contact.id.in_(ids), merged_into_id=None).order_by(Contact.id).all()
+        return (
+            await self.filter(workspace_contact_predicate(), Contact.id.in_(ids), merged_into_id=None)
+            .order_by(Contact.id)
+            .all()
+        )
 
     @with_db_session
     async def attach_identity(

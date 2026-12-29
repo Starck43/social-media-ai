@@ -154,7 +154,12 @@ async def recommend_channel(session, contact_id: int, purpose: str, *, now: date
 
     contact = await session.scalar(
         select(Contact)
-        .where(Contact.tenant_id == tenant, Contact.id == contact_id, Contact.merged_into_id.is_(None), workspace_contact_predicate())
+        .where(
+            Contact.tenant_id == tenant,
+            Contact.id == contact_id,
+            Contact.merged_into_id.is_(None),
+            workspace_contact_predicate(),
+        )
         .with_for_update()
     )
     if contact is None:

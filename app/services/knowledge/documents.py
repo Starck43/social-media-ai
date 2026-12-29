@@ -476,7 +476,10 @@ class DocumentService:
             contact = await session.scalar(
                 select(Contact.id)
                 .where(
-                    Contact.tenant_id == identity[0], Contact.id == data.contact_id, Contact.merged_into_id.is_(None), workspace_contact_predicate()
+                    Contact.tenant_id == identity[0],
+                    Contact.id == data.contact_id,
+                    Contact.merged_into_id.is_(None),
+                    workspace_contact_predicate(),
                 )
                 .with_for_update(read=True)
             )

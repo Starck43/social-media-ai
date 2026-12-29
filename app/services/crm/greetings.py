@@ -22,7 +22,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field
 from sqlalchemy import select
 
-from app.services.contacts.audience import workspace_contact_predicate
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.integrations.bitrix24.client import Bitrix24Error
@@ -36,6 +35,7 @@ from app.models.crm.greeting_history import (
 )
 from app.models.notifications.notification import Notification
 from app.schemas.business import BusinessSchema
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.crm.sync import parse_crm_date_field
 
 REMINDER_DAYS: tuple[int, ...] = (7, 3, 1)
@@ -222,7 +222,7 @@ class CrmGreetingsService:
                 await session.execute(
                     select(Contact).where(
                         Contact.tenant_id == tenant_id,
-                    workspace_contact_predicate(),
+                        workspace_contact_predicate(),
                     )
                 )
             )

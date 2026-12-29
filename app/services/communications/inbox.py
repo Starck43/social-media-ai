@@ -215,7 +215,9 @@ async def list_inbox_threads(
         list(
             (
                 await session.execute(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id.in_(contact_ids), workspace_contact_predicate())
+                    select(Contact).where(
+                        Contact.tenant_id == tenant_id, Contact.id.in_(contact_ids), workspace_contact_predicate()
+                    )
                 )
             )
             .scalars()

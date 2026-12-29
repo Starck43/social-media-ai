@@ -31,7 +31,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import String, and_, cast, select
 
-from app.services.contacts.audience import workspace_contact_predicate
 from app.core.access_catalog import workspace_grants
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
@@ -68,6 +67,7 @@ from app.services.communications.triage import (
     materialize_triage_reply_draft,
     sanitize_untrusted_text,
 )
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.notifications.preferences import from_row as preference_payload
 from app.services.notifications.preferences import validate as validate_preferences
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -494,7 +494,9 @@ class CommitmentService:
             counterparty = None
             if _positive_int(contact_id) and has_permission(get_current_user(), "contact", ActionType.VIEW):
                 contact = await session.scalar(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate())
+                    select(Contact).where(
+                        Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate()
+                    )
                 )
                 if contact is not None:
                     counterparty = contact.display_name_encrypted
@@ -1445,7 +1447,9 @@ class CommitmentService:
             contact_id = row.contact_id or payload.get("contact_id")
             if _positive_int(contact_id):
                 contact = await session.scalar(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate())
+                    select(Contact).where(
+                        Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate()
+                    )
                 )
                 if contact is not None:
                     counterparty = contact.display_name_encrypted

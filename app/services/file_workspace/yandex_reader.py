@@ -71,6 +71,7 @@ async def list_owned_folder(
     offset: int = 0,
     limit: int = 100,
     provider: str = "yandex_disk",
+    verified_binding: tuple[str, dict] | None = None,
 ) -> DiskPage:
     """List an authorized page without changing connection status.
 
@@ -87,6 +88,7 @@ async def list_owned_folder(
         limit=limit,
         provider=provider,
         verify_root=False,
+        verified_binding=verified_binding,
     )
 
 
@@ -116,6 +118,7 @@ async def _read_owned_folder(
     limit: int,
     provider: str,
     verify_root: bool,
+    verified_binding: tuple[str, dict] | None = None,
 ) -> DiskPage:
     """Keep membership and connection locks across the bounded read and any verification write."""
     from app.integrations.file_workspace.mailru_webdav import list_mailru_folder
@@ -139,6 +142,12 @@ async def _read_owned_folder(
         ):
             raise ConnectionDenied()
         policy = _stored_policy(connection.config)
+        if verified_binding is not None and (
+            provider != "yandex_disk"
+            or connection.state != "verified"
+            or (connection.account_key, connection.config) != verified_binding
+        ):
+            raise ConnectionDenied()
         # The root comes from the freshly loaded authorized connection, never
         # a posted tenant, URL or a previously cached policy.
         root = connection.config["file_policy"]["root"]

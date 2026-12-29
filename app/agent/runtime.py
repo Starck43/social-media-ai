@@ -20,6 +20,8 @@ from typing import Any, Optional
 
 from app.agent.confirmation import (
     ADVISORY_PLANNING_TOOLS,
+    ASSISTED_LAUNCH_READ_TOOLS,
+    LAUNCH_CONFIRM_TOOL,
     LEGACY_SCHEDULE_WRITES,
     confirmed_dispatch_scope,
     conversation_task_id,
@@ -224,6 +226,14 @@ def _public_source_args(args: Any) -> dict:
 def _transcript_call(call: dict) -> dict:
     # Validate the unmodified model call separately. Even refused arguments
     # must not be copied to persisted metadata or the next model turn.
+    if call.get("name") == LAUNCH_CONFIRM_TOOL:
+        from app.agent.toolset.assisted_launch import public_launch_args
+
+        return {
+            "id": call.get("id"),
+            "name": LAUNCH_CONFIRM_TOOL,
+            "arguments": public_launch_args(call.get("arguments")),
+        }
     if call.get("name") != "source_delete":
         return call
     return {"id": call.get("id"), "name": "source_delete", "arguments": _public_source_args(call.get("arguments"))}
@@ -424,6 +434,10 @@ def _done_line(name: str, result: Any, body: str) -> str:
     if name == "task_plan_drafts":
         numbers = ", ".join(f"№{task_id}" for task_id in result["created"])
         return f"Созданы личные черновики {numbers} без запуска. Связей добавлено — {result['links']}."
+    if name == LAUNCH_CONFIRM_TOOL:
+        from app.agent.toolset.assisted_launch import launch_done_line
+
+        return launch_done_line(result)
     if isinstance(result, dict) and name.startswith("work_task_"):
         if result.get("error"):
             return _work_task_error_line(name, result)
@@ -609,6 +623,10 @@ def _human_confirmation(name: str, args: dict) -> str:
         from app.agent.toolset.linked_drafts import draft_review
 
         return draft_review(**args)
+    if name == LAUNCH_CONFIRM_TOOL:
+        from app.agent.toolset.assisted_launch import launch_review
+
+        return launch_review(**args)
 
     from app.agent.toolset.work_tasks import participant_review, query_review
     from app.services.collection.source_delete_review import review_message
@@ -999,9 +1017,17 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
         return await _handle_memory_command(session, identity, text)
 
     # 1) Confirmation flow first (before touching the model)
+    from app.agent.toolset.assisted_launch import (
+        LAUNCH_OPERATIONS,
+        is_launch_confirm_verdict_text,
+        launch_confirm_verdict,
+    )
+
     pending = _pending_confirmation(session)
     draft_pending = pending is not None and pending.get("name") == "task_plan_drafts"
-    if draft_pending and (
+    launch_pending = pending is not None and pending.get("name") == LAUNCH_CONFIRM_TOOL
+    review_pending = draft_pending or launch_pending
+    if review_pending and (
         is_confirmation_verdict(user_request)
         or is_confirmation_verdict(user_request, agree=False)
         or user_request.strip().casefold() == "покажи данные"
@@ -1028,6 +1054,28 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             ):
                 reply = "Подтвердите текущее предложение его кнопкой.\n\n" + _human_confirmation(
                     "task_plan_drafts", args
+                )
+            await session.append("user", user_request)
+            await session.append("assistant", reply)
+            await session.touch()
+            return reply
+    if is_launch_confirm_verdict_text(user_request) or (launch_pending and is_confirmation_verdict(text)):
+        args = pending.get("args") if launch_pending else None
+        review = args.get("review") if isinstance(args, dict) else None
+        operation = args.get("operation") if isinstance(args, dict) else None
+        expected = (
+            launch_confirm_verdict(operation, review["code"])
+            if isinstance(review, dict) and isinstance(review.get("code"), str) and operation in LAUNCH_OPERATIONS
+            else None
+        )
+        if expected is None or text.casefold() != expected:
+            reply = "Это подтверждение запуска не подходит. Подготовьте предпросмотр заново."
+            if (
+                launch_pending
+                and pending_rejection(pending, identity, session, TOOL_REGISTRY[LAUNCH_CONFIRM_TOOL]) is None
+            ):
+                reply = "Подтвердите текущее предложение его кнопкой.\n\n" + _human_confirmation(
+                    LAUNCH_CONFIRM_TOOL, args
                 )
             await session.append("user", user_request)
             await session.append("assistant", reply)
@@ -1104,6 +1152,11 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                     body = seed = (
                         "Не удалось подтвердить создание черновиков. Проверьте карточки и подготовьте предложение заново."
                     )
+                elif launch_pending:
+                    body = seed = (
+                        "Не удалось подтвердить действие запуска. Проверьте задачу, доступы и ревизию плана, "
+                        "затем повторите предпросмотр."
+                    )
                 elif pending["name"] == "source_delete":
                     # Never forward an exception containing tool arguments.
                     body = seed = "Удаление источника не подтверждено. Проверьте его состояние перед повтором."
@@ -1115,8 +1168,8 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             result_id = await _write_tool_result(session, pending, body)
             receipt = await session.append("assistant", seed)
             await session.touch()
-            if draft_pending:
-                # Draft approval is terminal. It cannot authorize a follow-up action.
+            if review_pending:
+                # Draft and T09 launch approvals are terminal. Neither authorizes a follow-up action.
                 return seed
             # Resume the model loop: the owner's «да» completes one step of the
             # plan, and the agent keeps going (create source -> create task)
@@ -1146,7 +1199,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             await session.append("user", text)
             payload = _format_tool_result(pending.get("name") or "", pending.get("args") or {})
             prompt = _human_confirmation(pending.get("name") or "", pending.get("args") or {})
-            reply = prompt if draft_pending else f"Параметры действия:\n```json\n{payload}\n```\n\n{prompt}"
+            reply = prompt if review_pending else f"Параметры действия:\n```json\n{payload}\n```\n\n{prompt}"
             await session.append("assistant", reply)
             await session.touch()
             return reply
@@ -1156,14 +1209,14 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             cancelled = await _clear_pending(session, expected=pending)
             await session.append("user", text)
             reply = "Отменено."
-            if draft_pending and not cancelled:
+            if review_pending and not cancelled:
                 reply = "Подтверждение уже использовано или изменилось. Отмена не выполнена."
             await session.append("assistant", reply)
             await session.touch()
             return reply
-        # Ordinary web turns retire the actor's draft review in the user
+        # Ordinary web turns retire the actor's draft/launch review in the user
         # append transaction, even if this session snapshot missed it.
-        if not draft_pending and (
+        if not review_pending and (
             not isinstance(pending.get("authorization"), dict) or pending_actor_matches(pending, identity)
         ):
             await _clear_pending(session, expected=pending)
@@ -1381,7 +1434,7 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
     # model neither supplies it nor needs to see it in its request schema.
     for index, schema in enumerate(specs):
         function = schema.get("function") or {}
-        if function.get("name") in {"source_delete", "task_plan_drafts"}:
+        if function.get("name") in {"source_delete", "task_plan_drafts", LAUNCH_CONFIRM_TOOL}:
             from copy import deepcopy
 
             public = deepcopy(schema)
@@ -1396,7 +1449,7 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
             spec = TOOL_REGISTRY.get((schema.get("function") or {}).get("name"))
             if spec is None:
                 continue
-            if spec.name == "task_plan_drafts" and (
+            if spec.name in {"task_plan_drafts", LAUNCH_CONFIRM_TOOL} and (
                 getattr(identity, "channel", None) != WEB_CHANNEL
                 or not all(
                     has_permission_by_codename(identity.user, f"planner.task.{right}") for right in ("view", "update")
@@ -1487,13 +1540,22 @@ _EXPLICIT_MUTATION_RE = re.compile(
     r"(?:дай|выдай|предоставь|отзови)\b.{1,80}\b(?:право|права|доступ)\b|"
     r"(?:добавь|создай|подключи|отключи|включи)\s+(?:новый\s+)?источник\b|"
     r"(?:собери(?:те)?|collect)\b.{0,60}\b(?:данн|источник|контент|пост|новост|материал|source|data)|"
+    r"(?:включи|активируй|возобнови|приостанови|отмени)(?:те)?\s+(?:ожидание|запуск)\b|"
     r"(?:переименуй|измени\s+(?:название|описание|срок|приоритет|статус|задач|черновик|план)|"
     r"обнови\s+(?:задач|название|описание|срок|приоритет|статус|черновик)|"
     r"(?:создай|подготовь|пересобери)(?:те)?\s+(?:связанные\s+)?(?:черновики|цепочку)\b|"
     r"создай(?:те)?\s+(?:новую\s+)?задач|запусти(?:те)?\b|поставь\s+расписание|"
     r"(?:закрой|заверши|открой|приостанови|возобнови)\s+задач|отмени\s+запуск|"
     r"примени\s+(?:шаблон|изменения)|удали\s+(?:задач|источник)|"
-    r"\b(?:rename|create|update|delete|run)\s+(?:(?:a|the)\s+)?(?:task|plan|draft)\b)",
+    r"\b(?:rename|create|update|delete|run|activate|pause|resume|cancel)\s+(?:(?:a|the)\s+)?(?:task|plan|draft|launch)\b)",
+    re.IGNORECASE,
+)
+_GRANT_OR_CONNECT_RE = re.compile(
+    r"(?:доступ\s+(?:\S+\s+){0,3}(?:выдан|одобрен|подтвержд\w*|разреш\w*)|"
+    r"(?:разрешил\w*|выдал\w*|подтвердил\w*)\s+(?:\S+\s+){0,2}доступ|"
+    r"(?:подключи\w*|выбрал\w*)\s+(?:папк\w*|диск|аккаунт|подключени\w*)|"
+    r"(?:открой|откройте)\s+(?:подключени\w*|диалог|выбор\s+папки|настройк\w*\s+папки)|"
+    r"\b(?:grant\s+approv\w*|access\s+granted|open\s+(?:the\s+)?(?:connection|folder)\s+dialog)\b)",
     re.IGNORECASE,
 )
 _ADVISORY_REQUEST_RE = re.compile(
@@ -1634,7 +1696,7 @@ async def _dispatch_or_stage(
         return f"Unknown tool: {name}", False
     if not isinstance(args, dict) or any(not isinstance(key, str) for key in args):
         return "Некорректные аргументы инструмента.", False
-    if getattr(session, "channel", None) == "web" or name == "task_plan_drafts":
+    if getattr(session, "channel", None) == "web" or name in {"task_plan_drafts", LAUNCH_CONFIRM_TOOL}:
         refusal = task_command_refusal(session, spec, args)
         if refusal:
             return refusal, True
@@ -1645,6 +1707,7 @@ async def _dispatch_or_stage(
     if no_launch and (
         name in {"work_task_run", "collect_now", "documents_entry_run", "llm_model_test"}
         or (name == "work_task_publish" and args.get("launch_request_key") is not None)
+        or (name == LAUNCH_CONFIRM_TOOL and args.get("operation") in {"activate", "retry"})
     ):
         return _format_tool_result(name, {"error": "Launch was not requested.", "code": "launch_blocked"}), False
     if advisory_only and _is_advisory_blocked_tool(name, spec):
@@ -1658,7 +1721,9 @@ async def _dispatch_or_stage(
             ),
             False,
         )
-    if name in ADVISORY_PLANNING_TOOLS and getattr(session, "channel", None) == "web":
+    if (name in ADVISORY_PLANNING_TOOLS or name in ASSISTED_LAUNCH_READ_TOOLS) and getattr(
+        session, "channel", None
+    ) == "web":
         card_id = conversation_task_id(session)
         if card_id is not None and args.get("task_id") is None:
             args = {**args, "task_id": int(card_id)}
@@ -1692,6 +1757,29 @@ async def _dispatch_or_stage(
                     return "Нет доступа к одной из карточек или к созданию связанных задач.", True
                 except ValueError:
                     return "Проверьте названия и связи. Все шаги должны входить в одну цепочку без циклов.", True
+                no_launch = True
+            if name == LAUNCH_CONFIRM_TOOL:
+                from app.agent.tool_contracts import ToolInputError
+                from app.agent.toolset.assisted_launch import LaunchPreparationError, prepare_launch_confirmation
+
+                if set(args) != {"task_id", "operation", "expected_version", "expected_revision"}:
+                    return (
+                        "Для подтверждения запуска передайте только номер задачи, операцию, версию задачи и ревизию плана.",
+                        True,
+                    )
+                try:
+                    checked = spec.contract.arguments(args, spec.budget)
+                    args = await prepare_launch_confirmation(
+                        task_id=checked["task_id"],
+                        operation=checked["operation"],
+                        expected_version=checked["expected_version"],
+                        expected_revision=checked["expected_revision"],
+                    )
+                    spec.contract.arguments(args, spec.budget)
+                except LaunchPreparationError as exc:
+                    return exc.message, True
+                except (ToolInputError, ValueError):
+                    return "Проверьте параметры запуска через task_launch_preview и повторите запрос.", True
                 no_launch = True
             if name == "source_delete":
                 # Never accept a model-supplied snapshot. Stage only server-issued
@@ -1749,7 +1837,7 @@ async def _dispatch_or_stage(
                 intent["no_launch"] = True
             elif launch_requested and name in _LAUNCH_PREREQUISITES:
                 intent["launch_requested"] = True
-            if name == "task_plan_drafts":
+            if name in {"task_plan_drafts", LAUNCH_CONFIRM_TOOL}:
                 from app.models.managers.agent_session_manager import agent_sessions
 
                 state = await agent_sessions.stage_draft_confirmation(session.id, draft_request_id, intent)
@@ -1802,7 +1890,11 @@ async def _run_tool_loop(
         )
         for sentence in _SENTENCE_BREAK_RE.split(request)
     )
-    if _NO_LAUNCH_RE.search(request) or (_SAVE_REQUEST_RE.match(request) and not launch_requested):
+    if (
+        _NO_LAUNCH_RE.search(request)
+        or (_SAVE_REQUEST_RE.match(request) and not launch_requested)
+        or (_GRANT_OR_CONNECT_RE.search(request) and not launch_requested)
+    ):
         no_launch = True
     # Declining a proposal cannot authorize a write on the cancellation turn.
     keep_advice = advisory_turn and not _END_ADVICE_RE.fullmatch(request)
@@ -1881,6 +1973,8 @@ async def _run_tool_loop(
             specs = _advisory_only_tools(specs)
 
         draft_batch = any(call.get("name") == "task_plan_drafts" for call in tool_calls)
+        handoff_batch = any(call.get("name") == "task_resource_handoff" for call in tool_calls)
+        launch_batch = any(call.get("name") == LAUNCH_CONFIRM_TOOL for call in tool_calls) and not handoff_batch
         stop_loop = False
         stop_output = None
         tool_output = ""
@@ -1898,9 +1992,13 @@ async def _run_tool_loop(
                     args,
                     call.get("id"),
                     identity,
-                    advisory_only=advisory_turn or (draft_batch and name != "task_plan_drafts"),
+                    advisory_only=(
+                        advisory_turn
+                        or (draft_batch and name != "task_plan_drafts")
+                        or (launch_batch and name != LAUNCH_CONFIRM_TOOL)
+                    ),
                     draft_request_id=draft_request_id,
-                    no_launch=no_launch,
+                    no_launch=no_launch or handoff_batch,
                     launch_requested=launch_requested,
                 )
                 if stop_loop:
@@ -1912,8 +2010,8 @@ async def _run_tool_loop(
             # A staged confirmation is the turn's answer. Persist both any brief
             # lead-in content and the confirmation question on assistant_row so
             # reloaded web transcripts never lose the prompt or its buttons.
-            # For a draft review show only server-verified titles and outcomes.
-            staged_text = stop_output if draft_batch else _join_replies(content, stop_output)
+            # For draft and T09 launch reviews show only server-verified text.
+            staged_text = stop_output if (draft_batch or launch_batch) else _join_replies(content, stop_output)
             if staged_text and staged_text != content:
                 await _write_staged_reply(assistant_row, staged_text)
             reply = _join_replies(reply, stop_output)

@@ -1239,6 +1239,79 @@ def register_work_task_tools() -> None:
             required_permission="planner.task.create",
             confirm=True,
         )(task_plan_drafts)
+    from app.agent.toolset.assisted_launch import (
+        LAUNCH_OPERATIONS,
+        task_launch_confirm,
+        task_launch_preview,
+        task_resource_handoff,
+    )
+
+    if "task_resource_handoff" not in TOOL_REGISTRY:
+        tool(
+            name="task_resource_handoff",
+            description=(
+                "Проверить доступные и недостающие ресурсы задачи по каталогу операций во время выполнения "
+                "и вернуть ссылку на существующий диалог подключения (T08) без выдачи прав и без запуска. "
+                "Сохраняет текущий черновик. Неподдерживаемые операции и запись без поддержки отклоняются."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": ["integer", "null"], "minimum": 1, "maximum": 2**31 - 1},
+                    "operation": {"type": ["string", "null"]},
+                    "task_kind": {"type": ["string", "null"], "enum": [*[kind.value for kind in TaskKind], None]},
+                    "direction": {"type": "string", "enum": ["read", "write"]},
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+            required_permission=WRITE,
+            confirm=False,
+        )(task_resource_handoff)
+    if "task_launch_preview" not in TOOL_REGISTRY:
+        tool(
+            name="task_launch_preview",
+            description=(
+                "Показать точный предпросмотр запуска задачи до подтверждения: версии задачи и плана, "
+                "подключённые входы и зависимости, эффекты, стоимость и блокеры (включая ссылку T08 при "
+                "нехватке источника). Ничего не меняет и не запускает; для одиночной задачи указывает стандартный поток."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
+                    "operation": {"type": "string", "enum": list(LAUNCH_OPERATIONS)},
+                },
+                "required": ["task_id"],
+                "additionalProperties": False,
+            },
+            required_permission=READ,
+            confirm=False,
+        )(task_launch_preview)
+    if "task_launch_confirm" not in TOOL_REGISTRY:
+        tool(
+            name="task_launch_confirm",
+            description=(
+                "Подготовить одноразовое подтверждение запуска связанной задачи (T09: activate, pause, retry, cancel) "
+                "после предпросмотра task_launch_preview. Передайте точные task_id, operation, expected_version "
+                "и expected_revision. Платформа покажет серверный предпросмотр и кнопку подтверждения; "
+                "выдача доступа сама по себе запуск не начинает."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
+                    "operation": {"type": "string", "enum": list(LAUNCH_OPERATIONS)},
+                    "expected_version": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
+                    "expected_revision": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
+                    "review": {"type": "object"},
+                },
+                "required": ["task_id", "operation", "expected_version", "expected_revision"],
+                "additionalProperties": False,
+            },
+            required_permission=WRITE,
+            confirm=True,
+        )(task_launch_confirm)
     if "task_plan_advice" not in TOOL_REGISTRY:
         step_schema = {
             "type": "object",

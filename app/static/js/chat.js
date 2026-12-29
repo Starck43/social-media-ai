@@ -146,7 +146,7 @@ function chatApp() {
                 this.syncCardsFromState();
                 this.loadWorkspaceTasks();
                 if (this.workspaceTab !== 'context') this.loadWorkspacePanel();
-                // Event delegation for JSON copy buttons (added via x-html)
+                // Event delegation for JSON copy buttons and embedded T08 resource handoff links
                 document.addEventListener('click', (e) => {
                     const btn = e.target.closest('[data-copy-json]')
                     if (btn) {
@@ -157,6 +157,27 @@ function chatApp() {
                             btn.innerHTML = '✓'
                             setTimeout(() => { btn.innerHTML = orig }, 1500)
                         }).catch(() => { this.notice = 'Не удалось скопировать. Выделите текст сообщения вручную.' })
+                        return
+                    }
+                    const link = e.target.closest('a[href]')
+                    if (link && window.parent !== window && this.conversation?.kind === 'task' && this.conversation?.task_id) {
+                        let parsed = null
+                        try { parsed = new URL(link.getAttribute('href'), window.location.origin) } catch (_) { parsed = null }
+                        const taskId = Number(this.conversation.task_id)
+                        if (parsed && parsed.origin === window.location.origin
+                            && parsed.pathname === `/web/tasks/${taskId}/automation`
+                            && parsed.searchParams.get('step') === 'documents') {
+                            e.preventDefault()
+                            window.parent.postMessage(
+                                {
+                                    type: 'task-chat:open-resource-picker',
+                                    taskId,
+                                    operation: 'disk.list_folder',
+                                    href: parsed.pathname + parsed.search,
+                                },
+                                window.location.origin
+                            )
+                        }
                     }
                 })
                 // The page scrolls inside .shell-content, not window: listen there.

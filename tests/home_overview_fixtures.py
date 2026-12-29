@@ -194,7 +194,7 @@ for state, extra in states.items():
     c["workspaces"] = [{**w, "tenant": c["tenant"]} if w["active"] else w for w in base["workspaces"]]
     html = env.get_template("web/dashboard.html").render(**c)
     for external, local in [
-        ("https://cdn.tailwindcss.com", "tailwind.js"),
+        ("https://cdn.tailwindcss.com/3.4.17", "tailwind.js"),
         ("https://unpkg.com/htmx.org@1.9.12", "htmx.js"),
         ("https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js", "alpine.js"),
     ]:

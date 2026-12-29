@@ -52,6 +52,14 @@
 {% endif %}
 {%- endmacro %}
 
+{% macro history_notice(chains_page) -%}
+{% if chains_page['history_truncated']|default(false) %}
+<p class="text-sm ui-muted" role="note" data-p23-t10-history-limit>
+    Учтены только {{ chains_page['history_limit'] }} последних запусков. Более ранние результаты не показаны.
+</p>
+{% endif %}
+{%- endmacro %}
+
 {% block content %}
 {% set chains_page = document_chains|default({'items': [], 'page': 1, 'page_size': 10, 'total_items': 0, 'total_pages': 0, 'has_prev': false, 'has_next': false, 'prev_page': none, 'next_page': none, 'start_index': 0, 'end_index': 0, 'ambiguous_count': 0, 'incomplete_count': 0, 'complete_count': 0}) %}
 {% set _docs_empty = (not evidence_rows and not chains_page['items'] and not entry_result|default(none) and not entry_error|default(none)) %}
@@ -79,6 +87,7 @@
                     </div>
                     {{ status_chip('Цепочек: 0', tone='muted') }}
                 </div>
+                {{ history_notice(chains_page) }}
                 <p class="doc-chains-empty-note" data-p23-t10-chains-empty role="status">
                     Доказательств по сделкам пока нет. Когда авторизованные запуски агента используют счета из почты, сделки CRM или акты с облачного диска, цепочки появятся здесь без обращения к внешним провайдерам со страницы.
                 </p>
@@ -112,6 +121,7 @@
             {{ status_chip('Цепочек: ' ~ chains_page['total_items'], tone='accent' if chains_page['total_items'] > 0 else 'muted') }}
         </div>
 
+        {{ history_notice(chains_page) }}
         {% if chains_page['items'] %}
         <div class="doc-chains-summary">
             <span>Показаны {{ chains_page['start_index'] }}–{{ chains_page['end_index'] }} из {{ chains_page['total_items'] }} · только сохранённые авторизованные результаты</span>

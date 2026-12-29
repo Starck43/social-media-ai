@@ -49,7 +49,9 @@
             "web_mode", "web_query", "web_urls", "web_max_results", "web_fetch_top_n",
             "web_max_bytes", "web_timeout_seconds", "web_save_evidence",
             "web_data_boundary", "web_scenario_id", "web_target_brands", "web_target_competitors", "web_target_hashtags", "web_target_influencer_names", "web_target_keywords_list", "web_target_topic_list", "web_result_hint",
-            "disk_key", "disk_limit", "disk_draft",
+            "disk_key", "disk_limit", "disk_draft", "crm_deal_files",
+            "crm_connection_ids", "crm_scenario_id", "crm_entity_kind", "crm_dedup_key", "crm_destination", "crm_max_items",
+            "mail_connection_ids", "mail_scenario_id",
             "work_scope", "work_status", "work_query", "work_max_items",
             "task_type", "platform", "platforms", "source_ids", "usernames",
             "queries", "queries_match", "city", "city_id",
@@ -82,7 +84,7 @@
             const data = new FormData(form);
             for (const key of DRAFT_FIELDS) {
                 if (
-                    key === "disk_key" ||
+                    key === "disk_key" || key === "crm_connection_ids" || key === "mail_connection_ids" ||
                     key === "source_ids" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
@@ -137,7 +139,7 @@
                 if (!(key in parsed)) continue;
                 const val = parsed[key];
                 if (
-                    key === "disk_key" ||
+                    key === "disk_key" || key === "crm_connection_ids" || key === "mail_connection_ids" ||
                     key === "source_ids" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
@@ -147,6 +149,10 @@
                     form.querySelectorAll(`input[name="${key}"]`).forEach((input) => {
                         input.checked = wanted.has(String(input.value));
                     });
+                    continue;
+                }
+                if (key === "crm_deal_files") {
+                    if (field(key)) field(key).checked = val === "yes";
                     continue;
                 }
                 const radios = form.querySelectorAll(`input[type="radio"][name="${key}"]`);
@@ -207,6 +213,13 @@
             draftTimer = setTimeout(saveServerDraft, 650);
         }
 
+        const dealFolders = form.querySelector("[data-deal-folders]");
+        const scenarioEntities = JSON.parse(dealFolders?.dataset.scenarioEntities || "{}");
+        const crmEntity = () => scenarioEntities[value("crm_scenario_id")] || value("crm_entity_kind") || "contact";
+        function allowsDealFolders() {
+            return value("task_type") === "crm" && crmEntity() === "deal";
+        }
+        const dealReview = () => allowsDealFolders() && field("crm_deal_files")?.checked;
         function wizardStepSequence() {
             const type = value("task_type") || "manual";
             if (type === "manual") {
@@ -230,6 +243,7 @@
                 return [
                     { id: "type", label: "Тип задачи" },
                     { id: "crm", label: "CRM" },
+                    ...(dealReview() ? [{id: "documents", label: "Папки с договорами"}] : []),
                     { id: "schedule", label: "Расписание" },
                 ];
             }
@@ -304,11 +318,26 @@
 
         function updateChoices() {
             const incomplete = form.querySelector("[data-folder-draft]");
-            if (incomplete) incomplete.disabled = value("task_type") !== "documents";
-            if (field("disk_draft")) field("disk_draft").disabled = value("task_type") !== "documents";
-            if (field("disk_limit")) field("disk_limit").disabled = value("task_type") !== "documents";
-            for (const input of form.querySelectorAll('[name="disk_key"]')) {
-                input.disabled = value("task_type") !== "documents";
+            const documents = value("task_type") === "documents";
+            if (incomplete) incomplete.disabled = !documents;
+            if (dealFolders) {
+                for (const option of form.querySelectorAll("[data-crm-contact-option]")) {
+                    option.hidden = crmEntity() !== "contact";
+                    for (const input of option.querySelectorAll("input")) input.disabled = option.hidden;
+                }
+                dealFolders.hidden = !allowsDealFolders();
+                field("crm_deal_files").disabled = dealFolders.hidden;
+            }
+            for (const input of form.querySelectorAll('[name="disk_draft"], [name="disk_limit"], [name="disk_key"], [name="remove_unavailable"]')) {
+                input.disabled = !(documents || dealReview());
+            }
+            for (const row of form.querySelectorAll("[data-crm-entities]")) {
+                row.hidden = !row.dataset.crmEntities.split(" ").includes(crmEntity());
+                row.querySelector("input").disabled = row.hidden;
+            }
+            for (const group of form.querySelectorAll("[data-service-accounts]")) {
+                const activeType = group.closest("[data-task-step]").dataset.taskStep === value("task_type");
+                group.disabled = !activeType;
             }
             const calendarConnectors = form.querySelector("[data-work-calendar-connectors]");
             if (calendarConnectors) calendarConnectors.hidden = value("work_scope") !== "calendar";
@@ -402,7 +431,7 @@
         }
         folderLayer?.addEventListener("cancel", event => {
             event.preventDefault();
-            showStep("type");
+            showStep(dealReview() ? "crm" : "type");
         });
         desktop?.addEventListener("change", syncFolders);
 
@@ -462,6 +491,14 @@
 
         function validateSelection() {
             const platforms = selectedPlatforms();
+            if (active === "crm" || active === "mail") {
+                const group = form.querySelector(`[data-task-step="${active}"] [data-service-accounts]`);
+                if (group && !group.querySelector("input:checked:enabled")) {
+                    group.querySelector("[data-service-status]").textContent = "Выберите хотя бы один доступный аккаунт.";
+                    group.querySelector("input:enabled")?.focus();
+                    return false;
+                }
+            }
             if (active === "documents") {
                 if (!form.querySelector('[name="disk_key"]:checked')) {
                     diskStatus.textContent = "Выберите папку диска.";
@@ -539,8 +576,10 @@
                 target = "web";
             }
             if (active === "schedule" && value("task_type") === "crm" && !button.hasAttribute("data-task-next")) {
-                target = "crm";
+                target = dealReview() ? "documents" : "crm";
             }
+            if (active === "crm" && button.hasAttribute("data-task-next") && dealReview()) target = "documents";
+            if (active === "documents" && target === "type" && dealReview()) target = "crm";
             if (active === "schedule" && value("task_type") === "work" && !button.hasAttribute("data-task-next")) {
                 target = "work";
             }
@@ -781,6 +820,66 @@
             input?.addEventListener("input", () => time.setCustomValidity(""));
         }
         restoreSessionDraft();
+        for (const group of form.querySelectorAll("[data-service-accounts]")) {
+            function move(input) {
+                const parent = group.querySelector(input.checked ? "[data-service-selected]" : "[data-service-available]");
+                if (input.parentElement.parentElement !== parent) parent.append(input.parentElement);
+            }
+            group.querySelectorAll("input").forEach(move);
+            group.addEventListener("change", event => {
+                move(event.target);
+                event.target.focus({preventScroll: true});
+                group.querySelector("[data-service-status]").textContent =
+                    "Выбрано аккаунтов: " + group.querySelector("[data-service-selected]").childElementCount;
+            });
+
+            const step = group.closest("[data-task-step]");
+            const kind = step.dataset.taskStep;
+            const dialog = document.getElementById("source-connect-dialog");
+            let request;
+            async function refresh() {
+                if (!group.isConnected || group.disabled) return;
+                request?.abort();
+                const current = request = new AbortController();
+                try {
+                    const response = await fetch("/web/tasks/service-inputs?task_kind=" + kind, {
+                        signal: current.signal, cache: "no-store", redirect: "error"
+                    });
+                    if (!response.ok) throw new Error();
+                    const fragment = document.createElement("template");
+                    fragment.innerHTML = await response.text();
+                    const fresh = fragment.content.querySelector("[data-service-accounts]");
+                    if (fresh?.dataset.taskInputs !== group.dataset.taskInputs) throw new Error();
+                    if (request !== current || !group.isConnected || group.disabled) return;
+                    // Reconcile at response time so intervening user changes and their order survive.
+                    const available = new Map(Array.from(fresh.querySelectorAll("input"), node => [node.value, node]));
+                    const selected = fresh.querySelector("[data-service-selected]");
+                    let missing = false;
+                    for (const old of group.querySelectorAll("input:checked")) {
+                        const input = available.get(old.value);
+                        if (!input) {
+                            missing = true;
+                            continue;
+                        }
+                        input.checked = true;
+                        selected.append(input.parentElement);
+                    }
+                    if (missing) fresh.querySelector("[data-service-status]").textContent =
+                        "Часть аккаунтов недоступна. Проверьте права и выберите источники заново.";
+                    group.replaceChildren(...fresh.childNodes);
+                    updateChoices();
+                } catch (error) {
+                    if (current.signal.aborted) return;
+                    group.querySelector("[data-service-status]").textContent =
+                        "Не удалось обновить подключения. Повторите проверку.";
+                }
+            }
+            step.addEventListener("click", event => {
+                if (event.target.closest("[data-source-connect]")) {
+                    dialog?.addEventListener("close", refresh, {once: true});
+                }
+            });
+        }
         showStep(form.dataset.initialStep, false);
     }
 })();

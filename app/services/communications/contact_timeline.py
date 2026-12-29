@@ -136,13 +136,23 @@ async def _linked(session, tenant, rows):
     if not keys:
         return []
     i = ContactIdentity
+    # Manual unverified email and phone values cannot veto an account-bound peer.
+    # Still require the same exact account, kind, digest and contact for each message.
     identities = (
         await session.execute(
             select(i.connection_id, i.kind, i.blind_index, i.contact_id).where(
                 i.tenant_id == tenant,
                 or_(
                     tuple_(i.connection_id, i.kind, i.blind_index).in_(list(keys)),
-                    and_(i.connection_id.is_(None), tuple_(i.kind, i.blind_index).in_([(k, v) for _, k, v in keys])),
+                    and_(
+                        i.connection_id.is_(None),
+                        tuple_(i.kind, i.blind_index).in_([(k, v) for _, k, v in keys]),
+                        or_(
+                            i.kind.not_in(("email", "phone")),
+                            i.verified.is_not(False),
+                            i.source_native_id_encrypted.is_not(None),
+                        ),
+                    ),
                 ),
             )
         )

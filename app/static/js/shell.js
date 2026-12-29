@@ -803,15 +803,13 @@ function browserFolderNotices(pauses, workspaceId, userId) {
         if (!row || !uuid.test(row.folder_id) ||
             !(row.task_id === null || (Number.isSafeInteger(row.task_id) && row.task_id > 0)) ||
             !Number.isSafeInteger(row.processed) || row.processed < 0) continue;
-        const query = new URLSearchParams({folder_id: row.folder_id});
-        if (row.task_id) query.set('task_id', row.task_id);
         const key = 'folder:' + (uuid.test(row.incident_id) ? row.incident_id : row.folder_id);
         notices.set(key, {
             key, kind: 'browser_folder', task_id: row.task_id, workspace_id: workspaceId, user_id: userId,
             category: 'connections', action: 'open', read_id: null, created_at: '',
             title: 'Поиск на локальном диске приостановлен' + (row.task_id ? ' · Задача №' + row.task_id : ''),
             message: 'Обработано файлов: ' + row.processed + '. Продолжите в том же браузере на исходном устройстве.',
-            destination: '/web/browser-folders?' + query
+            folder_id: row.folder_id
         });
     }
     return [...notices.values()];
@@ -821,7 +819,7 @@ function renderBrowserPauses(notices) {
     document.querySelectorAll('[data-browser-pauses]').forEach(panel => {
         const task = Number(panel.dataset.browserPauses);
         const selected = notices.filter(n => !task || n.task_id === task);
-        const signature = JSON.stringify(selected.map(n => [n.key, n.message, n.destination]));
+        const signature = JSON.stringify(selected.map(n => [n.key, n.message, n.folder_id, n.task_id]));
         if (panel.dataset.state === signature) return;
         panel.dataset.state = signature;
         panel.hidden = !selected.length;
@@ -835,13 +833,13 @@ function renderBrowserPauses(notices) {
             const message = document.createElement('p');
             message.textContent = item.message;
             body.append(title, message);
-            const link = document.createElement('a');
-            link.className = 'ui-button ui-button-soft';
-            link.href = item.destination;
-            link.target = '_blank';
-            link.rel = 'noopener';
-            link.textContent = 'Открыть папку';
-            section.append(body, link);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ui-button ui-button-soft';
+            button.dataset.browserFolder = item.folder_id;
+            if (item.task_id) button.dataset.browserTask = item.task_id;
+            button.textContent = 'Открыть папку';
+            section.append(body, button);
             panel.append(section);
         }
     });
@@ -871,9 +869,11 @@ document.addEventListener('DOMContentLoaded', () => {
         active = false;
         clearInterval(timer);
         document.removeEventListener('visibilitychange', refresh);
+        window.removeEventListener('app:browser-folder-changed', refresh);
         renderBrowserPauses([]);
     };
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('app:browser-folder-changed', refresh);
     window.addEventListener('app:context-changed', stop, {once: true});
     window.addEventListener('pagehide', stop, {once: true});
     refresh();
@@ -909,6 +909,8 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
             if (document.querySelector('[data-notification-editor]')) this.load();
             else refresh();
             const poll = window.setInterval(refresh, 30000);
+            const folderChanged = () => this.load();
+            window.addEventListener('app:browser-folder-changed', folderChanged);
             const foreground = refresh;
             document.addEventListener('visibilitychange', foreground);
             const changed = () => this.reset('Контекст изменился. Перезагрузите страницу.');
@@ -917,6 +919,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                 window.clearInterval(poll);
                 window.removeEventListener('app:context-changed', changed);
                 window.removeEventListener('app:attention-preferences', preferencesChanged);
+                window.removeEventListener('app:browser-folder-changed', folderChanged);
                 document.removeEventListener('visibilitychange', foreground);
                 this.generation++;
                 this.preferenceRequestId++;

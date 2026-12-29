@@ -19,29 +19,26 @@ No open items.
 
 ### Priority P1
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T10 are accepted. Follow the dependencies in each open row.
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T13 are accepted. Follow the dependencies in each open row.
 W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
 Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
 
-#### W4 · Assisted launch and providers
-
-- [P23-T11](docs/tasks/p23-t11.md) Agent helps connect and launch — **IN_PROGRESS** · Owner-designated local agent · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W4 · Agent · needs T07 + T08 + T09
-- [P23-T12](docs/tasks/p23-t12.md) Local folder in the task dialog — **IN_PROGRESS** · Local Astra (browser) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Browser · needs T06 + T08
-- [P23-T13](docs/tasks/p23-t13.md) Cross-service inputs for business tasks — **IN_PROGRESS** · Local Astra (providers) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Adapters · needs T06 + T08
-
 #### W5 · Integration
 
-- [P23-T14](docs/tasks/p23-t14.md) End-to-end task and process journeys — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W5 · Integration · needs T11 + T12 + T13
+- [P23-T14](docs/tasks/p23-t14.md) End-to-end task and process journeys — **IN_PROGRESS** · Codex + Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W5 · Integration · needs T11 + T12 + T13
 
 #### Other P1 work
 
 - [P22-T182](docs/tasks/p22-t182.md) Manual contact creation without provider import — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t182.md#owner-request) · `P1` · `C3`
 - [P22-T183](docs/tasks/p22-t183.md) Workspace-shareable connector identity links and reviewed agent proposals — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183.md#owner-request) · `P1` · `C4` · needs T182 + proven audience contract
-- [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **TODO** · unassigned · — · `P1` · `C4` · needs T183
+- [P22-T183-F1](docs/tasks/p22-t183-f1.md) Contact aggregate privacy boundary — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f1.md#owner-request) · `P1` · `C4` · needs T183
+- [P22-T183-F2](docs/tasks/p22-t183-f2.md) Explicit connector evidence sharing and safe profile linkage — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f2.md#owner-request) · `P1` · `C4` · needs T183-F1
+- [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **READY** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack · local review only, no PR
+- [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t184.md#owner-request) · `P1` · `C4` · needs T183
 - [P22-T181](docs/tasks/p22-t181.md) Contact-first correspondence navigation and directory refresh — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t181.md#owner-request) · `P1` · `C3`
-- [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
-- [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
-- [P7-T02](docs/tasks/p7-t02.md) One operations proof on staging — **BLOCKED** · unassigned · — · `P1` · `C4`
+- [P4-T01](docs/tasks/p4-t01.md) Operator recovery without duplicate delivery on authorized staging — **BLOCKED** · unassigned · — · `P1` · `C3`
+- [P6-T01](docs/tasks/p6-t01.md) Retention rollout after separate cutoff, impact and restore review — **BLOCKED** · product-owner · — · `P1` · `C3`
+- [P7-T02](docs/tasks/p7-t02.md) One authorized staging operations proof, not a local rehearsal — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 ### Priority P2
 
@@ -55,10 +52,10 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 ## Deferred by explicit owner decision
 
-- [P22-T84](docs/tasks/p22-t84.md) Personal VK history after method access and consent — **DEFERRED** · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`
-- [P2-T08](docs/tasks/p2-t08.md) Corporate billing accounts when owner reopens scope — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
-- [Q-12](docs/tasks/q-12.md) Password recovery after email confirmation — **DEFERRED** · product-owner · — · `P3` · `C4`
-- [P14-T08](docs/tasks/p14-t08.md) On-premise Bitrix24 form on customer demand — **DEFERRED** · unassigned · — · `P2` · `C3`
+- [P22-T84](docs/tasks/p22-t84.md) Personal VK history after method access and fresh owner consent — **DEFERRED** · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`
+- [P2-T08](docs/tasks/p2-t08.md) Corporate payer accounts: owner must choose a bounded scope — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
+- [Q-12](docs/tasks/q-12.md) Account recovery: confirm email before opening self-service — **DEFERRED** · product-owner · — · `P3` · `C4`
+- [P14-T08](docs/tasks/p14-t08.md) On-premise Bitrix24 form: customer demand and shared-control recheck — **DEFERRED** · unassigned · — · `P2` · `C3`
 - [P20-T05](docs/tasks/p20-t05.md) Browser pilot after proven API and fetch gap plus cost approval — **DEFERRED** · unassigned · [request](https://app.notion.com/chat?t=40fa7457748980d094a100a930619250) · `P3` · `C5`
 
 ## Questions
@@ -69,8 +66,8 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 ### Priority P3
 
-- [Q-19](docs/tasks/q-19.md) Verify native mounts, ACLs, packaged parsers and real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
-- [Q-22](docs/tasks/q-22.md) Native platforms and Windows runtime at project end — **TODO** · owner · [decision](https://github.com/Starck43/social-media-ai/pull/489#issuecomment-6892856024) · `P3` · `C4`
+- [Q-19](docs/tasks/q-19.md) Native connector recheck and real-device evidence before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
+- [Q-22](docs/tasks/q-22.md) Native packaging and Windows runtime evidence at project end — **TODO** · owner · [decision](https://github.com/Starck43/social-media-ai/pull/489#issuecomment-6892856024) · `P3` · `C4`
 
 ## Accepted with reservations — tracked caveats
 
@@ -78,7 +75,6 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 ### Maintenance and coverage
 
-* [P23-T09](docs/audit/p23/p23-t09.md) — Keep the historical 0160 downgrade fixture on its own graph. Separate tests/jobs/test_p22_t04_run_admission_db.py::test_migration_refuses_populated_downgrade from current Initial checks before using that whole file as a gate.
 
 * [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
 
@@ -91,33 +87,33 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 * [P22-T120](docs/audit/p22/p22-t120.md) — Historical worker failures #33 (`unexpected_error`) and #34 (`value_error`) and the cause of partial coverage in authorized retry #35 remain unverified. [T120-F1](docs/audit/p22/p22-t120-f1.md) delivered future output-limit disclosure and exact Job journal attribution; it did not diagnose or reconstruct those runs. No automatic replay.
 
-* [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
+* [Q-26](docs/audit/q/q-26.md) — If retirement of a stored VK SEARCH anchor is separately authorized, inventory bindings, owner isolation, history and schedules, compare results and prove rollback. [T105](docs/audit/p22/p22-t105.md) closed transfer for two dormant test sources; it did not delete them or authorize wider retirement.
 
 * [P22-T171](docs/audit/p22/p22-t171.md) — T117 threshold notices are private and in-app. Authorize holder-only destinations before any external delivery. First UTC day counts new settlements only. Missed alerts require further usage for retry.
 * [P22-T174](docs/audit/p22/p22-t174.md) — On the next authorized VK smoke test, compare real cursor and total behavior with the partial-run display. Keep unconfirmed coverage partial.
-* [P22-T173](docs/audit/p22/p22-t173.md) — Local public reached 0008. Verify scheduler rollout and first completed sweep separately. Monitor replay marker volume and reconcile unknown delivery states before releasing protected receipts.
-* [P22-T172](docs/audit/p22/p22-t172.md) — Local Initial reached 0008. Finish P21 identity and grant wiring before managed credits go live. Balance snapshots refresh on page load. Verify actual billing in [P2-T09](docs/tasks/p2-t09.md).
+* [P22-T173](docs/audit/p22/p22-t173.md) — Verify the intended runtime includes the 0008 lifecycle revision, then verify scheduler rollout and the first completed sweep separately. Monitor replay markers and reconcile unknown delivery states before releasing protected receipts.
+* [P22-T172](docs/audit/p22/p22-t172.md) — Verify the target includes the 0007 credit-rate revision and complete P21 identity/grant wiring before managed credits go live. Balances refresh on page load. Live proof remains in [P2-T09](docs/tasks/p2-t09.md).
 
 * [P22-T109](docs/audit/p22/p22-t109.md) — verify live OAuth and usage only on authorized accounts before rollout.
 * [P22-T108](docs/audit/p22/p22-t108.md) — check collector write support, Telegram redirect and VK callback on connector changes. Live consent and cloud reads unverified.
-* [P22-T94](docs/archive/tasks/p22-t94.md#registered-follow-ups) — [F2 foundation accepted](docs/audit/p22/p22-t94-f2.md); [F7 comparison and approvals accepted](docs/audit/p22/p22-t94-f7.md); F5 digest chat context coordinated with T98.
+* [P22-T94](docs/archive/tasks/p22-t94.md#registered-follow-ups) — F5's object-level digest chat context remains separate. [T98-F7](docs/audit/p22/p22-t98-f7.md) proves early-delivery confirmation and receipts, not the context chip. Do not reopen the accepted [F2 foundation](docs/audit/p22/p22-t94-f2.md) or [F7 comparison](docs/audit/p22/p22-t94-f7.md).
 * [P22-T15](docs/audit/p22/p22-t15.md#non-blocking-follow-ups) — revisit tenant guard, same-window reminder re-arm and inbox timing on commitment changes.
 * [P16-T06](docs/audit/p16/p16-t06.md#limitations-and-follow-ups) — verify active owner selection, PostgreSQL schedule and live learn/reflect fallback before rollout.
-* [P11-T07](docs/audit/p11/p11-t07.md#residual-debt) — migrate re-export callers together and isolate task preparation from config.
-* [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — prove clean first install on authorized staging.
+* [P11-T07](docs/audit/p11/p11-t07.md#residual-debt) — [T101](docs/audit/p22/p22-t101.md) retired the production persistence callers. The compatibility exports remain checked by packaging and tooling; review those consumers before removing the exports. Task preparation still reaches config transitively.
+* [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
 
 * [P22-T85](docs/audit/p22/p22-t85.md#operational-holds) — Preserve unconfirmed outcomes and historical receipts. Require independent evidence before release or replay. Keep the two [T105 test sources](docs/audit/p22/p22-t105.md) inactive and separate from new searches.
-* [P22-T164](docs/audit/p22/p22-t164.md#rollout) — Verify Initial through 0004 and payer consent before live delegated billing. Production evidence remains with P2-T09.
-* [P22-T166](docs/audit/p22/p22-t166.md#rollout) — Verify Initial through 0005, sponsor policy and daily quotas before enabling automatic continuation.
-* [P22-T165](docs/audit/p22/p22-t165.md#rollout) — Before enabling scheduled search recovery, apply Initial through 0003 under separate working DB approval and verify reconnect with the intended provider account. Preserve populated progress on rollback.
-* [P22-T160](docs/audit/p22/p22-t160.md#rollout-boundary) — Before upgrading a populated working database to `0001`, verify backup restore with the previous image, roles and original keys; populated downgrade refuses. Working deployment requires separate approval.
+* [P22-T164](docs/audit/p22/p22-t164.md#rollout) — Verify the intended release includes 0004 and check current payer consent before live delegated billing. Production evidence remains with [P2-T09](docs/tasks/p2-t09.md).
+* [P22-T166](docs/audit/p22/p22-t166.md#rollout) — Verify the intended release includes 0005, and verify sponsor policy and daily quotas before enabling automatic continuation.
+* [P22-T165](docs/audit/p22/p22-t165.md#rollout) — Before enabling scheduled search recovery, verify the intended release includes 0003 and verify reconnect with the intended provider account. Any working-schema upgrade needs separate approval. Preserve populated progress on rollback.
+* [P22-T160](docs/audit/p22/p22-t160.md#rollout-boundary) — Before an authorized populated working upgrade across 0001, verify restore with the previous image, roles and original keys. The populated inverse refuses; a newer head does not waive the restore gate.
 
-* [P22-T155](docs/audit/p22/p22-t155.md#rollout-boundary) — Before applying 0191 to working data, independently inventory skipped labels and verify a pre-upgrade backup and restore. Populated downgrade deliberately refuses; working-schema application requires separate owner approval.
+* [P22-T155](docs/audit/p22/p22-t155.md#rollout-boundary) — 0191 is historical. Before an authorized [existing-database adoption](docs/audit/p7/p7-t10.md) from 0190, inventory skipped labels and prove backup and restore; the supported 0190 transition runs the frozen label bridge. Do not rerun it on a later Initial database or assume a populated inverse is supported.
 
 * [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review against the [T85 stop conditions](docs/archive/tasks/p22-t85.md#order-and-stop-conditions).
-* [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — separate owner approval before a real schedule switch; verify 0185 before startup, one eligible schedule and coordinated drain. Keep flags OFF until approved.
+* [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — 0185 was the historical rollout floor; verify current schema/image compatibility under the [Initial release graph](migrations/README.md) before startup. A real schedule switch still needs owner approval, one eligible schedule and coordinated drain. Keep flags OFF until approved.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.
 * [P2-T16](docs/audit/p2/p2-t16.md#limitations-owner-closure-decision) — keep checkout off until separately scoped subscription lifecycle, webhook and receipt work.
@@ -129,7 +125,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 * [P22-T92](docs/audit/p22/p22-t92.md) — authorize cloud activation, sync, artifacts, corpus and public migrations separately. Revisit catalog fixture redirect before replay.
 * [P22-T93](docs/audit/p22/p22-t93.md) — require authorization for live accounts, OAuth, activation, CRM writes and public migrations.
 * [P22-T95](docs/audit/p22/p22-t95.md) — authorize draft worker/tool/result wiring, live generation, upload and publication separately.
-* [P23-T10](docs/audit/p23/p23-t10.md#reservations-and-follow-up-hardening) — add defense-in-depth disk `state == "verified"` check and `max_runs=200` UI truncation notice when hardening Documents chains; coordinate structured cross-service transaction keys in T13 if needed beyond explicit deal/invoice IDs.
+* [P23-T10](docs/audit/p23/p23-t10.md#reservations-and-follow-up-hardening) — The [verified disk and history checks](docs/audit/p23/p23-t10-f1.md) are complete. [T13](docs/audit/p23/p23-t13.md) covers same-run comparison. Scope richer cross-service matching separately if explicit deal or invoice IDs no longer suffice.
 
 ## Phase navigation
 

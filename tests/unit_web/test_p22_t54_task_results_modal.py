@@ -15,6 +15,10 @@ from jinja2 import Environment, FileSystemLoader
 __source_only__ = True
 
 
+def _private_task(**values):
+    return NS(visibility="private", owner_user_id=7, **values)
+
+
 def _make_item(**overrides):
     defaults = {
         "id": 1,
@@ -320,7 +324,9 @@ async def test_task_results_payload_scenario_mode_chronological_and_merged_raw(m
     src = NS(id=10, name="Анна Стрижова", platform_id=1)
     plat = NS(id=1, name="VK", platform_type="vk")
     stored_rev = NS(revision=3)
-    task_row = NS(id=7, tenant_id=1, title="Мониторинг Анны", description="", status="in_progress", priority="medium")
+    task_row = _private_task(
+        id=7, tenant_id=1, title="Мониторинг Анны", description="", status="in_progress", priority="medium"
+    )
 
     session_asc = _FakeSession(
         scalar_values=[stored_rev, "Анализ постов"],
@@ -405,7 +411,7 @@ async def test_task_results_payload_collect_only_chronological_and_dedup(monkeyp
     )
     src = NS(id=10, name="Канал", platform_id=2)
     plat = NS(id=2, name="Telegram", platform_type="telegram")
-    task_row = NS(id=8, tenant_id=1, title="Сбор TG", description="", status="todo", priority="low")
+    task_row = _private_task(id=8, tenant_id=1, title="Сбор TG", description="", status="todo", priority="low")
 
     session = _FakeSession(
         scalar_values=[NS(revision=1)],
@@ -462,7 +468,9 @@ async def test_task_results_payload_filters_unauthorized_sources(monkeypatch):
         params={"query": "query-that-is-not-a-display-name", "grant_id": 81},
     )
     plat = NS(id=1, name="VK", platform_type="vk")
-    task_row = NS(id=9, tenant_id=1, title="Проверка прав", description="", status="in_progress", priority="high")
+    task_row = _private_task(
+        id=9, tenant_id=1, title="Проверка прав", description="", status="in_progress", priority="high"
+    )
 
     session = _FakeSession(
         scalar_values=[NS(revision=1), "Сценарий"],
@@ -727,7 +735,7 @@ async def test_run_allowed_sources_fails_closed_on_malformed_resource_entry(monk
     allowed = await mod._run_allowed_sources(_FakeSession(), run, (1, 7, "owner"), {})
     assert allowed == set()
 
-    task_row = NS(id=9, tenant_id=1, title="Битый ресурс", description="", status="todo", priority="low")
+    task_row = _private_task(id=9, tenant_id=1, title="Битый ресурс", description="", status="todo", priority="low")
     session = _FakeSession(scalar_values=[NS(revision=1)], scalars_batches=[[run]])
     payload = await mod.build_task_results_payload(session, (1, 7, "owner"), task_row, sort="asc")
     assert payload["collected_items"] == []
@@ -771,7 +779,9 @@ async def test_run_allowed_sources_fails_closed_on_unknown_capability(monkeypatc
     allowed = await mod._run_allowed_sources(_FakeSession(), run, (1, 7, "owner"), {})
     assert allowed == set()
 
-    task_row = NS(id=10, tenant_id=1, title="Неизвестная capability", description="", status="todo", priority="low")
+    task_row = _private_task(
+        id=10, tenant_id=1, title="Неизвестная capability", description="", status="todo", priority="low"
+    )
     session = _FakeSession(scalar_values=[NS(revision=1)], scalars_batches=[[run]])
     payload = await mod.build_task_results_payload(session, (1, 7, "owner"), task_row, sort="asc")
     assert payload["collected_items"] == []

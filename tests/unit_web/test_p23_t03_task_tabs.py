@@ -16,7 +16,7 @@ __source_only__ = True
 SITE = "https://task.test"
 EDIT = '[data-hub-tab-pane="edit"]'
 MANAGE = '[data-hub-tab-pane="manage"]'
-FOLDER = 'a[href^="/web/browser-folders?task_id="]'
+FOLDER = '[data-folder-panel] button[data-browser-task="135"]'
 QUERY = {"step": "collect", "queries": ["Выставка"]}
 
 
@@ -52,7 +52,8 @@ def test_new_scan_is_next_to_scoped_folder_settings_only(kind, editable, plan_ri
     if expected:
         (summary,) = doc.select(f"{EDIT} [data-task-source-summary]")
         assert "Каталог макетов" in summary.get_text()
-        assert summary.select_one('a[href*="step=documents"]') and summary.select_one(FOLDER)
+        assert summary.select_one('a[href*="step=documents"]') and not summary.select_one("a[href*='browser-folders']")
+        assert doc.select_one(FOLDER)["type"] == "button"
     assert bool(doc.select_one('[data-browser-pauses="135"]')) == run
 
 
@@ -212,9 +213,9 @@ def test_query_deep_link_opens_authorized_pane_and_preserves_draft(width, theme,
                 )
             )
             page.evaluate("bell.load()")
-            expect(banner.locator("a")).to_have_attribute(
-                "href", f"/web/browser-folders?folder_id={pauses[0]['folder_id']}&task_id=135"
-            )
+            expect(banner.locator("button")).to_have_attribute("data-browser-folder", pauses[0]["folder_id"])
+            expect(banner.locator("button")).to_have_attribute("data-browser-task", "135")
+            expect(banner.locator("a")).to_have_count(0)
             expect(card.locator(FOLDER)).to_have_count(0)
         with page.expect_request_finished(lambda req: req.method == "POST"):
             card.get_by_role("button", name="Сохранить запросы").first.click()

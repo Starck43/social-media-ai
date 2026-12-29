@@ -74,6 +74,7 @@
     </div>
     {% endif %}
 
+    {% if deal_reviews %}{% include "web/_task_deal_results.html" %}{% endif %}
     {% for brief in web_research | default([]) %}
     {% set answer = result_answer_view('web', brief) if brief.summary and result_answer_view is defined else none %}
     <section class="ui-card task-results-summary task-results-answer" aria-label="Веб-исследование">
@@ -366,7 +367,7 @@
         </section>
     {% endif %}
 
-    {% if not web_research and not conclusions and not digests and not collected_items and mode != 'correspondence' %}
+    {% if not deal_reviews and not web_research and not conclusions and not digests and not collected_items and mode != 'correspondence' %}
     <section class="ui-card task-results-empty" role="status">
         <h2>Пока нет сохранённых результатов</h2>
         <p class="task-results-hint">

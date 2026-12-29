@@ -1,0 +1,28 @@
+{% from "web/_macros.html" import choice_check %}
+
+{% macro account_row(connection, name, selected) %}
+<label class="ui-choice-control task-editor-source-item" {% if connection.entities %}data-crm-entities="{{ connection.entities | join(' ') }}"{% endif %}>
+    <input type="checkbox" name="{{ name }}" value="{{ connection.id }}" {% if selected %}checked{% endif %}>{{ choice_check() }}
+    <span class="task-editor-source-name">{{ connection.label }}{% if connection.account_key %} · {{ connection.account_key }}{% endif %}
+        {% if connection.correspondence_scope %}<span class="task-editor-meta">{{ connection.correspondence_scope }}</span>{% endif %}
+    </span>
+</label>
+{% endmacro %}
+
+{% macro accounts(operation, name, title, choices, selected) %}
+<fieldset class="task-editor-block" data-task-inputs="{{ operation }}" data-service-accounts>
+    <legend class="task-editor-legend">{{ title }}</legend>
+    <div class="task-inline-source-list" data-service-selected>
+        {% for key in selected|unique %}
+            {% for row in choices if row.id|string == key %}{{ account_row(row, name, true) }}{% endfor %}
+        {% endfor %}
+    </div>
+    <p class="task-editor-meta" role="status" data-service-status>{% if not choices %}Нет доступных аккаунтов для чтения.{% elif selected|reject('in', choices|map(attribute='id')|map('string')|list)|list %}Часть аккаунтов недоступна. Проверьте права и выберите источники заново.{% endif %}</p>
+    {% if choices %}
+    <h3 class="task-editor-legend">Доступные подключения</h3>
+    <div class="task-inline-source-list" data-service-available>
+        {% for row in choices if row.id|string not in selected %}{{ account_row(row, name, false) }}{% endfor %}
+    </div>
+    {% endif %}
+</fieldset>
+{% endmacro %}

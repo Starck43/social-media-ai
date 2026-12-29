@@ -36,29 +36,31 @@ Representative journeys:
 | Pilot capability/security contract | [P12-T13](../audit/p12/p12-t13.md) | Existing admission contract defines separate processing, retention, model-egress and action grants. Contract review does not grant user consent or turn on storage. |
 | Read-only Yandex Disk pilot | [P8-T34](../audit/p8/p8-t34.md) — **metadata pilot delivered 2026-12-13** | Metadata browsing and bounded mock-tested transport do not prove live account connectivity, exact immutable byte-version identity or safe native browser opening. The owner will test live connections after merge; that check remains explicitly unrun until then. |
 | Catalog, bounded text read/preview, private-result foundations | [P12-T12](../tasks/p12-t12.md), [PR #327](https://github.com/Starck43/social-media-ai/pull/327) — increment accepted 2026-11-03; remaining roadmap [re-scoped 2026-11-11](../tasks/p12-t12.md#re-scoped-remaining-roadmap-2026-11-11) | Delivered portions are default-off. Current text attachment is not a provider-native open and does not certify an immutable provider version. Durable Yandex result creation remains unavailable until exact-version evidence is established. |
-| Folder policy editor, sharing and approved file actions | Per [D21](../audit/q/q-20-notification-surface.md) the file-workspace management (including folder grants and mutations) is owned by [P12-T12](../tasks/p12-t12.md); [P12-T15](../archive/tasks/p12-t15.md) is a future extension of it, never a second management | Separate future scope. Read permission, membership and a provider token do not imply sharing or write/delete permission. |
-| Local-only execution | [P18](../phases/p18-local-file-connector.md) — protocol accepted, gateway/scaffold/extraction delivered; T05–T07 TODO; [Q-19](../tasks/q-19.md) open | P18 reuses the P12-T12 catalog/admission/evidence/retention contracts; P12-T12 remains their contract owner. No cloud egress may be claimed before Q-19 and real-device evidence. |
+| Folder policy editor, sharing and approved file actions | Per [D21](../audit/q/q-20-notification-surface.md) the file-workspace management (including folder grants and mutations) is owned by [P12-T12](../tasks/p12-t12.md); [P12-T15](../archive/tasks/p12-t15.md) extends that management with an accepted, default-off [restrictive read-only folder policy editor](../audit/p12/p12-t15.md) | Sharing and mutations remain separately gated. Read permission, membership and a provider token do not imply sharing or write/delete permission. |
+| Local-only execution | [P18](../phases/p18-local-file-connector.md) — protocol, gateway, scaffold, extraction, search, fetch and packaging increments accepted; [Q-19](../tasks/q-19.md) and [Q-22](../tasks/q-22.md) remain open | P18 reuses the P12-T12 catalog/admission/evidence/retention contracts; P12-T12 remains their contract owner. No cloud egress may be claimed before Q-19 and real-device evidence. |
 
 Integrating the delivered #327 increment does not complete the entire originals-first
-parent journey. The task remains open while its remaining file-history, performance,
-recovery and user-flow scope remains; local-only execution is delivered by P18 on top
-of these contracts. Do not duplicate accepted P12-T11 evidence, the existing job
+parent journey. The task remains open for its gated provider, activation and consumer-contract
+scope. [Browser-local folder selection](../audit/p18/p18-t08.md) and
+[task-card recovery](../audit/p23/p23-t12.md) are separate from native device
+activation. [P23-T13](../audit/p23/p23-t13.md) accepts bounded file metadata
+as an input, not original bytes or mutation. Do not duplicate accepted P12-T11 evidence, the existing job
 queue, old immutable evidence revisions or credential authorities.
 
 ## Re-scope status (2026-11-11)
 
-Where the six delivery-sequence steps stand after the accepted increment and the
-subsequent owner decisions. Owners, gates and the residual slices S1–S4:
+The original re-scope and current delivery of the referenced slices, with the
+owner's remaining gates unchanged. Owners, gates and the residual slices S1–S4:
 [P12-T12 card](../tasks/p12-t12.md#re-scoped-remaining-roadmap-2026-11-11).
 
 | Step | Status |
 | --- | --- |
 | 1. Capability contract | Reviewed and accepted ([P12-T13](../audit/p12/p12-t13.md)). The exact-version capability for Yandex remains unestablished, not fabricated ([P8-T34](../audit/p8/p8-t34.md), metadata only). |
-| 2. Read-only catalog and original access | Catalog, scans/traversal and the bounded attachment are delivered default-off. Vanished or moved originals are not reconciled: the admitted-page manager never infers deletion (residual S1). Original-open is gated on reviewed provider opening semantics (cloud route) and P18/[Q-19](../tasks/q-19.md) (device route). |
+| 2. Read-only catalog and original access | Catalog, scans/traversal and the bounded attachment are delivered default-off. S1 adds lifecycle reconciliation only for exhaustive, authorized scans; partial or refused scans do not imply deletion. Original-open is gated on reviewed provider opening semantics (cloud route) and P18/[Q-19](../tasks/q-19.md) (device route). |
 | 3. Bounded analysis and compact insights | Delivered: bounded `.txt` extraction, selected-line preview, mock candidates, encrypted retention lifecycle with bounded expiry. Durable admission and version-aware freshness stay gated on exact-version authority (residual S3). |
-| 4. Typed actions | Not started (residual S2). Writes remain off until preview, fresh approval, conditional revision checks and reconciliation pass. |
+| 4. Typed actions | S2 delivered default-off typed read/preparation actions on the existing queue. Writes stay separately gated on preview, fresh approval, provider conditional revision checks and reconciliation. |
 | 5. Local-only execution and later adapters | Owned by [P18](../phases/p18-local-file-connector.md). P12-T12 keeps contract ownership of the reused catalog/admission/retention records; additive contract changes are reviewed under P12-T12 when a consumer needs them. |
-| 6. Parent evaluation | Pending activation; measurement harness is residual S4. |
+| 6. Parent evaluation | S4 delivered the measurement harness; real-pilot evidence and activation are still pending. |
 
 ## Data, identity and version model
 

@@ -495,6 +495,23 @@
     gap: 1.1rem;
 }
 
+/* Scoped POSTs are independent of the full editor: keep their inputs usable
+   across the drawer width without stretching the submit button across it. */
+.task-drawer-pane form[data-limited-edit]:has(textarea) {
+    display: grid;
+    gap: .5rem;
+    max-width: 44rem;
+}
+.task-drawer-pane form[data-limited-edit] textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    font-weight: normal;
+}
+.task-drawer-pane form[data-limited-edit] button[type="submit"] {
+    justify-self: start;
+}
+
 .task-drawer-field-head {
     display: flex;
     align-items: center;

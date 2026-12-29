@@ -26,8 +26,6 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 #### W2 · Access, dependencies and execution
 
 - [P23-T04](docs/tasks/p23-t04.md) Scoped folder access and connector dialogs — **IN_PROGRESS** · Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Connections · Settings independent; task integration needs T02
-- [P23-T05](docs/tasks/p23-t05.md) Task dependencies and previous results — **READY** · Astra (local) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Planner / DB · needs T01 + T02
-- [P23-T06](docs/tasks/p23-t06.md) Multi-source execution and provenance — **READY** · Astra (local) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W2 · Runtime · needs T02
 
 #### W3 · Drafts, picker, scheduler and documents
 

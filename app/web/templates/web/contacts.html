@@ -11,6 +11,7 @@
 {% if perms and perms.can('unifiedmessage', 'view') %}
 <a class="ui-button" href="/web/communications?tab=contacts">Переписка</a>
 {% endif %}
+{% if can_update %}<a class="ui-button" href="/web/contacts/merge">Сверка контактов</a>{% endif %}
 {% endblock %}
 {% block content %}
 {% include "web/_contact_merge_review.html" %}

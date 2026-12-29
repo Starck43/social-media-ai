@@ -232,3 +232,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 - [P22-T175](../audit/p22/p22-t175.md) — DONE 2026-12-29 at `c7156b57f`. Responsive settings, a separate tariff tab and unpriced Yandex request usage.
 
 - [P22-T176](../audit/p22/p22-t176.md) — DONE 2026-12-29 at `7ee6123f0`. [P23](p23-task-resources-and-processes.md) resource and process planning.
+
+- [P22-T177](../tasks/p22-t177.md) — P23 first-wave remote handoff.

@@ -23,6 +23,18 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 15. [P23-T15](../tasks/p23-t15.md) — Approved file and business writes.
 16. [P23-T16](../tasks/p23-t16.md) — Visual process editor.
 
+## First wave handoff
+
+Each first-wave card is independently deliverable on current dev. Read its scope and the [delivery rules](#delivery-rules). No access to the planning chat or sibling branches is needed. T01 uses existing reads, T02 keeps existing consumers compatible, T03 uses existing card data. Check your branch with neither of the other two changes present. Document any shared-file conflict before expanding scope.
+
+For a remote assignment, use [remote-task](../../.agents/skills/remote-task/SKILL.md) with one ID. Fetch fresh origin/dev, check open PRs and publish only your registry claim before editing. Open one Draft PR to dev with the first useful branch edit. Keep scope and acceptance in the card, evidence in the PR body and code-specific questions in review comments. Record the base and tested commits, files read, results, remaining gaps and rollback. Coordinate any enduring scope decision back into the card.
+
+### Verification split
+
+- Read [test conventions](../../tests/AGENTS.md). For the remote suite, replace `<paths>` with the exact DB-free files in your card, including the new tests you write. Run `PYTHONPATH=.:tests python -m pytest --noconftest -p no:cacheprovider -o addopts='' -q --tb=short --no-header <paths>`. Record a failing regression on the baseline and a pass on the candidate. Use the real implementation and isolate only external boundaries. Browser tests require working Playwright and Chromium. Record skips explicitly.
+- Put the local command, scenarios and exact head under **Deferred scenarios** in the Draft PR. The local runner follows the [DB procedure](../process/COLLABORATION.md#database) with the root conftest, verified test_schema and exclusive access. Record dev/branch/schema alignment first. Snapshot schema inventory before the run, use synthetic fixtures, clean up and compare inventory afterwards. Never reset or stamp around a baseline mismatch.
+- Keep the claim in progress and PR Draft until required evidence passes on the reviewed code. Do not count missing browser, provider or DB checks as successful. No self-acceptance.
+
 ## Delivery rules
 
 - Start with advisory tools and instructions. Update them again at the first eligible point for linked drafts and for assisted setup and launch. Other lanes can run concurrently. Use the direct dependencies in ROADMAP. Acceptance of a predecessor means its interface is available in dev. No global wave barrier.

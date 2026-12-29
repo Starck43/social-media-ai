@@ -2,7 +2,7 @@
 {% set scoped = card.card_key|default('') %}
 {% set compact_add = settings_dialog|default(false) and scoped and not workspace_connection_rows|default([]) %}
 {# P12-T08: same versioned field contract supplies both forms and validation. #}
-<p class="settings-connector-hint mt-3">{% if scoped == 'custom_mail' %}Сервер: imap.&lt;домен ящика&gt;. {% endif %}{% if settings_dialog|default(false) %}{{ 'Вход через Google для Gmail пока недоступен. Используйте пароль приложения.' if scoped == 'gmail' else 'Укажите адрес и пароль приложения для проверки входа.' }} Отправка писем выключена.{% else %}Проверяется только вход по IMAP. Отправка писем выключена.{% endif %}</p>
+<p class="settings-connector-hint mt-3">{% if scoped == 'custom_mail' %}Сервер: imap.&lt;домен ящика&gt;. {% endif %}{% if settings_dialog|default(false) %}{{ 'Вход через Google для Gmail пока недоступен. Используйте пароль приложения.' if scoped == 'gmail' and not card.gmail_oauth_offer|default(false) else 'Укажите адрес и пароль приложения для проверки входа.' }} Отправка писем выключена.{% else %}Проверяется только вход по IMAP. Отправка писем выключена.{% endif %}</p>
 {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') in ('yandex_mail', 'mailru_mail', 'gmail', 'custom_mail') %}
 <article class="settings-connector-subcard mt-3" data-workspace-connection="{{ row.id }}">
     <div class="flex items-center gap-2.5">

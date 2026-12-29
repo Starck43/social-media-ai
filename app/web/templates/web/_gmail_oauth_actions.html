@@ -1,0 +1,33 @@
+{% macro gmail_scope() -%}
+    <input type="hidden" name="_csrf" value="{{ card.gmail_oauth_csrf }}">
+    <input type="hidden" name="tenant_id" value="{{ card.gmail_oauth_tenant }}">
+    <input type="hidden" name="actor_id" value="{{ card.gmail_oauth_actor }}">
+{%- endmacro %}
+{% if card.gmail_oauth_offer|default(false) %}
+    {% if card.gmail_oauth_state == 'verified' and card.gmail_oauth_account %}
+        <p class="ui-muted">{{ card.gmail_oauth_account }}</p>
+        <form method="post" action="/settings/oauth/gmail/preview">
+            {{ gmail_scope() }}
+            <button class="ui-button ui-button-primary">Посмотреть заголовки писем</button>
+        </form>
+    {% else %}
+        <p class="ui-muted">Войдите через Google, чтобы видеть темы, отправителей и даты. Тексты писем и вложения недоступны.</p>
+        <form method="post" action="/settings/oauth/gmail/start" data-connect-navigate>
+            {{ gmail_scope() }}
+            <button class="ui-button ui-button-primary">{{ 'Войти в Google заново' if card.gmail_oauth_state == 'reauth' else 'Войти через Google' }}</button>
+        </form>
+    {% endif %}
+{% endif %}
+{% if card.gmail_oauth_state|default('') %}
+    <details class="settings-connector-drawer">
+        <summary class="settings-connector-summary">Управление доступом Google</summary>
+        <form method="post" action="/settings/oauth/gmail/disconnect"
+              data-confirm="Связь с Gmail будет удалена только в этом пространстве. Письма и другие подключения не изменятся."
+              data-confirm-title="Отключить доступ Google к Gmail?" data-confirm-label="Отключить">
+            {{ gmail_scope() }}
+            <button class="ui-button ui-button-quiet">Отключить Google</button>
+        </form>
+        <p class="ui-muted">Отзыв разрешения в аккаунте Google может отключить Gmail и в других пространствах.</p>
+        <a class="ui-button ui-button-quiet" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Доступ приложений в Google</a>
+    </details>
+{% endif %}

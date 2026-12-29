@@ -110,6 +110,39 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
     assert not reader.select("form, [data-connector-attention-action]")
     assert fetch("unknown_mail")[0].status_code == 404
 
+    # The configured Gmail API grant never becomes an IMAP account, and its
+    # preview, verified profile and session CSRF only appear inside Settings.
+    from app.admin import csrf
+    from app.integrations.email import gmail_connection
+
+    monkeypatch.setattr(gmail_connection, "gmail_configured", lambda: True)
+    issued_to = []
+    monkeypatch.setattr(
+        csrf, "issue_token", lambda request: issued_to.append(request.state.web_user.id) or "bound-csrf"
+    )
+    google_account = mailbox(4, "gmail_api", "verified")
+    google_account["auth_method"] = "oauth2_metadata"
+    rows[0]["state"] = rows[2]["state"] = "unverified"
+    read.return_value = [*rows, google_account], True
+    _, gmail_card = fetch("gmail")
+    _, aggregate_card = fetch("email")
+    assert {r["data-workspace-connection"] for r in gmail_card.select("[data-workspace-connection]")} == {"1", "3"}
+    assert "fixture-4@example.test" not in aggregate_card.get_text()
+    assert aggregate_card.section["data-service-state"] == "renew"
+    if settings_surface:
+        assert gmail_card.section["data-service-state"] == "connected"
+        assert "fixture-4@example.test" in gmail_card.get_text()
+        assert (
+            gmail_card.select_one('form[action="/settings/oauth/gmail/preview"] [name="_csrf"]')["value"]
+            == "bound-csrf"
+        )
+        assert issued_to == [11]
+    else:
+        assert gmail_card.section["data-service-state"] == "saved"
+        assert "fixture-4@example.test" not in gmail_card.get_text()
+        assert not gmail_card.select('form[action^="/settings/oauth/gmail/"]')
+        assert not issued_to
+
     # Denying the aggregate entitlement must also deny each of its named IMAP launchers.
     from app.integrations.catalog import task_capabilities
     from app.services.tenancy import entitlements

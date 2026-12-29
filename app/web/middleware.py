@@ -117,6 +117,15 @@ class TenantUIMiddleware:
         request.state.web_perms = WebPerms(user, memberships)
 
         if user is None and path not in PUBLIC_PATHS:
+            # A callback with an expired session must never pass its one-time
+            # Google code and state to the login query string.
+            if path.rstrip("/") in {"/settings/oauth/gmail/callback", "/web/settings/oauth/gmail/callback"}:
+                await Response(
+                    "Сессия истекла. Войдите в приложение и начните подключение Gmail заново.",
+                    status_code=401,
+                    headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+                )(scope, receive, send)
+                return
             # A fetch follows 302 automatically and could mount the login page as a fragment.
             if request.headers.get("sec-fetch-dest") == "empty" or any(
                 name in request.headers

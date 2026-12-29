@@ -58,7 +58,7 @@ A person can save a deadline note, coordinate a team obligation, run social anal
 
 T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration. T07 owns the new interface namespace and command adapters. Coordinate the legacy regression fixtures at their boundary. T08, T09, T10 and T11 can implement independent surfaces after their prerequisites. T08 can use fixtures during development. Automation acceptance uses the T24 user-accessible publication path and requires no preseeded revision. T24 admits different correspondence readers in one plan. T10 groups their messages by sender across all connected accounts. T08 exposes that scope in the editor and T12 verifies the same sender history at cutover. T17 and T18 extend the accepted task contracts for the desktop prototype. P20-T20 owns the Today dashboard and consumes the T18 projections. T13 extends the provider set independently.
 
-- [P22-T179](../tasks/p22-t179.md) — Restore participant and query command parity before P23-T01 acceptance.
+- [P22-T179](../audit/p22/p22-t179.md) — DONE 2026-12-29. Confirmed participant and search-query edits in CLI and chat (e6e3f70e9).
 
 ## Baseline examined for planning
 

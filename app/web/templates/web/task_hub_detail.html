@@ -824,6 +824,9 @@
                     {% if has_draft %}
                     <div class="task-draft-notice" data-task-draft-notice>
                         <p class="task-editor-meta"><strong>Сохранён незавершённый черновик настройки.</strong> Продолжите в мастере настройки или передайте черновик агенту — он подхватит указанные параметры.</p>
+                        {% if editor_draft.get('task_type') == 'documents' %}
+                        <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">Для запуска выберите папку</a>
+                        {% endif %}
                         {% if draft_error %}
                         <p class="task-editor-error" role="alert" data-task-draft-error>Последняя ошибка сохранения: {{ draft_error }}</p>
                         {% endif %}

@@ -2351,6 +2351,18 @@ async def task_quick_create_post(
             form,
             is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
+    if kind == TaskKind.DOCUMENTS and not form.get("disk_key"):
+        from app.services.task_editor_drafts import save_draft
+
+        try:
+            await save_draft(
+                task.id, task.version, {"task_type": "documents", "disk_limit": form.get("disk_limit", "100")}
+            )
+        except (PermissionError, ValueError, PlannerConflict, PlannerUnavailable):
+            add_flash(request, "warning", "Задача создана. Настройки не сохранены. Выберите папку в мастере настройки.")
+        else:
+            add_flash(request, "success", "Черновик сохранён. Для запуска выберите папку.")
+        return _task_redirect(task.id, embedded=embedded, edit=True, saved=True, close=close)
     add_flash(request, "success", "Задача создана. Запуск не начат.")
     if kind == TaskKind.MANUAL and form.get("plan_event") == "yes":
         return _task_redirect(task.id, embedded=embedded, saved=True, plan_event=True)

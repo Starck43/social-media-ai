@@ -185,12 +185,26 @@
     </footer>
 </section>
 
-<section data-task-step="documents" class="task-editor-step">
-    {{ step_header("Какие папки проверять?", "Собираем только имена и метаданные. Файлы и вложенные папки не открываем.") }}
-    {% with picker_id=editing_task.id if editing_task else 0 %}{% include "web/_task_folder_panel.html" %}{% endwith %}
-    <footer class="task-editor-footer task-editor-footer--split">
-        {{ back_step("type") }}{{ next_step("schedule") }}
-    </footer>
+<section data-task-step="documents" class="task-editor-step task-folder-layout">
+    <div data-folder-intro>
+        {{ step_header("Какие папки проверять?", "Собираем только имена и метаданные. Файлы и вложенные папки не открываем.") }}
+    </div>
+    <dialog class="task-instructions-layer" data-folder-layer aria-labelledby="folder-panel-heading">
+        <aside class="task-methodology-panel ui-side-panel">
+            <div class="task-methodology-head">
+                <h2 id="folder-panel-heading" tabindex="-1">Источники</h2>
+                {% from "web/_ui_components.html" import sidebar_close_button %}
+                {{ sidebar_close_button('Вернуться к типу задачи', 'Вернуться к типу задачи', data_attrs={'data-task-go':'type'}) }}
+            </div>
+            {% with picker_id=editing_task.id if editing_task else 0 %}{% include "web/_task_folder_panel.html" %}{% endwith %}
+            <footer class="task-editor-footer task-editor-footer--split">
+                {% if not editing_task %}
+                <button type="submit" name="intent" value="save" class="ui-button ui-button-quiet" data-folder-draft>Сохранить черновик</button>
+                {% endif %}
+                {{ next_step("schedule") }}
+            </footer>
+        </aside>
+    </dialog>
 </section>
 
 <section data-task-step="mail" class="task-editor-step">

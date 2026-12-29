@@ -11,9 +11,11 @@
     const applicable = () => form.elements.namedItem("task_type")?.value === "documents";
     let generation = 0;
 
+    const draftButton = form.querySelector("[data-folder-draft]");
     function showMembership(input) {
         const container = input.checked ? selected : available;
         if (input.parentElement.parentElement !== container) container.append(input.parentElement);
+        if (draftButton) draftButton.hidden = !!selected.childElementCount;
         panel.querySelector("[data-disk-empty]").hidden = !!selected.childElementCount;
     }
     inputs().forEach(showMembership);

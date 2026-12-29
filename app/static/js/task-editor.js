@@ -303,6 +303,7 @@
         const diskStatus = form.querySelector("[data-disk-status]");
 
         function updateChoices() {
+            if (field("disk_draft")) field("disk_draft").disabled = value("task_type") !== "documents";
             if (field("disk_limit")) field("disk_limit").disabled = value("task_type") !== "documents";
             for (const input of form.querySelectorAll('[name="disk_key"]')) {
                 input.disabled = value("task_type") !== "documents";
@@ -382,6 +383,27 @@
 
         }
 
+        const folderLayer = form.querySelector("[data-folder-layer]");
+        const desktop = window.matchMedia("(min-width: 64rem)");
+        function syncFolders() {
+            if (!folderLayer) return;
+            if (active !== "documents") {
+                if (folderLayer.open) folderLayer.close();
+                return;
+            }
+            const intro = form.querySelector("[data-folder-intro]");
+            const aside = folderLayer.querySelector("aside");
+            if (desktop.matches) folderLayer.before(intro);
+            else aside.querySelector(".task-methodology-head").after(intro);
+            if (folderLayer.open && folderLayer.matches(":modal") === desktop.matches) folderLayer.close();
+            if (!folderLayer.open) desktop.matches ? folderLayer.show() : folderLayer.showModal();
+        }
+        folderLayer?.addEventListener("cancel", event => {
+            event.preventDefault();
+            showStep("type");
+        });
+        desktop.addEventListener("change", syncFolders);
+
         function showStep(step, focus = true) {
             const previous = active;
             active = panels.some((panel) => panel.dataset.taskStep === step) ? step : "main";
@@ -389,6 +411,7 @@
                 panel.hidden = panel.dataset.taskStep !== active && !(panel.dataset.taskStep === "options" &&
                     ["timing", "people"].includes(active));
             }
+            syncFolders();
             const details = [];
             if (date?.value) {
                 const [year, month, day] = date.value.split("-");

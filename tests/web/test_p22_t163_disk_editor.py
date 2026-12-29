@@ -187,6 +187,8 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
             await page.locator('label:has(input[value="documents"][name="task_type"])').click()
             await page.click('[data-task-step="type"] [data-task-next]')
             section = page.locator('[data-task-step="documents"]')
+            assert await section.locator("dialog").evaluate("d=>d.matches(':modal')") == (width < 1024)
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             await section.locator("[data-task-next]").click()
             await expect(section.locator("[data-disk-status]")).to_contain_text("Выберите")
             await section.locator(f'[data-source-connect="{provider}"]').click()
@@ -210,6 +212,12 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
                 await radio.press("Space")
                 await page.locator("[data-fs-list] label").first.click()
                 await page.locator("[data-fs-apply]").click()
+            await expect(radio).to_be_checked()
+            await section.locator("[data-task-go=type]").click()
+            await page.locator('label:has(input[value="manual"][name="task_type"])').click()
+            assert await page.locator("[data-task-editor]").evaluate("f=>!new FormData(f).has('disk_key')")
+            await page.locator('label:has(input[value="documents"][name="task_type"])').click()
+            await page.click('[data-task-step="type"] [data-task-next]')
             await expect(radio).to_be_checked()
             await section.locator('[name="disk_limit"]').fill("17")
             await section.locator("[data-task-next]").click()
@@ -240,6 +248,11 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
                 assert resource.selection.resource_id == conn["id"] and resource.selection.path == "/docs"
                 async with async_session_maker() as session:
                     identity = await task_service.action_actor(session, ActionType.UPDATE)
+                    from sqlalchemy import select
+
+                    from app.models.planner.task_run import TaskRun
+
+                    assert not await session.scalar(select(TaskRun.id).where(TaskRun.task_id == task_id))
                     row = await task_service._task(session, task.id, identity)
                     values, sources = await read_editor_plan(session, row, detail=True, identity=identity)
                     assert values["disk_key"] == fields["disk_key"] and "/docs" in sources[0]["name"]

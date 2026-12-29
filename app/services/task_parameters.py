@@ -228,7 +228,7 @@ class ContactAdoptParameters(ParameterBlock):
 
     grant_refs: tuple[str, ...] = Field(min_length=1, max_length=100)
 
-    @field_validator("grant_refs")
+    @field_validator("grant_refs", mode="before")
     @classmethod
     def _grant_refs(cls, value):
         from app.services.task_contact_evidence import validate_contact_grant_refs

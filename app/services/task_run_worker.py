@@ -121,6 +121,10 @@ def validate_runtime_plan(plan: ExecutionPlan, *, check_discovery: bool = True) 
 
     if any(step.operation not in OPERATIONS for step in plan.steps):
         raise ExecutionPlanError("unsupported_execution_operation")
+    if any(step.operation == "contacts.adopt_profiles" for step in plan.steps) and not getattr(
+        settings, "CONTACT_PROFILE_SHARING_ENABLED", False
+    ):
+        raise ExecutionPlanError("sink_unavailable")
     if plan.legacy_effects is not None or (
         plan.effect_preview is not None and not settings.NATIVE_EFFECT_PREVIEW_ENABLED
     ):

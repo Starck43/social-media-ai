@@ -319,6 +319,7 @@ async def _preview_or_import_contacts(
         if contact_row is None:
             contact_row = Contact(
                 tenant_id=tenant_id,
+                workspace_shared=False,
                 display_name_encrypted=display_name,
                 birthday_encrypted=bday,
                 birthday_has_year=bday_year,

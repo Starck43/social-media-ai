@@ -369,6 +369,7 @@ async def _resolve_or_create_contact(
     # Create a new unmerged Contact + ContactIdentity
     new_contact = Contact(
         tenant_id=tenant_id,
+        workspace_shared=False,
         display_name_encrypted=(display_name or normalized_value)[:255],
         last_active_channel=item.channel,
         last_active_at=sent_at,

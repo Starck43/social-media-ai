@@ -13,6 +13,7 @@ from app.models.managers.contact_manager import ContactUnavailable, require_cont
 from app.services.contacts.decisions import (
     ContactDecisionUnavailable,
     decide_local_merge,
+    local_merge_available,
     propose_local_merge,
     review_context,
 )
@@ -40,7 +41,7 @@ async def contacts_page(request: Request, before_id: int | None = Query(None, gt
 
         service_ctx = await section_service_context(request, "contacts")
     if page["can_update"]:
-        page.update(await review_context())
+        page.update(await review_context([row["id"] for row in page.get("items", [])]))
     return render(
         request,
         "web/contacts.html",
@@ -70,7 +71,7 @@ async def set_standing(
 
 
 def _require_review_post(request, token, workspace_id):
-    if not ensure_csrf(request, token) or workspace_id != current_tenant_id():
+    if not local_merge_available() or not ensure_csrf(request, token) or workspace_id != current_tenant_id():
         raise HTTPException(403, "Contact access denied")
 
 

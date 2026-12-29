@@ -240,7 +240,7 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
             card = f"http://testserver/web/tasks/{task_id}?edit=1{embedded}"
             await page.goto(card)
             link = page.get_by_role("link", name="Настроить папку диска")
-            await expect(link).to_have_attribute("href", f"/web/tasks/{task_id}/automation?step=documents{embedded}")
+            await expect(page.locator("[data-folder-fallback]")).to_have_attribute("href", f"/web/tasks/{task_id}/automation?step=documents{embedded}")
             await page.locator("[data-type-toggle]").click()
             panel = page.locator("[data-type-sidebar] [data-folder-panel]")
             await expect(panel).to_be_visible()

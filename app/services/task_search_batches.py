@@ -741,6 +741,13 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
             raise ValueError("search_changed")
         if command in ("continue", "skip") and await _unsettled_run(session, task):
             raise ValueError("search_changed")
+        linked_run = None
+        if row and command in ("continue", "skip"):
+            from app.services.task_run_prerequisites import require_prerequisites
+
+            linked_run = await require_prerequisites(
+                session, task, scheduled=row.snapshot["scheduled"], parent_id=row.run_id
+            )
         if command == "skip":
             if auto or not row or row.principal_id != actor or row.status not in (*WAIT, "automatic"):
                 raise ValueError("search_changed")
@@ -752,9 +759,10 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
                 # the next occurrence will collect the full intervening backlog.
                 target = datetime.fromisoformat(row.snapshot["target"]).replace(microsecond=0)
                 due = _next_occurrence(trigger.cron_expression, trigger.timezone_name, target)
-                await require_schedule_capacity(session, task.tenant_id)
                 trigger.search_from, trigger.search_hold = target, None
-                trigger.enabled, trigger.next_due_at = True, due
+                if linked_run is None:
+                    await require_schedule_capacity(session, task.tenant_id)
+                    trigger.enabled, trigger.next_due_at = True, due
             row.status = "skipped"
             row.cursor_encrypted = _encode({"skipped": True})
             return

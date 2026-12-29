@@ -57,20 +57,24 @@ async def _success(session, tenant, item, skips):
     active = await activation_for(session, task)
     if task.paused_at is not None:
         return "prerequisite_pending", None
-    if active is not None:
-        if active.state == "cancelled":
-            return "predecessor_cancelled", None
-        if active.state == "skipped":
-            # Revalidate the decision as this actor before discounting a branch.
-            if active.task_version != task.version:
-                return "prerequisite_unavailable", None
-            if task.id not in skips:
-                skips[task.id] = (await assess(session, task, skips=skips)).reason
-            if skips[task.id] in SKIPS:
-                return "branch_not_taken", None
+    if active and active.state == "cancelled":
+        return "predecessor_cancelled", None
+    if (active is None and await linked(session, task)) or (active and active.state == "skipped"):
+        # A false decision excludes even a never-activated draft. Validate the
+        # actual proposal in this actor's scope, without creating an activation.
+        if active and active.task_version != task.version:
             return "prerequisite_unavailable", None
-        if active.state != "admitted":
+        if task.id not in skips:
+            skips[task.id] = (await assess(session, task, skips=skips)).reason
+        if skips[task.id] in SKIPS:
+            return "branch_not_taken", None
+        if active or skips[task.id] in {"prerequisite_unavailable", "predecessor_cancelled"}:
+            return "prerequisite_unavailable", None
+        # A historical run before linking cannot make the selected branch ready.
+        if item.state != "satisfied":
             return "prerequisite_pending", None
+    if active and active.state != "admitted":
+        return "prerequisite_pending", None
     statement = select(TaskRun).where(
         TaskRun.tenant_id == tenant, TaskRun.task_id == task.id, TaskRun.status != "skipped"
     )
@@ -135,15 +139,34 @@ async def assess(session, task, *, skips=None):
     return Assessment(next(iter(waiting), "ready"), inputs)
 
 
-async def require_prerequisites(session, task, *, scheduled, run=None):
+async def require_prerequisites(session, task, *, scheduled, run=None, parent_id=None):
     """Called under the authenticated principal, both at admission and before effects."""
     if not await linked(session, task):
+        if scheduled or parent_id is not None:
+            active = await activation_for(session, task)
+            if active and (active.scheduled or (parent_id is not None and active.run_id == parent_id)):
+                raise TaskRunAdmissionError("activation_changed")
         if run and "prerequisites" in json.loads(decrypt_pii(run.admitted_inputs_encrypted)):
             raise TaskRunAdmissionError("activation_changed")
         return None
     activation = await activation_for(session, task)
     if activation is None:
         raise TaskRunAdmissionError("activation_required")
+    if parent_id is not None:
+        # The previous, settled batch is the only authority for the rest of
+        # the same window. Compare the original inputs exactly as a worker does.
+        run = await session.scalar(
+            select(TaskRun).where(
+                TaskRun.tenant_id == task.tenant_id,
+                TaskRun.task_id == task.id,
+                TaskRun.id == parent_id,
+                TaskRun.principal_id == activation.principal_id,
+                TaskRun.status.in_(("done", "failed")),
+                TaskRun.admitted_inputs_encrypted != "",
+            )
+        )
+        if run is None:
+            raise TaskRunAdmissionError("activation_changed")
     if (
         task.paused_at is not None
         or activation.principal_id != get_current_user().id

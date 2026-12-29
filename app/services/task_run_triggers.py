@@ -182,6 +182,15 @@ class TaskTriggerService:
         # Only the separate activation confirmation may arm its first occurrence.
         enabled = enabled and task.paused_at is None and not await linked(session, task)
         if enabled:
+            # Only a new explicit schedule on a now-unlinked task transfers
+            # ownership of its old one-shot cursor back to normal cron.
+            active = await activation_for(session, task)
+            if active and active.scheduled:
+                if trigger is not None:
+                    _deactivate(trigger)
+                    trigger.search_hold = trigger.search_from = None
+                    await session.flush()
+                active.scheduled = False
             trigger = await self._arm(session, identity, task, trigger, stored, datetime.now(timezone.utc))
         elif trigger is not None and (trigger.enabled or trigger.search_hold):
             trigger.search_hold = None
@@ -279,6 +288,10 @@ class TaskTriggerService:
             return None
         if trigger is not None:
             _deactivate(trigger)
+        if activation.run_id is not None:
+            # Never replace an admitted receipt with a pre-admission refusal.
+            activation.reason = "activation_changed"
+            return "failed"
         if reason in SKIPS:
             activation.state, activation.reason = "skipped", reason
             return None
@@ -380,26 +393,34 @@ class TaskTriggerService:
             return None
 
         active = await activation_for(session, task)
+        continuation_id = None
         if await linked(session, task):
-            if active is None or not active.scheduled:
+            if active is None or not active.scheduled or active.state not in {"waiting", "admitted"}:
                 _deactivate(trigger)
+                trigger.search_hold = None
                 return None
             if active.state == "admitted":
-                # Scheduled searches need the cursor through the last worker checkpoint.
-                status = await session.scalar(
-                    select(TaskRun.status).where(
-                        TaskRun.tenant_id == tenant_id, TaskRun.task_id == task.id, TaskRun.id == active.run_id
-                    )
-                )
-                if status not in {"pending", "running"}:
+                from app.services.task_search_batches import latest
+
+                # Keep the cursor alive only for the *same* bounded window.
+                # A successful terminal run never grants a new cron occurrence.
+                batch = await latest(session, task, active.revision)
+                if batch and batch.run_id == active.run_id and batch.principal_id == active.principal_id:
+                    if batch.status in {"pending", "running"}:
+                        return None
+                    if batch.status in {"slice", "approved"} or (
+                        recovering and batch.status == "failure" and trigger.search_hold.get("run_id") == active.run_id
+                    ):
+                        continuation_id = active.run_id
+                if continuation_id is None:
                     _deactivate(trigger)
-                    trigger.search_hold = None
-                return None
-            if active.state != "waiting":
-                _deactivate(trigger)
-                return None
-        elif active and active.scheduled and active.state == "waiting":
-            return self._hold(active, "activation_changed", trigger)
+                    return None
+        elif active and active.scheduled:
+            # Removing the last edge does not convert a one-shot activation
+            # into a recurring schedule, even after its first admission.
+            _deactivate(trigger)
+            trigger.search_hold = None
+            return None
         else:
             active = None
 
@@ -475,13 +496,16 @@ class TaskTriggerService:
                     trigger.enabled, trigger.next_due_at = True, occurrence
                     await session.flush()
                 receipt = await task_run_service.admit_scheduled(
-                    trigger, occurrence_at=occurrence, now=now, session=session, reconnect=reconnect
+                    trigger,
+                    occurrence_at=occurrence,
+                    now=now,
+                    session=session,
+                    reconnect=reconnect,
+                    continuation_id=continuation_id,
                 )
                 if recovering and (receipt.job_id is None or receipt.replayed):
                     raise TaskRunAdmissionError("occurrence_conflict")
         except (TaskRunAdmissionError, ExecutionPlanError, PermissionError, PlannerUnavailable) as error:
-            if active:
-                return self._hold(active, error, trigger)
             if isinstance(error, TaskRunAdmissionError) and error.code == "source_busy":
                 # A competing source job is temporary. Keep exactly this occurrence due.
                 return None
@@ -499,6 +523,8 @@ class TaskTriggerService:
                 await session.refresh(trigger)
                 await hold_search(session, trigger, plan, occurrence, error)
                 return "failed"
+            if active:
+                return self._hold(active, error, trigger)
             # A denied occurrence is not replayed on every poll. A restored
             # grant can be used at the next configured occurrence.
             trigger.next_due_at = following

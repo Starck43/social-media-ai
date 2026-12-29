@@ -471,3 +471,9 @@ async def record_coverage(session, run):
     if any(item["status"] == "pending" for item in marks):
         # A separate due identity, never a re-use of the previous receipt.
         trigger.next_due_at = max(run.occurrence_at + timedelta(microseconds=1), datetime.now(timezone.utc))
+    else:
+        from app.models.planner.task_run import TaskActivation
+
+        active = await session.get(TaskActivation, (run.tenant_id, run.task_id))
+        if active and active.scheduled and active.run_id == run.id:
+            trigger.enabled, trigger.next_due_at = False, None

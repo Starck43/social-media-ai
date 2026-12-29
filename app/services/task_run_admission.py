@@ -595,7 +595,7 @@ class TaskRunService:
             return _receipt(existing, replayed=True)
         from app.services.task_run_prerequisites import require_prerequisites
 
-        prerequisites = await require_prerequisites(session, task, scheduled=False)
+        prerequisites = await require_prerequisites(session, task, scheduled=False, parent_id=parent_id)
         admitted = await execution_plan_service.load_for_admission(task.id, expected_revision, session=session)
         if replace_run_id is not None:
             await _supersede_waiting(session, task, replace_run_id)
@@ -663,7 +663,14 @@ class TaskRunService:
         return _receipt(run)
 
     async def admit_scheduled(
-        self, trigger: TaskTrigger, *, occurrence_at: datetime, now: datetime, session, reconnect=None
+        self,
+        trigger: TaskTrigger,
+        *,
+        occurrence_at: datetime,
+        now: datetime,
+        session,
+        reconnect=None,
+        continuation_id=None,
     ) -> TaskRunReceipt:
         """Internal scheduler boundary. The scheduler also owns cursor updates in this transaction."""
         tenant_id = current_tenant_id()
@@ -712,7 +719,7 @@ class TaskRunService:
         from app.services.task_run_prerequisites import require_prerequisites
 
         with permission_scope(principal, member_grants=workspace_grants(identity[2])):
-            prerequisites = await require_prerequisites(session, task, scheduled=True)
+            prerequisites = await require_prerequisites(session, task, scheduled=True, parent_id=continuation_id)
         admitted = await execution_plan_service.load_for_scheduled_admission(
             task.id, stored.revision, principal_id=principal.id, session=session
         )

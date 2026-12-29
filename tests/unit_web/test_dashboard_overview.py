@@ -94,7 +94,7 @@ def _render(offer, *, real_base=False, **extra):
     env.globals["url_for"] = lambda name, path: "/static/" + path
     context = {
         "tenant": {"id": 7, "name": "Fixture workspace"},
-        "user": SimpleNamespace(username="fixture", role=None, has_admin_access=lambda: False),
+        "user": SimpleNamespace(id=1, username="fixture", role=None, has_admin_access=lambda: False),
         "section": "dashboard",
         "nav": [],
         "mobile_nav": [],

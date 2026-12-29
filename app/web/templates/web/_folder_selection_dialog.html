@@ -6,12 +6,13 @@
     <p role="status" aria-live="polite" data-fs-notice></p>
     <nav aria-label="Навигация по папкам" data-fs-nav hidden>
       <button type="button" class="ui-button ui-button-quiet" data-fs-up>Назад</button>
-      <strong data-fs-current></strong>
+      <strong data-fs-current tabindex="-1"></strong>
     </nav>
     <div class="folder-selection-actions">
       <button type="button" class="ui-button ui-button-soft" data-fs-add hidden>Добавить папку</button>
       {{ switch_toggle('', 'Управление доступом', attrs={'data-fs-manage': ''}) }}
     </div>
+    <p class="ui-muted" data-fs-device-note hidden>Здесь папка удаляется только из разрешённых в «Моих подключениях». Уже разрешённый ручной поиск сохранит свой доступ. Чтобы отозвать разрешение самого браузера, откройте настройки сайта в браузере.</p>
     <ul class="folder-selection-list" aria-label="Папки" data-fs-list></ul>
     <button type="button" class="ui-button ui-button-quiet" data-fs-more hidden>Показать ещё</button>
     <section data-fs-limits hidden><h3>Ограничения доступа</h3><ul class="folder-selection-list" data-fs-restrictions></ul></section>

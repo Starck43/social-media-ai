@@ -60,6 +60,11 @@ window.FolderDeviceGrants = {
         return {
             supported: () => true,
             list: async () => rows,
+            revoke: async ref => {
+                const row=rows.find(x => x.ref === ref);
+                if (!row || !(await verify())) throw new Error('Unavailable');
+                Object.assign(row, {ref: crypto.randomUUID(), status: 'revoked'});
+            },
             validateMany,
             validate: async ref => (await validateMany([ref]))[0],
         };
@@ -318,12 +323,18 @@ def test_cloud_revoke_restore_does_not_select_the_restored_folder_or_change_sibl
         click_option(page, "Архив")
         expect(dialog.locator("[data-fs-count]")).to_contain_text("1")
         dialog.get_by_text("Управление доступом", exact=True).click()
-        get_row(page, "Архив").get_by_role("button", name="Отозвать").click()
+        revoke = get_row(page, "Архив").get_by_role("button", name="Отозвать")
+        revoke.focus()
+        page.keyboard.press("Enter")
         expect(get_row(page, "Архив")).to_have_count(0)
+        expect(dialog.locator("[data-fs-manage]")).to_be_focused()
         expect(get_row(page, "Только список").locator("[data-fs-check]")).to_be_disabled()
         expect(dialog.locator("[data-fs-apply]")).to_be_disabled()
         expect(dialog.locator("[data-fs-restrictions]")).to_contain_text("Архив")
-        dialog.get_by_role("button", name="Снять ограничение").click()
+        restore = dialog.get_by_role("button", name="Снять ограничение")
+        restore.focus()
+        page.keyboard.press("Enter")
+        expect(dialog.locator("[data-fs-manage]")).to_be_focused()
         restored = get_row(page, "Архив").locator("[data-fs-check]")
         expect(restored).to_be_enabled()
         expect(restored).not_to_be_checked()
@@ -341,3 +352,34 @@ def test_cloud_revoke_restore_does_not_select_the_restored_folder_or_change_sibl
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
         expect(page.get_by_label("Draft")).to_have_value("preserve me")
+
+
+def test_device_revoke_explains_separate_manual_and_browser_access():
+    with dialog_page(390, provider="device") as (page, transport):
+        page.locator("#open").click()
+        dialog = page.get_by_role("dialog")
+        expect(get_row(page, "Проекты")).to_be_visible()
+        hint = dialog.locator("[data-fs-device-note]")
+        expect(hint).to_be_hidden()
+        dialog.get_by_text("Управление доступом", exact=True).click()
+        expect(hint).to_contain_text("ручной поиск сохранит свой доступ")
+        expect(hint).to_contain_text("настройки сайта в браузере")
+        get_row(page, "Проекты").get_by_role("button", name="Убрать из разрешённых").click()
+        expect(get_row(page, "Проекты").locator("[data-fs-status]")).to_have_text("Не разрешена в «Моих подключениях»")
+        expect(get_row(page, "Договоры").locator("[data-fs-check]")).to_be_enabled()
+        assert all(call == ("device",) for call in transport.calls)
+
+
+def test_keyboard_navigation_focus_follows_nested_folder_and_back():
+    with dialog_page(390, provider="yandex_disk") as (page, _):
+        page.locator("#open").click()
+        dialog = page.get_by_role("dialog")
+        get_row(page, "Архив").get_by_role("button", name="Открыть").focus()
+        page.keyboard.press("Enter")
+        heading = dialog.locator("[data-fs-current]")
+        expect(heading).to_have_text("Архив")
+        expect(heading).to_be_focused()
+        dialog.locator("[data-fs-up]").focus()
+        page.keyboard.press("Enter")
+        expect(heading).to_have_text("Корень")
+        expect(heading).to_be_focused()

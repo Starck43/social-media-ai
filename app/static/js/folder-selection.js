@@ -77,13 +77,14 @@
     }
     function row(s, item, isCurrent = false) {
         const li = part('row').content.firstElementChild.cloneNode(true);
+        li.dataset.fsRef = item.ref;
         const input = li.querySelector('[data-fs-check]'), status = li.querySelector('[data-fs-status]');
         const buttons = li.querySelector('.folder-selection-row-actions');
         const ok = s.device ? item.status === 'ready' : item.list_allowed && (s.access === 'list' || item.read_allowed);
         li.querySelector('[data-fs-label]').textContent = item.label;
         input.checked = s.selected.has(item.ref);
         input.disabled = s.failed || !ok || !allowed(s,item.ref);
-        status.textContent = s.device ? ({ready:'',revoked:'Доступ отозван',stale:'Папка недоступна',
+        status.textContent = s.device ? ({ready:'',revoked:'Не разрешена в «Моих подключениях»',stale:'Папка недоступна',
             'permission-required':'Требуется разрешение'}[item.status] || '') : (item.read_allowed ? '' : 'Только список');
         input.onchange = () => {
             if (!live(s) || s.busy || s.failed || input.disabled || !ok || !allowed(s,item.ref)) {input.checked=s.selected.has(item.ref); return;}
@@ -98,16 +99,21 @@
         if (part('manage').checked && s.manage && !s.failed) {
             if (s.device) {
                 if (item.status !== 'revoked')
-                    actionButton(buttons,'Отозвать',()=>run(s,async()=>{await s.device.revoke(item.ref); s.selected.delete(item.ref); await refreshDevice(s);}));
+                    actionButton(buttons,'Убрать из разрешённых',()=>run(s,async()=>{await s.device.revoke(item.ref); s.selected.delete(item.ref); await refreshDevice(s);}));
                 if (item.status === 'revoked' || item.status === 'permission-required')
                     actionButton(buttons,'Разрешить чтение',()=>run(s,async()=>{await s.device.restore(item.ref); await refreshDevice(s);}));
             } else if (item.list_allowed) actionButton(buttons,'Отозвать',()=>run(s,()=>changeCloud(s,item.choice,false)));
         }
         return li;
     }
-    function render(s) {
+    function render(s, focusMode='keep', start=0) {
         requireLive(s);
         const list=part('list'), manage=part('manage').checked && s.manage;
+        const before=document.activeElement;
+        const restoreFocus=list.contains(before) || part('restrictions').contains(before) ||
+            before === part('up') || before === part('more');
+        const previous=before?.closest('[data-fs-ref]')?.dataset.fsRef, oldAction=before?.textContent;
+        part('device-note').hidden = !s.device || !manage;
         list.replaceChildren();
         if (!s.device && s.page?.current) list.append(row(s,s.page.current,true));
         for (const item of s.rows) list.append(row(s,item));
@@ -128,20 +134,34 @@
             part('restrictions').append(li);
         }
         updateCount(s);
+        if (restoreFocus) {
+            const equivalent = [...list.children].find(el => el.dataset.fsRef === previous);
+            let target;
+            if (focusMode === 'browse') target=part('current');
+            else if (focusMode === 'more') {
+                const firstNew=list.children[start+(s.page?.current ? 1 : 0)];
+                target=firstNew?.querySelector('input:not(:disabled),button') || part('current');
+            } else if (equivalent) {
+                target=[...equivalent.querySelectorAll('button')].find(b=>b.textContent === oldAction) ||
+                    equivalent.querySelector('input:not(:disabled),button');
+            }
+            (target || (manage ? part('manage') : part('cancel'))).focus({preventScroll:true});
+        }
     }
     async function refreshDevice(s) {
         const rows=await s.device.list(); requireLive(s); s.rows=rows; render(s);
         notify(rows.length ? '' : 'Вы пока не добавили ни одной папки.');
     }
-    async function browse(s, choice='', offset=0) {
+    async function browse(s, choice='', offset=0, mode='browse') {
+        const start=s.rows.length;
         const page=await post(s,'list',{choice,offset});
         if (page.revision !== s.view.revision) throw new Error('stale');
         s.rows = offset ? [...s.rows,...page.items] : page.items;
         s.page=page; s.pathChoice=choice;
-        render(s); notify('');
+        render(s,offset ? 'more':mode,start); notify('');
     }
-    async function refreshCloud(s) {
-        if (s.view.root_list_allowed) return browse(s);
+    async function refreshCloud(s, mode='keep') {
+        if (s.view.root_list_allowed) return browse(s,'',0,mode);
         s.rows=[]; s.page=null; part('manage').checked=s.manage;
         render(s); notify('Доступ к корневой папке ограничен.');
     }
@@ -180,7 +200,7 @@
             part('subtitle').textContent=isDevice ? 'На этом устройстве · только чтение' : 'Яндекс Диск · проверенная папка';
             part('manage').checked=false;
             part('manage').closest('label').hidden=!s.manage;
-            part('add').hidden=true; part('more').hidden=true; part('nav').hidden=true; part('limits').hidden=true;
+            part('device-note').hidden=true; part('add').hidden=true; part('more').hidden=true; part('nav').hidden=true; part('limits').hidden=true;
             part('list').replaceChildren(); part('restrictions').replaceChildren();
             notify('Загрузка папок…'); updateCount(s);
             run(s,async()=>{

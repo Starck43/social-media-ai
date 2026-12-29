@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id
 from app.models import Contact
@@ -40,7 +41,14 @@ async def contacts_page(request: Request, before_id: int | None = Query(None, gt
         service_ctx = await section_service_context(request, "contacts")
     if page["can_update"]:
         page.update(await review_context())
-    return render(request, "web/contacts.html", section="contacts", **service_ctx, **page)
+    return render(
+        request,
+        "web/contacts.html",
+        section="contacts",
+        profile_sharing_enabled=settings.CONTACT_PROFILE_SHARING_ENABLED,
+        **service_ctx,
+        **page,
+    )
 
 
 @router.post("/contacts/{contact_id}/standing")

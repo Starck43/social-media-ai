@@ -23,7 +23,7 @@ class PinnedContactEvidence:
     step_name: str
     connection_id: int
     account_pin: str
-    history_pin: str | None
+    history_pin: str
     message_id: int
     thread_id: int | None
 
@@ -100,7 +100,7 @@ def collect_contact_evidence(*, run, snapshot, step_name, producer_names, output
             pin = account.get("pin")
             history_pin = account.get("history_pin")
             _require(_positive(account_id) and account_id not in accounts and _pin(pin))
-            _require(history_pin is None or _pin(history_pin))
+            _require(_pin(history_pin))
             _require(not account.get("vk_history_grant"))
             accounts[account_id] = (pin, history_pin)
         _require(set(accounts) == set(selected))

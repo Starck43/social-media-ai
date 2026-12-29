@@ -27,7 +27,7 @@ def _fixture():
                 {"name": "adopt", "operation": "contacts.adopt_profiles", "inputs": {"messages": ["read"]}},
             ]
         },
-        "correspondence_accounts": {"read": [{"id": 6, "pin": "a" * 64}]},
+        "correspondence_accounts": {"read": [{"id": 6, "pin": "a" * 64, "history_pin": "b" * 64}]},
     }
     return run, snapshot
 
@@ -59,7 +59,9 @@ def test_reject_unpinned_or_inconsistent_rows(rows):
         _collect(run, snapshot, rows=rows)
 
 
-@pytest.mark.parametrize("mode", ["wrong_producer", "not_done", "all_connected", "missing_pin", "vk"])
+@pytest.mark.parametrize(
+    "mode", ["wrong_producer", "not_done", "all_connected", "missing_pin", "missing_history_pin", "vk"]
+)
 def test_refuse_incomplete_and_unsupported_admissions(mode):
     run, snapshot = _fixture()
     names = ("read",)
@@ -71,6 +73,8 @@ def test_refuse_incomplete_and_unsupported_admissions(mode):
         snapshot["plan"]["steps"][0]["account_scope"] = "all_connected"
     elif mode == "missing_pin":
         snapshot["correspondence_accounts"]["read"] = []
+    elif mode == "missing_history_pin":
+        snapshot["correspondence_accounts"]["read"][0].pop("history_pin")
     else:
         snapshot["correspondence_accounts"]["read"][0]["vk_history_grant"] = 12
     with pytest.raises(ContactEvidenceUnavailable):
@@ -138,7 +142,7 @@ def test_writer_receives_exact_bound_authority_and_no_result_ids():
         "expected_connection_id": 6,
         "expected_message_id": 7,
         "expected_account_pin": "a" * 64,
-        "expected_history_pin": None,
+        "expected_history_pin": "b" * 64,
         "expected_principal_id": 2,
         "task_id": 3,
         "run_id": 4,

@@ -15,8 +15,8 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import tenant_scope
-from app.models import CollectedItem, Source, TenantUser, WorkspaceRole
-from app.models.planner import Task, TaskDependency, TaskRun, TaskTrigger
+from app.models import AgentScenario, CollectedItem, DigestRun, Source, TenantUser, WorkspaceRole
+from app.models.planner import Task, TaskDependency, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.commands.task_decisions import task_decision_service
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, ResultPin, dependency_service
@@ -262,10 +262,8 @@ async def _run(workspace, task, plan, source_id):
         return ResultPin(revision=1, run_id=run.id, artifact_id=item.id)
 
 
-@pytest.mark.parametrize("loss", ["stale_plan", "deleted_artifact", "deleted_run", "tombstone", "partial"])
-async def test_previous_result_is_exact_authorized_and_rechecked(workspace, vk_sources, loss):
-    source = vk_sources[0]
-    plan = {
+def _collection_plan(source):
+    return {
         "version": 1,
         "bindings": [
             {"name": "vk", "capability": "vk.posts.read", "resource_id": source, "vk_access": {"mode": "api"}}
@@ -279,6 +277,12 @@ async def test_previous_result_is_exact_authorized_and_rechecked(workspace, vk_s
             }
         ],
     }
+
+
+@pytest.mark.parametrize("loss", ["stale_plan", "deleted_artifact", "deleted_run", "tombstone", "partial"])
+async def test_previous_result_is_exact_authorized_and_rechecked(workspace, vk_sources, loss):
+    source = vk_sources[0]
+    plan = _collection_plan(source)
     with workspace.scope():
         previous, other, successor = [await _task(name) for name in ("Previous", "Other", "Successor")]
         for task in previous, other:
@@ -347,3 +351,92 @@ async def test_previous_result_is_exact_authorized_and_rechecked(workspace, vk_s
                     run.result = {**run.result, "coverage": "partial"}
         missing = await dependency_service.inspect(successor.id)
         assert missing.state == "unavailable" and missing.requirements[0].resolved is None
+
+
+@pytest.mark.parametrize("loss", ["missing", "empty", "malformed", "ambiguous", "unauthorized", "grant"])
+async def test_digest_requires_authorized_sources_on_bind_and_read(workspace, vk_sources, loss):
+    tenant = workspace.tenants[0].id
+    source, foreign = vk_sources
+    with workspace.scope():
+        previous, successor, other = [await _task(name) for name in ("Digest", "Successor", "Other")]
+        # Historical social.digest receipts can still be read, although the editor
+        # no longer authors these plans. Seed the receipt without running a provider.
+        async with async_session_maker() as db, db.begin():
+            scenario = AgentScenario(tenant_id=tenant, name="Historical digest", base_prompt="Summarize")
+            digest = DigestRun(
+                tenant_id=tenant,
+                period="custom",
+                period_start=date.today(),
+                period_end=date.today(),
+                channel="web",
+                status="built",
+                content="private digest",
+            )
+            db.add_all([scenario, digest])
+            await db.flush()
+            plan = _collection_plan(source)
+            plan["steps"].extend(
+                [
+                    {
+                        "name": "analyze",
+                        "operation": "social.analyze",
+                        "inputs": {"posts": ["collect"]},
+                        "scenario_id": scenario.id,
+                    },
+                    {
+                        "name": "digest",
+                        "operation": "social.digest",
+                        "inputs": {"analysis": ["analyze"]},
+                        "scenario_id": scenario.id,
+                    },
+                ]
+            )
+            db.add(
+                TaskPlanRevision(
+                    tenant_id=tenant,
+                    task_id=previous.id,
+                    revision=1,
+                    definition_encrypted=encrypt_pii(json.dumps({"plan": plan})),
+                )
+            )
+        receipt = await _run(workspace, previous, plan, source)
+        pin = receipt.model_copy(update={"artifact_id": digest.id})
+        ref = {"kind": "digest", "id": digest.id, "source_ids": [source]}
+
+        async def set_refs(refs):
+            async with async_session_maker() as db, db.begin():
+                run = await db.get(TaskRun, receipt.run_id)
+                run.result = {**run.result, "artifacts": {**run.result["artifacts"], "digest": refs}}
+
+        def bind(target):
+            return _edit([previous, target], _edge(previous, target, "digest", pin=pin))
+
+        await set_refs([ref])
+        await dependency_service.apply(bind(successor))
+        report = await dependency_service.inspect(successor.id)
+        assert report.state == "satisfied"
+        assert report.requirements[0].resolved.model_dump() == {
+            "task_id": previous.id,
+            "kind": "digest",
+            **pin.model_dump(),
+        }
+        assert "private digest" not in report.model_dump_json()
+
+        if loss == "grant":
+            async with async_session_maker() as db, db.begin():
+                await db.execute(update(Source).where(Source.id == source).values(is_active=False))
+        else:
+            missing = {"kind": "digest", "id": digest.id}
+            await set_refs(
+                {
+                    "missing": [missing],
+                    "empty": [{**ref, "source_ids": []}],
+                    "malformed": [{**ref, "source_ids": [float(source)]}],
+                    "ambiguous": [ref, missing],
+                    "unauthorized": [{**ref, "source_ids": [source, foreign]}],
+                }[loss]
+            )
+        with pytest.raises(PlannerUnavailable, match="dependency_input_unavailable"):
+            await dependency_service.apply(bind(other))
+        blocked = await dependency_service.inspect(successor.id)
+        assert blocked.state == "unavailable" and blocked.requirements[0].resolved is None

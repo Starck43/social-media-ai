@@ -7,10 +7,12 @@ import hmac
 import json
 from datetime import datetime
 from email.utils import getaddresses
+from itertools import batched
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy.orm import load_only
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -239,32 +241,42 @@ async def personal_contact_page(session, *, limit=50, cursor=None):
     if not selected:
         return {"items": [], "next_cursor": None}
 
-    ranked = (
-        base.where(m.contact_id.in_(selected))
-        .with_only_columns(
-            m.id,
-            func.row_number().over(partition_by=m.contact_id, order_by=m.id.desc()).label("witness_rank"),
-            maintain_column_froms=True,
-        )
-        .subquery()
-    )
-    candidates = (
-        base.join(ranked, ranked.c.id == m.id)
-        .where(ranked.c.witness_rank <= 100)
-        .order_by(m.contact_id.desc(), m.id.desc())
-    )
-    rows = await _linked(session, tenant, (await session.execute(candidates)).all())
     by_contact = {}
-    for msg, _, account in rows:
-        by_contact.setdefault(
-            msg.contact_id,
-            {
+    # At most 1,000 peers per identity lookup. Five binds per peer stay below
+    # asyncpg's 32,767-argument limit even if every candidate has a distinct key.
+    for batch in batched(selected, 10):
+        ranked = (
+            base.where(m.contact_id.in_(batch))
+            .with_only_columns(
+                m.id,
+                func.row_number().over(partition_by=m.contact_id, order_by=m.id.desc()).label("witness_rank"),
+                maintain_column_froms=True,
+            )
+            .subquery()
+        )
+        candidates = (
+            base.join(ranked, ranked.c.id == m.id)
+            .where(ranked.c.witness_rank <= 100)
+            .order_by(m.contact_id.desc(), m.id.desc())
+            .options(
+                load_only(
+                    m.id, m.contact_id, m.channel, m.direction, m.sender_encrypted, m.recipient_encrypted, m.original_id
+                ),
+                load_only(MessageThread.thread_key, MessageThread.participants_encrypted),
+            )
+        )
+        rows = await _linked(session, tenant, (await session.execute(candidates)).all())
+        for msg, _, account in rows:
+            if msg.contact_id in by_contact:
+                continue
+            by_contact[msg.contact_id] = {
                 "id": msg.contact_id,
                 "display_name": _peer_label(msg),
                 "channel": msg.channel,
                 "account_label": account.label,
-            },
-        )
+            }
+        if len(by_contact) > limit:
+            break
     items = list(by_contact.values())[:limit]
     if len(by_contact) > limit:
         boundary = items[-1]["id"]

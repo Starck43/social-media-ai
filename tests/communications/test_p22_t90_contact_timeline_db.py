@@ -221,10 +221,13 @@ async def test_personal_directory_separate_owners_same_address_and_revocation(pe
                             recipient=account.account_key,
                             participants=(address, account.account_key),
                             subject=f"Own subject {owner.id}",
+                            # Equal subjects without an RFC root are grouped by the inbox.
+                            external_message_id=f"<direct-{owner.id}-{index}@example.invalid>",
                         ),
                     )
                     references.append((owner.id, inserted.contact_id, account.id, inserted.thread.id))
     owner_a, owner_b = world.users[:2]
+    assert len({ref[3] for ref in references}) == 4
     assert references[0][1] != references[2][1]
     with tenant_scope(tenant), permission_scope(owner_a, member_grants=workspace_grants("owner")):
         assert (await list_contacts())["items"] == []
@@ -267,3 +270,32 @@ async def test_personal_directory_separate_owners_same_address_and_revocation(pe
             assert {item["id"] for item in (await personal_contact_page(session))["items"]} == {
                 x[1] for x in references[:2]
             }
+        # Without a root, equal subjects can group different correspondents.
+        # Neither peer of such a thread is evidence for a personal history.
+        async with async_session_maker.begin() as session:
+            account = await session.get(WorkspaceConnection, references[0][2])
+            group = []
+            for uid in (3, 4):
+                result = await ingest(
+                    session,
+                    IngestMessageInput(
+                        connection_id=account.id,
+                        channel="email",
+                        original_id=f"INBOX:3:{uid}",
+                        direction="inbound",
+                        sent_at=now,
+                        sender=f"group-{uid}@example.invalid",
+                        recipient=account.account_key,
+                        subject="Shared subject without a root",
+                    ),
+                )
+                group.append((result.thread.id, result.contact_id))
+            assert group[0][0] == group[1][0]
+            assert group[0][1] != group[1][1]
+        async with async_session_maker() as session:
+            assert {item["id"] for item in (await personal_contact_page(session))["items"]} == {
+                x[1] for x in references[:2]
+            }
+            for _, cid in group:
+                with pytest.raises(ContactUnavailable):
+                    await list_contact_messages(session, cid)

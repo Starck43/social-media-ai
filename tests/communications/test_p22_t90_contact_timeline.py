@@ -279,3 +279,55 @@ async def test_personal_contact_directory_exact_identity_and_actor_cursor(monkey
     assert [item["id"] for item in (await timeline.personal_contact_page(session))["items"]] == [20]
     actor, active = 11, False
     assert await timeline.personal_contact_page(session) == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_personal_directory_bounds_identity_parameters_across_filtered_batches(monkeypatch):
+    from sqlalchemy.dialects.postgresql import asyncpg
+
+    from app.types import ActionType
+
+    async def actor_identity(session, resource):
+        assert resource == "unifiedmessage"
+        return 7, 11, "owner"
+
+    def granted(action):
+        assert action == ActionType.VIEW
+
+    monkeypatch.setattr(timeline, "actor_identity", actor_identity)
+    monkeypatch.setattr(timeline, "require_contact_permission", granted)
+    monkeypatch.setattr(timeline, "require_message_permission", granted)
+    account = SimpleNamespace(id=42, provider_id="telegram", auth_method="bot_token", config={}, label="Own account")
+    # Simulate a busy legacy directory. Most peers have lost their binding.
+    ids = list(range(70, 0, -1))
+    verified = {(account.id, "telegram_id", identity_index("telegram_id", str(cid * 100))): cid for cid in (70, 35, 1)}
+    sizes = []
+
+    class Directory:
+        async def scalars(self, stmt):
+            assert "SELECT DISTINCT" in str(stmt)
+            return SimpleNamespace(all=lambda: ids)
+
+        async def execute(self, stmt):
+            params = stmt.compile().params
+            keys = next(value for value in params.values() if isinstance(value, list))
+            if "witness_rank" in str(stmt):
+                rows = []
+                for cid in keys:
+                    for mid in range(cid * 100 + 99, cid * 100 - 1, -1):
+                        msg = SimpleNamespace(id=mid, contact_id=cid, channel="telegram", original_id=f"{mid}:1")
+                        rows.append((msg, SimpleNamespace(thread_key=f"telegram:chat:{mid}"), account))
+                return SimpleNamespace(all=lambda: rows)
+            assert "contact_identities" in str(stmt)
+            compiled = stmt.compile(dialect=asyncpg.dialect(), compile_kwargs={"render_postcompile": True})
+            sizes.append(len(compiled.params))
+            assert sizes[-1] <= 32767
+            matches = [(*key, verified[key]) for key in keys if key in verified]
+            if any(match[-1] == 35 for match in matches):
+                matches.append((None, "telegram_id", identity_index("telegram_id", "3500"), 999))
+            return SimpleNamespace(all=lambda: matches)
+
+    page = await timeline.personal_contact_page(Directory())
+    assert [item["id"] for item in page["items"]] == [70, 1]
+    assert page["next_cursor"] is None
+    assert len(sizes) > 1

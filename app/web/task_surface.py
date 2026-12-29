@@ -2055,6 +2055,13 @@ async def _render_create(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
     values = _form_values(form)
+    if task is not None and error and values.get("task_type") == "documents":
+        # Both compose and automation retry with submitted fields. The loss
+        # of access is server state and cannot be inferred from those fields.
+        from app.web.task_editor import load_editor_task
+
+        _, current = await _editor_target(load_editor_task(task.id))
+        values["disk_missing"] = current.get("disk_missing", False)
     selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     if form is None and task is None and context and context["kind"] == "timeline":
         # Manual by default. Only an explicit change to correspondence opts into an account-wide task.

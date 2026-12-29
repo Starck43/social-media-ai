@@ -342,8 +342,27 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
                     assert (await execution_plan_service.get_reference(task_id)).revision == before.revision
                 await page.goto(card)
                 await page.locator("[data-type-toggle]").click()
-                await panel.locator("[name=remove_unavailable]").check()
-                await save_panel()
+                await expect(panel.locator("[name=remove_unavailable]")).to_be_visible()
+                retry = {
+                    "intent": "publish",
+                    "task_type": "documents",
+                    "disk_key": fields["disk_key"],
+                    "disk_limit": "17",
+                }
+                for route_name in ("automation", "compose"):
+                    url = f"/web/tasks/{task_id}/{route_name}"
+                    with workspace.scope():
+                        snapshot, _ = await load_editor_task(task_id)
+                    retry.update(_csrf=parse_qs(body)["_csrf"][0], expected_version=str(snapshot.version))
+                    rejected = await client.post(url, data=retry)
+                    assert rejected.status_code == 422
+                    retry_form = BeautifulSoup(rejected.text, "html.parser").select_one("[data-task-editor]")
+                    assert retry_form.select_one("[name=remove_unavailable][value=yes]")
+                    assert retry_form.select_one("[name=disk_key][checked]")["value"] == fields["disk_key"]
+                retry.update(
+                    remove_unavailable="yes", expected_version=retry_form.select_one("[name=expected_version]")["value"]
+                )
+                assert (await client.post(url, data=retry)).status_code == 303
                 with workspace.scope():
                     assert (await load_editor_task(task_id))[1]["disk_key"] == fields["disk_key"]
             with workspace.scope():

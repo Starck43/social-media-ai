@@ -182,10 +182,8 @@ def test_query_deep_link_opens_authorized_pane_and_preserves_draft(width, theme,
         page.keyboard.press("ArrowRight")
         expect(field).to_have_value("Новые фразы")
         if embedded:
-            page.evaluate(
-                """() => document.querySelector("iframe").contentWindow.postMessage(
-                {type:"task-editor-show-unsaved"}, location.origin)"""
-            )
+            page.evaluate("""() => document.querySelector("iframe").contentWindow.postMessage(
+                {type:"task-editor-show-unsaved"}, location.origin)""")
             confirm = card.get_by_role("dialog", name="Оставить изменения несохранёнными?")
             expect(confirm).to_be_visible()
             confirm.locator("[data-confirm-cancel]").click()

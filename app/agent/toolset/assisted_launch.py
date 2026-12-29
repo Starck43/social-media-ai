@@ -333,6 +333,33 @@ def _infer_task_kind(draft: dict[str, Any] | None, stored_plan: dict[str, Any] |
     return None
 
 
+def _resource_operations(stored_plan, operation_specs=None) -> list[str]:
+    """A resource error may concern any connected step, regardless of plan order."""
+    operations = []
+    for step in stored_plan.get("steps") or []:
+        name = step.get("operation") if isinstance(step, dict) else None
+        if not isinstance(name, str) or name in operations:
+            continue
+        spec = operation_spec(name, operation_specs=operation_specs)
+        if spec is not None and spec.requires_connection:
+            operations.append(name)
+    return operations
+
+
+def _task_resource_settings(task_id: int) -> dict[str, Any]:
+    url = f"/web/tasks/{task_id}/automation"
+    return {
+        "kind": "task_automation_handoff",
+        "task_id": task_id,
+        "recovery_url": url,
+        "markdown_link": f"[Проверить ресурсы задачи]({url})",
+        "preserves_draft": True,
+        "grants_access": False,
+        "launches_task": False,
+        "requires_separate_launch_consent": True,
+    }
+
+
 def _infer_operation(
     draft: dict[str, Any] | None,
     stored_plan: dict[str, Any] | None,
@@ -341,6 +368,9 @@ def _infer_operation(
     operation_specs: Mapping[str, OperationSpec] | None = None,
 ) -> str | None:
     if isinstance(stored_plan, dict):
+        operations = _resource_operations(stored_plan, operation_specs)
+        if operations:
+            return operations[0] if len(operations) == 1 else None
         for step in stored_plan.get("steps") or []:
             if isinstance(step, dict) and isinstance(step.get("operation"), str):
                 return step["operation"]
@@ -416,6 +446,8 @@ async def _inspect_resource_handoff(
     draft: dict[str, Any] | None = None
     stored_plan: dict[str, Any] | None = None
     can_edit_task = False
+    resource_operations = []
+    resource_error = None
 
     if task_id is not None:
         if type(task_id) is not int or task_id < 1 or task_id > 2**31 - 1:
@@ -441,6 +473,15 @@ async def _inspect_resource_handoff(
                 if stored is not None and can_edit_task:
                     definition = json.loads(decrypt_pii(stored.definition_encrypted))
                     stored_plan = definition.get("plan") if isinstance(definition, dict) else None
+                    if operation is None and parsed_direction == Direction.READ and isinstance(stored_plan, dict):
+                        resource_operations = _resource_operations(stored_plan, operation_specs)
+                        if len(resource_operations) > 1:
+                            try:
+                                await execution_plan_service.load_for_admission(
+                                    task.id, stored.revision, session=session
+                                )
+                            except ExecutionPlanError as exc:
+                                resource_error = str(exc) or "resource_unavailable"
                 task_info = {
                     "task_id": task.id,
                     "title": task.title_encrypted,
@@ -463,6 +504,26 @@ async def _inspect_resource_handoff(
                 "launches_task": False,
             }
         draft = await read_draft(task_id)
+        if len(resource_operations) > 1:
+            # Admission exposes a plan-wide failure code, not a failed step.
+            return {
+                "supported": True,
+                "task": task_info,
+                "draft_preserved": True,
+                "has_editor_draft": bool(draft),
+                "readiness": resource_error or "select_operation",
+                "next_action": "review_resources" if resource_error else "select_operation",
+                "remedy": (
+                    f"{_reason_text(resource_error)}. Проверьте выбранные ресурсы задачи."
+                    if resource_error
+                    else "В плане несколько операций. Уточните, какой ресурс нужно настроить."
+                ),
+                "operations": resource_operations,
+                "handoff": _task_resource_settings(task_id),
+                "grants_access": False,
+                "launches_task": False,
+                "requires_separate_launch_consent": True,
+            }
 
     if parsed_kind is None and operation is None:
         parsed_kind = _infer_task_kind(draft, stored_plan)
@@ -832,15 +893,15 @@ async def _inspect_launch(
                         "missing_required_source",
                         "select_resource",
                     }:
-                        for step in parsed_plan.steps:
-                            spec = operation_spec(step.operation)
-                            if spec is not None and spec.requires_connection:
-                                resource_handoff = _build_resource_handoff(
-                                    task_id=task.id,
-                                    spec=spec,
-                                    can_edit_task=True,
-                                )
-                                break
+                        operations = _resource_operations(raw_plan)
+                        if len(operations) > 1:
+                            resource_handoff = _task_resource_settings(task.id)
+                        elif operations:
+                            resource_handoff = _build_resource_handoff(
+                                task_id=task.id,
+                                spec=operation_spec(operations[0]),
+                                can_edit_task=True,
+                            )
                 except PermissionError:
                     add_blocker("run_denied")
 
@@ -1144,9 +1205,10 @@ async def task_launch_confirm(
         raise ValueError("missing_launch_review")
     if review.get("task_version") != expected_version or review.get("plan_revision") != expected_revision:
         raise PlannerConflict("activation_changed")
-    # Re-verify plan digest before invoking T09's locked confirm.
-    async with async_session_maker() as session:
-        task = await authorize_task_run(session, task_id, lock=False, member_channel="web")
+    # Keep the planner workspace write lock from the first live check through
+    # T09's transition so predecessor edits cannot interleave with confirmation.
+    async with async_session_maker() as session, session.begin():
+        task = await authorize_task_run(session, task_id, lock=True, member_channel="web")
         stored = await execution_plan_service._revision(session, task)
         if stored is None or task.version != expected_version or stored.revision != expected_revision:
             raise PlannerConflict("activation_changed")
@@ -1159,7 +1221,7 @@ async def task_launch_confirm(
             if decision.reason not in {"ready", *WAITING, *SKIPS}:
                 raise PlannerConflict(decision.reason)
 
-    reason = await activation_service.confirm(task_id, operation, review["confirmation"])
+        reason = await activation_service.confirm(task_id, operation, review["confirmation"], session=session)
     return {
         "task_id": task_id,
         "operation": operation,

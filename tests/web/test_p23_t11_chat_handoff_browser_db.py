@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -39,6 +40,14 @@ async def _seed_chat_link(chat_id: str, target_task_id: int, *, wrong_task_id: i
 
 @pytest.mark.parametrize("viewport", [{"width": 1280, "height": 860}, {"width": 390, "height": 844}])
 async def test_t08_handoff_real_main_card_and_compose_routes(workspace, monkeypatch, viewport):
+    vendor_paths = {
+        "https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js": os.getenv("MARKED_JS"),
+        "https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js": os.getenv("ALPINE_JS"),
+    }
+    if not all(vendor_paths.values()):
+        pytest.skip("Set ALPINE_JS and MARKED_JS to the pinned offline chat assets")
+    vendors = {url: Path(path).read_bytes() for url, path in vendor_paths.items()}
+
     async def fake_llm(messages, specs, *, budget=None):
         return {"content": "Проверьте подключение папки диска."}
 
@@ -80,50 +89,17 @@ async def test_t08_handoff_real_main_card_and_compose_routes(workspace, monkeypa
 
     root = "http://testserver"
     app = create_application()
-    offline_marked = (
-        "window.marked = { setOptions() {}, parse(md) {"
-        " return String(md || '').replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, '<a href=\"$2\">$1</a>');"
-        "} };"
-    )
-    offline_alpine = """
-    document.addEventListener('DOMContentLoaded', () => {
-        if (typeof chatApp !== 'function') return;
-        const host = document.querySelector('[x-data="chatApp()"]');
-        if (!host) return;
-        const refs = {};
-        for (const el of host.querySelectorAll('[x-ref]')) {
-            refs[el.getAttribute('x-ref')] = el;
-        }
-        const instance = chatApp();
-        instance.$refs = refs;
-        instance.$nextTick = (fn) => queueMicrotask(() => fn.call(instance));
-        instance.init();
-        const container = refs.messages || host.querySelector('[role="log"]');
-        if (container) {
-            for (const msg of instance.messages || []) {
-                const div = document.createElement('div');
-                div.dataset.messageId = String(msg.id || '');
-                div.innerHTML = instance.renderMarkdown(msg.content || '');
-                container.appendChild(div);
-            }
-        }
-    });
-    """
-    vendor_paths = {
-        "https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js": (os.getenv("MARKED_JS"), offline_marked),
-        "https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js": (os.getenv("ALPINE_JS"), offline_alpine),
-    }
     async with AsyncClient(transport=ASGITransport(app=app), base_url=root, follow_redirects=True) as client:
         client.cookies.set("session", session_cookie(workspace.user, tenant_id), domain="testserver.local")
 
         async def serve(route):
             request = route.request
-            if request.url in vendor_paths:
-                pinned_path, fallback_js = vendor_paths[request.url]
-                if pinned_path:
-                    await route.fulfill(path=pinned_path, content_type="application/javascript")
-                else:
-                    await route.fulfill(status=200, content_type="application/javascript", body=fallback_js)
+            if request.url in vendors:
+                await route.fulfill(
+                    body=vendors[request.url],
+                    content_type="application/javascript",
+                    headers={"access-control-allow-origin": "*"},
+                )
                 return
             if urlsplit(request.url).hostname != "testserver":
                 await route.abort()
@@ -146,20 +122,27 @@ async def test_t08_handoff_real_main_card_and_compose_routes(workspace, monkeypa
                 return
             await route.fulfill(
                 status=response.status_code,
-                content_type=response.headers.get("content-type"),
+                headers={
+                    key: value
+                    for key, value in response.headers.items()
+                    if key in {"content-type", "content-security-policy", "referrer-policy", "cache-control"}
+                },
                 body=response.content,
             )
 
         async with async_playwright() as driver:
             browser = await driver.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None)
             try:
-                page = await browser.new_page(viewport=viewport)
+                mobile = viewport["width"] < 600
+                page = await browser.new_page(viewport=viewport, is_mobile=mobile, has_touch=mobile)
                 page.set_default_timeout(12000)
                 await page.route("**/*", serve)
 
                 # Route 1: Actual main chat (/web/chat) -> navigates to T08 recovery URL and preserves draft.
                 resp = await page.goto(f"{root}/web/chat")
                 assert resp.status == 200
+                assert "script-src" in resp.headers["content-security-policy"]
+                assert resp.headers["referrer-policy"] == "no-referrer"
                 main_link = page.locator(f'a[href="/web/tasks/{draft_task.id}/automation?step=documents"]').first
                 await expect(main_link).to_be_visible()
                 await main_link.click()

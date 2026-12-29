@@ -275,3 +275,52 @@ def test_lost_lease_permission_and_identity_isolation():
         page.reload()
         expect(page.locator("#notice")).to_contain_text("Chrome или Edge")
         expect(page.locator("#choose")).to_be_disabled()
+
+
+def test_two_stale_pickers_share_one_run_and_removed_handle_cannot_resume():
+    with workspace() as (context, server):
+        first, other = context.new_page(), context.new_page()
+        for page in (first, other):
+            page.goto(PAGE)
+            expect(page.locator("#choose")).to_be_enabled()
+            expect(page.locator("#folders button")).to_have_count(0)
+        first.evaluate("async () => { await write('shared.md', 'text'); window.hold = 'shared.md'; }")
+        first.locator("#choose").click()
+        expect(first.locator("html")).to_have_attribute("data-held", "true")
+        original = server.row["folder_id"]
+        # The first tab still holds the file read, but not the identity reservation.
+        other.locator("#choose").click()
+        expect(other.locator("#notice")).to_contain_text("в другой вкладке")
+        expect(other.locator("#folders button")).to_have_count(1)
+        assert server.calls == ["start"] and server.row["folder_id"] == original
+        assert other.evaluate("window.reads") == []
+        first.evaluate("window.release()")
+        expect(first.locator("#progress")).to_contain_text("Индекс готов")
+        other.locator("#reload").click()
+        expect(other.locator("#scan")).to_be_visible()
+        first.locator("#remove").click()
+        first.locator("[data-confirm-accept]").click()
+        expect(first.locator("#notice")).to_contain_text("Папка удалена")
+        other.locator("#scan").click()
+        expect(other.locator("#notice")).to_contain_text("Запись папки изменилась")
+        assert server.calls == ["start", "complete", "remove"] and server.row is None
+        other.locator("#choose").click()
+        expect(other.locator("#notice")).to_contain_text("Индекс готов")
+        assert server.row["folder_id"] != original and other.evaluate("window.reads") == ["shared.md"]
+
+
+def test_first_permission_denial_is_resumable_without_another_picker():
+    with workspace() as (context, server):
+        page = context.new_page()
+        page.goto(PAGE)
+        page.evaluate("async () => { await write('retry.md', 'text'); window.blocked = true; }")
+        page.locator("#choose").click()
+        expect(page.locator("#notice")).to_contain_text("Разрешите чтение")
+        assert server.calls == ["start", "pause"] and page.evaluate("window.reads") == []
+        original = server.row["folder_id"]
+        page.reload()
+        expect(page.locator("#scan")).to_have_text("Продолжить")
+        page.locator("#scan").click()
+        expect(page.locator("#progress")).to_contain_text("Индекс готов")
+        assert server.calls == ["start", "pause", "start", "complete"]
+        assert server.row["folder_id"] == original and page.evaluate("window.reads") == ["retry.md"]

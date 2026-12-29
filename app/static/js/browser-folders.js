@@ -6,7 +6,6 @@
     const viewer = {user_id: Number(page.userId), tenant_id: Number(page.tenantId)};
     const task = Number(page.taskId) || null;
     const endpoint = '/web/browser-folders/';
-    const folders = new Map();
     const permission = {mode: 'read'};
     const unavailable = 'Нет связи или изменился доступ. Проверьте подключение и обновите страницу.';
     const denied = 'Разрешите чтение папки в браузере и повторите попытку.';
@@ -136,7 +135,7 @@
         busy(true);
         show(null);
         el('folders').replaceChildren();
-        folders.clear();
+        const folders = new Map();
         notify('');
         try {
             const rows = await status();
@@ -263,21 +262,70 @@
         }
     }
 
-    async function scan(folder) {
+    // Serialize only identity changes, never the scan. Every tab may have rendered an older list.
+    const changed = 'Запись папки изменилась. Проверьте статус или выберите папку заново.';
+    function withRegistry(callback) {
+        return navigator.locks.request(db.name, callback);
+    }
+    async function reserve(handle, previous) {
+        const rows = await status();
+        const roots = await transaction('readonly', store => store.getAll());
+        let existing;
+        for (const root of roots) {
+            if (root.task_id !== task || (previous && previous.id !== root.id)) continue;
+            const row = rows.find(item => item.folder_id === root.id && item.task_id === task);
+            if (!row || !await root.handle.isSameEntry(handle)) continue;
+            if (row.state === 'running') throw new Notice('Эту папку уже проверяют в другой вкладке.');
+            existing = root;
+            break;
+        }
+        if (previous && previous.generation !== existing?.generation) throw new Notice(changed);
+        const folder = {id: existing?.id || crypto.randomUUID(), handle, task_id: task, generation: crypto.randomUUID()};
+        // Persist the first handle before start, even if permission was denied or the tab closes.
+        if (!existing) await transaction('readwrite', store => store.add(folder));
+        const now = Date.now();
+        let result;
+        try {
+            result = await api('start', folder);
+            if (!result.lease || result.state !== 'running') throw new Notice(unavailable);
+        } catch (error) {
+            // A lost response may hide a committed lease. Keep its handle until we can check.
+            if (!existing) {
+                const current = await status().catch(() => null);
+                if (current && !current.some(row => row.folder_id === folder.id)) {
+                    await transaction('readwrite', store => store.delete(folder.id));
+                }
+            }
+            throw error;
+        }
+        const run = {folder, lease: result.lease, count: 0, entries: 0, files: new Map(), bytes: 0,
+            skipped: 0, reused: 0, lastProgress: now, expires: now + 90000};
+        // Only a successful lease may replace a previous generation.
+        if (existing) {
+            try {
+                await transaction('readwrite', store => store.put(folder));
+            } catch (error) {
+                await api('pause', folder, run).catch(() => {});
+                throw error;
+            }
+        }
+        return run;
+    }
+    async function scan(handle, previous) {
         busy(true);
         clearSearch();
         el('search').hidden = true;
         notify('Проверяем доступ…');
         let run, message;
         try {
-            const granted = await folder.handle.requestPermission(permission);
-            const now = Date.now();
-            const result = await api('start', folder);
-            if (!result.lease || result.state !== 'running') throw new Notice(unavailable);
-            const interrupted = new Promise((_, reject) => {
-                run = {folder, lease: result.lease, count: 0, entries: 0, files: new Map(), bytes: 0,
-                    skipped: 0, reused: 0, lastProgress: now, expires: now + 90000, interrupt: reject};
+            // Permission prompts must start in the click gesture, before lock or network waits.
+            const granted = await handle.requestPermission(permission).catch(error => {
+                if (error.name === 'NotAllowedError') return 'denied';
+                throw error;
             });
+            run = await withRegistry(() => reserve(handle, previous));
+            const {folder} = run;
+            const interrupted = new Promise((_, reject) => { run.interrupt = reject; });
             active = run;
             if (granted !== 'granted') throw new Notice(denied);
             el('folder').hidden = false;
@@ -290,7 +338,6 @@
             run.timer = setInterval(() => { run.beat = heartbeat(run); }, 20000);
             const work = async () => {
                 check(run);
-                await transaction('readwrite', roots => roots.put(folder));
                 await index(run);
                 await run.beat;
                 check(run);
@@ -307,34 +354,24 @@
                 run.stopped = true;
                 clearInterval(run.timer);
                 el('progress').textContent = 'Приостанавливаем проверку…';
-                try { await api('pause', folder, run); } catch { /* Server expires the lease independently. */ }
+                try { await api('pause', run.folder, run); } catch { /* Server expires the lease independently. */ }
             }
         } finally {
             active = null;
             el('pause').hidden = true;
             el('remove').hidden = false;
-            await refresh(folder.id);
+            await refresh(run?.folder.id || previous?.id);
             notify(message);
         }
     }
-    function start(id, handle) {
-        return scan({id, handle, task_id: task, generation: crypto.randomUUID()});
-    }
     el('choose').onclick = async () => {
         try {
-            const handle = await window.showDirectoryPicker(permission);
-            for (const folder of folders.values()) {
-                if (folder.task_id === task && folder.handle && await folder.handle.isSameEntry(handle)) {
-                    await start(folder.id, handle);
-                    return;
-                }
-            }
-            await start(crypto.randomUUID(), handle);
+            await scan(await window.showDirectoryPicker(permission));
         } catch (error) {
             if (error.name !== 'AbortError') notify(problem(error));
         }
     };
-    el('scan').onclick = () => start(selected.id, selected.handle);
+    el('scan').onclick = () => scan(selected.handle, selected);
     el('pause').onclick = () => stop(paused);
     el('reload').onclick = () => refresh(selected?.id);
     window.addEventListener('offline', () => stop(unavailable));
@@ -352,12 +389,23 @@
         busy(true);
         clearSearch();
         try {
-            await status();
-            await transaction('readwrite', (roots, files) => {
-                roots.delete(folder.id);
-                files.delete(range(folder.id));
+            await withRegistry(async () => {
+                const rows = await status();
+                const row = rows.find(item => item.folder_id === folder.id);
+                const root = await transaction('readonly', roots => roots.get(folder.id));
+                if (folder.state === 'orphan') {
+                    if (row) throw new Notice(changed);
+                } else {
+                    if (root?.generation !== folder.generation || row?.task_id !== folder.task_id) {
+                        throw new Notice(changed);
+                    }
+                    await api('remove', folder);
+                }
+                await transaction('readwrite', (roots, files) => {
+                    roots.delete(folder.id);
+                    files.delete(range(folder.id));
+                });
             });
-            if (folder.state !== 'orphan') await api('remove', folder);
             await refresh();
             notify('Папка удалена из списка. Для отзыва разрешения откройте настройки сайта в браузере.');
         } catch (error) {
@@ -475,7 +523,7 @@
         document.querySelector('[data-confirm-cancel]').className = 'ui-button';
         document.querySelector('[data-confirm-accept]').className = 'ui-button ui-button-danger-quiet';
         if (!window.isSecureContext || !window.showDirectoryPicker || !window.indexedDB ||
-            !crypto.randomUUID || !AbortSignal.timeout) {
+            !crypto.randomUUID || !AbortSignal.timeout || !navigator.locks) {
             notify('Выбор папок недоступен. Откройте сайт по HTTPS в актуальном Chrome или Edge на компьютере.');
             return;
         }

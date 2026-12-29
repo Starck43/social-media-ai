@@ -197,3 +197,39 @@ def test_switching_model_and_effort_replaces_visible_balance(mode, width, dark):
         expect(bar).not_to_be_visible()
         picker.locator('[data-id=""]').press("Escape")
         expect(picker.locator("summary")).to_be_focused()
+
+
+@pytest.mark.parametrize("width, dark", [(1120, False), (375, True)])
+def test_chat_picker_popover_does_not_shift_when_previewing_auto_vs_models(width, dark):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+        page = browser.new_page(viewport={"width": width, "height": 850}, has_touch=width < 400)
+        page.set_default_timeout(3500)
+        page.set_content(_picker("chat"))
+        page.evaluate("value => document.documentElement.classList.toggle('dark', value)", dark)
+        picker = page.locator("[data-chat-model-picker]")
+        picker.locator("summary").click()
+        popover = picker.locator(".chat-model-popover")
+        credits = picker.locator(".chat-model-credits")
+        auto_row = picker.locator('[data-id=""]')
+
+        def measure():
+            return (
+                popover.bounding_box(),
+                credits.bounding_box(),
+                auto_row.bounding_box(),
+            )
+
+        base_pop, base_cred, base_auto = measure()
+        for model_id in ("", "1", "2", "3", ""):
+            option = picker.locator(f'[data-id="{model_id}"]')
+            if width >= 478:
+                option.hover()
+            else:
+                option.focus()
+            pop, cred, auto_box = measure()
+            assert abs(pop["y"] - base_pop["y"]) <= 1, f"Popover jumped for {model_id!r}: {base_pop} -> {pop}"
+            assert abs(pop["height"] - base_pop["height"]) <= 1, f"Popover height changed: {base_pop} -> {pop}"
+            assert abs(cred["height"] - base_cred["height"]) <= 1, f"Footer height changed: {base_cred} -> {cred}"
+            assert abs(auto_box["y"] - base_auto["y"]) <= 1, f"Option row shifted: {base_auto} -> {auto_box}"

@@ -12,6 +12,8 @@
 
     const rows = picker => [...picker.querySelectorAll('[data-chat-model-option]')];
     const hasDetail = picker => Boolean(picker.querySelector('[data-chat-model-detail]'));
+    const hasCredits = picker => Boolean(picker.querySelector('.chat-model-credits'));
+    const needsLayoutSync = picker => hasDetail(picker) || hasCredits(picker);
 
     function stateOf(picker) {
         let state = states.get(picker);
@@ -81,38 +83,136 @@
         }
     }
 
-    function showCredits(picker, id) {
+    function parseJsonDataset(raw) {
+        if (!raw) return {};
+        try {
+            return JSON.parse(raw);
+        } catch (_) {
+            return {};
+        }
+    }
+
+    function providerTokensText(count) {
+        return count == null
+            ? 'Нет данных о расходе от провайдера.'
+            : 'Провайдер подтвердил токенов за 30 дней в этом пространстве: ' + count + '.';
+    }
+
+    function creditRateFor(picker, row, rates) {
+        const chat = picker.classList.contains('picker-chat');
+        const chosen = row?.classList.contains('is-current');
+        const effort = chat && !chosen ? row.value.split(':')[1] : picker.dataset.creditEffort;
+        return rates[effort || 'none'];
+    }
+
+    function renderCreditsRow(picker, row, { updateTrigger = true, rates = null, usage = null } = {}) {
         const label = picker.querySelector('[data-credit-label]');
         if (!label) return;
-        const row = rows(picker).find(item => item.dataset.id === id);
         const source = row?.dataset.source;
         const plan = picker.querySelector('[data-credit-plan]');
         const personal = picker.querySelector('[data-credit-personal]');
         plan.hidden = personal.hidden = true;
         const chosen = row?.classList.contains('is-current');
-        const trigger = picker.querySelector('[data-credit-trigger]');
-        if (chosen) trigger.textContent = '';
+        const trigger = updateTrigger ? picker.querySelector('[data-credit-trigger]') : null;
+        if (chosen && trigger) trigger.textContent = '';
         if (!row || row.hasAttribute('data-inactive')) {
             label.textContent = 'Модель недоступна';
         } else if (source === 'auto') {
             label.textContent = 'Автовыбор · расход зависит от выбранной модели';
         } else if (source === 'personal') {
             label.textContent = 'Личный ключ';
-            if (chosen) trigger.textContent = 'Свой ключ';
-            const count = JSON.parse(picker.dataset.providerUsage)[id];
-            personal.querySelector('[data-provider-tokens]').textContent = count == null
-                ? 'Нет данных о расходе от провайдера.'
-                : 'Провайдер подтвердил токенов за 30 дней в этом пространстве: ' + count + '.';
+            if (chosen && trigger) trigger.textContent = 'Свой ключ';
+            const usageMap = usage || parseJsonDataset(picker.dataset.providerUsage);
+            personal.querySelector('[data-provider-tokens]').textContent = providerTokensText(usageMap[row.dataset.id]);
             personal.hidden = false;
         } else if (source === 'platform' || source === 'plan') {
-            const chat = picker.classList.contains('picker-chat');
-            const effort = chat && !chosen ? row.value.split(':')[1] : picker.dataset.creditEffort;
-            const rate = JSON.parse(picker.dataset.creditRates)[effort || 'none'];
+            const rateMap = rates || parseJsonDataset(picker.dataset.creditRates);
+            const rate = creditRateFor(picker, row, rateMap);
             label.textContent = 'ИИ-кредиты · ' + (Number.isInteger(rate) ? '×' + rate : 'множитель неизвестен');
-            if (chosen && Number.isInteger(rate)) trigger.textContent = '×' + rate;
+            if (chosen && trigger && Number.isInteger(rate)) trigger.textContent = '×' + rate;
             plan.hidden = false;
         } else {
             label.textContent = 'Данные об оплате недоступны';
+        }
+    }
+
+    function showCredits(picker, id) {
+        if (!picker.querySelector('[data-credit-label]')) return;
+        const row = rows(picker).find(item => item.dataset.id === id);
+        renderCreditsRow(picker, row, { updateTrigger: true });
+    }
+
+    function syncCreditsHeight(picker) {
+        const credits = picker?.querySelector('.chat-model-credits');
+        if (!credits) return;
+        if (!picker.open) {
+            credits.style.removeProperty('min-height');
+            return;
+        }
+        const label = credits.querySelector('[data-credit-label]');
+        const plan = credits.querySelector('[data-credit-plan]');
+        const personal = credits.querySelector('[data-credit-personal]');
+        if (!label || !plan || !personal) return;
+
+        // Lock the footer to the tallest credit/key state among available models so
+        // upward-opening popovers never shift under the pointer during hover/focus preview.
+        const rates = parseJsonDataset(picker.dataset.creditRates);
+        const usage = parseJsonDataset(picker.dataset.providerUsage);
+        const candidates = [];
+        const seen = new Set();
+        let longestPersonal = null;
+        let longestPersonalLen = -1;
+        let longestPlan = null;
+        let longestPlanLen = -1;
+
+        for (const row of rows(picker)) {
+            const kind = row.hasAttribute('data-inactive') ? 'inactive' : (row.dataset.source || 'unknown');
+            if (kind === 'personal') {
+                const len = providerTokensText(usage[row.dataset.id]).length;
+                if (len > longestPersonalLen) {
+                    longestPersonalLen = len;
+                    longestPersonal = row;
+                }
+            } else if (kind === 'platform' || kind === 'plan') {
+                const rate = creditRateFor(picker, row, rates);
+                const len = ('ИИ-кредиты · ' + (Number.isInteger(rate) ? '×' + rate : 'множитель неизвестен')).length;
+                if (len > longestPlanLen) {
+                    longestPlanLen = len;
+                    longestPlan = row;
+                }
+            } else if (!seen.has(kind)) {
+                seen.add(kind);
+                candidates.push(row);
+            }
+        }
+        if (longestPersonal) candidates.push(longestPersonal);
+        if (longestPlan) candidates.push(longestPlan);
+        if (!candidates.length) return;
+
+        const prevLive = credits.getAttribute('aria-live');
+        const prevLabel = label.textContent;
+        const prevPlanHidden = plan.hidden;
+        const prevPersonalHidden = personal.hidden;
+        const tokensEl = personal.querySelector('[data-provider-tokens]');
+        const prevTokens = tokensEl ? tokensEl.textContent : '';
+
+        let maxHeight = 0;
+        credits.setAttribute('aria-live', 'off');
+        credits.style.minHeight = '0px';
+        try {
+            for (const row of candidates) {
+                renderCreditsRow(picker, row, { updateTrigger: false, rates, usage });
+                maxHeight = Math.max(maxHeight, credits.getBoundingClientRect().height);
+            }
+        } finally {
+            label.textContent = prevLabel;
+            plan.hidden = prevPlanHidden;
+            personal.hidden = prevPersonalHidden;
+            if (tokensEl) tokensEl.textContent = prevTokens;
+            if (maxHeight > 0) credits.style.minHeight = Math.ceil(maxHeight) + 'px';
+            else credits.style.removeProperty('min-height');
+            if (prevLive === null) credits.removeAttribute('aria-live');
+            else credits.setAttribute('aria-live', prevLive);
         }
     }
 
@@ -121,6 +221,7 @@
         if (!picker) return;
         picker.dataset.creditEffort = event.detail;
         showCredits(picker, picker.querySelector('.is-current')?.dataset.id);
+        if (picker.open) syncCreditsHeight(picker);
     });
 
     function preview(picker, id) {
@@ -196,6 +297,7 @@
         }
         picker.querySelector('#sc-model-id').value = wanted;
         markSelected(picker, wanted);
+        if (picker.open) syncCreditsHeight(picker);
     };
 
     function markSelected(picker, id) {
@@ -242,19 +344,28 @@
         if (!picker.matches(selector)) return;
         clearAimTimer(picker);
         stateOf(picker).history.length = 0;
-        const host = hasDetail(picker) ? layoutHost(picker) : null;
+        const host = needsLayoutSync(picker) ? layoutHost(picker) : null;
         if (!picker.open) {
             if (picker.dataset.pickerLayout === 'stepped') picker.dataset.step = 'list';
+            syncCreditsHeight(picker);
             if (host && !openPickers(host).length) layoutObserver?.unobserve(host);
             return;
         }
         syncLayout(picker, { resetStep: true });
         if (host) layoutObserver?.observe(host);
+        const focusedOption = document.activeElement?.closest?.('[data-chat-model-option]');
+        const activeOption = (focusedOption && picker.contains(focusedOption))
+            ? focusedOption
+            : rows(picker).find(row => row.classList.contains('is-current'));
         const search = picker.querySelector('input[type=search]');
         if (search) search.value = '';
         filter(picker, '');
-        const selected = rows(picker).find(row => row.classList.contains('is-current'));
-        showCredits(picker, selected?.dataset.id);
+        if (activeOption && activeOption.dataset.id !== picker.dataset.activePreview) {
+            preview(picker, activeOption.dataset.id);
+        } else {
+            showCredits(picker, activeOption?.dataset.id);
+        }
+        syncCreditsHeight(picker);
         if (!picker.classList.contains('picker-chat')) picker.scrollIntoView({ block: 'nearest' });
     }, true);
 
@@ -423,15 +534,21 @@
         if (restoreFocus) picker.querySelector('summary').focus({ preventScroll: true });
     });
 
-    const openPickers = (host = document) => [...host.querySelectorAll(selector + '[open]')].filter(hasDetail);
-    const syncOpenLayouts = () => openPickers().forEach(picker => syncLayout(picker));
+    const openPickers = (host = document) => [...host.querySelectorAll(selector + '[open]')].filter(needsLayoutSync);
+    const syncOpenLayouts = () => openPickers().forEach(picker => {
+        syncLayout(picker);
+        syncCreditsHeight(picker);
+    });
 
     // Observe the containing block, not the popover whose width changes with its layout.
     const layoutObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(entries => {
         for (const { target } of entries) {
             const open = target.isConnected ? openPickers(target) : [];
             if (!open.length) layoutObserver.unobserve(target);
-            for (const picker of open) syncLayout(picker);
+            for (const picker of open) {
+                syncLayout(picker);
+                syncCreditsHeight(picker);
+            }
         }
     }) : null;
     if (!layoutObserver) window.addEventListener('resize', syncOpenLayouts, { passive: true });

@@ -28,3 +28,21 @@ def expand_mail_cards(cards, rows, can_write):
                 }
             )
     return catalog
+
+
+async def onec_tile_state(*, tenant_id, actor_id, rows, can_view, can_write):
+    """Never infer 1C health from an old key, another owner's row, or a failed read."""
+    from app.integrations.onec.connections import OneCConnectionService
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.web.source_connect import workspace_state
+
+    if not can_view:
+        return "unavailable"
+    if not any(row.get("provider_id") == "onec" and row.get("is_active") for row in rows):
+        return "add"
+    try:
+        # Same provider-specific permission check and scoped rows as the opened dialog.
+        owned = await OneCConnectionService().list_for_actor(tenant_id=tenant_id, actor_id=actor_id)
+    except ConnectionDenied:
+        return "unavailable"
+    return workspace_state("onec", owned, can_write)

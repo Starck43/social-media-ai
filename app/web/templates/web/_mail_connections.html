@@ -1,7 +1,8 @@
 {% from "web/components/provider.html" import provider_icon, provider_fields with context %}
 {% set scoped = card.card_key|default('') %}
+{% set compact_add = settings_dialog|default(false) and scoped and not workspace_connection_rows|default([]) %}
 {# P12-T08: same versioned field contract supplies both forms and validation. #}
-<p class="settings-connector-hint mt-3">{% if scoped == 'custom_mail' %}Сервер: imap.&lt;домен ящика&gt;. {% endif %}Проверяется только вход по IMAP. Отправка писем выключена.</p>
+<p class="settings-connector-hint mt-3">{% if scoped == 'custom_mail' %}Сервер: imap.&lt;домен ящика&gt;. {% endif %}{% if settings_dialog|default(false) %}{{ 'Вход через Google для Gmail пока недоступен. Используйте пароль приложения.' if scoped == 'gmail' else 'Укажите адрес и пароль приложения для проверки входа.' }} Отправка писем выключена.{% else %}Проверяется только вход по IMAP. Отправка писем выключена.{% endif %}</p>
 {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') in ('yandex_mail', 'mailru_mail', 'gmail', 'custom_mail') %}
 <article class="settings-connector-subcard mt-3" data-workspace-connection="{{ row.id }}">
     <div class="flex items-center gap-2.5">
@@ -48,31 +49,33 @@
 </article>
 {% endfor %}
 {% if workspace_connection_write|default(false) %}
-<details class="settings-connector-drawer settings-connector-drawer--dashed mt-3"{% if source_connect|default(false) and (not scoped or not workspace_connection_rows) %} open{% endif %}>
-    <summary class="settings-connector-summary">Добавить почтовый ящик</summary>
+{% if not compact_add %}<details class="settings-connector-drawer settings-connector-drawer--dashed mt-3"{% if source_connect|default(false) and (not scoped or not workspace_connection_rows) %} open{% endif %}>
+    <summary class="settings-connector-summary">Добавить почтовый ящик</summary>{% endif %}
     <div class="mt-2.5 space-y-2.5">
     {% for provider in card.provider_forms %}
     {% if not scoped %}<details class="settings-mail-provider rounded-xl border border-slate-200 dark:border-slate-700 p-3" data-provider="{{ provider.id }}">
         <summary class="settings-connector-summary"><span class="inline-flex items-center gap-2">{{ provider_icon(provider) }}<span>Добавить {{ provider.label }}</span></span></summary>
         {% endif %}
         {% for method in provider.methods %}
-        {% if method.hint %}<p class="mt-2 text-xs ui-muted">{{ method.hint }}</p>{% endif %}
-        {% if provider.source_url %}<a href="{{ provider.source_url }}" target="_blank" rel="noopener noreferrer" class="text-xs text-sky-600 dark:text-sky-400">Как получить пароль приложения ↗</a>{% endif %}
+        {% if method.hint and not settings_dialog|default(false) %}<p class="mt-2 text-xs ui-muted">{{ method.hint }}</p>{% endif %}
+        {% if provider.source_url %}<a href="{{ provider.source_url }}" target="_blank" rel="noopener noreferrer" class="text-xs text-sky-600 dark:text-sky-400">Как получить пароль приложения</a>{% endif %}
         <form method="post" action="/web/settings/workspace-connections" class="mt-3 space-y-3">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="provider_id" value="{{ provider.id }}">
             <input type="hidden" name="method" value="{{ method.id }}">
+            {% if not settings_dialog|default(false) %}
             <label class="block text-xs font-medium" for="mail-label-{{ provider.id }}">Название подключения</label>
             <input class="ui-control w-full" id="mail-label-{{ provider.id }}" name="label" maxlength="100" placeholder="Например: Почта отдела закупок">
+            {% endif %}
             {{ provider_fields(method, 'mail-' ~ provider.id) }}
             <button class="settings-connector-btn settings-connector-btn--primary">Сохранить подключение</button>
-            <p class="text-xs ui-muted">После сохранения проверьте вход.</p>
+            {% if not settings_dialog|default(false) %}<p class="text-xs ui-muted">После сохранения проверьте вход.</p>{% endif %}
         </form>
         {% endfor %}
     {% if not scoped %}</details>{% endif %}
     {% endfor %}
     </div>
-</details>
+{% if not compact_add %}</details>{% endif %}
 {% else %}
 <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
     <p class="text-xs ui-muted">Создавать и проверять свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>

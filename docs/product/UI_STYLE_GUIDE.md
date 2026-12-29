@@ -270,6 +270,11 @@ Every centered or utility modal dialog across `/web` (`#sources-dialog`,
 - **Body & scroll:** the outer `<dialog>` is a flex column (`overflow: hidden`) so
   only the inner body scrolls cleanly without double scrollbars; forms inside modals
   use `popover_select`, `.ui-choice-control` + `choice_check()`, and border-only focus.
+- **Settings connector tiles:** every full tile opens the same compact (34rem max) connection dialog.
+  Do not expand forms in the grid. The dialog uses one readable column, content-width
+  action buttons, a primary supported sign-in path, and secondary management on demand.
+  Return to the named provider on Settings and reread authorized server state; a
+  closed popup, a saved password, or an expired access token is not confirmation.
 - **Slide-over task card drawer (`dialog.task-editor-dialog:not(.task-editor-dialog--centered)`):**
   keeps the right-to-left slide transition and left-arrow (`←`) close button in its
   header without a second divider inside the embedded iframe.

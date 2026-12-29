@@ -10,9 +10,9 @@
         <button class="ui-control settings-connector-btn">Проверить папку для задач</button>
     </form>
     {% endif %}
-    {% if row.is_active and not source_connect|default(false) %}
+    {% if row.is_active and (settings_dialog|default(false) or not source_connect|default(false)) %}
     <div class="settings-connector-actions mt-2.5">
-        <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/browse">
+        <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/browse"{% if settings_dialog|default(false) %} data-connect-navigate{% endif %}>
             <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
             <button class="ui-control settings-connector-btn">Просмотреть папку</button>
         </form>

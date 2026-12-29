@@ -1,0 +1,45 @@
+{# These are management actions, not another way to infer or obtain access.
+   Credential labels may have been pasted from a key: never render them. #}
+{% set vk_linked = card.platform == 'vk' and card.is_oauth and card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified') %}
+{% set vk_history = card.platform == 'vk' and vk_history_workspace|default(false) %}
+{% set old_keys = (historical_mail_keys|default([]) if source_connect == 'custom_mail' else card.rows|default([]))|selectattr('is_active')|list %}
+{% if not card.plan_allowed and card.platform == 'telegram' %}
+<a class="ui-button ui-button-quiet" href="/web/settings/telegram-accounts">Управление доступом Telegram</a>
+{% endif %}
+{% if card.plan_allowed and (vk_linked or old_keys) or vk_history and vk_history_active %}
+{% if not management %}<details class="settings-connector-drawer">
+    <summary class="settings-connector-summary">Дополнительные действия</summary>{% endif %}
+    {% if card.plan_allowed and vk_linked %}
+    <form method="post" action="/connections/vk/disconnect">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="ui-button ui-button-quiet">Отключить ВКонтакте</button>
+    </form>
+    {% if workspace_connection_write and vk_history %}
+    <details>
+        <summary class="settings-connector-summary">Переписка ВКонтакте</summary>
+        <p class="ui-muted">Разрешает задачам читать даты, участников и статус прочтения ваших сообщений. Тексты и вложения не сохраняются.</p>
+        <form method="post" action="/settings/vk-history/enable">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="tenant_id" value="{{ vk_history_workspace }}">
+            <button class="ui-button ui-button-soft">{{ 'Проверить и обновить доступ' if vk_history_active else 'Подключить переписку' }}</button>
+        </form>
+    </details>
+    {% endif %}
+    {% endif %}
+    {% if vk_history and vk_history_active %}
+    <form method="post" action="/settings/vk-history/disable">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="tenant_id" value="{{ vk_history_workspace }}">
+        <button class="ui-button ui-button-quiet">Отключить переписку в этом пространстве</button>
+    </form>
+    {% endif %}
+    {% if card.plan_allowed %}
+    {% for row in old_keys %}
+    <form method="post" action="/web/settings/credentials/{{ row.id }}/disable">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="ui-button ui-button-quiet">Отключить личный ключ №{{ row.id }}</button>
+    </form>
+    {% endfor %}
+    {% endif %}
+{% if not management %}</details>{% endif %}
+{% endif %}

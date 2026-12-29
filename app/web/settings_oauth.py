@@ -60,12 +60,12 @@ def _oauth_redirect(target: str, status_code: int = 302) -> RedirectResponse:
 
 
 @router.get("/{provider_id}/callback")
-async def oauth_callback(request: Request, provider_id: str, state: str = "", code: str = ""):
+async def oauth_callback(request: Request, provider_id: str, state: str = "", code: str = "", error: str = ""):
     from_sources = False
-    if provider_id == "google_calendar" and state:
+    if provider_id == "google_calendar":
         from app.integrations.oauth.source_return import SOURCES, consume_source_return
 
-        from_sources = consume_source_return(request, "google_calendar", state)
+        from_sources = bool(state and consume_source_return(request, "google_calendar", state))
         target = (
             SOURCES + "google_calendar" if from_sources else "/web/settings?tab=connections#conn-ws-google_calendar"
         )
@@ -88,7 +88,10 @@ async def oauth_callback(request: Request, provider_id: str, state: str = "", co
                     code=code,
                 )
     except (OAuthFlowError, CalendarError, PlannerUnavailable, PermissionError, ValueError):
-        add_flash(request, "error", "Не удалось подтвердить OAuth-авторизацию провайдера.")
+        if provider_id == "google_calendar" and error == "access_denied" and not code:
+            add_flash(request, "info", "Вход через Google отменён.")
+        else:
+            add_flash(request, "error", "Не удалось подтвердить OAuth-авторизацию провайдера.")
         return _oauth_redirect(target, status_code=303 if from_sources else 302)
     add_flash(
         request,

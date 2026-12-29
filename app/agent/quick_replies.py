@@ -56,7 +56,11 @@ def _marker_candidate(body: str):
 _CONFIRMATION_PREFIX = "Требуется подтверждение:"
 # The instruction sentence the confirmation text ends with; the buttons make
 # it redundant once «Ответьте «да» или «нет»» is no longer the only way to act.
-_INSTRUCTION_LEADS = ("Ответьте", "Напишите")
+_INSTRUCTION_SUFFIXES = (
+    " Ответьте «да» или «нет».",
+    " Напишите «да» или «нет».",
+    " Ответьте «да» для выполнения или «нет» для отмены.",
+)
 _CANCEL_OPTION = "Отмена"
 _DETAILS_OPTION = "Покажи данные"
 # What the primary button sends: an explicit yes that the model understands.
@@ -82,11 +86,22 @@ def _line_marker(body: str):
     return None, None
 
 
+def confirmation_line(text: str) -> str:
+    """The runtime appends its review on a separate final line after any lead-in."""
+    line = text.rpartition("\n")[2].lstrip()
+    if line.startswith(_CONFIRMATION_PREFIX) and not line.endswith("]]"):
+        return line
+    return ""
+
+
 def split_quick_replies(text: str | None) -> tuple[str, list[str]]:
     """Return the reply without a trailing marker and its validated options."""
     if not text:
         return "", []
     body = text.rstrip()
+    # Values in a review are literal data, even when they contain an options marker.
+    if review := confirmation_line(body):
+        return strip_instruction(body), confirmation_options(review)
     options: list[str] = []
     match, trailing = _marker_candidate(body)
     if match:
@@ -119,20 +134,11 @@ def split_quick_replies(text: str | None) -> tuple[str, list[str]]:
 
 
 def strip_instruction(text: str) -> str:
-    """Drop a trailing «Ответьте «да» или «нет».» sentence, keeping the rest.
-
-    The buttons say the same thing, so the sentence is only noise once it is
-    rendered under them. Plain string work, not a regex: the sentence is short
-    and the text is Russian, where a character class is easy to misread.
-    """
+    """Remove only a complete legacy instruction, never text inside a reviewed value."""
     body = text.rstrip()
-    for lead in _INSTRUCTION_LEADS:
-        index = body.rfind(" " + lead)
-        if index < 0:
-            continue
-        tail = body[index + 1 :]
-        if tail.rstrip().endswith(".") and "«" in tail and "»" in tail:
-            return body[:index].rstrip()
+    for suffix in _INSTRUCTION_SUFFIXES:
+        if body.endswith(suffix):
+            return body.removesuffix(suffix).rstrip()
     return body
 
 

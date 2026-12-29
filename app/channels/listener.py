@@ -46,13 +46,21 @@ async def _consume_channel(channel) -> None:
                     await _ingest_safely(inbound)
                     # Newly supported caption/media channel updates are collection
                     # inputs, not a new chat-agent/provider/reply activation path.
-                    if (inbound.channel == "telegram" and inbound.is_channel_post
-                            and not (inbound.raw.get("channel_post") or {}).get("text")):
+                    if (
+                        inbound.channel == "telegram"
+                        and inbound.is_channel_post
+                        and not (inbound.raw.get("channel_post") or {}).get("text")
+                    ):
                         continue
                     reply = await _handle_safely(inbound)
                     if reply:
                         try:
-                            await channel.send(inbound.chat_id, reply, parse_mode="HTML")
+                            from app.agent.quick_replies import confirmation_line
+
+                            # A review can follow a lead-in and precede a choices hint.
+                            # Keep reviewed values literal across all provider chunks.
+                            review = any(confirmation_line(line) for line in reply.split("\n"))
+                            await channel.send(inbound.chat_id, reply, parse_mode=None if review else "HTML")
                         except Exception as e:  # noqa: BLE001
                             logger.error(f"[{name}] reply to {inbound.chat_id} failed: {e}")
         except asyncio.CancelledError:
@@ -66,9 +74,8 @@ async def _consume_channel(channel) -> None:
 
 async def _handle_safely(inbound: Inbound) -> str | None:
     """Run the agent on one inbound message; errors become a short reply."""
-    from app.agent.runtime import handle_inbound
-
     from app.agent.quick_replies import render_for_channel
+    from app.agent.runtime import handle_inbound
 
     try:
         reply = await handle_inbound(inbound)

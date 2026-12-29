@@ -498,6 +498,13 @@ async def settings_page(request: Request):
         # plan, credential metadata and CSRF decisions as the full page.
         platform = getattr(request, "headers", {}).get("X-Source-Connect")
         if platform:
+            # Presentation only: all permission, plan and tenant checks remain those above.
+            settings_dialog = request.headers.get("X-Connector-Surface") == "settings"
+            if settings_dialog and (
+                request.headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
+                or request.headers.get("X-App-User", str(user.id)) != str(user.id)
+            ):
+                return HTMLResponse("Аккаунт или пространство изменились.", status_code=409)
             # The original Sources dialog selects the whole email platform.
             choices = connection_cards if platform == "email" else catalog_cards
             card = next((item for item in choices if item.get("card_key", item["platform"]) == platform), None)
@@ -519,6 +526,12 @@ async def settings_page(request: Request):
             if card["plan_allowed"]:
                 if platform == "vk":
                     service_state = vk_state(card["status"])
+                    if (
+                        settings_dialog
+                        and card["status"].state == "renewal_unverified"
+                        and service_state == "connected"
+                    ):
+                        service_state = "saved"
                 elif platform in ("google_calendar", "yandex_calendar"):
                     service_state = calendar_state(
                         platform,
@@ -533,22 +546,36 @@ async def settings_page(request: Request):
                         transport_enabled=slack_transport_enabled,
                         oauth_configured=False,
                     )
-                else:
+                elif not settings_dialog or card["platform"] in {"email", "yandex_disk", "mailru_cloud", "max"}:
                     service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
             response = render(
                 request,
                 "web/_source_connect_card.html",
                 card=card,
+                settings_dialog=settings_dialog,
+                historical_mail_keys=(
+                    next((item["rows"] for item in connection_cards if item["platform"] == "email"), ())
+                    if settings_dialog and card["plan_allowed"] and platform == "custom_mail"
+                    else ()
+                ),
                 source_connect=platform,
                 service_state=service_state,
                 **context,
             )
             response.headers["Cache-Control"] = "private, no-store"
             return response
+        onec_card = next((item for item in catalog_cards if item["platform"] == "onec"), None)
+        if onec_card and onec_card["plan_allowed"]:
+            from app.web.settings_connector_cards import onec_tile_state
+
+            onec_card["tile_state"] = await onec_tile_state(
+                tenant_id=tenant_id,
+                actor_id=user.id,
+                rows=workspace_rows,
+                can_view=_perms_can(request, "source", "view"),
+                can_write=can_configure,
+            )
         context["connections"] = catalog_cards
-        context["historical_mail_keys"] = next(
-            (card["rows"] for card in connection_cards if card["platform"] == "email" and card["plan_allowed"]), ()
-        )
 
     response = render(request, "web/settings.html", section="settings", **context)
     response.headers["Cache-Control"] = "private, no-store"

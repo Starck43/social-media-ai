@@ -363,7 +363,12 @@
             scrollDepth++;
             document.body.style.overflow = 'hidden';
             document.querySelectorAll('[data-dialog-open]').forEach(trigger => {
-                if (trigger.dataset.dialogOpen === dialog.id) trigger.setAttribute('aria-expanded', 'true');
+                if (trigger.dataset.dialogOpen === dialog.id) {
+                    // A single utility dialog serves distinct Settings tiles. Opening
+                    // one connection does not expand all its sibling launchers.
+                    const tile = trigger.closest('[data-connectors] [data-connector-platform]');
+                    trigger.setAttribute('aria-expanded', String(!tile || trigger === dialog.shellLauncher));
+                }
             });
         };
         const release = dialog => {

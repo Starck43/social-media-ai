@@ -7,27 +7,22 @@
 {% from 'web/_settings_connector_mark.html' import connector_mark %}
 
 <div class="settings-connector-top">
-    {# The whole header is the disclosure control: the overlay button keeps
-       the heading/grid semantics while any click on the collapsed block
-       expands the card. #}
-    <button type="button"
-            class="settings-connector-toggle"
-            data-connector-toggle
-            aria-expanded="false"
-            aria-controls="conn-body-{{ card_key }}">
-        <span class="sr-only">Подробнее: {{ card.title }}</span>
+    <button type="button" class="settings-connector-toggle" aria-haspopup="dialog" aria-controls="source-connect-dialog"
+            data-dialog-open="source-connect-dialog" data-source-connect="{{ card_key }}"
+            {% if attention_reason %}aria-describedby="conn-reason-{{ card_key }}"{% endif %}>
+        <span class="sr-only">Открыть: {{ '1С' if card_key == 'onec' else card.title }}</span>
     </button>
     {{ connector_mark(card_key) }}
     <div class="settings-connector-head-body">
-        <h3 id="conn-{{ card_key }}" class="settings-connector-title">{{ card.title }}</h3>
+        <h3 id="conn-{{ card_key }}" class="settings-connector-title">{{ '1С' if card_key == 'onec' else card.title }}</h3>
         <p class="settings-connector-desc">{{ summaries.get(card_key, card.purpose) }}</p>
         <div class="settings-connector-badge-wrap">
             {% if not card_plan_allowed and card.status is defined and card.status %}
-                <span class="settings-connector-pill settings-connector-pill--{{ card.status.tone }}">{{ card.status.label }}</span>
+                <span class="settings-connector-pill settings-connector-pill--{{ 'warn' if card.status.state == 'renewal_unverified' else card.status.tone }}">{{ card.status.label }}</span>
             {% elif not card_plan_allowed %}
                 <span class="settings-connector-pill settings-connector-pill--bad">Недоступно по тарифу</span>
             {% elif card.status is defined and card.status and card.platform in ('vk', 'telegram') %}
-                <span class="settings-connector-pill settings-connector-pill--{{ card.status.tone }}">{{ card.status.label }}</span>
+                <span class="settings-connector-pill settings-connector-pill--{{ 'warn' if card.status.state == 'renewal_unverified' else card.status.tone }}">{{ card.status.label }}</span>
             {% elif card.platform == 'yandex_disk' %}
                 {% if disk_active_count %}
                     <span class="settings-connector-pill settings-connector-pill--ok">Подключено · Пилот</span>
@@ -77,7 +72,8 @@
                     <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
                 {% endif %}
             {% elif card.platform == 'onec' %}
-                <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
+                {% set tone, label = {'connected': ('ok', 'Подключено'), 'renew': ('warn', 'Нужен повторный вход'), 'saved': ('warn', 'Доступ не подтверждён'), 'unavailable': ('idle', 'Недоступно')}.get(card.tile_state|default('add'), ('idle', 'Не подключён')) %}
+                <span class="settings-connector-pill settings-connector-pill--{{ tone }}">{{ label }}</span>
             {% else %}
                 <span class="settings-connector-pill settings-connector-pill--idle">Скоро</span>
             {% endif %}
@@ -87,12 +83,8 @@
         {% endif %}
     </div>
     {% if attention_reason %}
-    <button type="button" class="ui-button {{ 'ui-button-primary' if not groups.attention else 'ui-button-soft' }} settings-connector-attention-action"
-            aria-describedby="conn-{{ card_key }} conn-reason-{{ card_key }}"
-            data-connector-attention-action data-dialog-open="source-connect-dialog" data-source-connect="{{ card_key }}"
-            {% if card.platform == 'vk' %}data-service-state="renew"{% endif %}>
-        {{ icon('refresh' if card.platform == 'vk' else 'check') }}<span>{{ attention_action }}</span>
-    </button>
+    <span class="ui-button {{ 'ui-button-primary' if not groups.attention else 'ui-button-soft' }} settings-connector-attention-action"
+          data-connector-attention-action aria-hidden="true">{{ icon('refresh' if card.platform == 'vk' else 'check') }}<span>{{ attention_action }}</span></span>
     {% endif %}
     <span class="settings-connector-chevron" aria-hidden="true"></span>
 </div>

@@ -54,8 +54,8 @@
         <details class="settings-connector-drawer settings-connector-drawer--dashed mt-2.5" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
             <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить доступ Google' }}</summary>
             <form method="post"
-                  action="/web/settings/calendar-connections/google/start{% if source_connect|default(false) %}?from_sources=1{% endif %}"
-                  {% if source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
+                  action="/web/settings/calendar-connections/google/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
+                  {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
                   class="mt-2.5 space-y-2.5"
                   autocomplete="off">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">

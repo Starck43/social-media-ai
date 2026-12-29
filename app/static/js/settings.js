@@ -75,29 +75,15 @@
   let activeCategory = "all";
   let columnCount = 0;
 
-  // Each card keeps its own disclosure and forms; the attention action is a
-  // sibling of the header toggle so neither control intercepts the other.
-  for (const toggle of section.querySelectorAll("[data-connector-toggle]")) {
-    const body = document.getElementById(toggle.getAttribute("aria-controls") || "");
-    if (!body) continue;
-    toggle.addEventListener("click", () => {
-      const expanded = toggle.getAttribute("aria-expanded") === "true";
-      toggle.setAttribute("aria-expanded", expanded ? "false" : "true");
-      body.hidden = expanded;
-    });
-  }
-
   const columnsFor = (width) => (width >= 850 ? 3 : width >= 560 ? 2 : 1);
 
-  // An expanded settings form grows within its column, not across the row.
+  // Keep compact cards aligned across the independently laid out columns.
   const equalizeRows = (visible, count) => {
     for (const card of visible) card.style.minHeight = "";
     for (let start = 0; count > 1 && start < visible.length; start += count) {
       const row = visible.slice(start, start + count);
       if (row.length < 2) break;
-      const collapsed = row.filter((card) => !card.querySelector(".settings-connector-body:not([hidden])"));
-      if (!collapsed.length) continue;
-      const tallest = Math.ceil(Math.max(...collapsed.map((card) => card.getBoundingClientRect().height)));
+      const tallest = Math.ceil(Math.max(...row.map((card) => card.getBoundingClientRect().height)));
       for (const card of row) card.style.minHeight = `${tallest}px`;
     }
   };
@@ -218,7 +204,7 @@
   // Do not move the live launcher while its modal needs it for focus restore.
   // Only the shared dialog's current successful server response can resolve an item.
   const connectionDialog = document.getElementById("source-connect-dialog");
-  let resolvedCard = null;
+  let changed = null;
   let mailReplacement = null;
   // The same server renderer supplies the original and refreshed IMAP tiles.
   // Apply only the last matching successful read, after dialog focus restoration.
@@ -230,9 +216,10 @@
       ? {card, tile: replacement.cloneNode(true)} : null;
   });
   section.addEventListener("settings:connector-status", (event) => {
-    resolvedCard = event.detail.verified && attentionCards.has(event.target) ? event.target : null;
+    const state = event.detail.state || (event.detail.verified ? "connected" : null);
+    changed = state && cards.includes(event.target) ? {card: event.target, state} : null;
   });
-  connectionDialog?.addEventListener("app:shell-dialog-open", () => { resolvedCard = null; mailReplacement = null; });
+  connectionDialog?.addEventListener("app:shell-dialog-open", () => { changed = null; mailReplacement = null; });
   connectionDialog?.addEventListener("close", () => {
     if (connectionDialog.open) return;
     if (mailReplacement) {
@@ -250,36 +237,47 @@
       if (restoreFocus) (tile.hidden ? searchInput : tile.querySelector("[data-source-connect]"))?.focus({preventScroll: true});
       return;
     }
-    if (!resolvedCard) return;
-    const card = resolvedCard;
-    resolvedCard = null;
-    const button = card.querySelector("[data-connector-attention-action]");
-    const slot = card.querySelector("[data-connector-action-slot]");
-    if (!button || !slot) return;
-    const restoreFocus = document.activeElement === button;
-    button.removeAttribute("data-service-state");
-    button.removeAttribute("data-connector-attention-action");
-    button.removeAttribute("aria-describedby");
-    button.className = "ui-button ui-button-soft";
-    button.textContent = "Проверить подключение";
-    slot.replaceWith(button);
+    if (!changed) return;
+    const {card, state} = changed;
+    changed = null;
+    const badge = {
+      connected: ["ok", card.dataset.connectorPlatform === "telegram" ? "Доступ разрешён" : "Подключено"],
+      saved: ["warn", "Доступ не подтверждён"],
+      add: ["idle", "Не подключён"],
+      renew: ["warn", "Требуется обновить доступ"],
+      unavailable: ["idle", "Недоступно"],
+    }[state];
+    if (!badge) return;
+    const marker = document.createElement("span");
+    marker.className = "settings-connector-pill settings-connector-pill--" + badge[0];
+    marker.textContent = badge[1];
+    card.querySelector(".settings-connector-badge-wrap")?.replaceChildren(marker);
+    card.classList.toggle("settings-connector-card--active", state === "connected");
+    if (card.hasAttribute("data-connection-action")) {
+      if (state === "unavailable") delete card.dataset.connectionAction;
+      else card.dataset.connectionAction = state === "add" ? "Подключить" : "Проверить";
+    }
+    if (!attentionCards.has(card) || !["connected", "add"].includes(state)) return;
+    const opener = card.querySelector("[data-source-connect]");
+    const restoreFocus = document.activeElement === opener;
+    opener?.removeAttribute("aria-describedby");
+    card.querySelector("[data-connector-attention-action]")?.remove();
     card.removeAttribute("data-connector-attention");
-    card.classList.add("settings-connector-card--active");
     card.querySelector(".settings-connector-attention-reason")?.remove();
     attentionCards.delete(card);
     updateSections();
     if (restoreFocus) {
-      (card.hidden ? searchInput : card.querySelector("[data-connector-toggle]"))?.focus({preventScroll: true});
+      (card.hidden ? searchInput : card.querySelector("[data-source-connect]"))?.focus({preventScroll: true});
     }
   });
 
   const revealConnector = (card) => {
     if (!card) return;
     if (card.hidden) resetBtn?.click();
-    const toggle = card.querySelector("[data-connector-toggle]");
-    if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-    (toggle || card.querySelector("[data-source-connect]"))?.focus({ preventScroll: true });
-    card.scrollIntoView({ block: "start" });
+    const opener = card.querySelector("[data-source-connect]");
+    opener?.focus({preventScroll: true});
+    card.scrollIntoView({block: "nearest"});
+    if (opener && !connectionDialog?.open) opener.click();
   };
   const openConnector = () => {
     // The old email link names no provider. Offer the authorized mail cards;
@@ -303,8 +301,7 @@
     const dock = help.closest("[data-chat-dock]");
     const suggest = () => {
       const actions = cards.filter((card) => card.dataset.connectionAction);
-      const expanded = actions.find((card) => !card.hidden && card.querySelector('[data-connector-toggle][aria-expanded="true"]'));
-      const ordered = expanded ? [expanded, ...actions.filter((item) => item !== expanded)] : actions;
+      const ordered = actions;
       options.replaceChildren();
       for (const card of ordered) {
         const button = document.createElement("button");
@@ -314,7 +311,6 @@
         button.addEventListener("click", () => {
           dock.querySelector("[data-chat-dock-close]").click();
           revealConnector(card);
-          card.querySelector("[data-source-connect]")?.click();
         });
         options.append(button);
       }
@@ -324,6 +320,8 @@
     suggest();
   }
   updateSections();
-  openConnector();
+  // All deferred handlers (including the dialog loader) must be installed first.
+  if (document.readyState !== "complete") document.addEventListener("DOMContentLoaded", openConnector, {once: true});
+  else queueMicrotask(openConnector);
   window.addEventListener("hashchange", openConnector);
 })();

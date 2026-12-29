@@ -2,6 +2,7 @@
 
 import os
 import runpy
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -9,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from app.integrations.catalog import WORKSPACE_PROVIDERS
 from tests.shared.settings_layout_fixtures import ROOT, environment, offline
-from tests.unit_web.test_connection_settings_attention import URL, settings_context
+from tests.unit_web.test_connection_settings_attention import URL, mockup, settings_context
 
 __source_only__ = True
 expand_mail_cards = runpy.run_path(str(ROOT / "app/web/settings_connector_cards.py"))["expand_mail_cards"]
@@ -53,6 +54,10 @@ def test_mail_tiles_and_scoped_result(width, theme):
         url = urlsplit(req.url)
         if url.hostname != "fixture.test":
             return route.abort()
+        if url.path.startswith("/static/vendor/"):
+            vendor = Path(os.environ.get("SETTINGS_TEST_VENDOR_DIR", "/nonexistent")) / Path(url.path).name
+            if vendor.is_file():
+                return route.fulfill(path=vendor)
         if url.path.startswith("/static/") and (ROOT / "app" / url.path[1:]).is_file():
             return route.fulfill(path=ROOT / "app" / url.path[1:])
         if url.path == "/web/settings/workspace-connections/1/check":
@@ -63,6 +68,9 @@ def test_mail_tiles_and_scoped_result(width, theme):
         if url.path == "/web/settings":
             pid = req.headers.get("x-source-connect")
             if pid:
+                assert req.headers["x-connector-surface"] == "settings"
+                assert req.headers["x-app-workspace"] == "7"
+                assert req.headers["x-app-user"] == "101"
                 requests.append(pid)
                 key = override.get("provider", pid)
                 card = next(card for card in catalog() if card.get("card_key") == key)
@@ -72,11 +80,15 @@ def test_mail_tiles_and_scoped_result(width, theme):
                     card=card,
                     source_connect=key,
                     service_state=state,
+                    settings_dialog=True,
                 )
             else:
                 body = offline(env.get_template("web/settings.html").render(**dict(ctx, connections=catalog())))
             return route.fulfill(content_type="text/html", body=body)
-        return route.fulfill(content_type="application/javascript", body="window.tailwind = {};")
+        return route.fulfill(
+            content_type="application/javascript",
+            body="window.tailwind = {};" if url.path.endswith("/tailwind.js") else "",
+        )
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"), args=["--no-sandbox"])
@@ -106,19 +118,32 @@ def test_mail_tiles_and_scoped_result(width, theme):
         expect(dialog.get_by_role("heading", name="Другой почтовый ящик")).to_be_visible()
         expect(dialog.locator("[name=provider_id]")).to_have_value("custom_mail")
         expect(dialog.locator("input[type=password]")).to_be_visible()
+        assert dialog.bounding_box()["width"] <= min(545, width - 16)
+        mockup(page, width, theme, "other-mail")
         expect(dialog).not_to_contain_text("Account-mailru")
         page.keyboard.press("Escape")
         expect(custom.get_by_role("button")).to_be_focused()
+
+        yandex = page.locator("#conn-ws-yandex_mail [data-source-connect]")
+        yandex.press("Enter")
+        expect(dialog.locator("[data-connector-platform=yandex_mail]")).to_be_visible()
+        expect(dialog.locator("input[type=password]")).to_be_visible()
+        primary = dialog.get_by_role("button", name="Сохранить подключение")
+        assert primary.bounding_box()["width"] < dialog.bounding_box()["width"] - 95
+        mockup(page, width, theme, "yandex-mail")
+        page.keyboard.press("Escape")
+        expect(yandex).to_be_focused()
 
         override["provider"] = "mailru_mail"
         gmail.get_by_role("button").press("Enter")
         expect(dialog).to_contain_text("Сервис недоступен")
         page.keyboard.press("Escape")
-        expect(gmail.locator("[data-connector-attention-action]")).to_be_focused()
+        expect(gmail.locator("[data-source-connect]")).to_be_focused()
         override.clear()
 
         gmail.get_by_role("button").press("Enter")
         expect(dialog).to_contain_text("Account-gmail")
+        expect(dialog.locator('a[href*="accounts.google.com/o/oauth2"]')).to_have_count(0)
         expect(dialog).not_to_contain_text("Account-mailru")
         dialog.get_by_role("button", name="Проверить вход по IMAP").click()
         expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
@@ -127,6 +152,6 @@ def test_mail_tiles_and_scoped_result(width, theme):
         expect(page.locator("[data-connectors-attention]")).to_be_hidden()
         expect(gmail.get_by_role("button")).to_be_focused()
         expect(mailru.locator(".settings-connector-pill")).to_contain_text("Подключено")
-        assert requests == ["custom_mail", "gmail", "gmail", "gmail"]
+        assert requests == ["custom_mail", "yandex_mail", "gmail", "gmail", "gmail"]
         assert page.url == URL + "#add-email-account"
         browser.close()

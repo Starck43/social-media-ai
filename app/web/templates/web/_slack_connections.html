@@ -11,15 +11,15 @@
 <article class="settings-connector-subcard mt-3" data-slack-connection="{{ row.id }}" data-slack-usable-state="{{ usable }}">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-xs font-semibold text-slate-900 dark:text-slate-100">{{ row.hostname or row.label }}</h3>
-        {% if row.namespace %}<span class="font-mono text-xs text-slate-600 dark:text-slate-400">{{ row.namespace }}</span>{% endif %}
+        {% if row.namespace and not settings_dialog|default(false) %}<span class="font-mono text-xs text-slate-600 dark:text-slate-400">{{ row.namespace }}</span>{% endif %}
     </div>
     <p class="mt-1.5 text-xs" role="status">
         {% if usable == 'disabled' %}Отключено{% elif usable == 'connected' %}Доступ активен · каналов: {{ row.resources|default([])|length }}{% elif usable == 'reauth' %}{% if row.token_expired|default(false) %}Срок действия токена истёк — требуется повторная авторизация{% else %}Требуется повторная авторизация{% endif %}{% elif row.state|default('') == 'verified' and not row.transport_enabled|default(false) %}Авторизация сохранена, но транспорт Slack на сервере не активен · каналов: {{ row.resources|default([])|length }}{% else %}Авторизация сохранена · доступ не подтверждён{% endif %}
     </p>
-    {% if row.scopes|default([]) %}
+    {% if row.scopes|default([]) and not settings_dialog|default(false) %}
     <p class="mt-1 font-mono text-[11px] ui-muted">Права токена: {{ row.scopes|join(', ') }}</p>
     {% endif %}
-    {% if row.expires_at|default('') %}
+    {% if row.expires_at|default('') and not settings_dialog|default(false) %}
     <p class="mt-0.5 text-[11px] ui-muted">Срок токена: <time datetime="{{ row.expires_at }}">{{ row.expires_at }}</time></p>
     {% endif %}
     {% if row.is_active and workspace_connection_write|default(false) %}

@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+import pytest
 from bs4 import BeautifulSoup
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
@@ -13,7 +14,8 @@ from tests.shared.settings_layout_fixtures import context, environment
 __source_only__ = True
 
 
-def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch):
+@pytest.mark.parametrize("settings_surface", [False, True])
+def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, settings_surface):
     from app.models.managers.user_credential_manager import user_credentials
     from app.models.managers.workspace_connection_manager import workspace_connections
     from app.services.social import connections
@@ -62,13 +64,16 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch):
     monkeypatch.setattr(web, "render", render)
 
     def fetch(key, tenant=None):
+        headers = [(b"x-source-connect", key.encode())]
+        if settings_surface:
+            headers.append((b"x-connector-surface", b"settings"))
         request = Request(
             dict(
                 type="http",
                 app=NS(state=NS()),
                 path="/web/settings",
                 query_string=b"tab=connections",
-                headers=[(b"x-source-connect", key.encode())],
+                headers=headers,
             )
         )
         request.state.web_user = NS(id=11, is_active=True, username="Test")
@@ -94,6 +99,8 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch):
         assert {r["data-workspace-connection"] for r in doc.select("[data-workspace-connection]")} == accounts
         forms = {f["value"] for f in doc.select("form [name=provider_id]")}
         assert forms == ({key} if key != "email" else {"gmail", "yandex_mail", "mailru_mail", "custom_mail"})
+        if key == "gmail":
+            assert not doc.select('a[href*="accounts.google.com/o/oauth2"]')
     rows[2]["state"] = "verified"
     assert fetch("gmail")[1].section["data-service-state"] == "connected"
     assert fetch("email")[1].section["data-service-state"] == "renew"
@@ -121,3 +128,47 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch):
         assert result.status_code == 200 and denied.section["data-service-state"] == "unavailable"
         assert not denied.select("form, [data-workspace-connection], [data-connector-attention-action]")
         assert "Недоступно" in denied.get_text() and "Mailbox-" not in denied.get_text()
+
+
+@pytest.mark.parametrize(
+    "view,allowed,visible,stored,expected,caption",
+    [
+        (True, True, True, "verified", "connected", "Подключено"),
+        (True, True, True, "unverified", "saved", "Доступ не подтверждён"),
+        (True, True, True, "reauth", "renew", "Нужен повторный вход"),
+        (True, True, False, "verified", "add", "Не подключён"),
+        (True, False, True, "verified", "unavailable", "Недоступно"),
+        (False, True, True, "verified", "unavailable", "Недоступно"),
+    ],
+)
+def test_onec_catalog_uses_only_available_owned_state(monkeypatch, view, allowed, visible, stored, expected, caption):
+    from app.integrations.onec.connections import OneCConnectionService
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.web.settings_connector_cards import onec_tile_state
+
+    owned = AsyncMock(return_value=[dict(is_active=True, state=stored)])
+    if not allowed:
+        owned.side_effect = ConnectionDenied()
+    monkeypatch.setattr(OneCConnectionService, "list_for_actor", owned)
+    state = asyncio.run(
+        onec_tile_state(
+            tenant_id=7,
+            actor_id=9,
+            rows=[dict(provider_id="onec", is_active=visible), dict(provider_id="gmail", is_active=True)],
+            can_view=view,
+            can_write=True,
+        )
+    )
+    assert state == expected
+    if view and visible:
+        owned.assert_awaited_once_with(tenant_id=7, actor_id=9)
+    else:
+        owned.assert_not_awaited()
+
+    ctx = context("connections")
+    ctx["connections"] = [dict(ctx["connections"][0], platform="onec", title="1С", tile_state=state, status=None)]
+    tile = BeautifulSoup(environment().get_template("web/settings.html").render(**ctx), "html.parser").select_one(
+        "#conn-ws-onec"
+    )
+    assert tile.select_one(".settings-connector-pill").get_text(strip=True) == caption
+    assert ("settings-connector-card--active" in tile["class"]) == (state == "connected")

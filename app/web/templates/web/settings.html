@@ -211,7 +211,10 @@
                 {% set category_map = {'vk': 'social', 'telegram': 'social', 'max': 'social', 'slack': 'social', 'email': 'mail', 'yandex_disk': 'drive', 'mailru_cloud': 'drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
                 {% set category_labels = {'social': 'Соцсети и чаты', 'mail': 'Почта', 'drive': 'Диски', 'calendar': 'Календари', 'erp_local': 'ERP и локальные'} %}
                 {% set groups = namespace(attention=[], catalog=[], categories=[]) %}
-                <div class="settings-connectors" data-connectors>
+                <div class="settings-connectors" data-connectors
+                     {% if request is defined and request.state|default(none) and request.state.web_user|default(none) and request.state.tenant_id|default(none) %}
+                     data-connector-workspace="{{ request.state.tenant_id }}" data-connector-user="{{ request.state.web_user.id }}"{% endif %}>
+                    <template data-settings-connector-return>{% for f in flashes if f.kind in ('error', 'warning', 'info') %}<p role="{{ 'alert' if f.kind == 'error' else 'status' }}">{{ f.text }}</p>{% endfor %}</template>
                     {% for card in connections %}
                         {% set card_key = card.card_key|default(card.platform) %}
                         {% set card_plan_allowed = card.plan_allowed|default(true) %}
@@ -224,7 +227,7 @@
                         {% set cal_verified_count = ns_ws.gcal_verified if card.platform == 'google_calendar' else (ns_ws.ycal_verified if card.platform == 'yandex_calendar' else 0) %}
                         {% set slack_verified_count = ns_ws.slack_connected if card.platform == 'slack' else 0 %}
                         {% set max_active = card.platform == 'max' and workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'max')|selectattr('is_active')|selectattr('state', 'equalto', 'verified')|list|length %}
-                        {% set card_is_active = (card_plan_allowed and (max_active or (card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or (disk_active_count and (card.platform != 'mailru_cloud' or ns_ws.mailru_verified == disk_active_count)) or cal_verified_count > 0 or slack_verified_count > 0)) %}
+                        {% set card_is_active = (card_plan_allowed and (max_active or (card.platform == 'onec' and card.tile_state|default('') == 'connected') or (card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or (disk_active_count and (card.platform != 'mailru_cloud' or ns_ws.mailru_verified == disk_active_count)) or cal_verified_count > 0 or slack_verified_count > 0)) %}
                         {% set saved = card_is_active or disk_active_count or (card.platform == 'yandex_disk' and ns_ws.yandex_active) or (card.platform == 'google_calendar' and ns_ws.gcal_active) or (card.platform == 'yandex_calendar' and ns_ws.ycal_active) or (card.platform == 'slack' and (ns_ws.slack_saved or ns_ws.slack_reauth)) or (card.platform in ('telegram', 'vk') and card.status is defined and card.status and card.status.state == 'reauth') %}
                         {% set can_add = (card.platform == 'vk' and card.status is defined and card.status and card.status.can_connect|default(false)) or (card.platform == 'telegram' and perms and perms.can('source', 'view')) or (workspace_connection_write|default(false) and card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec', 'max')) or (calendar_can_create|default(false) and (card.platform == 'yandex_calendar' or (card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false)))) %}
                         {# Missing, blocked and owner-only states are not action items. Use the
@@ -259,221 +262,6 @@
                                  data-plan-allowed="{{ 'true' if card_plan_allowed else 'false' }}"
                                  aria-labelledby="conn-{{ card_key }}">
                             {% include 'web/_settings_connector_header.html' %}
-                            <div class="settings-connector-body" id="conn-body-{{ card_key }}" hidden>
-                                {% if card.platform == 'vk' and vk_history_workspace|default(false) %}
-                                    {% if vk_history_active %}
-                                        <form method="post" action="/settings/vk-history/disable" class="settings-connector-quickbar mt-3">
-                                            <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                            <input type="hidden" name="tenant_id" value="{{ vk_history_workspace }}">
-                                            <button class="ui-control settings-connector-btn">Отключить переписку в этом пространстве</button>
-                                        </form>
-                                    {% endif %}
-                                    {% if card_plan_allowed and workspace_connection_write and card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified') %}
-                                        <details class="settings-connector-drawer mt-3">
-                                            <summary class="settings-connector-summary">Переписка ВКонтакте</summary>
-                                            <p class="settings-connector-hint mt-3">Проверим доступ к диалогу с собой и списку бесед. Задачи в этом пространстве смогут читать даты, участников и статус прочтения ваших сообщений. Тексты и вложения не сохраняются.</p>
-                                            <form method="post" action="/settings/vk-history/enable" class="mt-3">
-                                                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                                <input type="hidden" name="tenant_id" value="{{ vk_history_workspace }}">
-                                                <button class="ui-control settings-connector-btn">{{ 'Проверить и обновить доступ' if vk_history_active else 'Проверить и подключить переписку' }}</button>
-                                            </form>
-                                        </details>
-                                    {% endif %}
-                                {% endif %}
-                                {% if not card_plan_allowed %}
-                                    <div class="settings-connector-plan-gate mt-3" role="status" data-plan-gated="{{ card.platform }}">
-                                        <div class="settings-connector-plan-gate-inner">
-                                            <div class="min-w-0 flex-1">
-                                                <p class="font-semibold text-rose-800 dark:text-rose-200">Ограничено тарифом пространства</p>
-                                                <p class="mt-1 text-xs leading-relaxed">{{ card.unavailable_reason|default('Недостаточно прав тарифа для подключения этого коннектора.') }}</p>
-                                            </div>
-                                            {% if card.platform == 'telegram' %}
-                                            <a href="/web/settings/telegram-accounts" class="settings-connector-btn">Управление доступом Telegram</a>
-                                            {% endif %}
-                                            <a href="/web/settings?tab=tariff" class="settings-connector-btn settings-connector-btn--primary shrink-0">Тариф и лимиты</a>
-                                        </div>
-                                    </div>
-                                {% else %}
-                                    {% if attention_reason %}
-                                    <div data-connector-action-slot></div>
-                                    {% elif (saved or can_add) and card.platform != 'telegram' %}
-                                    <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog" data-source-connect="{{ card_key }}">
-                                        {% if saved %}Проверить подключение{% elif card.platform == 'vk' %}Подключить в 1 клик{% else %}Подключить{% endif %}
-                                    </button>
-                                    {% endif %}
-                                    {% if card.status is defined and card.status and card.status.detail|default('') and card.platform in ('vk', 'telegram') %}
-                                        <p class="settings-connector-hint mt-3">{% if card.platform == 'telegram' and card.status.state == 'runtime_disabled' %}Можно подготовить подключение. Пока личный сбор выключен, история не загружается.{% elif card.platform == 'telegram' %}Подключите аккаунт, разрешите доступ в пространстве и подтвердите чтение истории для нужного источника.{% else %}{{ card.status.detail }}{% endif %}</p>
-                                    {% endif %}
-
-                                    {# Quick connect primary actions — clean 1-click surface #}
-                                    {% if card.platform == 'onec' %}
-                                        <div class="settings-connector-quickbar mt-4">
-                                            <div class="settings-connector-actions">
-                                                <a class="settings-connector-btn settings-connector-btn--primary" href="/web/settings/onec">Настроить 1С</a>
-                                            </div>
-                                            <span class="text-xs ui-muted">OData и разрешённые хосты</span>
-                                        </div>
-                                    {% elif card.platform == 'telegram' %}
-                                        {% if can_add %}
-                                        <div class="settings-connector-actions mt-3">
-                                            <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog" data-source-connect="telegram">Войти или выбрать аккаунт</button>
-                                        </div>
-                                        {% endif %}
-                                        <details class="settings-connector-drawer mt-3">
-                                            <summary class="settings-connector-summary">Управление доступом</summary>
-                                            <div class="settings-connector-actions">
-                                                <a href="/web/settings/telegram-accounts" class="ui-button">Мои аккаунты Telegram</a>
-                                                <a href="/web/settings/telegram-accounts/workspace" class="ui-button">Доступ в пространстве</a>
-                                            </div>
-                                        </details>
-                                    {% elif card.is_oauth and card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified') %}
-                                        <div class="settings-connector-quickbar mt-4">
-                                            <div class="settings-connector-actions">
-                                                <a href="/connections/{{ card.platform }}/authorize"
-                                                   class="ui-control settings-connector-btn">
-                                                    Обновить доступ
-                                                </a>
-                                                {% if card.platform == 'vk' %}
-                                                    <form method="post" action="/connections/{{ card.platform }}/disconnect" class="inline">
-                                                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                                        <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
-                                                    </form>
-                                                {% endif %}
-                                            </div>
-                                        </div>
-                                    {% endif %}
-
-                                    {% set manage_inline = (saved or can_add) and card.platform in ('yandex_disk', 'mailru_cloud', 'google_calendar', 'yandex_calendar', 'slack') %}
-                                    {% if manage_inline %}
-                                    <details class="settings-connector-drawer mt-3">
-                                        <summary class="settings-connector-summary">Дополнительно</summary>
-                                    {% endif %}
-                                    {% if card.platform == 'yandex_disk' %}
-                                        {% include 'web/_yandex_disk_connections.html' %}
-                                    {% elif card.platform == 'mailru_cloud' %}
-                                        {% include 'web/_mailru_cloud_connections.html' %}
-                                    {% elif card.platform == 'google_calendar' %}
-                                        {% include 'web/_google_calendar_connections.html' %}
-                                    {% elif card.platform == 'yandex_calendar' %}
-                                        {% include 'web/_yandex_calendar_connections.html' %}
-                                    {% elif card.platform == 'slack' %}
-                                        {% include 'web/_slack_connections.html' %}
-                                    {% elif card.platform == 'local_gateway' %}
-                                        <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-4" role="status">
-                                            <p class="text-xs leading-relaxed ui-muted">
-                                                <strong class="text-slate-700 dark:text-slate-200">Подключение с компьютера:</strong>
-                                                веб-сопряжение и старый ключ пока недоступны — используется приложение macOS/Windows с mTLS.
-                                            </p>
-                                        </div>
-                                    {% elif card.platform not in ('vk', 'telegram', 'onec', 'local_gateway') %}
-                                        <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-4" role="status">
-                                            <p class="text-xs leading-relaxed ui-muted">
-                                                Подключение этого сервиса пока недоступно.
-                                            </p>
-                                        </div>
-                                    {% endif %}
-
-                                    {% if manage_inline %}</details>{% endif %}
-                                    {% if card.platform not in ('vk', 'telegram') and card.rows %}
-                                    <details class="settings-connector-drawer settings-connector-drawer--dashed mt-3 text-xs">
-                                        <summary class="settings-connector-summary">Старые личные ключи (не подключения пространства)</summary>
-                                        <div class="mt-2.5 space-y-2">
-                                            {% for row in card.rows %}
-                                            <div class="flex flex-wrap items-center justify-between gap-2">
-                                                <span>{{ row.label or row.kind }} · {{ 'активен' if row.is_active else 'отключён' }}</span>
-                                                {% if row.is_active %}
-                                                <form method="post" action="/web/settings/credentials/{{ row.id }}/disable">
-                                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                                    <button class="ui-control settings-connector-btn">Отключить старый ключ</button>
-                                                </form>
-                                                {% endif %}
-                                            </div>
-                                            {% endfor %}
-                                        </div>
-                                    </details>
-                                    {% endif %}
-
-                                    {% if card.manual_kinds and card.platform != 'local_gateway' %}
-                                        <details class="settings-connector-drawer settings-connector-drawer--dashed mt-3">
-                                            <summary class="settings-connector-summary">
-                                                Дополнительные настройки и ручной ключ
-                                            </summary>
-                                            <div class="mt-3 space-y-3">
-                                                {% if card.manual_hint %}
-                                                    <p class="text-xs leading-relaxed text-slate-600 dark:text-slate-400">{{ card.manual_hint }}</p>
-                                                {% endif %}
-                                                {% for row in card.rows %}
-                                                    <div class="settings-key-row flex items-center justify-between gap-3 px-3 py-2">
-                                                        <span class="truncate text-xs text-slate-700 dark:text-slate-300">
-                                                            {{ row.label or row.kind }}
-                                                            <span class="ml-1 font-mono text-slate-600 dark:text-slate-400">{{ row.kind }}</span>
-                                                        </span>
-                                                        {% if row.is_active %}
-                                                            <form method="post" action="/web/settings/credentials/{{ row.id }}/disable" class="inline">
-                                                                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                                                <button class="text-xs text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300">Отключить</button>
-                                                            </form>
-                                                        {% else %}
-                                                            <span class="shrink-0 text-xs text-slate-600 dark:text-slate-400">отключён</span>
-                                                        {% endif %}
-                                                    </div>
-                                                {% endfor %}
-                                                <form method="post" action="/web/settings/credentials" class="space-y-3">
-                                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                                    {% if card.manual_kinds | length > 1 %}
-                                                        {% set kind_options = [] %}
-                                                        {% for kind, label in card.manual_kinds %}
-                                                        {% set _ = kind_options.append((card.platform ~ '::' ~ kind, label, '')) %}
-                                                        {% endfor %}
-                                                        {{ popover_select('kind', 'credential-kind-' ~ card.platform, kind_options, current=card.platform ~ '::' ~ card.manual_kinds[0][0], placeholder='Выберите тип ключа', allow_empty=false, label='Тип ключа ' ~ card.title) }}
-                                                    {% else %}
-                                                        <input type="hidden" name="kind" value="{{ card.platform }}::{{ card.manual_kinds[0][0] }}">
-                                                    {% endif %}
-                                                    <textarea name="secret" required rows="2"
-                                                              class="settings-key-input w-full px-3 py-2 font-mono text-xs outline-none"
-                                                              placeholder="Токен или содержимое файла сессии"></textarea>
-                                                    <div class="flex flex-wrap items-center justify-between gap-2">
-                                                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Хранится зашифрованным и больше не показывается.</p>
-                                                        <button class="ui-control settings-connector-btn">Сохранить ключ</button>
-                                                    </div>
-                                                </form>
-                                            </div>
-                                        </details>
-                                    {% endif %}
-                                {% endif %}
-
-                                {% if card.details is defined and card.details and card.platform not in ('email', 'local_gateway') %}
-                                    {# Catalog facts kept collapsed in a clean footer strip, matching progressive-disclosure design. #}
-                                    <details class="settings-connector-drawer settings-connector-tech mt-3 text-xs">
-                                        <summary class="settings-connector-summary settings-connector-summary--tech">
-                                            Технические детали
-                                        </summary>
-                                        {% if card.platform == 'yandex_disk' %}<p class="mt-2 ui-muted">Старые данные источника не являются проверенным подключением Диска.</p>{% endif %}
-                                    {% if card.platform != 'telegram' and card.details is defined and card.details %}
-                                        {% set boundary_ru = {'cloud': 'Облако', 'company': 'Контур компании', 'local_only': 'Локально'}.get(card.details.data_boundary|default('cloud'), card.details.data_boundary|default('')) %}
-                                        <div class="settings-connector-proto">
-                                            {{ card.details.auth_protocol|default('') }}{% if boundary_ru %} · {{ boundary_ru }}{% endif %}
-                                        </div>
-                                    {% endif %}
-                                        <dl class="settings-connector-dl mt-2 text-slate-600 dark:text-slate-400">
-                                            <div class="settings-connector-dl-row"><dt>Категория:</dt><dd>{{ card.details.category_label }}</dd></div>
-                                            {% if card.details.api_base_url|default('') %}
-                                                <div class="settings-connector-dl-row"><dt>API:</dt><dd class="font-mono">{{ card.details.api_base_url }}</dd></div>
-                                            {% endif %}
-                                            {% if card.details.credential_owner %}
-                                                <div class="settings-connector-dl-row"><dt>Чей ключ:</dt><dd>{{ card.details.credential_owner }}</dd></div>
-                                            {% endif %}
-                                            {% if card.details.mounted_folders %}
-                                                <div class="settings-connector-dl-row">
-                                                    <dt>Папки:</dt>
-                                                    <dd class="font-mono">{{ card.details.mounted_folders | join(' · ') }}</dd>
-                                                </div>
-                                            {% endif %}
-                                            <div class="settings-connector-dl-row"><dt>Диагностика:</dt><dd>{{ card.details.health_diagnostic }}</dd></div>
-                                        </dl>
-                                    </details>
-                                {% endif %}
-                            </div>
                         </section>
                         {% endif %}
                         {% endset %}
@@ -524,20 +312,6 @@
                             {% if not connections %}<p class="ui-muted">Нет доступных сервисов.</p>{% endif %}
                         </div>
                     </section>
-                    {% if historical_mail_keys|default([]) %}
-                    <details class="settings-connector-drawer">
-                        <summary class="settings-connector-summary">Старые личные ключи почты</summary>
-                        {% for row in historical_mail_keys %}
-                        <div class="settings-mail-account">
-                            <span>{{ row.label or row.kind }} · {{ 'активен' if row.is_active else 'отключён' }}</span>
-                            {% if row.is_active %}<form method="post" action="/web/settings/credentials/{{ row.id }}/disable">
-                                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                <button class="ui-button ui-button-quiet">Отключить</button>
-                            </form>{% endif %}
-                        </div>
-                        {% endfor %}
-                    </details>
-                    {% endif %}
                 </div>
             {% endif %}
         </div>

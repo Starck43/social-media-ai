@@ -558,6 +558,21 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
         assert mark is not None and mark.get("aria-hidden") == "true"
         assert mark.find("svg", recursive=False) is not None
 
+    assert not page.select_one("[data-connector-platform] form")
+    assert "Авторизация сохранена (1)" in html
+    html = "".join(
+        settings_env()
+        .get_template("web/_source_connect_card.html")
+        .render(
+            **ctx,
+            card={**item, "plan_allowed": True},
+            source_connect=item["platform"],
+            settings_dialog=True,
+            service_state="saved" if item["platform"] == "slack" else "renew",
+        )
+        for item in ctx["connections"]
+    )
+
     # Google Calendar start form + in-place renewal form bound to connection_id=71 & immutable calendar_id
     assert 'action="/web/settings/calendar-connections/google/start"' in html
     assert 'data-calendar-renew="71" open' in html
@@ -586,13 +601,12 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
     for chunk in pwd_parts[1:]:
         assert "value=" not in chunk.split(">", 1)[0]
 
-    # Slack saved (no transport) renders amber saved badge + scopes + expires_at, NOT green "Подключено"
-    assert "Авторизация сохранена (1)" in html
+    # A saved grant is not a verified transport; diagnostic metadata stays out of Settings.
     assert "транспорт Slack на сервере не активен" in html
-    assert "channels:read" in html
-    assert "2026-06-01T14:00:00+00:00" in html
+    assert "channels:read" not in html
+    assert "2026-06-01T14:00:00+00:00" not in html
     assert "acme.slack.com" in html
-    assert "T01ACME" in html
+    assert "T01ACME" not in html
     assert 'action="/web/settings/slack-connections/91/channels"' in html
     assert 'value="C01GENERAL, G02OPS"' in html
     assert 'action="/web/settings/slack-connections/91/disconnect"' in html
@@ -616,6 +630,18 @@ def test_settings_hides_google_calendar_form_when_oauth_unconfigured():
     ]
     ctx.update(google_calendar_oauth_configured=False, calendar_can_create=True)
     html = settings_env().get_template("web/settings.html").render(**ctx)
+    assert "/web/settings/calendar-connections/google/start" not in html
+    html = (
+        settings_env()
+        .get_template("web/_source_connect_card.html")
+        .render(
+            **ctx,
+            card={**ctx["connections"][0], "plan_allowed": True},
+            source_connect="google_calendar",
+            settings_dialog=True,
+            service_state="unavailable",
+        )
+    )
     assert "/web/settings/calendar-connections/google/start" not in html
     assert "Google Calendar пока не настроен администратором" in html
 

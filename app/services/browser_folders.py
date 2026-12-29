@@ -37,10 +37,10 @@ async def _actor(session, tenant_id, user_id):
 
 async def _compatible(session, row, identity) -> bool:
     from app.services.task_editor_drafts import read_draft
-    from app.services.workspace.task_hub import may_edit_plan
+    from app.services.workspace.task_hub import OPEN_STATUSES, may_edit_plan
     from app.web.task_editor import read_editor_plan
 
-    if not await may_edit_plan(session, row, identity):
+    if row.status not in OPEN_STATUSES or not await may_edit_plan(session, row, identity):
         return False
     # A private Documents draft is sufficient. It never authorizes an automated run.
     plan, _ = await read_editor_plan(session, row, identity=identity, detail=True)

@@ -144,3 +144,129 @@ def test_scoped_card_preserves_edits_cancel_and_grant_selection(width, theme, dr
         expect(title).to_have_value("Новое название")
         assert len(page.context.pages) == 1 and progress.calls == ["start", "complete"] and not unexpected
         browser.close()
+
+
+@pytest.mark.parametrize("hold", ["permission", "start"])
+def test_offline_during_preparation_fences_late_authorization_and_lease(hold):
+    with workspace() as (context, server):
+        page = context.new_page()
+        page.goto(PAGE)
+        page.get_by_text("Open", exact=True).click()
+        page.evaluate(
+            """async boundary => {
+            await write('delayed.txt', 'keep local');
+            window.traversals = 0;
+            const entries = FileSystemDirectoryHandle.prototype.entries;
+            FileSystemDirectoryHandle.prototype.entries = function () {
+                window.traversals++;
+                return entries.call(this);
+            };
+            const delay = () => new Promise(resolve => { window.proceed = resolve; });
+            if (boundary === 'permission') {
+                const request = FileSystemHandle.prototype.requestPermission;
+                FileSystemHandle.prototype.requestPermission = async function (permission) {
+                    await delay();
+                    return request.call(this, permission);
+                };
+            } else {
+                const send = window.fetch;
+                window.fetch = async (...args) => {
+                    const response = await send(...args);
+                    if (args[0] === '/web/browser-folders/start' && !window.proceed) await delay();
+                    return response;
+                };
+            }
+        }""",
+            hold,
+        )
+        page.locator("[data-bf=choose]").click()
+        page.wait_for_function("typeof window.proceed === 'function'")
+        page.evaluate("""() => {
+            window.dispatchEvent(new Event('offline'));
+            window.dispatchEvent(new Event('online'));
+            window.proceed();
+        }""")
+        expect(page.locator("[data-bf=notice]")).to_contain_text("Нет связи")
+        assert page.evaluate("[window.traversals, window.reads]") == [0, []]
+        if hold == "permission":
+            assert server.calls == [] and server.row is None
+        else:
+            assert server.calls == ["start", "pause"]
+            assert server.row["state"] == "paused" and server.row["processed"] == 0
+            page.locator("[data-bf=scan]").click()
+            expect(page.locator("[data-bf=progress]")).to_contain_text("Индекс готов")
+            assert server.starts == [server.row["folder_id"]] * 2
+            assert page.evaluate("window.reads") == ["delayed.txt"]
+
+
+def test_personal_cleanup_fences_restored_access_and_erases_only_the_local_orphan():
+    with workspace() as (context, server):
+        page = context.new_page()
+        page.goto(PAGE)
+        page.get_by_text("Open", exact=True).click()
+        page.evaluate("""async () => {
+            const root = await navigator.storage.getDirectory();
+            const privateRoot = await root.getDirectoryHandle("private-folder", {create:true});
+            const handle = await privateRoot.getFileHandle('private.txt', {create:true});
+            const writer = await handle.createWritable();
+            await writer.write("local document");
+            await writer.close();
+            window.showDirectoryPicker = async () => privateRoot;
+        }""")
+        page.locator("[data-bf=choose]").click()
+        expect(page.locator("[data-bf=progress]")).to_contain_text("Индекс готов")
+        expect(page.locator("[data-bf=folder-name]")).to_have_text("private-folder")
+        page.keyboard.press("Escape")
+        folder_id = server.row["folder_id"]
+        visible = [server.row]
+        viewer = dict(server.viewer)
+        requests = []
+
+        def personal_status(route):
+            requests.append(route.request.url)
+            assert route.request.method == "GET" and route.request.url == ORIGIN + "/web/browser-folders/status"
+            return route.fulfill(json={**viewer, "items": visible, "can_start": True})
+
+        page.route("**/web/browser-folders/**", personal_status)
+        page.evaluate("""() => {
+            window.inspectIndex = async () => {
+                const db = await FolderDeviceGrants.open("browser-folders:11:22");
+                const count = store => new Promise(resolve => {
+                    const request = db.transaction(store).objectStore(store).count();
+                    request.onsuccess = () => resolve(request.result);
+                });
+                try { return await Promise.all([count("folders"),count("files")]); }
+                finally { db.close(); }
+            };
+            BrowserFolders.open();
+        }""")
+        expect(page.locator("[data-bf=choose]")).to_be_enabled()
+        expect(page.locator("[data-bf=folders] button")).to_have_count(0)
+        assert page.evaluate("window.inspectIndex()") == [1, 1]
+        visible.clear()
+        viewer["tenant_id"] += 1
+        page.locator("[data-bf=reload]").click()
+        expect(page.locator("[data-bf=notice]")).to_contain_text("изменился доступ")
+        expect(page.locator("[data-bf=folders] button")).to_have_count(0)
+        viewer.update(server.viewer)
+        page.locator("[data-bf=reload]").click()
+        expect(page.locator("[data-bf=folder-name]")).to_contain_text("Недоступная папка")
+        expect(page.locator("[data-bf=scan]")).to_be_hidden()
+        expect(page.locator("[data-bf=search]")).to_be_hidden()
+        body = page.locator("[data-browser-body]").text_content()
+        assert all(secret not in body for secret in ("private-folder", "private.txt", "local document", "Задача №7"))
+        page.locator("[data-bf=remove]").click()
+        # A late restoration must prevent the stale anonymous control from deleting an authorized record.
+        visible.append(server.row)
+        page.locator("[data-confirm-accept]").click()
+        expect(page.locator("[data-bf=notice]")).to_contain_text("Запись папки изменилась")
+        assert page.evaluate("window.inspectIndex()") == [1, 1]
+        visible.clear()
+        page.locator("[data-bf=reload]").click()
+        page.locator("[data-bf=folders] button").click()
+        page.locator("[data-bf=remove]").click()
+        page.locator("[data-confirm-accept]").click()
+        expect(page.locator("[data-bf=notice]")).to_contain_text("Папка удалена")
+        assert page.evaluate("window.inspectIndex()") == [0, 0]
+        assert requests and server.row["folder_id"] == folder_id
+        assert server.calls == ["start", "complete"] and page.evaluate("window.reads") == ["private.txt"]

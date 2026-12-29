@@ -12,7 +12,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
     const storage = 'Не удалось открыть локальные данные. Проверьте свободное место и разрешения сайта.';
     let db, selected, active, insert;
     let attached = false, scanning = false, invalid = false, canStart = false;
-    let version = 0;
+    let version = 0, preparation = 0;
 
     class Notice extends Error {}
     class FolderLimit extends Notice {}
@@ -85,7 +85,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         const data = await api(task ? 'status?task_id=' + task : 'status');
         if (invalid || data.user_id !== viewer.user_id || data.tenant_id !== viewer.tenant_id) throw new Notice(unavailable);
         canStart = data.can_start === true;
-        return data.items.filter(row => row.task_id === task);
+        return data.items;
     }
     function clearSearch() {
         version++;
@@ -136,13 +136,8 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         canStart = false;
         notify('');
         try {
-            const {rows, local} = await withRegistry(snapshot);
-            for (const root of local) {
-                if (!rows.some(row => row.folder_id === root.id && row.task_id === root.task_id)) {
-                    rows.push({folder_id: root.id, task_id: task, state: 'orphan', pending: root.pending});
-                }
-            }
-            for (const row of rows) {
+            const {rows, local, orphans} = await withRegistry(snapshot);
+            for (const row of [...rows, ...orphans]) {
                 const item = row.state === 'orphan' ? null :
                     local.find(root => root.id === row.folder_id && root.task_id === row.task_id);
                 const missing = row.state === 'orphan' ? 'Недоступная папка' : 'Другой браузер';
@@ -266,8 +261,15 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         return navigator.locks.request(db.name, callback);
     }
     async function snapshot() {
-        const rows = await status();
-        const local = (await transaction('readonly', store => store.getAll())).filter(root => root.task_id === task);
+        const visible = await status();
+        const roots = await transaction('readonly', store => store.getAll());
+        const rows = visible.filter(row => row.task_id === task);
+        const local = roots.filter(root => root.task_id === task);
+        // Personal status covers all authorized tasks. Offer only anonymous, local cleanup for
+        // missing task rows. Never include their handles, labels, task IDs or indexes in the view.
+        const orphans = roots.filter(root => (root.task_id === task || (task === null && !root.pending)) &&
+            !visible.some(row => row.folder_id === root.id)
+        ).map(root => ({folder_id: root.id, state: 'orphan', pending: root.pending, generation: root.generation}));
         // A positive observation settles an ambiguous start. A later absence must fence that UUID.
         for (const root of local) {
             if (root.pending && rows.some(row => row.folder_id === root.id && row.task_id === root.task_id)) {
@@ -275,17 +277,24 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
                 await transaction('readwrite', store => store.put(root));
             }
         }
-        return {rows, local};
+        return {rows, local, orphans};
     }
-    async function reserve(handle, previous) {
+    function checkStart(ticket) {
+        if (invalid || ticket !== preparation || !navigator.onLine) throw new Notice(unavailable);
+    }
+    async function reserve(handle, previous, ticket) {
+        checkStart(ticket);
         const {rows, local} = await snapshot();
+        checkStart(ticket);
         let existing;
         for (const root of local) {
             if (root.task_id !== task || (previous && previous.id !== root.id)) continue;
             const row = rows.find(item => item.folder_id === root.id && item.task_id === task);
             // Only an explicit new pick may retry an unresolved UUID without a visible row.
             if (!row && (previous || !root.pending)) continue;
-            if (!await device.same(root.handle, handle)) continue;
+            const same = await device.same(root.handle, handle);
+            checkStart(ticket);
+            if (!same) continue;
             if (row?.state === 'running') throw new Notice('Эту папку уже проверяют в другой вкладке.');
             existing = root;
             break;
@@ -293,7 +302,16 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         if (previous && previous.generation !== existing?.generation) throw new Notice(changed);
         const folder = {id: existing?.id || crypto.randomUUID(), handle, task_id: task, generation: crypto.randomUUID()};
         // Persist the first handle before start, even if permission was denied or the tab closes.
-        if (!existing) await transaction('readwrite', store => store.add({...folder, pending: true}));
+        if (!existing) {
+            await transaction('readwrite', store => store.add({...folder, pending: true}));
+            try {
+                checkStart(ticket);
+            } catch (error) {
+                // No start was sent, so this UUID cannot have acquired a server lease.
+                await transaction('readwrite', store => store.delete(folder.id));
+                throw error;
+            }
+        }
         const now = Date.now();
         let result;
         try {
@@ -309,9 +327,11 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         }
         const run = {folder, lease: result.lease, count: 0, entries: 0, files: new Map(), bytes: 0,
             skipped: 0, reused: 0, lastProgress: now, expires: now + 90000};
-        // Only a successful lease may replace a previous generation.
+        // A late response still owns a lease. Release it without opening or indexing files.
         try {
+            checkStart(ticket);
             await transaction('readwrite', store => store.put(folder));
+            checkStart(ticket);
         } catch (error) {
             await api('pause', folder, run).catch(() => {});
             throw error;
@@ -320,6 +340,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
     }
     async function scan(handle, previous) {
         if (invalid || !attached || scanning) return;
+        const ticket = preparation;
         scanning = true;
         busy(true);
         clearSearch();
@@ -327,13 +348,15 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         notify('Проверяем доступ…');
         let run, message;
         try {
+            checkStart(ticket);
             // Permission prompts must start in the click gesture, before lock or network waits.
             const granted = await device.request(handle).catch(error => {
                 if (error.name === 'NotAllowedError') return 'denied';
                 throw error;
             });
-            if (invalid) throw new Notice(unavailable);
-            run = await withRegistry(() => reserve(handle, previous));
+            checkStart(ticket);
+            run = await withRegistry(() => reserve(handle, previous, ticket));
+            checkStart(ticket);
             const {folder} = run;
             window.dispatchEvent(new Event('app:browser-folder-changed'));
             const interrupted = new Promise((_, reject) => { run.interrupt = reject; });
@@ -432,7 +455,9 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
                 const root = await transaction('readonly', roots => roots.get(folder.id));
                 if (folder.state === 'orphan') {
                     // Empty status cannot rule out a late first POST. Keep the only retry identity.
-                    if (row || root?.pending) throw new Notice(changed);
+                    if (invalid || row || !root || root.pending || root.generation !== folder.generation) {
+                        throw new Notice(changed);
+                    }
                 } else {
                     if (root?.generation !== folder.generation || row?.task_id !== folder.task_id) {
                         throw new Notice(changed);
@@ -585,6 +610,8 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
             return true;
         },
         interrupt(revoke = false) {
+            preparation++;
+            clearSearch();
             if (revoke) invalid = true;
             stop(revoke ? paused : unavailable);
         },

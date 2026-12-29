@@ -265,7 +265,8 @@ async def test_saved_folder_limit_serializes_last_slot(workspace):
         assert (await client.post(ROOT + "/start", data=form | {"folder_id": str(uuid4())})).status_code == 200
 
 
-async def test_new_manual_scan_requires_current_document_scope_and_no_cloud_run(workspace):
+@pytest.mark.parametrize("change", ["crm", "done", "cancelled"])
+async def test_new_manual_scan_requires_current_document_scope_and_no_cloud_run(workspace, change):
     from app.models.planner.task_run import TaskRun
 
     user, tenant_id = workspace.user, workspace.tenants[0].id
@@ -284,8 +285,19 @@ async def test_new_manual_scan_requires_current_document_scope_and_no_cloud_run(
         assert begun.status_code == 200
         active = form | {"lease": begun.json()["lease"], "processed": 1}
         assert (await client.post(ROOT + "/pause", data=active)).status_code == 200
-        with workspace.scope():
-            await save_draft(task.id, task.version, {"task_type": "crm"})
+        if change == "crm":
+            with workspace.scope():
+                await save_draft(task.id, task.version, {"task_type": "crm"})
+        else:
+            async with async_session_maker() as db, db.begin():
+                await db.execute(
+                    update(Task)
+                    .where(Task.id == task.id, Task.tenant_id == tenant_id)
+                    .values(status=change, completed_at=func.clock_timestamp() if change == "done" else None)
+                )
+        assert (await client.get(ROOT + "/status", params={"task_id": task.id})).json()["can_start"] is False
+        assert (await client.get(ROOT, params={"task_id": task.id})).status_code == 404
+        assert (await client.get(ROOT, params={"task_id": task.id, "folder_id": form["folder_id"]})).status_code == 303
         assert (await client.post(ROOT + "/start", data=form | {"folder_id": str(uuid4())})).status_code == 404
         resumed = (await client.post(ROOT + "/start", data=form)).json()
         assert resumed["processed"] == 1

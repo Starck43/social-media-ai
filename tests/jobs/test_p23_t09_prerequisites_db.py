@@ -506,3 +506,61 @@ async def test_manual_completion_cannot_reuse_run_before_linking(workspace, monk
     else:
         (admitted,) = await _runs(join)
         assert admitted.status == "pending"
+
+
+async def _approval(workspace):
+    task = await task_service.create(CreateTask(title="Additional approval"))
+    reference = await task_decision_service.propose(
+        task.id,
+        expected_version=task.version,
+        reviewer_id=workspace.user.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        reason="Review",
+    )
+    return task, reference
+
+
+async def test_finished_activation_cannot_cover_a_new_approval(workspace, monkeypatch):
+    plan, calls = await _mail(workspace, monkeypatch)
+    with workspace.scope():
+        before = await task_service.create(CreateTask(title="Before"))
+        branch = await _link(await _publish(plan), (before, {"requires": "success"}))
+        await task_service.complete(before.id, before.version)
+        await _confirm(branch)
+    await _tick(workspace)
+    (run,) = await _runs(branch)
+    assert await _dispatch(run) == "done" and calls == ["INBOX"]
+    with workspace.scope():
+        approval, reference = await _approval(workspace)
+        branch = await _link(
+            await task_service.get(branch.id),
+            (approval, {"requires": "accepted", "decision_id": int(reference.split(":")[1])}),
+        )
+        join = await _link(await _publish(plan), (branch, {"requires": "success"}))
+        preview = await activation_service.preview(join.id, "activate")
+        assert preview["reason"] != "ready"
+    await _tick(workspace)
+    assert not await _runs(join)
+
+
+async def test_join_excludes_waiting_scheduled_branch_before_cron(workspace):
+    plan = mail_plan(*await _connection(workspace))
+    scheduled = {**plan, "trigger": {"type": "schedule", "cron": "1 1 1 1 *", "timezone": "UTC"}}
+    with workspace.scope():
+        approval, reference = await _approval(workspace)
+        excluded = await _link(
+            await _publish(scheduled),
+            (approval, {"requires": "rejected", "decision_id": int(reference.split(":")[1])}),
+        )
+        complete = await task_service.create(CreateTask(title="Independent"))
+        join = await _link(
+            await _publish(plan), (excluded, {"requires": "success"}), (complete, {"requires": "success"})
+        )
+        await _confirm(excluded)
+        await _confirm(join)
+        await task_service.complete(complete.id, complete.version)
+        preview = await task_decision_service.preview(approval.id, reference, outcome="accepted")
+        await task_decision_service.decide(approval.id, confirmation=preview["confirmation"], reason="Reviewed")
+    await _tick(workspace)
+    (run,) = await _runs(join, excluded)
+    assert run.task_id == join.id

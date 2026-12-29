@@ -1,0 +1,490 @@
+/* Local indexes never enter the progress protocol. Only a reviewed excerpt can leave this page. */
+(() => {
+    'use strict';
+    const el = id => document.getElementById(id);
+    const page = document.querySelector('main').dataset;
+    const viewer = {user_id: Number(page.userId), tenant_id: Number(page.tenantId)};
+    const task = Number(page.taskId) || null;
+    const endpoint = '/web/browser-folders/';
+    const folders = new Map();
+    const permission = {mode: 'read'};
+    const unavailable = 'Нет связи или изменился доступ. Проверьте подключение и обновите страницу.';
+    const denied = 'Разрешите чтение папки в браузере и повторите попытку.';
+    const paused = 'Работа приостановлена. Сохранённые файлы будут использованы при продолжении.';
+    const limit = 'Достигнут предел проверки. Выберите папку меньшего размера.';
+    const storage = 'Не удалось открыть локальные данные. Проверьте свободное место и разрешения сайта.';
+    let db, selected, active;
+    let version = 0;
+
+    class Notice extends Error {}
+    function notify(text) { el('notice').textContent = text; }
+    function problem(error) {
+        if (error instanceof Notice) return error.message;
+        if (error.name === 'NotAllowedError' || error.name === 'SecurityError') return denied;
+        if (error.name === 'NotFoundError' || error.name === 'NotReadableError') {
+            return 'Папка или файл недоступны. Проверьте расположение и повторите попытку.';
+        }
+        return storage;
+    }
+
+    function connect() {
+        return new Promise((resolve, reject) => {
+            const request = indexedDB.open('browser-folders:' + page.userId + ':' + page.tenantId, 1);
+            request.onupgradeneeded = () => {
+                request.result.createObjectStore('folders', {keyPath: 'id'});
+                request.result.createObjectStore('files');
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    // Folder generation and files share a transaction. A resumed or forgotten folder fences old tabs.
+    function transaction(mode, callback) {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(['folders', 'files'], mode);
+            let result;
+            tx.oncomplete = () => resolve(result?.result);
+            tx.onabort = () => reject(tx.error || new Notice(paused));
+            result = callback(tx.objectStore('folders'), tx.objectStore('files'), tx);
+        });
+    }
+    function range(id) { return IDBKeyRange.bound([id], [id, []]); }
+    function write(run, callback) {
+        return transaction('readwrite', (roots, files, tx) => {
+            const request = roots.get(run.folder.id);
+            request.onsuccess = () => {
+                if (active !== run || run.stopped || Date.now() >= run.expires ||
+                    request.result?.generation !== run.folder.generation) {
+                    tx.abort();
+                    return;
+                }
+                callback(files);
+            };
+        });
+    }
+
+    async function api(action, folder, run) {
+        const options = {cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000)};
+        if (folder) {
+            const body = new URLSearchParams({...viewer, _csrf: page.csrf, folder_id: folder.id});
+            if (folder.task_id) body.set('task_id', folder.task_id);
+            if (run) {
+                body.set('lease', run.lease);
+                body.set('processed', run.count);
+            }
+            Object.assign(options, {method: 'POST', body});
+        }
+        try {
+            const response = await fetch(endpoint + action, options);
+            if (response.status === 429) throw new Notice('Сохранено 32 папки. Уберите одну, чтобы добавить новую.');
+            if (response.status === 409) {
+                throw new Notice('Проверка уже запущена или срок сеанса истёк. Проверьте статус через 90 секунд.');
+            }
+            if (!response.ok) throw new Notice(unavailable);
+            return await response.json();
+        } catch (error) {
+            throw error instanceof Notice ? error : new Notice(unavailable);
+        }
+    }
+    async function status() {
+        const data = await api('status');
+        if (data.user_id !== viewer.user_id || data.tenant_id !== viewer.tenant_id) throw new Notice(unavailable);
+        return data.items;
+    }
+    function clearSearch() {
+        version++;
+        el('results').replaceChildren();
+        el('matches').textContent = '';
+        el('query').value = '';
+    }
+    function busy(value) {
+        for (const id of ['choose', 'reload', 'scan', 'remove']) el(id).disabled = value;
+        for (const button of el('folders').children) button.disabled = value;
+    }
+    function show(folder) {
+        clearSearch();
+        selected = folder;
+        el('folder').hidden = !folder;
+        el('search').hidden = folder?.state !== 'complete' || !folder.handle;
+        if (!folder) return;
+        for (const button of el('folders').children) {
+            button.setAttribute('aria-pressed', String(button.value === folder.id));
+        }
+        el('folder-name').textContent = folder.name;
+        el('scope').textContent = folder.task_id ? 'Задача №' + folder.task_id : 'Личная папка';
+        const labels = {
+            complete: 'Индекс готов', paused: 'Приостановлено', running: 'Идёт проверка в другой вкладке'
+        };
+        el('progress').textContent = labels[folder.state] + ' · Обработано файлов: ' + folder.processed;
+        if (folder.state === 'orphan') {
+            el('scope').textContent = 'Можно удалить сохранённые данные из этого браузера.';
+            el('progress').textContent = 'Запись удалена или доступ к задаче закрыт.';
+        } else if (!folder.handle) {
+            el('progress').textContent += '. Откройте в том браузере, где выбрали папку, или выберите её заново.';
+        }
+        const sameTask = folder.task_id === task;
+        el('scan').hidden = !sameTask || !folder.handle || folder.state === 'running';
+        el('scan').textContent = folder.state === 'complete' ? 'Обновить индекс' : 'Продолжить';
+        el('original').hidden = sameTask || !folder.handle;
+        const params = new URLSearchParams({folder_id: folder.id});
+        if (folder.task_id) params.set('task_id', folder.task_id);
+        el('original').href = '/web/browser-folders?' + params;
+        el('remove').textContent = folder.handle || folder.state === 'orphan' ? 'Забыть папку' : 'Убрать запись';
+    }
+    async function refresh(id) {
+        busy(true);
+        show(null);
+        el('folders').replaceChildren();
+        folders.clear();
+        notify('');
+        try {
+            const rows = await status();
+            const local = await transaction('readonly', roots => roots.getAll());
+            for (const root of local) {
+                if (!rows.some(row => row.folder_id === root.id && row.task_id === root.task_id)) {
+                    rows.push({folder_id: root.id, state: 'orphan'});
+                }
+            }
+            for (const row of rows) {
+                const item = row.state === 'orphan' ? null :
+                    local.find(root => root.id === row.folder_id && root.task_id === row.task_id);
+                const missing = row.state === 'orphan' ? 'Недоступная папка' : 'Другой браузер';
+                const name = item ? (item.handle.name || 'Локальная папка') : missing + ' · ' + row.folder_id.slice(0, 8);
+                const folder = {...row, ...item, id: row.folder_id, name};
+                folders.set(folder.id, folder);
+                const button = document.createElement('button');
+                button.className = 'ui-button';
+                button.value = folder.id;
+                button.textContent = name;
+                button.onclick = () => { notify(''); show(folder); };
+                el('folders').append(button);
+            }
+            show(folders.get(id) || [...folders.values()].find(folder => folder.task_id === task) ||
+                folders.values().next().value);
+            if (id && !folders.has(id)) notify('Папка недоступна. Проверьте пространство или выберите её заново.');
+        } catch (error) {
+            notify(problem(error));
+        } finally {
+            busy(false);
+        }
+    }
+
+    function check(run) {
+        if (run.stopped || active !== run || Date.now() >= run.expires) throw new Notice(paused);
+    }
+    async function allowed(handle) {
+        if (await handle.queryPermission(permission) !== 'granted') throw new Notice(denied);
+    }
+    async function discover(run, handle, prefix = '', depth = 0) {
+        if (depth > 12) throw new Notice(limit);
+        for await (const [name, child] of handle.entries()) {
+            check(run);
+            run.lastProgress = Date.now();
+            if (++run.entries > 5000) throw new Notice(limit);
+            if (name.startsWith('.')) continue;
+            const path = prefix + name;
+            if (child.kind === 'directory') {
+                await discover(run, child, path + '/', depth + 1);
+            } else if (/\.(txt|md|csv|tsv|json|log|rst)$/i.test(name)) {
+                const file = await child.getFile();
+                check(run);
+                if (file.size > 512 * 1024) {
+                    run.skipped++;
+                    continue;
+                }
+                run.bytes += file.size;
+                if (run.files.size >= 1000 || run.bytes > 32 * 1024 * 1024) throw new Notice(limit);
+                run.files.set(path, file);
+            }
+            el('progress').textContent = 'Проверяем папку · Найдено файлов: ' + run.files.size;
+        }
+    }
+    async function index(run) {
+        const {id, handle} = run.folder;
+        await allowed(handle);
+        check(run);
+        await discover(run, handle);
+        check(run);
+        const keys = await transaction('readonly', (_, files) => files.getAllKeys(range(id)));
+        await write(run, files => {
+            for (const key of keys) if (!run.files.has(key[1])) files.delete(key);
+        });
+        const decoder = new TextDecoder('utf-8', {fatal: true});
+        for (const [path, file] of run.files) {
+            check(run);
+            const key = [id, path];
+            const cached = await transaction('readonly', (_, files) => files.get(key));
+            const {size, lastModified} = file;
+            if (cached && cached.size === size && cached.lastModified === lastModified) {
+                run.reused++;
+                if (cached.text === null) run.skipped++;
+            } else {
+                await allowed(handle);
+                check(run);
+                const bytes = await file.arrayBuffer();
+                check(run);
+                let text = null;
+                try {
+                    const decoded = decoder.decode(bytes);
+                    if (!decoded.includes('\0')) text = decoded;
+                } catch { /* Invalid UTF-8 is not searchable. */ }
+                if (text === null) run.skipped++;
+                await write(run, files => files.put({size, lastModified, text}, key));
+            }
+            check(run);
+            run.count++;
+            run.lastProgress = Date.now();
+            el('progress').textContent = 'Обработано файлов: ' + run.count + ' из ' + run.files.size +
+                ' · Без изменений: ' + run.reused;
+        }
+        await allowed(handle);
+        check(run);
+    }
+
+    function stop(message) {
+        if (!active || active.stopped || active.finishing) return;
+        active.stopped = true;
+        active.interrupt(new Notice(message));
+    }
+    async function heartbeat(run) {
+        const now = Date.now();
+        try {
+            check(run);
+            if (now - run.lastProgress > 60000) throw new Notice('Папка долго не отвечает. Проверьте доступ и продолжите.');
+            await allowed(run.folder.handle);
+            check(run);
+            const result = await api('heartbeat', run.folder, run);
+            if (result.state !== 'running') throw new Notice(paused);
+            check(run);
+            run.expires = now + 90000;
+        } catch (error) {
+            if (active === run) stop(problem(error));
+        }
+    }
+
+    async function scan(folder) {
+        busy(true);
+        clearSearch();
+        el('search').hidden = true;
+        notify('Проверяем доступ…');
+        let run, message;
+        try {
+            const granted = await folder.handle.requestPermission(permission);
+            const now = Date.now();
+            const result = await api('start', folder);
+            if (!result.lease || result.state !== 'running') throw new Notice(unavailable);
+            const interrupted = new Promise((_, reject) => {
+                run = {folder, lease: result.lease, count: 0, entries: 0, files: new Map(), bytes: 0,
+                    skipped: 0, reused: 0, lastProgress: now, expires: now + 90000, interrupt: reject};
+            });
+            active = run;
+            if (granted !== 'granted') throw new Notice(denied);
+            el('folder').hidden = false;
+            el('folder-name').textContent = folder.handle.name || 'Локальная папка';
+            el('scope').textContent = task ? 'Задача №' + task : 'Личная папка';
+            el('progress').textContent = 'Проверяем папку…';
+            for (const id of ['scan', 'original', 'remove']) el(id).hidden = true;
+            el('pause').hidden = false;
+            notify('');
+            run.timer = setInterval(() => { run.beat = heartbeat(run); }, 20000);
+            const work = async () => {
+                check(run);
+                await transaction('readwrite', roots => roots.put(folder));
+                await index(run);
+                await run.beat;
+                check(run);
+            };
+            await Promise.race([work(), interrupted]);
+            clearInterval(run.timer);
+            run.finishing = true;
+            const response = await api('complete', folder, run);
+            if (response.state !== 'complete') throw new Notice(unavailable);
+            message = 'Индекс готов. Без изменений: ' + run.reused + ' · Пропущено по размеру или кодировке: ' + run.skipped;
+        } catch (error) {
+            message = problem(error);
+            if (run) {
+                run.stopped = true;
+                clearInterval(run.timer);
+                el('progress').textContent = 'Приостанавливаем проверку…';
+                try { await api('pause', folder, run); } catch { /* Server expires the lease independently. */ }
+            }
+        } finally {
+            active = null;
+            el('pause').hidden = true;
+            el('remove').hidden = false;
+            await refresh(folder.id);
+            notify(message);
+        }
+    }
+    function start(id, handle) {
+        return scan({id, handle, task_id: task, generation: crypto.randomUUID()});
+    }
+    el('choose').onclick = async () => {
+        try {
+            const handle = await window.showDirectoryPicker(permission);
+            for (const folder of folders.values()) {
+                if (folder.task_id === task && folder.handle && await folder.handle.isSameEntry(handle)) {
+                    await start(folder.id, handle);
+                    return;
+                }
+            }
+            await start(crypto.randomUUID(), handle);
+        } catch (error) {
+            if (error.name !== 'AbortError') notify(problem(error));
+        }
+    };
+    el('scan').onclick = () => start(selected.id, selected.handle);
+    el('pause').onclick = () => stop(paused);
+    el('reload').onclick = () => refresh(selected?.id);
+    window.addEventListener('offline', () => stop(unavailable));
+    window.addEventListener('pagehide', () => { clearSearch(); stop(paused); });
+
+    el('remove').onclick = async () => {
+        const folder = selected;
+        if (!await window.uiConfirm({
+            title: 'Убрать папку?',
+            message: folder.state === 'orphan' ? 'Локальный индекс будет удалён. Исходные файлы сохранятся.' :
+                'Будут удалены запись проверки и индекс в этом браузере. Исходные файлы сохранятся. ' +
+                'На другом устройстве очистите данные сайта отдельно.',
+            label: 'Убрать'
+        })) return;
+        busy(true);
+        clearSearch();
+        try {
+            await status();
+            await transaction('readwrite', (roots, files) => {
+                roots.delete(folder.id);
+                files.delete(range(folder.id));
+            });
+            if (folder.state !== 'orphan') await api('remove', folder);
+            await refresh();
+            notify('Папка удалена из списка. Для отзыва разрешения откройте настройки сайта в браузере.');
+        } catch (error) {
+            await refresh(folder.id);
+            notify(problem(error));
+        }
+    };
+
+    async function verifySearch(folder, epoch) {
+        const rows = await status();
+        const root = await transaction('readonly', roots => roots.get(folder.id));
+        if (root?.generation !== folder.generation ||
+            !rows.some(row => row.folder_id === folder.id && row.state === 'complete' && row.task_id === folder.task_id)) {
+            throw new Notice('Индекс изменился или недоступен. Проверьте статус.');
+        }
+        await allowed(folder.handle);
+        if (epoch !== version) throw new Notice('');
+    }
+    function canInsert() {
+        try {
+            return new URLSearchParams(location.search).get('draft') === '1' && window.opener &&
+                !window.opener.closed && window.opener.location.origin === location.origin;
+        } catch { return false; }
+    }
+    window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.source === window.opener &&
+            event.data?.type === 'browser-folder-draft-accepted') {
+            el('matches').textContent = 'Фрагмент вставлен в черновик. Проверьте текст перед отправкой.';
+        }
+    });
+    function addMatch(folder, path, text, epoch) {
+        const article = document.createElement('article');
+        const heading = document.createElement('h3');
+        heading.textContent = path;
+        heading.dir = 'auto';
+        const excerpt = document.createElement('p');
+        excerpt.textContent = text;
+        const actions = document.createElement('div');
+        actions.className = 'ui-toolbar';
+        function action(label, transfer) {
+            const button = document.createElement('button');
+            button.className = 'ui-button';
+            button.type = 'button';
+            button.textContent = label;
+            button.onclick = async () => {
+                button.disabled = true;
+                try {
+                    await verifySearch(folder, epoch);
+                    await transfer();
+                } catch (error) {
+                    if (epoch !== version) return;
+                    clearSearch();
+                    notify(problem(error));
+                } finally {
+                    button.disabled = false;
+                }
+            };
+            actions.append(button);
+        }
+        if (canInsert()) {
+            action('Вставить фрагмент в черновик', () => {
+                if (!canInsert()) throw new Notice('Откройте поиск из чата ещё раз.');
+                el('matches').textContent = 'Проверьте черновик в исходной вкладке. Если она закрыта, скопируйте текст.';
+                window.opener.postMessage({type: 'browser-folder-draft', text, ...viewer, task_id: task}, location.origin);
+            });
+        }
+        action('Скопировать фрагмент', async () => {
+            try {
+                await navigator.clipboard.writeText(text);
+                el('matches').textContent = 'Фрагмент скопирован.';
+            } catch { el('matches').textContent = 'Выделите фрагмент и скопируйте вручную.'; }
+        });
+        article.append(heading, excerpt, actions);
+        el('results').append(article);
+    }
+    el('find').onsubmit = async event => {
+        event.preventDefault();
+        const query = el('query').value.trim().toLowerCase();
+        const folder = selected;
+        const epoch = ++version;
+        el('results').replaceChildren();
+        el('matches').textContent = '';
+        notify('');
+        if (!query || folder?.state !== 'complete') return;
+        try {
+            if (await folder.handle.requestPermission(permission) !== 'granted') throw new Notice(denied);
+            await verifySearch(folder, epoch);
+            const matches = [];
+            await transaction('readonly', (_, files) => {
+                const cursor = files.openCursor(range(folder.id));
+                cursor.onsuccess = () => {
+                    const item = cursor.result;
+                    if (!item || epoch !== version) return;
+                    const text = item.value.text;
+                    const at = text?.toLowerCase().indexOf(query) ?? -1;
+                    if (at >= 0) {
+                        const offset = Math.max(0, at - 160);
+                        matches.push([item.key[1], text.slice(offset, offset + 480)]);
+                    }
+                    if (matches.length < 20) item.continue();
+                };
+            });
+            if (epoch !== version) return;
+            await verifySearch(folder, epoch);
+            for (const [path, text] of matches) addMatch(folder, path, text, epoch);
+            el('matches').textContent = matches.length ?
+                'Показано файлов: ' + matches.length + '. До 20 файлов и 480 символов на файл.' :
+                'Совпадений нет. Для проверки новых файлов обновите индекс.';
+        } catch (error) {
+            if (epoch === version) notify(problem(error));
+        }
+    };
+
+    async function init() {
+        document.querySelector('[data-confirm-cancel]').className = 'ui-button';
+        document.querySelector('[data-confirm-accept]').className = 'ui-button ui-button-danger-quiet';
+        if (!window.isSecureContext || !window.showDirectoryPicker || !window.indexedDB ||
+            !crypto.randomUUID || !AbortSignal.timeout) {
+            notify('Выбор папок недоступен. Откройте сайт по HTTPS в актуальном Chrome или Edge на компьютере.');
+            return;
+        }
+        try {
+            db = await connect();
+            await refresh(page.folderId);
+        } catch (error) {
+            notify(problem(error));
+        }
+    }
+    init();
+})();

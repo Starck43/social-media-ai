@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p18t08_browser_folders"
+revision = "0009"
 down_revision = "0008"
 branch_labels = None
 depends_on = None

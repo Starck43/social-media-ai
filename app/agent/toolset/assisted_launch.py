@@ -438,7 +438,7 @@ async def _inspect_resource_handoff(
                     }
                 can_edit_task = task.owner_user_id == identity[1] and task.recurrence_source == "planner"
                 stored = await execution_plan_service._revision(session, task)
-                if stored is not None:
+                if stored is not None and can_edit_task:
                     definition = json.loads(decrypt_pii(stored.definition_encrypted))
                     stored_plan = definition.get("plan") if isinstance(definition, dict) else None
                 task_info = {
@@ -453,7 +453,6 @@ async def _inspect_resource_handoff(
             return {"error": "Work task unavailable", "code": "work_task_unavailable"}
         except PermissionError:
             return {"error": "Permission denied", "code": "work_task_denied"}
-        draft = await read_draft(task_id)
         if not can_edit_task:
             return {
                 "error": "Only the task owner can change task resource connections",
@@ -463,6 +462,7 @@ async def _inspect_resource_handoff(
                 "grants_access": False,
                 "launches_task": False,
             }
+        draft = await read_draft(task_id)
 
     if parsed_kind is None and operation is None:
         parsed_kind = _infer_task_kind(draft, stored_plan)
@@ -705,21 +705,18 @@ async def _inspect_launch(
     identity = await task_service.action_actor(session, ActionType.VIEW)
     task = await task_service._task(session, task_id, identity)
     is_linked = await linked(session, task)
+    is_owner = task.owner_user_id == identity[1]
     actor = get_current_user()
     can_run = bool(
         task_service.action_allowed(identity, ActionType.UPDATE)
         and has_permission(actor, "plannertask", ActionType.UPDATE)
         and await task_service.can_run(session, task, identity)
     )
-    can_edit_task = (
-        task.owner_user_id == identity[1]
-        and task.status not in {"done", "cancelled"}
-        and task.recurrence_source == "planner"
-    )
+    can_edit_task = is_owner and task.status not in {"done", "cancelled"} and task.recurrence_source == "planner"
     stored = await execution_plan_service._revision(session, task)
     active = await activation_for(session, task)
     activation_card = await activation_service.for_card(session, task, identity) if is_linked else None
-    draft = await read_draft(task_id)
+    draft = await read_draft(task_id) if can_edit_task else None
 
     blockers: list[dict[str, str]] = []
     waiting_on: list[dict[str, Any]] = []
@@ -762,17 +759,18 @@ async def _inspect_launch(
 
     if stored is None:
         add_blocker("plan_required")
-        inferred_kind = _infer_task_kind(draft, None)
-        inferred_op = _infer_operation(draft, None, task_kind=inferred_kind)
-        if inferred_op is not None:
-            spec = operation_spec(inferred_op)
-            if spec is not None and spec.requires_connection:
-                add_blocker("missing_required_source")
-                resource_handoff = _build_resource_handoff(
-                    task_id=task.id,
-                    spec=spec,
-                    can_edit_task=can_edit_task,
-                )
+        if can_edit_task:
+            inferred_kind = _infer_task_kind(draft, None)
+            inferred_op = _infer_operation(draft, None, task_kind=inferred_kind)
+            if inferred_op is not None:
+                spec = operation_spec(inferred_op)
+                if spec is not None and spec.requires_connection:
+                    add_blocker("missing_required_source")
+                    resource_handoff = _build_resource_handoff(
+                        task_id=task.id,
+                        spec=spec,
+                        can_edit_task=True,
+                    )
     else:
         definition = json.loads(decrypt_pii(stored.definition_encrypted))
         raw_plan = definition.get("plan") if isinstance(definition, dict) else None
@@ -784,7 +782,9 @@ async def _inspect_launch(
                 add_blocker(str(exc) or "invalid_execution_plan")
 
         if parsed_plan is not None:
-            bindings_info = _describe_bindings(parsed_plan)
+            # Match execution_plan_service.get_plan: never expose owner bindings,
+            # paths, or resource/connection identifiers to non-owner viewers or collaborators.
+            bindings_info = _describe_bindings(parsed_plan) if is_owner else []
             effects_info = _describe_effects(parsed_plan, operation=operation, is_linked=is_linked)
 
             from app.services.task_run_operations import OPERATIONS as runtime_operations
@@ -796,18 +796,27 @@ async def _inspect_launch(
                     f"Неподдерживаемые операции для запуска: {', '.join(unsupported_ops)}.",
                 )
 
-            payer_ready = True
-            payer_blocker: str | None = None
-            try:
-                await validate_plan_payer(session, parsed_plan, task.owner_user_id)
-            except ExecutionPlanError as exc:
-                payer_ready = False
-                payer_blocker = str(exc) or "payer_unavailable"
-                if operation in {"activate", "retry"}:
-                    add_blocker(payer_blocker)
-            cost_info = _describe_cost(parsed_plan, payer_ready=payer_ready, payer_blocker=payer_blocker)
+            if is_owner or can_run:
+                payer_ready = True
+                payer_blocker: str | None = None
+                try:
+                    await validate_plan_payer(session, parsed_plan, task.owner_user_id)
+                except ExecutionPlanError as exc:
+                    payer_ready = False
+                    payer_blocker = str(exc) or "payer_unavailable"
+                    if operation in {"activate", "retry"}:
+                        add_blocker(payer_blocker)
+                cost_info = _describe_cost(parsed_plan, payer_ready=payer_ready, payer_blocker=payer_blocker)
+            else:
+                cost_info = {
+                    "payer_required": plan_requires_paid_model(parsed_plan) and not parsed_plan.dry_run,
+                    "pay_with_own_account": False,
+                    "payer_ready": False,
+                    "blocker": "run_denied",
+                    "summary": "Оценка оплаты доступна только участникам с правом запуска.",
+                }
 
-            if operation in {"activate", "retry"}:
+            if operation in {"activate", "retry"} and (is_owner or can_run):
                 try:
                     admitted = await execution_plan_service.load_for_admission(
                         task.id, stored.revision, session=session
@@ -816,7 +825,7 @@ async def _inspect_launch(
                 except (ExecutionPlanError, TaskRunAdmissionError) as exc:
                     code = getattr(exc, "code", None) or str(exc) or "resource_unavailable"
                     add_blocker(code)
-                    if code in {
+                    if can_edit_task and code in {
                         "resource_unavailable",
                         "reauth_required",
                         "reauthorization_required",
@@ -829,7 +838,7 @@ async def _inspect_launch(
                                 resource_handoff = _build_resource_handoff(
                                     task_id=task.id,
                                     spec=spec,
-                                    can_edit_task=can_edit_task,
+                                    can_edit_task=True,
                                 )
                                 break
                 except PermissionError:
@@ -851,12 +860,12 @@ async def _inspect_launch(
         decision = await assess(session, task)
         assessment_reason = decision.reason
         if operation in {"activate", "retry"}:
-            if decision.reason == "prerequisite_unavailable":
-                add_blocker("prerequisite_unavailable")
-            elif decision.reason in WAITING:
+            if decision.reason in WAITING or decision.reason in SKIPS:
                 waiting_on.append({"code": decision.reason, "message": _reason_text(decision.reason)})
-            elif decision.reason in SKIPS:
-                waiting_on.append({"code": decision.reason, "message": _reason_text(decision.reason)})
+            elif decision.reason != "ready":
+                # Fail closed on prerequisite_unavailable, predecessor_cancelled, or any
+                # non-ready/non-waiting/non-skip T09 decision.
+                add_blocker(decision.reason)
             if await session.scalar(
                 select(TaskRun.id)
                 .where(
@@ -898,6 +907,7 @@ async def _inspect_launch(
         },
         "inputs": {
             "bindings": bindings_info,
+            "bindings_redacted": bool(parsed_plan is not None and parsed_plan.bindings and not is_owner),
             "prerequisites": prerequisites_info,
             "has_editor_draft": bool(draft),
         },
@@ -1020,6 +1030,7 @@ async def prepare_launch_confirmation(
         "read_only": bool(preview["effects"]["read_only"]),
         "effect_summary": preview["effects"]["summary"],
         "inputs": preview["inputs"]["bindings"],
+        "inputs_redacted": bool(preview["inputs"].get("bindings_redacted")),
         "prerequisites": preview["inputs"]["prerequisites"],
         "cost_summary": preview["cost"]["summary"],
         "payer_required": bool(preview["cost"]["payer_required"]),
@@ -1079,6 +1090,8 @@ def launch_review(
             path = f" ({item['path']})" if item.get("path") else ""
             rendered_bindings.append(f"{_literal(str(name))}: `{cap}`{path}")
         lines.append("- Входы (ресурсы): " + "; ".join(rendered_bindings) + ".")
+    elif review.get("inputs_redacted"):
+        lines.append("- Входы (ресурсы): привязки владельца задачи скрыты.")
     else:
         lines.append("- Входы (ресурсы): без внешних привязок.")
     prereqs = review.get("prerequisites") or []
@@ -1092,9 +1105,15 @@ def launch_review(
     lines.append(f"- Эффекты: операции {ops}. {review.get('effect_summary') or ''}".rstrip())
     lines.append(f"- Стоимость: {review.get('cost_summary') or 'без платной модели.'}")
     waiting_on = review.get("waiting_on") or []
+    reason_code = review.get("reason")
     if waiting_on:
         lines.append("- Условия ожидания: " + "; ".join(item["message"] for item in waiting_on) + ".")
-    lines.append("- Блокеры: отсутствуют.")
+    elif isinstance(reason_code, str) and reason_code not in {"ready", ""}:
+        lines.append(f"- Состояние условий: {_reason_text(reason_code)}.")
+    if isinstance(reason_code, str) and reason_code not in {"ready", "", *WAITING, *SKIPS}:
+        lines.append(f"- Блокеры: {_reason_text(reason_code)}.")
+    else:
+        lines.append("- Блокеры: отсутствуют.")
     action_phrase = _LAUNCH_BUTTON_ACTIONS[operation]
     lines.append(f"Требуется подтверждение: {action_phrase} №{review['code']}.")
     return "\n".join(lines)
@@ -1135,6 +1154,10 @@ async def task_launch_confirm(
         raw_plan = definition.get("plan") if isinstance(definition, dict) else None
         if not isinstance(raw_plan, dict) or _plan_digest(raw_plan) != review.get("plan_digest"):
             raise PlannerConflict("activation_changed")
+        if operation in {"activate", "retry"}:
+            decision = await assess(session, task)
+            if decision.reason not in {"ready", *WAITING, *SKIPS}:
+                raise PlannerConflict(decision.reason)
 
     reason = await activation_service.confirm(task_id, operation, review["confirmation"])
     return {

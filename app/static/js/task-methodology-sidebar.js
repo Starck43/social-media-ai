@@ -320,8 +320,21 @@
         if (chatFrame.contentDocument?.readyState === "complete") pushSuggestionsToFrame();
     }
     if (chatFrame) {
+        const announceResourceHost = () => {
+            if (!chatFrame.hasAttribute("src")) return;
+            chatFrame.contentWindow?.postMessage(
+                { type: "task-chat:resource-host-ready", taskId: Number(taskId), operations: ["disk.list_folder"] },
+                location.origin
+            );
+        };
+        chatFrame.addEventListener("load", announceResourceHost);
+        if (chatFrame.contentDocument?.readyState === "complete") announceResourceHost();
         window.addEventListener("message", event => {
             if (event.origin !== location.origin || event.source !== chatFrame.contentWindow) return;
+            if (event.data?.type === "task-chat:probe-resource-host") {
+                if (Number(event.data.taskId) === Number(taskId)) announceResourceHost();
+                return;
+            }
             if (event.data?.type !== "task-chat:open-resource-picker") return;
             if (Number(event.data.taskId) !== Number(taskId) || event.data.operation !== "disk.list_folder") return;
             const control = grid.querySelector('[data-task-resource-open="disk.list_folder"]');

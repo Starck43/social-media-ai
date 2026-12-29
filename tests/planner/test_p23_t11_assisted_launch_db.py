@@ -16,15 +16,19 @@ from sqlalchemy import func, select, update
 
 from app.agent import runtime
 from app.agent.quick_replies import split_quick_replies
-from app.agent.tools import ToolConfirmationRequiredError, call_tool
+from app.agent.tools import ToolConfirmationRequiredError, ToolError, call_tool
+from app.agent.toolset.assisted_launch import task_resource_handoff
+from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
-from app.models import TenantUser, WorkspaceConnection
+from app.core.permissions import PermissionDeniedError, permission_scope
+from app.core.tenant_context import tenant_scope
+from app.models import AgentMessage, TenantUser, WorkspaceConnection
 from app.models.managers.agent_session_manager import agent_sessions
 from app.models.managers.workspace_connection_manager import workspace_connections
 from app.models.planner import TaskRun
 from app.models.planner.task_run import TaskActivation
 from app.services.file_workspace.connections import create_yandex_connection
-from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
+from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, dependency_service
 from app.services.task_chat import task_chat_service
 from app.services.task_editor_drafts import read_draft, save_draft
@@ -612,4 +616,394 @@ async def test_changed_revision_revoked_access_wrong_anchors_and_single_task_pre
         )
         stale_ver_reply = await send(btn_ver)
         assert "не удалось подтвердить" in stale_ver_reply.lower()
+        assert (await _counts(tenant_id))["activations"] == 0
+
+
+async def test_shared_task_viewer_and_collaborator_never_see_owner_path_or_resource_id(workspace, monkeypatch):
+    """Finding 1: viewer and collaborators on a shared task never receive owner path or resource_id."""
+    tenant_id = workspace.tenants[0].id
+    secret_path = "/secret-owner-contracts-991"
+    with workspace.scope():
+        conn = await create_yandex_connection(
+            tenant_id=tenant_id,
+            actor_id=workspace.user.id,
+            label="Owner Secret Disk",
+            root=secret_path,
+            oauth_token="synthetic-token",
+            folder_verified=True,
+        )
+        conn_id = conn["id"]
+        binding = (await eligible_sources("documents"))["sources"][0]["binding"]
+        pred = await task_service.create(CreateTask(title="Предшественник", visibility="workspace"))
+        shared = await task_service.create(CreateTask(title="Общая связанная задача", visibility="workspace"))
+        shared = await _link(pred, shared)
+        await execution_plan_service.publish(shared.id, shared.version, json.dumps(_disk_plan(binding, max_items=10)))
+        shared = await task_service.get(shared.id)
+
+        # Grant other_user viewer role with ai_chat_enabled=True first.
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(TenantUser)
+                .where(TenantUser.tenant_id == tenant_id, TenantUser.user_id == workspace.other_user.id)
+                .values(role_id=workspace.viewer_role, ai_chat_enabled=True)
+            )
+
+    async def _run_chat_preview(actor, *, expected_reply: str):
+        scripted = [
+            {
+                "tool_calls": [
+                    {
+                        "id": "call-shared-preview",
+                        "name": "task_launch_preview",
+                        "arguments": {"task_id": shared.id, "operation": "activate"},
+                    }
+                ]
+            },
+            {"content": expected_reply},
+        ]
+
+        async def fake_chat(messages, specs, *, budget=None):
+            assert scripted
+            return scripted.pop(0)
+
+        monkeypatch.setattr(runtime, "_chat", fake_chat)
+        reply = await runtime.handle_web_message(
+            "Проверь готовность запуска этой задачи.",
+            tenant_id=tenant_id,
+            user_id=actor.id,
+        )
+        assert expected_reply in reply
+        session = await agent_sessions.get(channel="web", chat_id=str(actor.id))
+        async with async_session_maker() as db:
+            rows = list(
+                await db.scalars(
+                    select(AgentMessage)
+                    .where(AgentMessage.tenant_id == tenant_id, AgentMessage.session_id == session.id)
+                    .order_by(AgentMessage.id)
+                )
+            )
+        tool_contents = "\n".join(row.content or "" for row in rows if row.role == "tool")
+        assert tool_contents
+        assert secret_path not in tool_contents
+        assert f'"resource_id": {conn_id}' not in tool_contents
+        assert f'"resource_id":{conn_id}' not in tool_contents
+        assert "Owner Secret Disk" not in tool_contents
+        return tool_contents
+
+    # 1) Separate viewer (run_denied): zero owner path / resource_id / handoff in direct call and model transcript.
+    with tenant_scope(tenant_id), permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+        viewer_preview = await call_tool("task_launch_preview", {"task_id": shared.id, "operation": "activate"})
+        assert viewer_preview["ready_to_confirm"] is False
+        assert any(b["code"] == "run_denied" for b in viewer_preview["blockers"])
+        assert viewer_preview["inputs"]["bindings"] == []
+        assert viewer_preview["inputs"]["bindings_redacted"] is True
+        assert viewer_preview["resource_handoff"] is None
+        dumped_viewer = json.dumps(viewer_preview, ensure_ascii=False)
+        assert secret_path not in dumped_viewer
+        assert f'"resource_id": {conn_id}' not in dumped_viewer
+
+        with pytest.raises(PermissionDeniedError):
+            await call_tool("task_resource_handoff", {"task_id": shared.id, "operation": "disk.list_folder"})
+
+        await _run_chat_preview(workspace.other_user, expected_reply="Нет права запуска.")
+
+    # 2) Collaborator without can_run (editor role, can_run=False): zero owner path / resource_id / handoff.
+    with workspace.scope():
+        async with async_session_maker() as db:
+            editor_role = await db.scalar(
+                select(TenantUser.role_id).where(
+                    TenantUser.tenant_id == tenant_id, TenantUser.user_id == workspace.user.id
+                )
+            )
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(TenantUser)
+                .where(TenantUser.tenant_id == tenant_id, TenantUser.user_id == workspace.other_user.id)
+                .values(role_id=editor_role, ai_chat_enabled=True)
+            )
+        shared = await task_service.get(shared.id)
+        await task_service.set_participant(
+            shared.id,
+            UpdateParticipation(
+                expected_version=shared.version,
+                user_id=workspace.other_user.id,
+                role="collaborator",
+                enabled=True,
+                can_run=False,
+                can_edit_queries=False,
+            ),
+        )
+        shared = await task_service.get(shared.id)
+
+    with tenant_scope(tenant_id), permission_scope(workspace.other_user, member_grants=workspace_grants("owner")):
+        collab_denied_preview = await call_tool("task_launch_preview", {"task_id": shared.id, "operation": "activate"})
+        assert collab_denied_preview["ready_to_confirm"] is False
+        assert any(b["code"] == "run_denied" for b in collab_denied_preview["blockers"])
+        assert collab_denied_preview["inputs"]["bindings"] == []
+        assert collab_denied_preview["resource_handoff"] is None
+        assert secret_path not in json.dumps(collab_denied_preview, ensure_ascii=False)
+        assert f'"resource_id": {conn_id}' not in json.dumps(collab_denied_preview, ensure_ascii=False)
+
+        with pytest.raises(ToolError, match="Only the task owner"):
+            await call_tool("task_resource_handoff", {"task_id": shared.id, "operation": "disk.list_folder"})
+        collab_handoff = await task_resource_handoff(task_id=shared.id, operation="disk.list_folder")
+        assert collab_handoff["code"] == "task_update_denied" and collab_handoff["handoff"] is None
+        assert secret_path not in json.dumps(collab_handoff, ensure_ascii=False)
+        assert f'"resource_id": {conn_id}' not in json.dumps(collab_handoff, ensure_ascii=False)
+
+        await _run_chat_preview(workspace.other_user, expected_reply="Право запуска не выдано.")
+
+    # 3) Collaborator WITH can_run=True: still never sees owner's path or resource_id in preview or review.
+    with workspace.scope():
+        shared = await task_service.get(shared.id)
+        await task_service.set_participant(
+            shared.id,
+            UpdateParticipation(
+                expected_version=shared.version,
+                user_id=workspace.other_user.id,
+                role="collaborator",
+                enabled=True,
+                can_run=True,
+                can_edit_queries=False,
+            ),
+        )
+        shared = await task_service.get(shared.id)
+
+    with tenant_scope(tenant_id), permission_scope(workspace.other_user, member_grants=workspace_grants("owner")):
+        collab_run_preview = await call_tool("task_launch_preview", {"task_id": shared.id, "operation": "activate"})
+        # Owner-private disk connection cannot be resolved by a collaborator; fails closed without leaking owner path/id.
+        assert collab_run_preview["ready_to_confirm"] is False
+        assert any(b["code"] == "resource_unavailable" for b in collab_run_preview["blockers"])
+        assert collab_run_preview["inputs"]["bindings"] == []
+        assert collab_run_preview["inputs"]["bindings_redacted"] is True
+        assert collab_run_preview["resource_handoff"] is None
+        dumped_run = json.dumps(collab_run_preview, ensure_ascii=False)
+        assert secret_path not in dumped_run
+        assert f'"resource_id": {conn_id}' not in dumped_run
+        assert collab_run_preview["effects"]["operations"] == ["disk.list_folder"]
+
+        await _run_chat_preview(workspace.other_user, expected_reply="Источник владельца недоступен соисполнителю.")
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_grant_only_turn_blocks_activate_and_retry_across_multiple_iterations_until_explicit_request(
+    workspace, monkeypatch, card
+):
+    """Finding 3: unusual grant phrasing and post-handoff turns never stage activate/retry across iterations."""
+    tenant_id = workspace.tenants[0].id
+    with workspace.scope():
+        await create_yandex_connection(
+            tenant_id=tenant_id,
+            actor_id=workspace.user.id,
+            label="Disk Grant Guard",
+            root="/grant-guard",
+            oauth_token="synthetic-token",
+            folder_verified=True,
+        )
+        binding = (await eligible_sources("documents"))["sources"][0]["binding"]
+        pred = await task_service.create(CreateTask(title="Предшественник"))
+        succ = await task_service.create(CreateTask(title="Связанная задача"))
+        succ = await _link(pred, succ)
+        await execution_plan_service.publish(succ.id, succ.version, json.dumps(_disk_plan(binding, max_items=15)))
+        succ = await task_service.get(succ.id)
+
+        send, state, _ = await _chat_harness(workspace, card=card, task=succ, monkeypatch=monkeypatch)
+
+        # Turn 1: unusual grant phrasing + 4 model iterations trying preview -> activate -> retry -> reply.
+        grant_reply = await send(
+            "Готово, я подтвердил нужную папку в окне Яндекса.",
+            {
+                "tool_calls": [
+                    {
+                        "id": "it-1-prev",
+                        "name": "task_launch_preview",
+                        "arguments": {"task_id": succ.id, "operation": "activate"},
+                    }
+                ]
+            },
+            {
+                "tool_calls": [
+                    {
+                        "id": "it-2-act",
+                        "name": "task_launch_confirm",
+                        "arguments": {
+                            "task_id": succ.id,
+                            "operation": "activate",
+                            "expected_version": succ.version,
+                            "expected_revision": 1,
+                        },
+                    }
+                ]
+            },
+            {
+                "tool_calls": [
+                    {
+                        "id": "it-3-ret",
+                        "name": "task_launch_confirm",
+                        "arguments": {
+                            "task_id": succ.id,
+                            "operation": "retry",
+                            "expected_version": succ.version,
+                            "expected_revision": 1,
+                        },
+                    }
+                ]
+            },
+            {"content": "Папка учтена. Для запуска попросите отдельно."},
+        )
+        assert "Для запуска попросите отдельно" in grant_reply
+        assert "pending_confirmation" not in await state()
+        assert (await _counts(tenant_id))["activations"] == 0
+
+        # Turn 2: handoff on iteration 1 latches no_launch for later iterations even with launch wording.
+        handoff_then_launch = await send(
+            "Открой подключение папки и запусти задачу.",
+            {
+                "tool_calls": [
+                    {
+                        "id": "it-h1",
+                        "name": "task_resource_handoff",
+                        "arguments": {"task_id": succ.id, "operation": "disk.list_folder"},
+                    }
+                ]
+            },
+            {
+                "tool_calls": [
+                    {
+                        "id": "it-h2",
+                        "name": "task_launch_confirm",
+                        "arguments": {
+                            "task_id": succ.id,
+                            "operation": "activate",
+                            "expected_version": succ.version,
+                            "expected_revision": 1,
+                        },
+                    }
+                ]
+            },
+            {"content": "Сначала завершите подключение, затем запросите запуск отдельно."},
+        )
+        assert "запросите запуск отдельно" in handoff_then_launch
+        assert "pending_confirmation" not in await state()
+        assert (await _counts(tenant_id))["activations"] == 0
+
+        # Turn 3: separate explicit affirmative request previews, stages once, confirms once, and blocks replay.
+        staged = await send(
+            "Теперь включи запуск задачи.",
+            {
+                "tool_calls": [
+                    {
+                        "id": "it-ok-1",
+                        "name": "task_launch_preview",
+                        "arguments": {"task_id": succ.id, "operation": "activate"},
+                    }
+                ]
+            },
+            {
+                "tool_calls": [
+                    {
+                        "id": "it-ok-2",
+                        "name": "task_launch_confirm",
+                        "arguments": {
+                            "task_id": succ.id,
+                            "operation": "activate",
+                            "expected_version": succ.version,
+                            "expected_revision": 1,
+                        },
+                    }
+                ]
+            },
+        )
+        btn = _confirm_button(staged)
+        receipt = await send(btn)
+        assert "подтверждён" in receipt.lower()
+        assert "не подходит" in (await send(btn)).lower()
+        assert (await _counts(tenant_id))["activations"] == 1
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_cancelled_predecessor_blocks_preview_staging_and_confirmation(workspace, monkeypatch, card):
+    """Finding 4: predecessor_cancelled is surfaced as a blocker in preview and blocks staging/confirmation."""
+    tenant_id = workspace.tenants[0].id
+    with workspace.scope():
+        await create_yandex_connection(
+            tenant_id=tenant_id,
+            actor_id=workspace.user.id,
+            label="Disk Cancel Pred",
+            root="/cancel-pred",
+            oauth_token="synthetic-token",
+            folder_verified=True,
+        )
+        binding = (await eligible_sources("documents"))["sources"][0]["binding"]
+
+        # Case A: predecessor cancelled BEFORE preview and staging.
+        pred_a = await task_service.create(CreateTask(title="Отменённый предшественник A"))
+        succ_a = await task_service.create(CreateTask(title="Зависимая задача A"))
+        succ_a = await _link(pred_a, succ_a)
+        await execution_plan_service.publish(succ_a.id, succ_a.version, json.dumps(_disk_plan(binding, max_items=10)))
+        succ_a = await task_service.get(succ_a.id)
+        pred_a = await task_service.get(pred_a.id)
+        await task_service.update(
+            pred_a.id, UpdateTask(expected_version=pred_a.version, scope="occurrence", status="cancelled")
+        )
+
+        preview_a = await call_tool("task_launch_preview", {"task_id": succ_a.id, "operation": "activate"})
+        assert preview_a["revisions"]["assessment_reason"] == "predecessor_cancelled"
+        assert preview_a["ready_to_confirm"] is False
+        assert any(b["code"] == "predecessor_cancelled" for b in preview_a["blockers"])
+
+        send_a, state_a, _ = await _chat_harness(workspace, card=card, task=succ_a, monkeypatch=monkeypatch)
+        refused_a = await send_a(
+            "Включи запуск задачи.",
+            {
+                "tool_calls": [
+                    {
+                        "id": "call-cancel-pred-a",
+                        "name": "task_launch_confirm",
+                        "arguments": {
+                            "task_id": succ_a.id,
+                            "operation": "activate",
+                            "expected_version": succ_a.version,
+                            "expected_revision": 1,
+                        },
+                    }
+                ]
+            },
+        )
+        assert "предыдущая задача отменена" in refused_a.lower()
+        assert "pending_confirmation" not in await state_a()
+        assert (await _counts(tenant_id))["activations"] == 0
+
+        # Case B: predecessor cancelled AFTER staging, BEFORE user clicks confirm -> fails closed.
+        pred_b = await task_service.create(CreateTask(title="Предшественник B"))
+        succ_b = await task_service.create(CreateTask(title="Зависимая задача B"))
+        succ_b = await _link(pred_b, succ_b)
+        await execution_plan_service.publish(succ_b.id, succ_b.version, json.dumps(_disk_plan(binding, max_items=10)))
+        succ_b = await task_service.get(succ_b.id)
+        send_b, state_b, _ = await _chat_harness(workspace, card=card, task=succ_b, monkeypatch=monkeypatch)
+        staged_b = await send_b(
+            "Включи запуск задачи B.",
+            {
+                "tool_calls": [
+                    {
+                        "id": "call-cancel-pred-b",
+                        "name": "task_launch_confirm",
+                        "arguments": {
+                            "task_id": succ_b.id,
+                            "operation": "activate",
+                            "expected_version": succ_b.version,
+                            "expected_revision": 1,
+                        },
+                    }
+                ]
+            },
+        )
+        btn_b = _confirm_button(staged_b)
+        pred_b = await task_service.get(pred_b.id)
+        await task_service.update(
+            pred_b.id, UpdateTask(expected_version=pred_b.version, scope="occurrence", status="cancelled")
+        )
+        failed_b = await send_b(btn_b)
+        assert "не удалось подтвердить" in failed_b.lower()
+        assert "pending_confirmation" not in await state_b()
         assert (await _counts(tenant_id))["activations"] == 0

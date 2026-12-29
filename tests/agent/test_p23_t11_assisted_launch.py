@@ -142,6 +142,70 @@ def test_grant_approval_phrases_block_launch_and_activation_commands_exit_adviso
     assert runtime._GRANT_OR_CONNECT_RE.search("Доступ к папке одобрен")
     assert runtime._GRANT_OR_CONNECT_RE.search("Открой диалог подключения папки")
     assert runtime._GRANT_OR_CONNECT_RE.search("Grant approved for folder")
+    # Unusual grant phrasings must NOT satisfy the affirmative launch allowlist.
+    for grant_only in (
+        "Я подтвердил папку в Яндексе.",
+        "Готово, разрешение на диск выдал.",
+        "Сделано в диалоге подключения.",
+        "Folder scope is ready.",
+        "Продолжай.",
+    ):
+        assert not runtime._LAUNCH_REQUEST_RE.search(grant_only), grant_only
+    for affirmative in (
+        "Включи запуск задачи.",
+        "Теперь включи запуск задачи №42.",
+        "Запусти задачу.",
+        "Возобнови запуск задачи.",
+        "Activate the launch.",
+    ):
+        assert runtime._LAUNCH_REQUEST_RE.search(affirmative), affirmative
+
+
+def test_launch_review_redacts_non_owner_bindings_and_surfaces_cancelled_predecessor():
+    redacted_text = launch_review(
+        task_id=42,
+        operation="activate",
+        expected_version=3,
+        expected_revision=1,
+        review={
+            "code": "abcdef123456",
+            "confirmation": "secret-token",
+            "task_title": "Общая задача",
+            "plan_digest": "1234567890abcdef",
+            "reason": "ready",
+            "operations": ["disk.list_folder"],
+            "effect_summary": "Активация.",
+            "inputs": [],
+            "inputs_redacted": True,
+            "prerequisites": [],
+            "cost_summary": "Без платной модели.",
+            "waiting_on": [],
+        },
+    )
+    assert "привязки владельца задачи скрыты" in redacted_text
+    assert "secret-token" not in redacted_text
+
+    cancelled_text = launch_review(
+        task_id=42,
+        operation="activate",
+        expected_version=3,
+        expected_revision=1,
+        review={
+            "code": "abcdef123456",
+            "confirmation": "secret-token",
+            "task_title": "Связанная задача",
+            "plan_digest": "1234567890abcdef",
+            "reason": "predecessor_cancelled",
+            "operations": ["disk.list_folder"],
+            "effect_summary": "Активация.",
+            "inputs": [],
+            "prerequisites": [],
+            "cost_summary": "Без платной модели.",
+            "waiting_on": [],
+        },
+    )
+    assert "Блокеры: предыдущая задача отменена." in cancelled_text
+    assert "Блокеры: отсутствуют." not in cancelled_text
 
 
 @pytest.mark.parametrize("operation", LAUNCH_OPERATIONS)

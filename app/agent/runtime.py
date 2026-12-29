@@ -1525,8 +1525,10 @@ _SAVE_REQUEST_RE = re.compile(r"^(?:(?:пока )?только )?(?:сохран
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?;])\s+")
 _QUESTION_RE = re.compile(r"\?(?:\s|$|[?!])")
 _LAUNCH_REQUEST_RE = re.compile(
-    r"(?:^|[,;]|\b(?:и|затем|потом|and|then))\s*(?:(?:сразу|тут же|немедленно|затем|потом|then)\s+)*"
-    r"(?:запусти(?:те)?|выполни(?:те)?\s+задачу|run|launch)\b",
+    r"(?:^|[,;]|\b(?:и|затем|потом|теперь|and|then|now))\s*(?:(?:сразу|тут же|немедленно|затем|потом|теперь|then|now)\s+)*"
+    r"(?:запусти(?:те)?|выполни(?:те)?\s+задачу|"
+    r"(?:включи|активируй|возобнови|повтори)(?:те)?\s+запуск|"
+    r"run|launch|(?:activate|resume)\s+(?:(?:the|this)\s+)?(?:task|launch))\b",
     re.I,
 )
 _END_ADVICE_RE = re.compile(
@@ -1703,6 +1705,10 @@ async def _dispatch_or_stage(
     # Publishing alone never authorizes a launch, even when the request did
     # not match a known save phrase. A save-only confirmation inherits this.
     if name == "work_task_publish" and not launch_requested:
+        no_launch = True
+    # Staging a T09 activate/retry confirmation requires an explicit affirmative
+    # launch/resume request in the user's turn — never a grant approval or generic reply.
+    if name == LAUNCH_CONFIRM_TOOL and args.get("operation") in {"activate", "retry"} and not launch_requested:
         no_launch = True
     if no_launch and (
         name in {"work_task_run", "collect_now", "documents_entry_run", "llm_model_test"}
@@ -1974,6 +1980,10 @@ async def _run_tool_loop(
 
         draft_batch = any(call.get("name") == "task_plan_drafts" for call in tool_calls)
         handoff_batch = any(call.get("name") == "task_resource_handoff" for call in tool_calls)
+        if handoff_batch:
+            # Once a turn explains missing resources / opens a connection handoff,
+            # keep activate/retry blocked across ALL remaining iterations of this turn.
+            no_launch = True
         launch_batch = any(call.get("name") == LAUNCH_CONFIRM_TOOL for call in tool_calls) and not handoff_batch
         stop_loop = False
         stop_output = None

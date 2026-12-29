@@ -234,3 +234,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 - [P22-T176](../audit/p22/p22-t176.md) — DONE 2026-12-29 at `7ee6123f0`. [P23](p23-task-resources-and-processes.md) resource and process planning.
 
 - [P22-T177](../audit/p22/p22-t177.md) — DONE 2026-12-29 at `5b227f6f6`. [P23 first-wave remote handoff](p23-task-resources-and-processes.md#first-wave-handoff).
+
+- [P22-T178](../tasks/p22-t178.md) — P23 second-wave local handoff.

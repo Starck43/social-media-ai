@@ -1,75 +1,18 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import empty_state_card %}
-{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
+{% from "web/_contact_directory.html" import contact_directory %}
 {% block title %}Контакты — AI Assistant{% endblock %}
 {% block page_heading %}Контакты{% endblock %}
-{% block page_actions %}{% if not items %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
-{% block content %}
-<section class="ui-card space-y-6" aria-labelledby="contacts-heading">
-    <div>
-        <h2 id="contacts-heading" class="text-lg font-semibold">Контакты пространства</h2>
-        <p class="mt-2 ui-muted">Адресная книга. Сохранённый контакт не означает согласия на рассылку.</p>
-    </div>
-    {% if items %}
-    <ul class="divide-y divide-slate-200 dark:divide-slate-700" aria-label="Список контактов">
-        {% for item in items %}
-        <li class="py-4 flex flex-wrap items-center justify-between gap-3">
-            <span class="font-medium break-words min-w-0" style="overflow-wrap:anywhere">{{ item.display_name }}</span>
-            <span class="ui-muted">{{ item.preferred_channel or 'Канал не выбран' }}</span>
-            {% if perms and perms.can('unifiedmessage', 'view') %}
-            <a class="ui-control text-sm" href="/web/communications/contacts/{{ item.id }}">Переписка</a>
-            {% endif %}
-            {% set labels = {'normal': 'Обычный', 'important': 'Важный', 'low': 'Низкий'} %}
-            {% if can_update %}
-            <form method="post" action="/web/contacts/{{ item.id }}/standing">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <label>Приоритет отправителя
-                    <select class="ui-control" name="standing">
-                        {% for value, label in labels.items() %}
-                        <option value="{{ value }}" {% if item.standing == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <button class="ui-control" type="submit">Сохранить</button>
-            </form>
-            {% else %}
-            <span>Приоритет отправителя · {{ labels[item.standing] }}</span>
-            {% endif %}
-        </li>
-        {% endfor %}
-    </ul>
-    {% endif %}
-    {% if next_before_id %}
-    <a class="ui-control" href="/web/contacts?before_id={{ next_before_id }}">Следующие контакты</a>
-    {% endif %}
-</section>
-{% if not items %}
-<div class="mt-4 empty-services-layout" data-empty-services-layout>
-    <div class="empty-services-main">
-        {{ empty_state_card(
-            "Контактов пока нет.",
-            eyebrow="Первый шаг · Контакты",
-            hint="Подключите каналы переписки в панели сервисов — адресная книга, история обращений и приоритеты отправителей появятся автоматически.",
-            cta_label="Подключить каналы" if (perms is defined and perms and perms.can('source', 'view')) else "",
-            cta_href="/web/settings?tab=connections",
-            mobile_services_label="Подключить сервисы",
-            steps=(
-                ("Подключите каналы", "Добавьте почту, Telegram, ВКонтакте или Slack в панели сервисов."),
-                ("Соберите переписку", "Контакты автоматически свяжутся с цепочками диалогов."),
-                ("Управляйте приоритетом", "Отмечайте важных отправителей для быстрого разбора."),
-            ),
-            welcome=true,
-            art="contacts",
-            attrs={"data-contacts-empty": ""},
-        ) }}
-    </div>
-    {{ services_sidebar(
-        section_services|default([]),
-        connector_states|default({}),
-        title=services_panel_title|default('Источники контактов'),
-        hint=services_panel_hint|default('Подключите каналы общения — адресная книга и приоритеты отправителей заполнятся сами.'),
-        fallback_platforms=('email', 'telegram', 'vk', 'slack'),
-    ) }}
-</div>
+{% block page_actions %}
+{% if perms and perms.can('unifiedmessage', 'view') and perms.can('action', 'view') %}
+<a class="ui-button" href="/web/communications?tab=contacts">Переписка</a>
 {% endif %}
+{% if can_update %}<a class="ui-button" href="/web/contacts/merge">Сверка контактов</a>{% endif %}
+{% endblock %}
+{% block content %}
+{{ contact_directory(
+    {'items': items, 'next_before_id': next_before_id},
+    can_update=can_update,
+    can_view_history=perms and perms.can('unifiedmessage', 'view') and perms.can('action', 'view'),
+    csrf=csrf
+) }}
 {% endblock %}

@@ -10,7 +10,8 @@
     <script src="{{ url_for('static', path='js/theme.js') }}"></script>
     <script src="{{ static_v('js/web-session.js') }}"></script>
     <script defer src="{{ static_v('js/ui-confirm.js') }}"></script>
-    <script src="https://cdn.tailwindcss.com/3.4.17"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K" crossorigin="anonymous"></script>
+    {% import "web/_shell_libraries.html" as libraries with context %}
+    {{ libraries.tailwind() }}
     <script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>
         if (window.tailwind) tailwind.config = {
             darkMode: "class",
@@ -30,8 +31,7 @@
             },
         }
     </script>
-    <script src="https://unpkg.com/htmx.org@1.9.12"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-l8f0VcPi/M1iHPv8egOnY/15TDwqgbOR1anMIJWvU6nLRgZVLTLSaNqi/TOoT5Fh" crossorigin="anonymous"></script>
+    {{ libraries.widgets() }}
     <link rel="stylesheet" href="{{ static_v('css/theme.css') }}">
     <link rel="stylesheet" href="{{ static_v('css/ui.css') }}">
     <link rel="stylesheet" href="{{ static_v('css/ui-connectors.css') }}">

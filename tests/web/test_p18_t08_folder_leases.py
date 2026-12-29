@@ -71,6 +71,22 @@ async def _items(client):
     return response.json()["items"]
 
 
+async def test_signed_in_invite_uses_the_pinned_shell_libraries(workspace):
+    async with _client(workspace.user, workspace.tenants[0].id) as client:
+        page = await client.get("/web/invite")
+        assert page.status_code == 200
+        policy = page.headers["content-security-policy"]
+        soup = BeautifulSoup(page.text, "html.parser")
+        assert soup.select_one('form[action="/web/invite"]')
+        scripts = [tag for tag in soup.select("script") if page.url.join(tag.get("src", "")).host != page.url.host]
+        assert len(scripts) == 3
+        for tag in scripts:
+            assert tag["integrity"].startswith("sha384-") and tag["crossorigin"] == "anonymous"
+            assert f"'nonce-{tag['nonce']}'" in policy
+        config = next(tag for tag in soup.select("script:not([src])") if "tailwind.config" in tag.text)
+        assert f"'nonce-{config['nonce']}'" in policy
+
+
 async def test_expiry_without_unload_resume_and_fencing(workspace):
     user, tenant_id = workspace.user, workspace.tenants[0].id
     with workspace.scope():

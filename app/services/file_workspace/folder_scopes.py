@@ -141,16 +141,24 @@ async def _locked(owner, *, manage=False):
         yield session, connection, policy, root
 
 
+def _can_navigate(caller, policy, path):
+    return caller.visible(path) and policy.permits(path, FileOperation.LIST)
+
+
 def _folder_row(owner, connection, policy, path, revision):
+    # A caller may traverse an ancestor solely to reach a permitted descendant.
+    # Neither navigation nor the folder's mere visibility grants a return right.
+    navigation_allowed = _can_navigate(owner.caller, policy, path)
     grants = frozenset(
         operation
         for operation in (FileOperation.LIST, FileOperation.READ)
-        if policy.permits(path, operation) and owner.caller.permits(path, operation)
+        if navigation_allowed and policy.permits(path, operation) and owner.caller.permits(path, operation)
     )
     return {
         "label": _components(path)[-1],
         "choice": _issue(owner, connection, path, revision, grants=grants),
         "ref": _reference(owner, connection, path),
+        "navigation_allowed": navigation_allowed,
         "list_allowed": FileOperation.LIST in grants,
         "read_allowed": FileOperation.READ in grants,
     }
@@ -190,7 +198,7 @@ async def list_folder_choices(*, tenant_id, actor_id, connection_id, browser, ca
     owner = _Owner(tenant_id, actor_id, connection_id, browser, caller)
     async with _locked(owner, manage=caller == SETTINGS_CALLER) as (_, connection, policy, root):
         path = _get(token, owner, connection).path if token else root
-        if not caller.visible(path) or not policy.permits(path, FileOperation.LIST):
+        if not _can_navigate(caller, policy, path):
             raise ConnectionDenied()
         binding = (connection.account_key, connection.config)
     page = await list_owned_folder(
@@ -217,13 +225,13 @@ async def list_folder_choices(*, tenant_id, actor_id, connection_id, browser, ca
                     "label": _components(parent_path)[-1],
                     "choice": _issue(owner, connection, parent_path, revision),
                 }
-                if parent_path and caller.visible(parent_path) and policy.permits(parent_path, FileOperation.LIST)
+                if parent_path and _can_navigate(caller, policy, parent_path)
                 else None
             ),
             "items": [
                 _folder_row(owner, connection, policy, item.path, revision)
                 for item in page.items
-                if item.kind == "dir" and caller.visible(item.path) and policy.permits(item.path, FileOperation.LIST)
+                if item.kind == "dir" and _can_navigate(caller, policy, item.path)
             ],
             "next_offset": page.next_offset,
         }

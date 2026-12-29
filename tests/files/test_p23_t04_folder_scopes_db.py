@@ -107,6 +107,30 @@ async def test_folder_only_atomic_return_narrowed_caller_and_account_identity(da
             await finish(foreign, a["choice"])
 
 
+async def test_narrow_read_scope_can_navigate_ancestor_without_return_rights(data, upstream):
+    client, calls = upstream
+    caller = service.FolderCaller("nested-read-only", frozenset({("disk:/work/A/Child", FileOperation.READ)}))
+    with actor(data) as args:
+        root = await choices(args, client, caller=caller)
+        assert set(directory_rows(root)) == {"A"}
+        ancestor = directory_rows(root)["A"]
+        for row in (root["current"], ancestor):
+            assert row["navigation_allowed"]
+            assert not row["list_allowed"] and not row["read_allowed"]
+            for access in ("list", "read"):
+                with pytest.raises(ConnectionDenied):
+                    await finish(args, row["choice"], caller=caller, access=access)
+        page = await choices(args, client, caller=caller, token=ancestor["choice"])
+        child = directory_rows(page)["Child"]
+        assert child["navigation_allowed"] and child["read_allowed"] and not child["list_allowed"]
+        with pytest.raises(ConnectionDenied):
+            await finish(args, child["choice"], caller=caller, access="list")
+        assert await finish(args, child["choice"], caller=caller, access="read") == [child["ref"]]
+        back = await choices(args, client, caller=caller, token=page["parent"]["choice"])
+        assert back["current"]["ref"] == root["current"]["ref"]
+        assert calls == [("disk:/work", 0), ("disk:/work/A", 0), ("disk:/work", 0)]
+
+
 async def test_list_read_revocation_conflict_siblings_and_no_replay_after_restore(data, upstream):
     client, _ = upstream
     await configure(data, restrictions=[{"path": "disk:/work/B", "deny": ["read"]}])

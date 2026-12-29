@@ -8,7 +8,7 @@ the grant and live evidence; no caller-supplied peer value or provider I/O.
 import hashlib
 import hmac
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses
 from uuid import uuid4
@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.integrations.task_resource_pins import WorkspaceAccountPin
 from app.models import Contact, ContactIdentity, SharedContactProfile, TenantUser, User, WorkspaceRole
 from app.models.communications.message import MessageThread, UnifiedMessage
-from app.models.integrations.connection import WorkspaceConnection
+from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.services.communications.contact_timeline import _candidates, counterpart
 from app.services.communications.history_intake import HistoryUnavailable, history_binding
 from app.services.contacts.identity import normalized_identity
@@ -164,7 +164,19 @@ async def _evidence(session, tenant, actor, message_id, target, *, lock=True):
         identity_query = identity_query.with_for_update()
     if await session.scalar(identity_query) is None:
         raise ShareUnavailable("profile_unavailable")
-    return evidence
+    # A role revocation/regrant or credential replacement must not revive an old share.
+    membership = select(TenantUser.id, TenantUser.role_id, TenantUser.updated_at).where(
+        TenantUser.tenant_id == tenant, TenantUser.user_id == actor, TenantUser.is_active.is_(True)
+    )
+    secret = select(WorkspaceConnectionSecret.updated_at).where(WorkspaceConnectionSecret.connection_id == account.id)
+    if lock:
+        membership = membership.with_for_update(read=True)
+        secret = secret.with_for_update(read=True)
+    member_generation = (await session.execute(membership)).one_or_none()
+    secret_generation = await session.scalar(secret)
+    if member_generation is None or secret_generation is None:
+        raise ShareUnavailable("profile_unavailable")
+    return replace(evidence, snapshot=_proof(evidence.snapshot, tuple(member_generation), secret_generation))
 
 
 async def preview_shared_profile(session, *, message_id, contact_id):
@@ -420,7 +432,20 @@ async def my_grants(session):
             .limit(50)
         )
     ).all()
-    return [{"ref": row.ref, "state": row.state, "contact_id": row.contact_id} for row in rows]
+    output = []
+    for row in rows:
+        state = row.state
+        try:
+            target = await _target(session, tenant, row.contact_id, lock=False)
+            e = await _evidence(session, tenant, actor, row.message_id, target, lock=False)
+            if e.snapshot != row.evidence_snapshot or (
+                state == "pending" and row.expires_at <= datetime.now(timezone.utc)
+            ):
+                state = "stale"
+        except ShareUnavailable:
+            state = "stale"
+        output.append({"ref": row.ref, "state": state, "contact_id": row.contact_id})
+    return output
 
 
 async def profile_choices(session, contact_id):

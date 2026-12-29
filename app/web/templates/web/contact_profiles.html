@@ -54,7 +54,7 @@
   <h2>Мои разрешения</h2>
   {% for grant in grants %}
   <form method="post" action="/web/contacts/profiles/{{ grant.ref }}" class="flex flex-wrap items-center gap-2">
-    <span>Контакт №{{ grant.contact_id }} · {{ "Ожидает применения" if grant.state == "pending" else "Подключён" }}</span>
+    <span>Контакт №{{ grant.contact_id }} · {{ "Ожидает применения" if grant.state == "pending" else ("Подключён" if grant.state == "applied" else "Недоступен") }}</span>
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="workspace_id" value="{{ selected_workspace }}">
     {% if grant.state == "pending" %}<button class="ui-button" name="operation" value="share">Применить</button>{% endif %}

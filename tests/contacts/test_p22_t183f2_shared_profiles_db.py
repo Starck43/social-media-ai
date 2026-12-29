@@ -12,7 +12,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.catalog import CATALOG_VERSION
-from app.models import UnifiedMessage, WorkspaceConnection
+from app.models import UnifiedMessage, WorkspaceConnection, WorkspaceConnectionSecret
 from app.services.communications.history_intake import history_binding
 from app.services.communications.ingest import IngestMessageInput, ingest
 from app.services.contacts.manual_create import create_manual_contact
@@ -71,6 +71,7 @@ async def test_explicit_share_does_not_move_original_and_revocation_hides_projec
             )
             session.add(conn)
             await session.flush()
+            session.add(WorkspaceConnectionSecret(connection_id=conn.id, secret_encrypted="synthetic-unused"))
             binding = history_binding(conn)
             conn.config = {**conn.config, "history_cursor": {"account": binding.account_pin, "binding": binding.digest}}
             result = await ingest(

@@ -46,6 +46,7 @@ from app.services.communications.inbox import (
     require_message_permission,
     vk_inbox_visibility,
 )
+from app.services.contacts.audience import workspace_contact_predicate
 from app.types import ActionType
 
 TRIAGE_NEEDS_REPLY = "needs_reply"
@@ -1210,6 +1211,7 @@ async def triage_thread(
                 select(Contact).where(
                     Contact.tenant_id == tenant_id,
                     Contact.id == thread.contact_id,
+                    workspace_contact_predicate(),
                 )
             )
         ).scalar_one_or_none()
@@ -1333,6 +1335,7 @@ async def list_triaged_threads(
                     select(Contact).where(
                         Contact.tenant_id == tenant_id,
                         Contact.id.in_(contact_ids),
+                        workspace_contact_predicate(),
                     )
                 )
             )

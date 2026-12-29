@@ -359,6 +359,8 @@ async def _resolve_or_create_contact(
         else:
             raise CommunicationIngestError("contact merge chain too deep")
         if contact is not None:
+            if contact.workspace_shared:
+                return contact.id
             if contact.last_active_at is None or sent_at >= contact.last_active_at:
                 contact.last_active_at = sent_at
                 contact.last_active_channel = item.channel

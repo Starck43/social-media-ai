@@ -20,6 +20,7 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.integrations.bitrix24.client import Bitrix24Error
+from app.services.contacts.audience import workspace_contact_predicate
 from app.models.contacts.core import Contact, ContactIdentity
 from app.models.crm.entity import CRM_ENTITY_KINDS, CrmEntity
 from app.models.integrations.connection import WorkspaceConnection
@@ -114,6 +115,7 @@ class CrmContactCardService:
                     await session.execute(
                         select(Contact).where(
                             Contact.tenant_id == tenant_id,
+                            workspace_contact_predicate(),
                         )
                     )
                 )
@@ -330,7 +332,7 @@ class CrmContactCardService:
         portal_domain = portal_by_conn.get(target.connection_id)
 
         contact_rows = list(
-            (await session.execute(select(Contact).where(Contact.tenant_id == tenant_id))).scalars().all()
+            (await session.execute(select(Contact).where(Contact.tenant_id == tenant_id, workspace_contact_predicate()))).scalars().all()
         )
         contacts_by_id = {c.id: c for c in contact_rows}
 
@@ -350,7 +352,7 @@ class CrmContactCardService:
                 "verified": ident.verified,
             }
             for ident in sorted(identity_rows, key=lambda r: r.id)
-            if target.contact_id is not None and ident.contact_id == target.contact_id
+            if linked_contact is not None and ident.contact_id == target.contact_id
         ]
 
         # Summarize deals linked to this contact or company within the same workspace

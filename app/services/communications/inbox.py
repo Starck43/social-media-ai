@@ -34,6 +34,7 @@ from app.models.contacts.core import Contact
 from app.models.integrations.connection import WorkspaceConnection
 from app.models.managers.unified_message_manager import require_message_permission
 from app.services.communications.vk_history import vk_history_row_scope
+from app.services.contacts.audience import workspace_contact_predicate
 from app.types import ActionType
 
 CHANNEL_BADGES: dict[str, dict[str, str]] = {
@@ -212,7 +213,11 @@ async def list_inbox_threads(
     contact_ids = [th.contact_id for th in threads if th.contact_id is not None]
     contacts = (
         list(
-            (await session.execute(select(Contact).where(Contact.tenant_id == tenant_id, Contact.id.in_(contact_ids))))
+            (
+                await session.execute(
+                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id.in_(contact_ids), workspace_contact_predicate())
+                )
+            )
             .scalars()
             .all()
         )
@@ -335,6 +340,7 @@ async def get_thread_detail(
                 select(Contact).where(
                     Contact.tenant_id == tenant_id,
                     Contact.id == thread.contact_id,
+                    workspace_contact_predicate(),
                 )
             )
         ).scalar_one_or_none()

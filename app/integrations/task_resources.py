@@ -1,13 +1,15 @@
 """Resolve a selection under current membership and provider policy without external I/O."""
 
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.integrations.catalog import CATALOG_VERSION, task_capabilities
-from app.integrations.catalog.task_capabilities import Direction, PinKind, ResourceKind
+from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, task_capabilities
+from app.integrations.catalog.task_capabilities import Direction, OperationSpec, PinKind, ResourceKind, TaskKind
 from app.integrations.email.imap_sync import get_imap_folders
 from app.integrations.file_workspace.policy import FileOperation
 from app.integrations.task_resource_pins import (
@@ -17,7 +19,10 @@ from app.integrations.task_resource_pins import (
     VKCredentialPin,
     WorkspaceAccountPin,
     WorkspaceConnectionPin,
+    binding_identity,
     legacy_credential_pin,
+    parse_credential_pin,
+    validate_binding_name,
 )
 from app.models import Platform, SocialSource, WorkspaceConnectionSecret
 from app.models.managers.workspace_connection_manager import _authorize, _connection
@@ -208,15 +213,36 @@ async def resolve_task_resource(
     selection: ResourceSelection | None,
     canonical_vk: bool = False,
     allow_expired_vk: bool = False,
+    operation: str | None = None,
+    task_kind: TaskKind | None = None,
+    operation_specs: Mapping[str, OperationSpec] | None = None,
 ) -> ScopedResource | ResolutionIssue:
     """Re-run at execution; owning handlers retain their checks and secret access."""
     try:
         await _authorize(session, tenant_id, actor_id, require_source_view=True)
+        if operation is not None:
+            spec = task_capabilities.operation_spec(operation, operation_specs=operation_specs)
+            if spec is None or (task_kind is not None and task_kind not in spec.task_kinds):
+                return ResolutionIssue.UNSUPPORTED
+            if direction == Direction.WRITE and not spec.destinations:
+                return ResolutionIssue.READ_ONLY
         capability = task_capabilities.CAPABILITIES.get(capability_id)
         if capability is None or capability.handler is None:
             return ResolutionIssue.UNSUPPORTED
         if direction != capability.direction:
             return ResolutionIssue.READ_ONLY
+        if operation is not None:
+            allowed_keys = {
+                key
+                for key, _, _ in task_capabilities.operation_ports(
+                    operation,
+                    direction,
+                    task_kind=task_kind,
+                    operation_specs=operation_specs,
+                )
+            }
+            if capability_id not in allowed_keys:
+                return ResolutionIssue.UNAVAILABLE
         if (
             selection is None
             or (selection.path is not None and not isinstance(selection.path, str))
@@ -252,6 +278,13 @@ async def resolve_task_resource(
                 owner_id=actor_id, device_id=selection.resource_id, roots=(selection.path,)
             )
         elif capability.kind == ResourceKind.CRM:
+            if operation is not None:
+                from app.integrations.bitrix24.crm_read import resolve_gate
+
+                if not resolve_gate().permitted:
+                    return ResolutionIssue.UNAVAILABLE
+            if capability.provider not in PROVIDERS:
+                return ResolutionIssue.UNAVAILABLE
             if not isinstance(pin, WorkspaceConnectionPin) or selection.path is not None:
                 return ResolutionIssue.SELECT_RESOURCE
             row = await _connection(session, tenant_id, actor_id, selection.resource_id)
@@ -270,6 +303,8 @@ async def resolve_task_resource(
             if issue is not None:
                 return issue
         else:
+            if capability.provider not in PROVIDERS:
+                return ResolutionIssue.UNAVAILABLE
             if not isinstance(pin, WorkspaceAccountPin) or pin.connection_id is not None:
                 return ResolutionIssue.SELECT_RESOURCE
             if capability.kind == ResourceKind.PORTAL:
@@ -307,3 +342,337 @@ async def resolve_task_resource(
         return ResolutionIssue.REAUTH
     except (PermissionError, ConnectorUnavailable, ValueError):
         return ResolutionIssue.UNAVAILABLE
+
+
+class SelectionStatus(StrEnum):
+    READY = "ready"
+    MISSING_REQUIRED_INPUT = "missing_required_input"
+    REAUTH_REQUIRED = "reauth_required"
+    UNSUPPORTED_OPERATION = "unsupported_operation"
+    READ_ONLY = "read_only"
+    UNAVAILABLE = "unavailable"
+
+
+_SAFE_REMEDIES: dict[SelectionStatus, str | None] = {
+    SelectionStatus.READY: None,
+    SelectionStatus.MISSING_REQUIRED_INPUT: "Выберите ресурс для этой операции.",
+    SelectionStatus.REAUTH_REQUIRED: "Требуется повторно подключить аккаунт.",
+    SelectionStatus.UNSUPPORTED_OPERATION: "Операция не поддерживается.",
+    SelectionStatus.READ_ONLY: "Операция поддерживает только чтение.",
+    SelectionStatus.UNAVAILABLE: "Выбранный ресурс сейчас недоступен. Проверьте подключение и права доступа.",
+}
+
+_SAFE_NEXT_ACTIONS: dict[SelectionStatus, str] = {
+    SelectionStatus.READY: "none",
+    SelectionStatus.MISSING_REQUIRED_INPUT: "select_resource",
+    SelectionStatus.REAUTH_REQUIRED: "reconnect_account",
+    SelectionStatus.UNSUPPORTED_OPERATION: "unsupported_operation",
+    SelectionStatus.READ_ONLY: "read_only_operation",
+    SelectionStatus.UNAVAILABLE: "check_access",
+}
+
+
+@dataclass(frozen=True)
+class ResourceSelectionCheck:
+    """Server-side validation outcome for explicit or canonical resource bindings.
+
+    Never reveals hidden account names, emails, paths, tenant IDs, or secrets.
+    An unavailable/reauth/missing/unsupported choice never supplies a runnable binding.
+    """
+
+    operation: str
+    direction: Direction
+    status: SelectionStatus
+    selected: bool
+    runnable: bool
+    binding_id: str | None = None
+    resource: ScopedResource | None = None
+    issue: ResolutionIssue | None = None
+    next_action: str = "none"
+    remedy: str | None = None
+    binding_ids: tuple[str, ...] = ()
+    resources: tuple[ScopedResource, ...] = ()
+    failed_binding: Any = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "operation": self.operation,
+            "direction": self.direction.value,
+            "status": self.status.value,
+            "selected": self.selected,
+            "runnable": self.runnable,
+            "binding_id": self.binding_id,
+            "issue": self.issue.value if self.issue is not None else None,
+            "next_action": self.next_action,
+            "remedy": self.remedy,
+        }
+
+
+def _selection_result(
+    operation: str,
+    direction: Direction,
+    status: SelectionStatus,
+    *,
+    selected: bool = False,
+    runnable: bool = False,
+    binding_id: str | None = None,
+    resource: ScopedResource | None = None,
+    issue: ResolutionIssue | None = None,
+    binding_ids: tuple[str, ...] = (),
+    resources: tuple[ScopedResource, ...] = (),
+    failed_binding: Any = None,
+) -> ResourceSelectionCheck:
+    return ResourceSelectionCheck(
+        operation=operation,
+        direction=direction,
+        status=status,
+        selected=selected,
+        runnable=runnable,
+        binding_id=binding_id,
+        resource=resource,
+        issue=issue,
+        next_action=_SAFE_NEXT_ACTIONS[status],
+        remedy=_SAFE_REMEDIES[status],
+        binding_ids=binding_ids,
+        resources=resources,
+        failed_binding=failed_binding,
+    )
+
+
+def _extract_canonical_binding(
+    item: object, *, require_name: bool
+) -> tuple[str | None, str, int, str | None, CredentialPin | None, str]:
+    """Validate and extract canonical binding fields (including `name`) without mutating input."""
+    resolved_binding_id = binding_identity(item)
+    if isinstance(item, Mapping):
+        name = item.get("name")
+        if require_name or "name" in item:
+            name = validate_binding_name(name)
+        capability_id = item["capability"]
+        resource_id = item["resource_id"]
+        path = item.get("path")
+        raw_pin = item.get("credential_pin")
+    else:
+        name = validate_binding_name(getattr(item, "name"))
+        capability_id = getattr(item, "capability")
+        resource_id = getattr(item, "resource_id")
+        path = getattr(item, "path")
+        raw_pin = getattr(item, "credential_pin")
+    pin = parse_credential_pin(raw_pin)
+    return name, capability_id, resource_id, path, pin, resolved_binding_id
+
+
+async def _check_connectionless_operation(
+    session, *, tenant_id: int, actor_id: int, operation: str, spec: OperationSpec
+) -> ResolutionIssue | None:
+    """Verify current authority and provider availability for connectionless operations."""
+    require_source_view = operation == "web.search" or spec.requires_connection
+    try:
+        await _authorize(session, tenant_id, actor_id, require_source_view=require_source_view)
+    except PermissionError:
+        return ResolutionIssue.UNAVAILABLE
+    if operation == "web.search":
+        from app.services.web_research import WebResearchRefusal, web_research_service
+
+        if web_research_service.deployment is None:
+            try:
+                web_research_service.task_search_provider()
+            except WebResearchRefusal:
+                return ResolutionIssue.UNAVAILABLE
+    return None
+
+
+ResourceResolver = Callable[..., Awaitable[ScopedResource | ResolutionIssue]]
+
+
+async def validate_operation_selection(
+    session,
+    *,
+    tenant_id: int,
+    actor_id: int,
+    operation: str,
+    binding: Any = None,
+    bindings: Sequence[Any] | None = None,
+    direction: Direction = Direction.READ,
+    task_kind: TaskKind | None = None,
+    canonical_vk: bool = True,
+    allow_expired_vk: bool = False,
+    require_name: bool = False,
+    operation_specs: Mapping[str, OperationSpec] | None = None,
+    resolver: ResourceResolver | None = None,
+) -> ResourceSelectionCheck:
+    """Derive selected state and readiness for explicit or canonical binding(s).
+
+    Enforces canonical binding shape (including `name`), current authority,
+    provider availability, CRM release gate, and required vs optional port
+    coverage (so an optional input can never satisfy a missing required input).
+    """
+    spec = task_capabilities.operation_spec(operation, operation_specs=operation_specs)
+    if spec is None or (task_kind is not None and task_kind not in spec.task_kinds):
+        return _selection_result(
+            operation,
+            direction,
+            SelectionStatus.UNSUPPORTED_OPERATION,
+            issue=ResolutionIssue.UNSUPPORTED,
+        )
+    if direction == Direction.WRITE and not spec.destinations:
+        return _selection_result(
+            operation,
+            direction,
+            SelectionStatus.READ_ONLY,
+            issue=ResolutionIssue.READ_ONLY,
+        )
+    if binding is not None and bindings is not None:
+        return _selection_result(
+            operation,
+            direction,
+            SelectionStatus.UNAVAILABLE,
+            issue=ResolutionIssue.UNAVAILABLE,
+        )
+    provided: list[Any]
+    if bindings is not None:
+        provided = list(bindings)
+    elif binding is not None:
+        provided = [binding]
+    else:
+        provided = []
+
+    ports = spec.inputs if direction == Direction.READ else spec.destinations
+    if not provided:
+        if any(port.required for port in ports):
+            return _selection_result(
+                operation,
+                direction,
+                SelectionStatus.MISSING_REQUIRED_INPUT,
+                issue=ResolutionIssue.SELECT_RESOURCE,
+            )
+        issue = await _check_connectionless_operation(
+            session, tenant_id=tenant_id, actor_id=actor_id, operation=operation, spec=spec
+        )
+        if issue is not None:
+            return _selection_result(operation, direction, SelectionStatus.UNAVAILABLE, issue=issue)
+        return _selection_result(operation, direction, SelectionStatus.READY, selected=False, runnable=True)
+
+    if not ports:
+        return _selection_result(
+            operation,
+            direction,
+            SelectionStatus.UNAVAILABLE,
+            issue=ResolutionIssue.UNAVAILABLE,
+            failed_binding=provided[0],
+        )
+
+    status_by_issue = {
+        ResolutionIssue.REAUTH: SelectionStatus.REAUTH_REQUIRED,
+        ResolutionIssue.SELECT_RESOURCE: SelectionStatus.MISSING_REQUIRED_INPUT,
+        ResolutionIssue.READ_ONLY: SelectionStatus.READ_ONLY,
+        ResolutionIssue.UNSUPPORTED: SelectionStatus.UNSUPPORTED_OPERATION,
+        ResolutionIssue.UNAVAILABLE: SelectionStatus.UNAVAILABLE,
+    }
+    resolve_fn = resolve_task_resource if resolver is None else resolver
+    seen_names: set[str] = set()
+    resolved_ids: list[str] = []
+    resolved_resources: list[ScopedResource] = []
+    satisfied_ports: set[str] = set()
+
+    for item in provided:
+        try:
+            name, capability_id, resource_id, path, pin, resolved_binding_id = _extract_canonical_binding(
+                item, require_name=require_name
+            )
+        except (ValueError, TypeError, KeyError):
+            return _selection_result(
+                operation,
+                direction,
+                SelectionStatus.UNAVAILABLE,
+                issue=ResolutionIssue.UNAVAILABLE,
+                failed_binding=item,
+            )
+        if name is not None:
+            if name in seen_names:
+                return _selection_result(
+                    operation,
+                    direction,
+                    SelectionStatus.UNAVAILABLE,
+                    issue=ResolutionIssue.UNAVAILABLE,
+                    failed_binding=item,
+                )
+            seen_names.add(name)
+        capability = task_capabilities.CAPABILITIES.get(capability_id)
+        if capability is None or capability.handler is None:
+            return _selection_result(
+                operation,
+                direction,
+                SelectionStatus.UNSUPPORTED_OPERATION,
+                issue=ResolutionIssue.UNSUPPORTED,
+                failed_binding=item,
+            )
+        matching_ports = [
+            port
+            for port in ports
+            if port.direction == direction
+            and capability.supports(
+                port.capability_operation or spec.operation,
+                port.resource_kind,
+                direction,
+                task_kind=None if port.capability_operation is not None else task_kind,
+            )
+        ]
+        if not matching_ports:
+            return _selection_result(
+                operation,
+                direction,
+                SelectionStatus.UNAVAILABLE,
+                issue=ResolutionIssue.UNAVAILABLE,
+                failed_binding=item,
+            )
+        selection = ResourceSelection(capability.kind, resource_id, path=path, credential_pin=pin)
+        outcome = await resolve_fn(
+            session,
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            capability_id=capability_id,
+            direction=direction,
+            selection=selection,
+            canonical_vk=canonical_vk,
+            allow_expired_vk=allow_expired_vk,
+            operation=operation,
+            task_kind=task_kind,
+            operation_specs=operation_specs,
+        )
+        if not isinstance(outcome, ScopedResource):
+            return _selection_result(
+                operation,
+                direction,
+                status_by_issue.get(outcome, SelectionStatus.UNAVAILABLE),
+                issue=outcome,
+                failed_binding=item,
+            )
+        resolved_ids.append(resolved_binding_id)
+        resolved_resources.append(outcome)
+        for port in matching_ports:
+            satisfied_ports.add(port.name)
+
+    missing_required = [port for port in ports if port.required and port.name not in satisfied_ports]
+    if missing_required:
+        return _selection_result(
+            operation,
+            direction,
+            SelectionStatus.MISSING_REQUIRED_INPUT,
+            issue=ResolutionIssue.SELECT_RESOURCE,
+            selected=False,
+            runnable=False,
+        )
+
+    return _selection_result(
+        operation,
+        direction,
+        SelectionStatus.READY,
+        selected=True,
+        runnable=True,
+        binding_id=resolved_ids[0],
+        resource=resolved_resources[0],
+        issue=None,
+        binding_ids=tuple(resolved_ids),
+        resources=tuple(resolved_resources),
+    )

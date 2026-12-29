@@ -29,6 +29,7 @@ from app.integrations.task_resources import (
     ResourceSelection,
     ScopedResource,
     resolve_task_resource,
+    validate_operation_selection,
 )
 from app.models import AgentScenario, Platform, Source, User
 from app.models.planner.execution_plan import TaskPlanBinding, TaskPlanRevision
@@ -703,7 +704,7 @@ def admitted_selection(raw):
     )
 
 
-async def _resolve(session, identity, capability, selection):
+async def _resolve(session, identity, capability, selection, *, operation=None):
     return await resolve_task_resource(
         session,
         tenant_id=identity[0],
@@ -712,7 +713,11 @@ async def _resolve(session, identity, capability, selection):
         direction=Direction.READ,
         selection=selection,
         canonical_vk=True,
+        operation=operation,
     )
+
+
+_DEFAULT_RESOLVE = _resolve
 
 
 async def _dynamic_sources(session, identity, social):
@@ -934,11 +939,54 @@ async def _validate_plan_resources(session, identity, plan):
                 raise ExecutionPlanError("resource_unavailable")
         resolved.extend(await _dynamic_sources(session, identity, social))
     binding_methods = _binding_vk_required_methods(plan)
+
+    async def _plan_step_resolver(
+        sess,
+        *,
+        tenant_id,
+        actor_id,
+        capability_id,
+        direction,
+        selection,
+        canonical_vk=True,
+        allow_expired_vk=False,
+        operation=None,
+        task_kind=None,
+        operation_specs=None,
+    ):
+        if _resolve is _DEFAULT_RESOLVE:
+            return await _resolve(sess, identity, capability_id, selection, operation=operation)
+        return await _resolve(sess, identity, capability_id, selection)
+
+    validated_by_name: dict[str, ScopedResource] = {}
+    for step in plan.steps:
+        if not step.bindings or step.operation not in task_capabilities.OPERATION_SPECS:
+            continue
+        step_bindings = [bindings_by_name[name] for name in step.bindings if name in bindings_by_name]
+        check = await validate_operation_selection(
+            session,
+            tenant_id=identity[0],
+            actor_id=identity[1],
+            operation=step.operation,
+            bindings=step_bindings,
+            direction=Direction.READ,
+            canonical_vk=True,
+            require_name=True,
+            resolver=_plan_step_resolver,
+        )
+        if not check.runnable:
+            failed = check.failed_binding if check.failed_binding is not None else step_bindings[0]
+            raise binding_failure(check.issue or ResolutionIssue.UNAVAILABLE, failed.capability, failed.selection())
+        for step_binding, res in zip(step_bindings, check.resources, strict=True):
+            validated_by_name[step_binding.name] = res
+
     for binding in plan.bindings:
         selection = binding.selection()
-        resource = await _resolve(session, identity, binding.capability, selection)
-        if isinstance(resource, ResolutionIssue):
-            raise binding_failure(resource, binding.capability, selection)
+        resource = validated_by_name.get(binding.name)
+        if resource is None:
+            resource = await _resolve(session, identity, binding.capability, selection)
+            if isinstance(resource, ResolutionIssue):
+                raise binding_failure(resource, binding.capability, selection)
         capability = task_capabilities.CAPABILITIES.get(binding.capability)
         pin = selection.credential_pin
         if capability is not None and capability.provider == "vk" and isinstance(pin, VKCredentialPin):

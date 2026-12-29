@@ -132,6 +132,21 @@ async def _decision_state(session, identity, task, requirement):
     return "denied" if row.outcome == "rejected" else "skipped"
 
 
+def _has_digest_provenance(result, artifact_id):
+    # visible_artifacts checks the viewer's grants but drops source IDs from its
+    # projection. An empty source set would pass that subset check vacuously.
+    matches = [
+        ref
+        for group in result.get("artifacts", {}).values()
+        for ref in group
+        if ref.get("kind") == "digest" and ref.get("id") == artifact_id
+    ]
+    if len(matches) != 1 or type(matches[0]["id"]) is not int:
+        return False
+    sources = matches[0].get("source_ids")
+    return isinstance(sources, list) and bool(sources) and all(type(value) is int and value > 0 for value in sources)
+
+
 async def _visible_pin(session, identity, task, kind, pin):
     latest = await execution_plan_service._revision(session, task)
     if latest is None or latest.revision != pin.revision:
@@ -153,6 +168,8 @@ async def _visible_pin(session, identity, task, kind, pin):
     if run.result.get("coverage", "complete") != "complete":
         return False
     try:
+        if kind == "digest" and not _has_digest_provenance(run.result, pin.artifact_id):
+            return False
         # A task collaborator's history view alone is not a source grant for another task.
         artifacts = await visible_artifacts(session, run, identity)
     except (PIIError, PermissionError, ValueError, AttributeError, KeyError, TypeError):

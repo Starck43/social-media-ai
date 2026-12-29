@@ -29,6 +29,8 @@ async def refresh_catalog_page(
     limit: int = 100,
     provider: str = "yandex_disk",
     include_admitted: bool = False,
+    before_read=None,
+    on_admitted=None,
 ) -> dict:
     """Read/admit exactly one page, rechecking policy before and after the read.
 
@@ -60,6 +62,7 @@ async def refresh_catalog_page(
         offset=offset,
         limit=limit,
         provider=provider,
+        before_read=before_read,
     )
     result = await catalog.admit_page(
         tenant_id=tenant_id,
@@ -69,5 +72,6 @@ async def refresh_catalog_page(
         page=page,
         provider=provider,
         include_admitted=include_admitted,
+        on_admitted=on_admitted,
     )
     return {**result, "next_offset": page.next_offset, "truncated": page.truncated}

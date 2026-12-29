@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -55,8 +56,10 @@ class TaskStepUnavailable(RuntimeError):
         coverage: tuple[dict, ...] = (),
         provider: str | None = None,
         connection_id: int | None = None,
+        authorization: bool = False,
     ) -> None:
         super().__init__(code)
+        self.authorization = authorization
         self.coverage = tuple(coverage)
         self.provider, self.connection_id = provider, connection_id
 
@@ -96,6 +99,21 @@ class StepContext:
     job_id: int | None = None
     scheduled_task_id: int | None = None
     uncovered_at: datetime | None = None
+    input_producers: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    disk_progress: dict | None = field(default=None, repr=False)
+    disk_authorize: Callable | None = field(default=None, repr=False)
+    disk_checkpoint: Callable | None = field(default=None, repr=False)
+
+
+def _encrypted_checkpoint(data):
+    encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
+        raise TaskRunStopped("task_checkpoint_limit")
+    return encrypt_pii(encoded)
+
+
+def _record_evidence(result, step, evidence):
+    result["evidence"] = {**result.get("evidence", {}), step.name: _encrypted_checkpoint(evidence)}
 
 
 def validate_runtime_plan(plan: ExecutionPlan, *, check_discovery: bool = True) -> None:
@@ -199,7 +217,7 @@ def _input_bindings(plan, step, outputs):
         # Missing operation metadata must fail closed. None would request an
         # unrestricted connector-level lookup from resolve_task_resource.
         operation = getattr(producer, "operation", None) or ""
-        for name in producer.bindings:
+        for name in (step.bindings if step.name == producer.name else producer.bindings):
             operations.setdefault(name, set()).add(operation)
         upstream.update(name for names in producer.inputs.values() for name in names if name in outputs)
     return operations
@@ -412,6 +430,24 @@ async def _perform_step(session, run, plan, methodology, step, outputs, search=N
             if batch and step.operation.startswith("social."):
                 batch.recheck = authorize
                 await batch.check()
+            producers = {port: tuple(name for name in names if name in outputs) for port, names in step.inputs.items()}
+            inputs = {port: tuple(outputs[name] for name in names) for port, names in producers.items()}
+
+            async def disk_authorize(page_session, binding, resource):
+                # The reader holds the account lock here. Recheck the task, payer,
+                # operation and admitted pin immediately before I/O and persistence.
+                one_folder = step.model_copy(update={"bindings": (binding,)})
+                again = await _authorize_step(page_session, run, plan, one_folder, outputs, search)
+                if again[1] != identity or again[2] != payer or again[3] != (resource,):
+                    raise TaskRunStopped("task_authorization_lost")
+
+            async def disk_checkpoint(page_session, progress):
+                current = await _locked_run(page_session, current_claim())
+                current.checkpoint_encrypted = _encrypted_checkpoint({**outputs, "$disk": progress})
+                result = dict(current.result or {})
+                _record_evidence(result, step, progress["folders"])
+                current.result = result
+
             context = StepContext(
                 run.id,
                 run.tenant_id,
@@ -426,17 +462,16 @@ async def _perform_step(session, run, plan, methodology, step, outputs, search=N
                 plan,
                 run.job_id,
                 scheduled_task_id=run.task_id if search or batch else None,
+                input_producers=producers,
+                disk_progress=outputs.get("$disk"),
+                disk_authorize=disk_authorize if step.operation == "disk.list_folder" else None,
+                disk_checkpoint=disk_checkpoint if step.operation == "disk.list_folder" else None,
                 uncovered_at=(
                     datetime.fromisoformat(batch.cursor["from"])
                     if batch
                     else datetime.fromisoformat(search["from"]) if search else None
                 ),
             )
-            inputs = {
-                port: tuple(outputs[name] for name in names if name in outputs) for port, names in step.inputs.items()
-            }
-            if any(not values for values in inputs.values()):
-                raise TaskStepUnavailable("upstream_unavailable")
             from app.core.personal_catalog_context import catalog_execution_scope, without_catalog_access
 
             scope = catalog_execution_scope(payer) if payer is not None else without_catalog_access()
@@ -509,6 +544,10 @@ async def _execute_step(claim, plan, methodology, step, search=None):
         run = await _locked_run(session, claim)
         state = (run.result or {}).get("steps", {}).get(step.name)
         if state is not None:
+            if state.get("authorization"):
+                raise TaskRunStopped("task_authorization_lost")
+            if state.get("status") == "unavailable" and step.on_failure == "stop" and step.operation != "social.digest":
+                raise TaskRunStopped("task_step_unavailable")
             if state.get("status") == "started" and step.operation != "social.digest":
                 raise TaskRunStopped("task_step_outcome_requires_review")
             if state.get("status") == "started":
@@ -516,11 +555,31 @@ async def _execute_step(claim, plan, methodology, step, search=None):
                 steps[step.name] = {"status": "unavailable", "error": "legacy_digest_outcome_requires_review"}
                 run.result = {**(run.result or {}), "steps": steps}
             return
+        outputs = json.loads(decrypt_pii(run.checkpoint_encrypted)) if run.checkpoint_encrypted else {}
+        if not plan.dry_run:
+            # Never dispatch (or mark paid intent) after losing a required output.
+            # An optional producer can be absent only after a recorded failure.
+            prior = (run.result or {}).get("steps", {})
+            policies = {item.name: item.on_failure for item in plan.steps}
+            for names in step.inputs.values():
+                if not any(name in outputs for name in names):
+                    raise TaskRunStopped("task_step_unavailable")
+                for name in names:
+                    status = prior.get(name, {}).get("status")
+                    if name in outputs and status == "done":
+                        continue
+                    if name not in outputs and policies[name] == "continue_partial" and status == "unavailable":
+                        continue
+                    raise TaskRunStopped("task_step_outcome_requires_review")
+            if step.operation == "disk.list_folder" and (
+                (step.name in (run.result or {}).get("evidence", {})) != ("$disk" in outputs)
+                or ("$disk" in outputs and outputs["$disk"].get("step") != step.name)
+            ):
+                raise TaskRunStopped("task_step_outcome_requires_review")
         if OPERATIONS[step.operation].llm and not plan.dry_run:
             steps = dict((run.result or {}).get("steps", {}))
             steps[step.name] = {"status": "started"}
             run.result = {**(run.result or {}), "steps": steps}
-        outputs = json.loads(decrypt_pii(run.checkpoint_encrypted)) if run.checkpoint_encrypted else {}
 
     async with async_session_maker() as session, session.begin():
         output = None
@@ -528,10 +587,9 @@ async def _execute_step(claim, plan, methodology, step, search=None):
             async with session.begin_nested():
                 output = await _perform_step(session, run, plan, methodology, step, outputs, search)
                 if output is not None and plan.effect_preview is None:
+                    outputs.pop("$disk", None)
                     outputs[step.name] = output.output
-                    encoded = json.dumps(outputs, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-                    if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
-                        raise TaskRunStopped("task_checkpoint_limit")
+                    checkpoint = _encrypted_checkpoint(outputs)
         except Exception as error:
             from app.services.task_search_batches import current_batch
 
@@ -543,13 +601,17 @@ async def _execute_step(claim, plan, methodology, step, search=None):
                 # A partial search cannot be billed or acknowledged as complete.
                 raise
             legacy_digest = step.operation == "social.digest"
-            if not legacy_digest and not isinstance(error, TaskStepUnavailable):
+            if isinstance(error, (TaskRunStopped, PermissionError, ExecutionPlanError)) or (
+                not legacy_digest and not isinstance(error, TaskStepUnavailable)
+            ):
                 raise
             detail = _bounded_step_error(error)
             failed_outcome = {"status": "unavailable", "error": detail}
             if isinstance(error, TaskStepUnavailable) and error.coverage:
                 failed_outcome["sources"] = list(error.coverage)
-            if step.on_failure != "continue_partial" and not legacy_digest:
+            if isinstance(error, TaskStepUnavailable) and error.authorization:
+                failed_outcome["authorization"] = True
+            if not legacy_digest and (step.on_failure != "continue_partial" or error.authorization):
                 # Persist the bounded cause (and any per-source coverage already
                 # observed) before stopping, in its own transaction: the run UI
                 # shows this detail instead of a bare "Ошибка", and a persistence
@@ -581,8 +643,15 @@ async def _execute_step(claim, plan, methodology, step, search=None):
         steps = dict((current.result or {}).get("steps", {}))
         steps[step.name] = outcome
         if output is not None and outcome["status"] == "done":
-            current.checkpoint_encrypted = encrypt_pii(encoded)
+            current.checkpoint_encrypted = checkpoint
+            if output.truncated:
+                outcome["truncated"] = True
+        elif step.operation == "disk.list_folder":
+            outputs.pop("$disk", None)
+            current.checkpoint_encrypted = _encrypted_checkpoint(outputs)
         result = {**(current.result or {}), "steps": steps}
+        if output is not None and plan.effect_preview is None and output.evidence is not None:
+            _record_evidence(result, step, output.evidence)
         if output is not None and plan.effect_preview is None and output.references:
             result["artifacts"] = {**result.get("artifacts", {}), step.name: list(output.references)}
         if output is not None and plan.effect_preview is None and output.coverage:
@@ -619,8 +688,13 @@ async def handle_task_run(_payload):
                 raise TaskRunStopped("task_step_unavailable")
             partial = any(
                 item["status"] == "unavailable"
+                or item.get("truncated")
                 or any(
-                    (source.get("refresh") == "reader_required" or source.get("status") == "unavailable")
+                    (
+                        source.get("refresh") == "reader_required"
+                        or source.get("status") == "unavailable"
+                        or source.get("truncated") is True
+                    )
                     for source in item.get("sources", [])
                 )
                 for item in steps.values()

@@ -760,7 +760,7 @@ class TaskRunService:
         }
 
     @with_db_session
-    async def results(self, run_id: int, *, session=None):
+    async def results(self, run_id: int, *, include_provenance: bool = False, session=None):
         from app.services.task_run_correspondence import visible_message_groups, visible_triage_results
         from app.services.task_run_results import visible_artifacts, visible_coverage
 
@@ -780,6 +780,11 @@ class TaskRunService:
             "items": items,
             "sources": await visible_coverage(session, run, identity),
         }
+        if include_provenance:
+            # Model tools retain their existing disclosure boundary.
+            from app.services.task_run_results import visible_provenance
+
+            payload["provenance"] = await visible_provenance(session, run, identity)
         has_triage = any(
             isinstance(ref, dict) and ref.get("kind") in {"triage_summary", "triage_thread"}
             for refs in (run.result or {}).get("artifacts", {}).values()

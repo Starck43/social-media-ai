@@ -17,7 +17,7 @@ from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import ResourceKind
 from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.integrations.file_workspace.yandex_http import YandexMetadataClient
-from app.models.managers.file_catalog_manager import CatalogCapacityError, CatalogInputError
+from app.models.managers.file_catalog_manager import CatalogCapacityError, CatalogInputError, _policy_key
 from app.models.managers.workspace_connection_manager import ConnectionDenied
 from app.services.file_workspace.catalog_refresh import refresh_catalog_page
 from app.services.task_parameters import parse_step_parameters
@@ -88,126 +88,142 @@ def _step_max_items(step) -> int:
     raise TaskStepUnavailable("invalid_step_parameters")
 
 
-async def _walk_folder(context, resource, max_items: int) -> dict[str, Any]:
-    capability = task_capabilities.CAPABILITIES.get(resource.capability_id)
-    folder = resource.selection.path
-    if capability is None or capability.kind != ResourceKind.DISK_FOLDER or not folder:
-        return {
-            "connection_id": resource.selection.resource_id,
-            "provider": capability.provider if capability is not None else None,
-            "folder": folder,
-            "status": "unavailable",
-            "error": "folder_unavailable",
-            "admitted": 0,
-            "created": 0,
-            "metadata_changed": 0,
-            "pages": 0,
-            "truncated": False,
-        }
-    factory = DISK_PROVIDER_FACTORIES.get(capability.provider)
+def _page_entry(entry, page, observations, offset, limit, maximum):
+    """Advance only by the full page size reported by the bounded reader.
+
+    A provider can hide restricted children. The admitted count is therefore
+    never a cursor. An absent or inconsistent hint cannot authorize another read.
+    """
+    next_offset = page["next_offset"]
+    complete = not page["truncated"] and next_offset is None
+    advance = (
+        not page["truncated"] and type(next_offset) is int and next_offset == offset + limit and next_offset < maximum
+    )
+    return {
+        **entry,
+        "status": "pending" if advance else "done",
+        "admitted": entry["admitted"] + page["admitted"],
+        "created": entry["created"] + page["created"],
+        "metadata_changed": entry["metadata_changed"] + page["metadata_changed"],
+        "pages": entry["pages"] + 1,
+        "truncated": not complete,
+        "objects": [*entry["objects"], *observations],
+    }
+
+
+async def _walk_folder(context, resource, step, binding, folders, entry, offset, maximum):
+    factory = DISK_PROVIDER_FACTORIES.get(entry["provider"])
     if factory is None:
-        return {
-            "connection_id": resource.selection.resource_id,
-            "provider": capability.provider,
-            "folder": folder,
-            "status": "unavailable",
-            "error": "provider_unavailable",
-            "admitted": 0,
-            "created": 0,
-            "metadata_changed": 0,
-            "pages": 0,
-            "truncated": False,
-        }
+        return {**entry, "status": "unavailable", "error": "provider_unavailable"}
 
-    provider_client = factory()
-    offset = 0
-    remaining = max_items
-    admitted = 0
-    created = 0
-    metadata_changed = 0
-    pages = 0
-    truncated = False
+    client = factory()
+    while offset < maximum:
+        limit = min(_MAX_PAGE_SIZE, maximum - offset)
+        admitted = None
 
-    try:
-        while remaining > 0:
-            page_limit = min(_MAX_PAGE_SIZE, remaining)
+        async def authorize(session, connection):
+            if entry.get("policy") and entry["policy"] != _policy_key(connection.config):
+                raise ConnectionDenied()
+            await context.disk_authorize(session, binding, resource)
+
+        async def checkpoint(session, connection, counts, page, observations):
+            nonlocal admitted
+            await authorize(session, connection)
+            result = {**counts, "next_offset": page.next_offset, "truncated": page.truncated}
+            admitted = _page_entry(entry, result, observations, offset, limit, maximum)
+            admitted["policy"] = _policy_key(connection.config)
+            progress = {
+                "step": step.name,
+                "folders": [*folders, admitted],
+                "offset": page.next_offset if admitted["status"] == "pending" else 0,
+            }
+            await context.disk_checkpoint(session, progress)
+
+        try:
             page = await refresh_catalog_page(
                 tenant_id=context.tenant_id,
                 actor_id=context.principal_id,
                 connection_id=resource.selection.resource_id,
-                folder=folder,
-                client=provider_client.client,
+                folder=resource.selection.path,
+                client=client.client,
                 offset=offset,
-                limit=page_limit,
-                provider=provider_client.provider,
+                limit=limit,
+                provider=client.provider,
                 include_admitted=True,
+                before_read=authorize if context.disk_authorize else None,
+                on_admitted=checkpoint if context.disk_checkpoint else None,
             )
-            pages += 1
-            page_created = int(page["created"])
-            page_changed = int(page["metadata_changed"])
-            page_admitted = int(page["admitted"]) if "admitted" in page else page_created + page_changed
-            created += page_created
-            metadata_changed += page_changed
-            admitted += page_admitted
-            next_offset = page["next_offset"]
-            page_truncated = bool(page["truncated"])
+        except (CatalogCapacityError, ConnectionDenied, CatalogInputError, MetadataError) as error:
+            return {**entry, "status": "unavailable", "error": _bounded_disk_error(error)}
+        if context.disk_checkpoint is None:
+            admitted = _page_entry(entry, page, (), offset, limit, maximum)
+        if admitted is None:
+            from app.services.task_run_worker import TaskRunStopped
 
-            if next_offset is None:
-                truncated = page_truncated
-                break
-            if type(next_offset) is not int or next_offset <= offset:
-                truncated = True
-                break
-            consumed = max(page_admitted, next_offset - offset)
-            remaining -= min(remaining, consumed)
-            if remaining <= 0:
-                truncated = True
-                break
-            offset = next_offset
-    except (CatalogCapacityError, ConnectionDenied, CatalogInputError, MetadataError) as error:
-        return {
-            "connection_id": resource.selection.resource_id,
-            "provider": capability.provider,
-            "folder": folder,
-            "status": "unavailable",
-            "error": _bounded_disk_error(error),
-            "admitted": admitted,
-            "created": created,
-            "metadata_changed": metadata_changed,
-            "pages": pages,
-            "truncated": truncated or pages > 0,
-        }
-
-    return {
-        "connection_id": resource.selection.resource_id,
-        "provider": capability.provider,
-        "folder": folder,
-        "status": "done",
-        "admitted": admitted,
-        "created": created,
-        "metadata_changed": metadata_changed,
-        "pages": pages,
-        "truncated": truncated,
-    }
+            raise TaskRunStopped("task_step_outcome_requires_review")
+        entry = admitted
+        if entry["status"] != "pending":
+            return entry
+        offset = page["next_offset"]
 
 
 async def list_disk_folder(_session, context, step, _inputs, resources) -> StepOutput:
-    """Refresh catalog metadata for every admitted disk folder binding on the step."""
-    from app.services.task_run_worker import TaskStepUnavailable
+    """Resume this step's verified page prefix under the current claim."""
+    from app.services.task_run_worker import TaskRunStopped, TaskStepUnavailable
 
-    max_items = _step_max_items(step)
+    maximum = _step_max_items(step)
     if not resources:
         raise TaskStepUnavailable("select_resource")
 
+    # The worker resolves in plan order, which need not be the step's order.
+    bindings = [binding.name for binding in context.plan.bindings if binding.name in step.bindings]
+    progress = context.disk_progress or {}
+    saved = progress.get("folders", [])
+    offset = progress.get("offset", 0)
+    if (
+        len(saved) > len(resources)
+        or [item["binding"] for item in saved] != bindings[: len(saved)]
+        or type(offset) is not int
+        or not 0 <= offset < maximum
+        or bool(offset) != bool(saved and saved[-1]["status"] == "pending")
+        or (offset and offset != saved[-1]["pages"] * _MAX_PAGE_SIZE)
+    ):
+        raise TaskRunStopped("task_step_outcome_requires_review")
+    folders = []
     coverage = []
-    for resource in resources:
-        entry = await _walk_folder(context, resource, max_items)
-        coverage.append(entry)
-        if entry["status"] == "unavailable" and step.on_failure != "continue_partial":
-            raise TaskStepUnavailable(entry["error"], coverage=tuple(coverage))
+    for index, (binding, resource) in enumerate(zip(bindings, resources, strict=True)):
+        capability = task_capabilities.CAPABILITIES.get(resource.capability_id)
+        if capability is None or capability.kind != ResourceKind.DISK_FOLDER or not resource.selection.path:
+            raise TaskRunStopped("resource_unavailable")
+        entry = (
+            saved[index]
+            if index < len(saved)
+            else {
+                "binding": binding,
+                "connection_id": resource.selection.resource_id,
+                "provider": capability.provider,
+                "folder": resource.selection.path,
+                "status": "pending",
+                "admitted": 0,
+                "created": 0,
+                "metadata_changed": 0,
+                "pages": 0,
+                "truncated": False,
+                "objects": [],
+            }
+        )
+        if entry["status"] == "pending":
+            entry = await _walk_folder(context, resource, step, binding, folders, entry, offset, maximum)
+            offset = 0
+        folders.append(entry)
+        coverage.append({k: v for k, v in entry.items() if k not in {"binding", "objects", "policy"}})
+        if entry["status"] == "unavailable":
+            denied = entry["error"] in {"policy_revoked", "reauthorization_required"}
+            if denied or step.on_failure != "continue_partial":
+                raise TaskStepUnavailable(entry["error"], coverage=tuple(coverage), authorization=denied)
 
     if all(entry["status"] == "unavailable" for entry in coverage):
         raise TaskStepUnavailable(coverage[0]["error"], coverage=tuple(coverage))
 
     total_admitted = sum(entry["admitted"] for entry in coverage)
-    return StepOutput(output=coverage, count=total_admitted, coverage=tuple(coverage))
+    return StepOutput(output=coverage, count=total_admitted, coverage=tuple(coverage), evidence=folders)

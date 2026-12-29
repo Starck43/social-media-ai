@@ -52,8 +52,13 @@ async def data():
             )
             for i in range(2)
         ]
-        tenants = [Tenant(name="P12-T12 mock", slug=f"p12t12-{suffix}-{i}") for i in range(2)]
-        session.add_all(users + tenants)
+        session.add_all(users)
+        await session.flush()
+        tenants = [
+            Tenant(name="P12-T12 mock", slug=f"p12t12-{suffix}-{i}", plan_holder_user_id=user.id)
+            for i, user in enumerate(users)
+        ]
+        session.add_all(tenants)
         await session.flush()
         session.add_all(
             [
@@ -93,14 +98,20 @@ async def data():
                 )
             )
             connections.append(conn.id)
+    user_ids, tenant_ids = [u.id for u in users], [t.id for t in tenants]
     result = SimpleNamespace(users=users, tenants=tenants, connections=connections, roles=roles)
     try:
         yield result
     finally:
         async with async_session_maker() as session, session.begin():
-            await session.execute(delete(Tenant).where(Tenant.id.in_([t.id for t in tenants])))
-            await session.execute(delete(User).where(User.id.in_([u.id for u in users])))
+            await session.execute(delete(Tenant).where(Tenant.id.in_(tenant_ids)))
+            await session.execute(delete(User).where(User.id.in_(user_ids)))
         async with async_session_maker() as session:
+            assert not await session.scalar(select(func.count()).select_from(Tenant).where(Tenant.id.in_(tenant_ids)))
+            assert not await session.scalar(select(func.count()).select_from(User).where(User.id.in_(user_ids)))
+            assert not await session.scalar(
+                select(func.count()).select_from(TenantUser).where(TenantUser.tenant_id.in_(tenant_ids))
+            )
             assert not await session.scalar(
                 select(func.count()).select_from(WorkspaceConnection).where(WorkspaceConnection.id.in_(connections))
             )
@@ -115,7 +126,7 @@ async def data():
             assert not await session.scalar(
                 select(func.count())
                 .select_from(FileCatalogObservation)
-                .where(FileCatalogObservation.tenant_id.in_([t.id for t in tenants]))
+                .where(FileCatalogObservation.tenant_id.in_(tenant_ids))
             )
 
 

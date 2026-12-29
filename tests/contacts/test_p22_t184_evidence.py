@@ -28,7 +28,9 @@ def _fixture():
 
 
 def _collect(run, snapshot, rows=((6, 7, 9),), names=("read",)):
-    return collect_contact_evidence(run=run, snapshot=snapshot, step_name="adopt", producer_names=names, outputs=(rows,))
+    return collect_contact_evidence(
+        run=run, snapshot=snapshot, step_name="adopt", producer_names=names, outputs=(rows,)
+    )
 
 
 def test_evidence_keys_are_stable_and_scoped():

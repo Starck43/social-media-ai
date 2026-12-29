@@ -69,7 +69,9 @@ def collect_contact_evidence(*, run, snapshot, step_name, producer_names, output
     are refused rather than converted to shareable evidence.
     """
     _require(
-        all(_positive(getattr(run, field, None)) for field in ("tenant_id", "principal_id", "task_id", "id", "revision"))
+        all(
+            _positive(getattr(run, field, None)) for field in ("tenant_id", "principal_id", "task_id", "id", "revision")
+        )
     )
     plan = snapshot.get("plan") or {}
     steps = {step["name"]: step for step in plan.get("steps", ())}
@@ -86,9 +88,7 @@ def collect_contact_evidence(*, run, snapshot, step_name, producer_names, output
         _require(source.get("operation") == "messages.read_connected" and source.get("account_scope") == "selected")
         _require((states.get(name) or {}).get("status") == "done")
         selected = source.get("connection_ids") or []
-        _require(
-            bool(selected) and all(_positive(value) for value in selected) and len(selected) == len(set(selected))
-        )
+        _require(bool(selected) and all(_positive(value) for value in selected) and len(selected) == len(set(selected)))
         accounts = {}
         for account in pinned.get(name, ()):
             account_id = account.get("id")

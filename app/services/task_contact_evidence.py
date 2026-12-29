@@ -178,7 +178,9 @@ async def select_contact_grants(session, *, evidence, refs, resolve_grant, tenan
     return tuple(selected)
 
 
-async def apply_selected_contact_grants(session, *, evidence, refs, resolve_grant, apply_grant, tenant_id, principal_id):
+async def apply_selected_contact_grants(
+    session, *, evidence, refs, resolve_grant, apply_grant, tenant_id, principal_id
+):
     """Resolve all grants before applying, atomically in the caller's transaction.
 
     The F2 writer must again verify share authorization, lock the grant and
@@ -186,7 +188,12 @@ async def apply_selected_contact_grants(session, *, evidence, refs, resolve_gran
     contact IDs enter the generic task result. An error escapes the transaction.
     """
     selected = await select_contact_grants(
-        session, evidence=evidence, refs=refs, resolve_grant=resolve_grant, tenant_id=tenant_id, principal_id=principal_id
+        session,
+        evidence=evidence,
+        refs=refs,
+        resolve_grant=resolve_grant,
+        tenant_id=tenant_id,
+        principal_id=principal_id,
     )
     for item in selected:
         candidate = item.evidence
@@ -212,3 +219,42 @@ async def apply_selected_contact_grants(session, *, evidence, refs, resolve_gran
         )
     # This is the saved selection count, not a count of inferred private data.
     return len(selected)
+
+
+async def validate_plan_contact_grants(session, identity, plan, step):
+    """Preview/publication/admission only: resolve opaque refs and selected sources."""
+    from app.core.config import settings
+    from app.services.contacts.shared_profiles import ShareUnavailable, resolve_shared_contact_profile
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_parameters import parse_step_parameters
+    from app.services.task_run_correspondence import account_scope
+
+    if not getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False):
+        raise ExecutionPlanError("sink_unavailable")
+    tenant_id, principal_id = identity[:2]
+    steps = {producer.name: producer for producer in plan.steps}
+    accounts = set()
+    try:
+        for name in step.inputs["messages"]:
+            producer = steps[name]
+            _require(producer.operation == "messages.read_connected" and producer.account_scope == "selected")
+            for account in await account_scope(session, tenant_id, principal_id, producer):
+                if account.get("history_pin") and not account.get("vk_history_grant"):
+                    accounts.add((account["id"], account["pin"], account["history_pin"]))
+        refs = parse_step_parameters(step.operation, step.parameters).grant_refs
+        seen = set()
+        for ref in refs:
+            resolved = await resolve_shared_contact_profile(
+                session, grant_id=ref, expected_workspace_id=tenant_id, expected_principal_id=principal_id
+            )
+            _require(
+                isinstance(resolved, dict)
+                and resolved.get("grant_id") == ref
+                and _positive(resolved.get("message_id"))
+                and resolved["message_id"] not in seen
+                and (resolved.get("connection_id"), resolved.get("account_pin"), resolved.get("history_pin"))
+                in accounts
+            )
+            seen.add(resolved["message_id"])
+    except (ShareUnavailable, ContactEvidenceUnavailable, PermissionError):
+        raise ExecutionPlanError("sink_unavailable") from None

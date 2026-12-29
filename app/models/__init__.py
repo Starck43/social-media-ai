@@ -47,6 +47,8 @@ from .communications import (
     UnifiedMessage,
 )
 from .contacts import Contact, ContactConsent, ContactIdentity, ContactMergeJournal
+from .contacts.decision import ContactMergeDecision
+from .contacts.shared_profile import SharedContactProfile
 from .crm import CrmEntity, GreetingHistory
 from .file_workspace import FileCatalogObject, FileCatalogObservation, FileCatalogScan
 from .file_workspace.private_insights import (
@@ -129,6 +131,8 @@ __all__ = [
     "ContactIdentity",
     "ContactConsent",
     "ContactMergeJournal",
+    "ContactMergeDecision",
+    "SharedContactProfile",
     "MessageThread",
     "ThreadTriageDecision",
     "UnifiedMessage",

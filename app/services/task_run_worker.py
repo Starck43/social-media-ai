@@ -307,6 +307,15 @@ async def _authorize_step(session, run, plan, step, outputs, search=None):
             raise TaskRunStopped("task_authorization_lost")
         if step.operation == "messages.triage" and not _permits(identity, "unifiedmessage", ActionType.VIEW):
             raise TaskRunStopped("task_authorization_lost")
+        if step.operation == "contacts.adopt_profiles" and not all(
+            _permits(identity, model, action)
+            for model, action in (
+                ("contact", ActionType.VIEW),
+                ("contact", ActionType.UPDATE),
+                ("unifiedmessage", ActionType.VIEW),
+            )
+        ):
+            raise TaskRunStopped("task_authorization_lost")
         if step.operation == "crm.read":
             from app.services.task_parameters import parse_step_parameters
 

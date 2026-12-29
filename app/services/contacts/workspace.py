@@ -1,8 +1,9 @@
 """Explicit contact projections shared by HTTP and privacy export."""
 
-from app.core.database import with_db_session
+from app.core.database import async_session_maker, with_db_session
 from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeJournal
 from app.models.managers.contact_manager import ContactUnavailable, require_contact_permission
+from app.services.contacts.audience import workspace_contact_predicate
 from app.types import ActionType
 
 
@@ -66,8 +67,13 @@ async def list_contacts(*, limit=50, before_id=None):
 
 
 async def contact_detail(contact_id, *, session=None, action=ActionType.VIEW):
+    if session is None:
+        async with async_session_maker() as local_session:
+            return await contact_detail(contact_id, session=local_session, action=action)
     tenant = require_contact_permission(action)
-    row = await Contact.objects.get(id=contact_id, tenant_id=tenant, session=session)
+    row = await Contact.objects.filter(
+        workspace_contact_predicate(), id=contact_id, tenant_id=tenant, merged_into_id=None, session=session
+    ).first()
     if row is None:
         raise ContactUnavailable("Contact unavailable")
     identities = (
@@ -80,8 +86,11 @@ async def contact_detail(contact_id, *, session=None, action=ActionType.VIEW):
         .order_by(ContactConsent.id)
         .all()
     )
+    from app.services.contacts.shared_profiles import projected_shared_profiles
+
     return {
         **contact_dict(row),
+        "shared_profiles": await projected_shared_profiles(session, contact_id, action=action),
         "identities": [identity_dict(item) for item in identities],
         "consents": [consent_dict(item) for item in consents],
     }
@@ -110,6 +119,8 @@ class ContactPrivacy:
             .order_by(ContactMergeJournal.id)
             .all()
         )
+        visible_contacts = await Contact.objects.filter(workspace_contact_predicate(), tenant_id=tenant, session=session).all()
+        visible_ids = {item.id for item in visible_contacts}
         data["merge_journal"] = [
             {
                 "id": row.id,
@@ -119,6 +130,7 @@ class ContactPrivacy:
                 "created_at": row.created_at,
             }
             for row in rows
+            if row.source_contact_id in visible_ids and row.target_contact_id in visible_ids
         ]
         return data
 

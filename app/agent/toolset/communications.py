@@ -104,6 +104,39 @@ async def contact_timeline(contact_id: int, limit: int = 20, cursor: str | None 
     }
 
 
+async def propose_contact_merge(source_contact_id: int, target_contact_id: int) -> dict[str, Any]:
+    from app.core.database import async_session_maker
+    from app.services.contacts.decisions import ContactDecisionUnavailable, propose_local_merge
+
+    try:
+        async with async_session_maker.begin() as session:
+            review_id = await propose_local_merge(session, source_contact_id, target_contact_id)
+    except (PermissionError, ContactDecisionUnavailable):
+        return {"code": "contact_merge_unavailable", "merged": False}
+    return {
+        "review_id": review_id,
+        "status": "needs_human_review",
+        "href": "/web/contacts#contact-merge-review",
+        "merged": False,
+    }
+
+
+async def preview_contact_profile_share(message_id: int, contact_id: int) -> dict[str, Any]:
+    from app.core.database import async_session_maker
+    from app.services.contacts.shared_profiles import ShareUnavailable, preview_shared_profile
+
+    try:
+        async with async_session_maker() as session:
+            await preview_shared_profile(session, message_id=message_id, contact_id=contact_id)
+    except (PermissionError, ShareUnavailable):
+        return {"status": "profile_unavailable", "writes": False}
+    return {
+        "status": "needs_user_sharing_approval",
+        "href": f"/web/contacts/profiles?contact_id={contact_id}&message_id={message_id}",
+        "writes": False,
+    }
+
+
 def register_communications_tools():
     from app.agent.tools import TOOL_REGISTRY, tool
     from app.core.access_catalog import resolve_permission_key
@@ -130,6 +163,40 @@ def register_communications_tools():
             required_permission="comms.message.view",
             confirm=False,
         )(contact_timeline)
+    if "preview_contact_profile_share" not in TOOL_REGISTRY:
+        tool(
+            name="preview_contact_profile_share",
+            description="Подготовить ссылку на подтверждение подключения профиля из выбранного прямого письма к карточке. Не делиться данными автоматически.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "message_id": {"type": "integer", "minimum": 1},
+                    "contact_id": {"type": "integer", "minimum": 1},
+                },
+                "required": ["message_id", "contact_id"],
+                "additionalProperties": False,
+            },
+            required_permission="contacts.contact.update",
+        )(preview_contact_profile_share)
+    if "propose_contact_merge" not in TOOL_REGISTRY:
+        tool(
+            name="propose_contact_merge",
+            description=(
+                "Создать предложение объединить две локальные карточки по указанным ID. "
+                "Укажи, какую карточку оставить. Не выводи совпадение из одного имени. "
+                "Само объединение возможно только после подтверждения человеком в Контактах или на странице Сегодня."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "source_contact_id": {"type": "integer", "minimum": 1},
+                    "target_contact_id": {"type": "integer", "minimum": 1},
+                },
+                "required": ["source_contact_id", "target_contact_id"],
+                "additionalProperties": False,
+            },
+            required_permission="contacts.contact.update",
+        )(propose_contact_merge)
     if "reply_preview" not in TOOL_REGISTRY:
         tool(
             name="reply_preview",

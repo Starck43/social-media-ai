@@ -6,7 +6,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/model-picker.css') }}">
 <script defer src="{{ static_v('js/model-picker.js') }}"></script>
-<script{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %}>
+<script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>
     // Pass initial server-rendered messages to Alpine
     window.__chatAwaitingConfirmation = {{ (awaiting_confirmation | default(false)) | tojson }};
     {% if user and tenant %}
@@ -27,8 +27,8 @@
     // pane previews one without changing the selection.
 </script>
 
-<script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-QsSpx6a0USazT7nK7w8qXDgpSAPhFsb2XtpoLFQ5+X2yFN6hvCKnwEzN8M5FWaJb" crossorigin="anonymous"></script>
-<script{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %}>
+<script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-QsSpx6a0USazT7nK7w8qXDgpSAPhFsb2XtpoLFQ5+X2yFN6hvCKnwEzN8M5FWaJb" crossorigin="anonymous"></script>
+<script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>
     marked.setOptions({ breaks: true, gfm: true })
 </script>
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">

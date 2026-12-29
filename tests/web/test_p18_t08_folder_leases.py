@@ -41,7 +41,9 @@ async def _form(client, user, tenant_id, task_id=None):
     policy = page.headers["content-security-policy"]
     assert "connect-src 'self'" in policy and "https:" not in policy.split("script-src ", 1)[1].split(";")[0]
     soup = BeautifulSoup(page.text, "html.parser")
-    for script in soup.select('script[src^="https://"]'):
+    external = [script for script in soup.select("script[src]") if page.url.join(script["src"]).host != page.url.host]
+    assert len(external) >= 3
+    for script in external:
         assert script["integrity"].startswith("sha384-") and script["crossorigin"] == "anonymous"
         assert f"'nonce-{script['nonce']}'" in policy
     main = soup.select_one("dialog#browser-folder-dialog[data-csrf]")

@@ -240,7 +240,7 @@
         <figcaption class="text-xs text-slate-300" data-lightbox-counter></figcaption>
     </figure>
 </div>
-<script{% if shell_nonce %} nonce="{{ shell_nonce }}"{% endif %}>
+<script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>
 (function () {
     document.querySelectorAll('[data-post-toggle]').forEach(function (button) {
         button.addEventListener('click', function () {

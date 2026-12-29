@@ -782,8 +782,10 @@ async def test_load_document_chains_without_session_opens_async_session(monkeypa
 def test_history_notice_on_empty_visible_results(manual_rows, truncated):
     page = dc.paginate_chains([])
     page.update(history_truncated=truncated, history_limit=200)
-    html = _jinja_env().get_template("web/documents.html").render(
-        **{**_base_context(), "document_chains": page, "evidence_rows": manual_rows}
+    html = (
+        _jinja_env()
+        .get_template("web/documents.html")
+        .render(**{**_base_context(), "document_chains": page, "evidence_rows": manual_rows})
     )
     assert html.count("data-p23-t10-history-limit") == int(truncated)
     assert ("200 последних запусков" in html) is truncated

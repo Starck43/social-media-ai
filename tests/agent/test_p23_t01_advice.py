@@ -1375,7 +1375,7 @@ async def test_combined_publication_needs_launch_intent_at_dispatch(monkeypatch)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["approve", "decline", "replace", "no_launch"])
+@pytest.mark.parametrize("action", ["approve", "decline", "replace", "no_launch", "error", "invalid"])
 async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch, action):
     from app.models.managers.agent_session_manager import agent_sessions
     from app.services.planner import canonical_tasks
@@ -1399,7 +1399,7 @@ async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch,
         ],
     )
     _patch_web_session(monkeypatch, session, actor)
-    effects = []
+    calls = []
 
     async def consume(session_id, expected):
         assert session_id == session.id and expected == session.state["pending_confirmation"]
@@ -1407,19 +1407,28 @@ async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch,
 
     async def create_task(request):
         assert request.title == "Договоры"
-        effects.append("create")
+        calls.append("create")
+        if action == "invalid":
+            return {"id": True, "version": 1}
         return {"id": 17, "title": request.title, "version": 1}
+
+    async def rejected_call(name, args):
+        assert name == "work_task_create" and args == create_args
+        calls.append("create")
+        return {"error": "Permission denied", "code": "work_task_denied"}
 
     async def publish_task(task_id, *, expected_version, raw_json, request_key):
         assert (task_id, expected_version, json.loads(raw_json), request_key) == (17, 1, publish_args["plan"], "once")
-        effects.append("publish")
+        calls.append("publish")
         return {"task_id": 17, "revision": 1, "task_version": 2, "run": {"run_id": 5, "status": "pending"}}
 
     async def replace_result(current, pending, body):
-        assert current is session and pending["tool_call_id"] == effects[-1]
+        assert current is session and pending["tool_call_id"] == calls[-1]
         row = next(row for row in session.history if row.get("tool_call_id") == pending["tool_call_id"])
         row["content"] = body
 
+    if action == "error":
+        monkeypatch.setattr(runtime, "call_tool", rejected_call)
     monkeypatch.setattr(agent_sessions, "consume_pending_confirmation", consume)
     monkeypatch.setattr(canonical_tasks.task_service, "create", create_task)
     monkeypatch.setattr(canonical_tasks.task_service, "get", lambda task_id: _async_val(SimpleNamespace(version=1)))
@@ -1430,21 +1439,21 @@ async def test_launch_request_survives_only_confirmed_prerequisites(monkeypatch,
     if action == "no_launch":
         text += " Нет, пока не запускай."
     await runtime.handle_web_message(text, **chat)
-    assert session.state["pending_confirmation"]["args"] == create_args and not effects
+    assert session.state["pending_confirmation"]["args"] == create_args and not calls
 
     if action == "decline":
         assert await runtime.handle_web_message("Нет", **chat) == "Отменено."
     if action in {"decline", "replace"}:
         await runtime.handle_web_message("Покажи сведения о задаче.", **chat)
-        assert not effects
+        assert not calls
     else:
         reply = await runtime.handle_web_message("Да", **chat)
-        assert effects == ["create"]
+        assert calls == ["create"]
         if action == "approve":
             assert "сразу запустить задачу №17" in reply
             assert session.state["pending_confirmation"]["args"] == publish_args
             await runtime.handle_web_message("Да", **chat)
-            assert effects == ["create", "publish"]
+            assert calls == ["create", "publish"]
 
     assert "pending_confirmation" not in session.state
     assert len(recorded["pending_writes"]) == (2 if action == "approve" else 1)

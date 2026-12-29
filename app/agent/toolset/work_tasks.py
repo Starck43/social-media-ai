@@ -541,28 +541,8 @@ def _bounded_draft_preview(draft: Any) -> dict[str, Any]:
     return preview
 
 
-async def task_plan_advice(
-    goal: str,
-    mode: str,
-    rationale: str,
-    steps: list[dict[str, Any]],
-    open_questions: list[str] | None = None,
-    task_id: int | None = None,
-) -> dict[str, Any]:
-    """Read-only bounded planning helper (P23-T01): validates step graph and ordering without side effects."""
-    clean_goal = _bounded_text(goal, 500)
-    clean_rationale = _bounded_text(rationale, 600)
-    if not clean_goal or not clean_rationale:
-        return _advice_invalid("advice_invalid_request", "Goal and rationale must be non-empty.")
-    if mode not in {"single_task", "task_chain"}:
-        return _advice_invalid("advice_invalid_request", "Mode must be single_task or task_chain.")
-    if not isinstance(steps, list) or not (1 <= len(steps) <= _ADVICE_MAX_STEPS):
-        return _advice_invalid("advice_invalid_request", "Provide between 1 and 12 steps.")
-    if mode == "single_task" and len(steps) != 1:
-        return _advice_invalid("advice_mode_mismatch", "A single_task proposal must contain exactly one step.")
-    if mode == "task_chain" and len(steps) < 2:
-        return _advice_invalid("advice_mode_mismatch", "A task_chain proposal must contain at least two steps.")
-
+def _proposal_graph(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Both advice and linked drafts refer only to unique local keys in a DAG."""
     normalized_steps: list[dict[str, Any]] = []
     key_to_id: dict[str, str] = {}
     raw_deps: dict[str, list[str]] = {}
@@ -603,6 +583,8 @@ async def task_plan_advice(
                 "independent_retries": bool(raw_step.get("independent_retries", False)),
                 "blockers": _bounded_list(raw_step.get("blockers"), max_items=10, item_limit=240),
                 "reusable_ref": reusable_ref,
+                "reuse_task_id": raw_step.get("reuse_task_id"),
+                "result_kind": raw_step.get("result_kind", "success"),
             }
         )
 
@@ -642,6 +624,43 @@ async def task_plan_advice(
     if visited != len(normalized_steps):
         return _advice_invalid("advice_cyclic_prerequisites", "Step prerequisites contain a cycle.")
 
+    return {"valid": True, "steps": normalized_steps, "execution_order": waves}
+
+
+async def task_plan_advice(
+    goal: str,
+    mode: str,
+    rationale: str,
+    steps: list[dict[str, Any]],
+    open_questions: list[str] | None = None,
+    task_id: int | None = None,
+) -> dict[str, Any]:
+    """Read-only bounded planning helper (P23-T01): validates step graph and ordering without side effects."""
+    clean_goal = _bounded_text(goal, 500)
+    clean_rationale = _bounded_text(rationale, 600)
+    if not clean_goal or not clean_rationale:
+        return _advice_invalid("advice_invalid_request", "Goal and rationale must be non-empty.")
+    if mode not in {"single_task", "task_chain"}:
+        return _advice_invalid("advice_invalid_request", "Mode must be single_task or task_chain.")
+    if not isinstance(steps, list) or not (1 <= len(steps) <= _ADVICE_MAX_STEPS):
+        return _advice_invalid("advice_invalid_request", "Provide between 1 and 12 steps.")
+    if mode == "single_task" and len(steps) != 1:
+        return _advice_invalid("advice_mode_mismatch", "A single_task proposal must contain exactly one step.")
+    if mode == "task_chain" and len(steps) < 2:
+        return _advice_invalid("advice_mode_mismatch", "A task_chain proposal must contain at least two steps.")
+
+    graph = _proposal_graph(steps)
+    if not graph["valid"]:
+        return graph
+    normalized_steps = graph["steps"]
+    for step in normalized_steps:
+        if (reuse_id := step["reuse_task_id"]) is not None:
+            existing = await _call(task_service.get(reuse_id))
+            if _failed(existing):
+                return existing
+            step["title"] = _bounded_text(existing.title, 500)
+            step["untrusted_data"] = True
+
     current_task_context: dict[str, Any] | None = None
     if task_id is not None:
         task_result = await _call(task_service.get(task_id))
@@ -678,7 +697,7 @@ async def task_plan_advice(
         "mode": mode,
         "rationale": clean_rationale,
         "steps": normalized_steps,
-        "execution_order": waves,
+        "execution_order": graph["execution_order"],
         "human_decisions": human_decisions,
         "blockers": all_blockers,
         "open_questions": _bounded_list(open_questions, max_items=5, item_limit=240),
@@ -1197,19 +1216,36 @@ def register_work_task_tools() -> None:
             required_permission=permission,
             confirm=confirm,
         )(handler)
+    from app.agent.toolset.linked_drafts import DRAFT_STEP, task_plan_drafts
+
+    if "task_plan_drafts" not in TOOL_REGISTRY:
+        tool(
+            name="task_plan_drafts",
+            description=(
+                "Показать связанные личные черновики перед созданием с подтверждением. "
+                "Передай 2–12 шагов. Для существующей исходной карточки укажи reuse_task_id. "
+                "В чате карточки обязательна именно она. В depends_on укажи только ключи шагов. "
+                "Публикация, доступ, расписание и запуск не входят в действие."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "steps": {"type": "array", "items": DRAFT_STEP},
+                    "review": {"type": "object"},
+                },
+                "required": ["steps"],
+                "additionalProperties": False,
+            },
+            required_permission="planner.task.create",
+            confirm=True,
+        )(task_plan_drafts)
     if "task_plan_advice" not in TOOL_REGISTRY:
         step_schema = {
             "type": "object",
             "properties": {
-                "key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
-                "title": {"type": "string"},
+                **DRAFT_STEP["properties"],
                 "goal": {"type": "string"},
                 "inputs": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                },
-                "output": {"type": "string"},
-                "depends_on": {
                     "type": "array",
                     "items": {"type": "string"},
                 },

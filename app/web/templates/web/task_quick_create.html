@@ -51,6 +51,7 @@
 <script defer src="{{ static_v('js/task-editor.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <script defer src="{{ static_v('js/sources-dialog.js') }}"></script>
+{% include "web/_task_folder_assets.html" %}
 {% endblock %}
 
 {% block content %}
@@ -267,6 +268,7 @@
         <iframe title="Чат по создаваемой задаче" data-editor-chat></iframe>
     </section>
 </section>
+{% include "web/_task_folder_dialog.html" %}
 {% include "web/_sources_dialog.html" %}
 {% include "web/_task_editor_dialog.html" %}
 {% endblock %}

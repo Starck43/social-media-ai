@@ -1,0 +1,17 @@
+<section class="task-drawer-section" aria-labelledby="activation-heading" data-task-activation>
+    <h3 class="task-drawer-section-label" id="activation-heading">Запуск по условиям</h3>
+    <p class="task-editor-meta" role="status">{{ activation_reason(task.activation.reason) }}</p>
+    {% if task.activation.operations %}
+    <div class="task-editor-actions">
+        {% for operation in task.activation.operations %}
+        <form method="post" action="/web/tasks/{{ task.id }}/activation/{{ operation }}/preview{{ _emb_q }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+            <button type="submit" class="ui-button{% if operation in ('activate', 'retry') %} ui-button-soft{% endif %}">
+                {{ activation_actions[operation] }}
+            </button>
+        </form>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>

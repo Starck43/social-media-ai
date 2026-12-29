@@ -160,7 +160,9 @@
     if (settings) {
         // Keep the original controls, owner and listeners, including validity,
         // FormData and the task's existing dirty-state/optimistic-lock checks.
-        const fields = grid.querySelector("[data-inline-social-fields]");
+        const fields = grid.querySelector("[data-inline-social-fields], [data-folder-panel]");
+        const fallback = grid.querySelector("[data-folder-fallback]");
+        if (fallback) fallback.hidden = true;
         const form = fields.closest("form");
         fields.querySelectorAll("input, select, textarea, button").forEach(control => {
             control.setAttribute("form", form.id);

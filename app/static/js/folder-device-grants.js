@@ -150,7 +150,7 @@
             }, true);
         }
 
-        async function validateMany(refs) {
+        async function resolveGranted(refs) {
             if (!Array.isArray(refs) || !refs.length || refs.length > 32 ||
                 refs.some(ref => typeof ref !== 'string') || new Set(refs).size !== refs.length) throw failure();
             const requested = [...refs];
@@ -165,11 +165,14 @@
                 const after = await read(db);
                 // A sibling edit may advance the global revision without invalidating these refs.
                 if (requested.some(ref => !resolve(after, ref))) throw failure('NotFoundError');
-                return rows.map(row => view(row, 'ready'));
+                return rows;
             });
         }
 
-        return Object.freeze({supported, list, choose, forget, validateMany,
+        const validateMany = async refs => (await resolveGranted(refs)).map(row => view(row, 'ready'));
+        // The shared picker still returns opaque refs. Only an explicit manual scan resolves a handle.
+        const readHandle = async ref => (await resolveGranted([ref]))[0].handle;
+        return Object.freeze({supported, list, choose, forget, validateMany, readHandle,
             validate: async ref => (await validateMany([ref]))[0],
             restore: ref => change(ref, true), revoke: ref => change(ref, false)});
     }

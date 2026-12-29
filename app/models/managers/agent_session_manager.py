@@ -13,6 +13,7 @@ from app.core.database import with_db_session
 from .base_manager import BaseManager
 
 if TYPE_CHECKING:
+    from ..agent.agent_message import AgentMessage
     from ..agent.agent_session import AgentSession
 
 
@@ -125,6 +126,85 @@ class AgentSessionManager(BaseManager["AgentSession"]):
     async def set_state(self, session_id: int, **updates: Any) -> None:
         """Merge keys into state atomically (pass value=None to drop a key)."""
         await self.patch_state(session_id, updates)
+
+    async def append_web_request(
+        self, session_id: int, content: str | None, actor: dict[str, Any]
+    ) -> tuple[AgentMessage, dict[str, Any]]:
+        """Append a model request and supersede this actor's review in one transaction.
+
+        Lock the session before inserting the message (and taking its FK lock).
+        Publication and one-use consumption acquire the same row lock first.
+        """
+        from .agent_message_manager import agent_messages
+
+        async with self._get_owned_session() as db:
+            row = await db.scalar(
+                select(self.model)
+                .where(
+                    self.model.id == session_id,
+                    *self._tenant_criterion(),
+                    self.model.channel == "web",
+                    self.model.is_active.is_(True),
+                )
+                .with_for_update()
+            )
+            if row is None or row.tenant_id != actor.get("tenant_id"):
+                raise PermissionError("web_session_unavailable")
+            state = dict(row.state or {})
+            pending = state.get("pending_confirmation")
+            if isinstance(pending, dict) and pending.get("name") == "task_plan_drafts":
+                auth = pending.get("authorization")
+                if isinstance(auth, dict) and _confirmation_snapshot(auth.get("actor")) == _confirmation_snapshot(
+                    actor
+                ):
+                    state.pop("pending_confirmation")
+                    row.state = state
+            message = await agent_messages.create(session=db, session_id=session_id, role="user", content=content)
+            row.last_message_at = datetime.now(timezone.utc)
+        return message, state
+
+    async def stage_draft_confirmation(
+        self, session_id: int, request_id: int | None, intent: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Publish a draft review only for the latest persisted user turn.
+
+        The session row serializes this check with consumption and replacement.
+        Check the transcript too: a newer turn may have cancelled or consumed
+        its review already, leaving no pending snapshot to compare against.
+        """
+        from ..agent.agent_message import AgentMessage
+
+        if type(request_id) is not int or request_id < 1:
+            return None
+        async with self._get_owned_session() as db:
+            row = await db.scalar(
+                select(self.model)
+                .where(self.model.id == session_id, *self._tenant_criterion(), self.model.is_active.is_(True))
+                .with_for_update()
+            )
+            if row is None:
+                return None
+            latest = await db.scalar(
+                select(AgentMessage.id)
+                .where(
+                    AgentMessage.tenant_id == row.tenant_id,
+                    AgentMessage.session_id == session_id,
+                    AgentMessage.role == "user",
+                )
+                .order_by(AgentMessage.id.desc())
+                .limit(1)
+            )
+            if latest != request_id:
+                return None
+            state = dict(row.state or {})
+            existing = state.get("pending_confirmation")
+            if existing and (
+                existing.get("name") != "task_plan_drafts" or existing.get("authorization") != intent["authorization"]
+            ):
+                return None
+            state["pending_confirmation"] = intent
+            row.state = state
+        return state
 
     async def consume_pending_confirmation(
         self, session_id: int, expected: dict[str, Any],

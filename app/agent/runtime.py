@@ -421,6 +421,9 @@ def _done_line(name: str, result: Any, body: str) -> str:
     model as the tool row, so the answer can build on it without the owner
     reading the payload first.
     """
+    if name == "task_plan_drafts":
+        numbers = ", ".join(f"№{task_id}" for task_id in result["created"])
+        return f"Созданы личные черновики {numbers} без запуска. Связей добавлено — {result['links']}."
     if isinstance(result, dict) and name.startswith("work_task_"):
         if result.get("error"):
             return _work_task_error_line(name, result)
@@ -602,6 +605,11 @@ def _human_instruction_template_apply(args: dict) -> str:
 
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
+    if name == "task_plan_drafts":
+        from app.agent.toolset.linked_drafts import draft_review
+
+        return draft_review(**args)
+
     from app.agent.toolset.work_tasks import participant_review, query_review
     from app.services.collection.source_delete_review import review_message
 
@@ -992,6 +1000,39 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
 
     # 1) Confirmation flow first (before touching the model)
     pending = _pending_confirmation(session)
+    draft_pending = pending is not None and pending.get("name") == "task_plan_drafts"
+    if draft_pending and (
+        is_confirmation_verdict(user_request)
+        or is_confirmation_verdict(user_request, agree=False)
+        or user_request.strip().casefold() == "покажи данные"
+    ):
+        # A web evidence excerpt may precede the request, even while a review
+        # is open. Only the typed response can answer it. Keep the full model
+        # context for a revision or an unrelated follow-up.
+        text = user_request.strip()
+    # A quick reply from a superseded, cancelled or consumed review must never
+    # authorize the new draft set, a different tool, or a new model turn.
+    if user_request.casefold().startswith("да, подтверждаю: создать черновики №") or (
+        draft_pending and is_confirmation_verdict(text)
+    ):
+        args = pending.get("args") if draft_pending else None
+        review = args.get("review") if isinstance(args, dict) else None
+        if (
+            not isinstance(review, dict)
+            or text.casefold() != f"да, подтверждаю: создать черновики №{review.get('code')}"
+        ):
+            reply = "Это подтверждение не подходит. Подготовьте предложение заново."
+            if (
+                draft_pending
+                and pending_rejection(pending, identity, session, TOOL_REGISTRY["task_plan_drafts"]) is None
+            ):
+                reply = "Подтвердите текущее предложение его кнопкой.\n\n" + _human_confirmation(
+                    "task_plan_drafts", args
+                )
+            await session.append("user", user_request)
+            await session.append("assistant", reply)
+            await session.touch()
+            return reply
     if pending:
         if is_confirmation_verdict(text):
             fresh = await refresh_runtime_identity(identity)
@@ -1059,7 +1100,11 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                         resume_options["launch_requested"] = True
             except Exception as e:  # noqa: BLE001
                 _log_runtime_failure(logging.WARNING, "agent_confirmed_tool_failed", e)
-                if pending["name"] == "source_delete":
+                if draft_pending:
+                    body = seed = (
+                        "Не удалось подтвердить создание черновиков. Проверьте карточки и подготовьте предложение заново."
+                    )
+                elif pending["name"] == "source_delete":
                     # Never forward an exception containing tool arguments.
                     body = seed = "Удаление источника не подтверждено. Проверьте его состояние перед повтором."
                 else:
@@ -1070,6 +1115,9 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             result_id = await _write_tool_result(session, pending, body)
             receipt = await session.append("assistant", seed)
             await session.touch()
+            if draft_pending:
+                # Draft approval is terminal. It cannot authorize a follow-up action.
+                return seed
             # Resume the model loop: the owner's «да» completes one step of the
             # plan, and the agent keeps going (create source -> create task)
             # instead of waiting for the next message.
@@ -1098,24 +1146,30 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             await session.append("user", text)
             payload = _format_tool_result(pending.get("name") or "", pending.get("args") or {})
             prompt = _human_confirmation(pending.get("name") or "", pending.get("args") or {})
-            reply = f"Параметры действия:\n```json\n{payload}\n```\n\n{prompt}"
+            reply = prompt if draft_pending else f"Параметры действия:\n```json\n{payload}\n```\n\n{prompt}"
             await session.append("assistant", reply)
             await session.touch()
             return reply
         if is_confirmation_verdict(text, agree=False):
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
                 return "Это подтверждение относится к другому пользователю."
-            await _clear_pending(session, expected=pending)
+            cancelled = await _clear_pending(session, expected=pending)
             await session.append("user", text)
             reply = "Отменено."
+            if draft_pending and not cancelled:
+                reply = "Подтверждение уже использовано или изменилось. Отмена не выполнена."
             await session.append("assistant", reply)
             await session.touch()
             return reply
-        # An unrelated group member must not cancel/overwrite another actor's intent.
-        if not isinstance(pending.get("authorization"), dict) or pending_actor_matches(pending, identity):
+        # Ordinary web turns retire the actor's draft review in the user
+        # append transaction, even if this session snapshot missed it.
+        if not draft_pending and (
+            not isinstance(pending.get("authorization"), dict) or pending_actor_matches(pending, identity)
+        ):
             await _clear_pending(session, expected=pending)
 
     # 1b) Large-attachment / high-token confirmation flow (before touching the model)
+    turn_options = {"supersede_draft_for": identity.actor_binding()} if inbound.channel == WEB_CHANNEL else {}
     state_dict = session.state if isinstance(session.state, dict) else {}
     pending_att = state_dict.get("pending_attachment_confirmation")
     inbound_attachments = list(getattr(inbound, "attachments", None) or [])
@@ -1268,7 +1322,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             }
             await _patch_session_state(session, {"pending_attachment_confirmation": pending_payload})
             header = format_transcript_attachment_header(inbound_attachments)
-            await session.append("user", f"{header}\n{text}" if header else text)
+            await session.append("user", f"{header}\n{text}" if header else text, **turn_options)
             prompt_reply = (
                 f"{eval_result['confirmation_prompt']}\n" "[выбор: Да, подтверждаю отправку вложений | Отмена]"
             )
@@ -1285,7 +1339,7 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     else:
         transcript_user_text = text
 
-    current = await session.append("user", transcript_user_text)
+    current = await session.append("user", transcript_user_text, **turn_options)
     messages = await _build_messages(
         session,
         identity,
@@ -1295,8 +1349,10 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     )
     if messages is None:
         return "Переписка изменилась. Отправьте сообщение ещё раз."
+    request_id = getattr(current, "id", None)
+    draft_scope = {"draft_request_id": request_id} if inbound.channel == WEB_CHANNEL and request_id is not None else {}
     reply_out = await _run_tool_loop(
-        session, messages, tool_specs_for(identity), limit, identity, user_request=user_request
+        session, messages, tool_specs_for(identity), limit, identity, user_request=user_request, **draft_scope
     )
     if inbound_attachments:
         from app.services.chat_attachments import attachment_store
@@ -1325,11 +1381,12 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
     # model neither supplies it nor needs to see it in its request schema.
     for index, schema in enumerate(specs):
         function = schema.get("function") or {}
-        if function.get("name") == "source_delete":
+        if function.get("name") in {"source_delete", "task_plan_drafts"}:
             from copy import deepcopy
 
             public = deepcopy(schema)
-            public["function"]["parameters"]["properties"].pop("confirmation", None)
+            field = "confirmation" if function["name"] == "source_delete" else "review"
+            public["function"]["parameters"]["properties"].pop(field, None)
             specs[index] = public
     if identity is None or identity.user is None:
         return specs
@@ -1338,6 +1395,13 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
         for schema in specs:
             spec = TOOL_REGISTRY.get((schema.get("function") or {}).get("name"))
             if spec is None:
+                continue
+            if spec.name == "task_plan_drafts" and (
+                getattr(identity, "channel", None) != WEB_CHANNEL
+                or not all(
+                    has_permission_by_codename(identity.user, f"planner.task.{right}") for right in ("view", "update")
+                )
+            ):
                 continue
             if spec.required_permission is None:
                 allowed.append(schema)
@@ -1425,6 +1489,7 @@ _EXPLICIT_MUTATION_RE = re.compile(
     r"(?:собери(?:те)?|collect)\b.{0,60}\b(?:данн|источник|контент|пост|новост|материал|source|data)|"
     r"(?:переименуй|измени\s+(?:название|описание|срок|приоритет|статус|задач|черновик|план)|"
     r"обнови\s+(?:задач|название|описание|срок|приоритет|статус|черновик)|"
+    r"(?:создай|подготовь|пересобери)(?:те)?\s+(?:связанные\s+)?(?:черновики|цепочку)\b|"
     r"создай(?:те)?\s+(?:новую\s+)?задач|запусти(?:те)?\b|поставь\s+расписание|"
     r"(?:закрой|заверши|открой|приостанови|возобнови)\s+задач|отмени\s+запуск|"
     r"примени\s+(?:шаблон|изменения)|удали\s+(?:задач|источник)|"
@@ -1557,6 +1622,7 @@ async def _dispatch_or_stage(
     identity: RuntimeIdentity,
     *,
     advisory_only: bool = False,
+    draft_request_id: int | None = None,
     no_launch: bool = False,
     launch_requested: bool = False,
 ) -> tuple[str, bool]:
@@ -1568,7 +1634,7 @@ async def _dispatch_or_stage(
         return f"Unknown tool: {name}", False
     if not isinstance(args, dict) or any(not isinstance(key, str) for key in args):
         return "Некорректные аргументы инструмента.", False
-    if getattr(session, "channel", None) == "web":
+    if getattr(session, "channel", None) == "web" or name == "task_plan_drafts":
         refusal = task_command_refusal(session, spec, args)
         if refusal:
             return refusal, True
@@ -1612,6 +1678,21 @@ async def _dispatch_or_stage(
                 and not pending_actor_matches(existing, fresh)
             ):
                 return "Ожидается подтверждение действия другого пользователя.", True
+            if name == "task_plan_drafts":
+                from app.agent.toolset.linked_drafts import prepare_linked_drafts
+                from app.services.planner.tasks import PlannerUnavailable
+
+                if set(args) != {"steps"}:
+                    return "Для предложения передайте только шаги и связи между ними.", True
+                try:
+                    checked = spec.contract.arguments(args, spec.budget)
+                    args = await prepare_linked_drafts(checked["steps"])
+                    spec.contract.arguments(args, spec.budget)
+                except (PermissionError, PlannerUnavailable):
+                    return "Нет доступа к одной из карточек или к созданию связанных задач.", True
+                except ValueError:
+                    return "Проверьте названия и связи. Все шаги должны входить в одну цепочку без циклов.", True
+                no_launch = True
             if name == "source_delete":
                 # Never accept a model-supplied snapshot. Stage only server-issued
                 # impact data under the usual one-use, actor-bound intent.
@@ -1668,7 +1749,15 @@ async def _dispatch_or_stage(
                 intent["no_launch"] = True
             elif launch_requested and name in _LAUNCH_PREREQUISITES:
                 intent["launch_requested"] = True
-            await _set_pending(session, intent)
+            if name == "task_plan_drafts":
+                from app.models.managers.agent_session_manager import agent_sessions
+
+                state = await agent_sessions.stage_draft_confirmation(session.id, draft_request_id, intent)
+                if state is None:
+                    return "Запрос изменился. Чтобы увидеть текущее предложение, отправьте «Покажи данные».", True
+                session.state = state
+            else:
+                await _set_pending(session, intent)
             return _human_confirmation(name, intent["args"]), True
         try:
             with memory_actor_scope(fresh.user_id, fresh.is_owner):
@@ -1690,6 +1779,7 @@ async def _run_tool_loop(
     *,
     seed_reply: Optional[str] = None,
     user_request: str | None = None,
+    draft_request_id: int | None = None,
     no_launch: bool = False,
     launch_requested: bool = False,
 ) -> str:
@@ -1790,6 +1880,7 @@ async def _run_tool_loop(
             await _patch_session_state(session, {"advisory_exchange_active": True})
             specs = _advisory_only_tools(specs)
 
+        draft_batch = any(call.get("name") == "task_plan_drafts" for call in tool_calls)
         stop_loop = False
         stop_output = None
         tool_output = ""
@@ -1807,7 +1898,8 @@ async def _run_tool_loop(
                     args,
                     call.get("id"),
                     identity,
-                    advisory_only=advisory_turn,
+                    advisory_only=advisory_turn or (draft_batch and name != "task_plan_drafts"),
+                    draft_request_id=draft_request_id,
                     no_launch=no_launch,
                     launch_requested=launch_requested,
                 )
@@ -1820,7 +1912,8 @@ async def _run_tool_loop(
             # A staged confirmation is the turn's answer. Persist both any brief
             # lead-in content and the confirmation question on assistant_row so
             # reloaded web transcripts never lose the prompt or its buttons.
-            staged_text = _join_replies(content, stop_output)
+            # For a draft review show only server-verified titles and outcomes.
+            staged_text = stop_output if draft_batch else _join_replies(content, stop_output)
             if staged_text and staged_text != content:
                 await _write_staged_reply(assistant_row, staged_text)
             reply = _join_replies(reply, stop_output)

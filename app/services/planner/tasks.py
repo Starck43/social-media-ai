@@ -12,7 +12,7 @@ from app.core.database import with_db_session
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import Contact, Tenant, TenantUser, User, WorkspaceRole
-from app.models.planner import PlannerTask
+from app.models.planner import PlannerTask, Task
 from app.services.planner.contracts import CompleteOut, TaskCreate, TaskOut, TaskReschedule, TaskUpdate
 from app.services.planner.recurrence import next_occurrence, occurrence_key
 from app.types import ActionType
@@ -444,6 +444,10 @@ class PlannerService:
         now = datetime.now(timezone.utc)
         next_row = await self.advance_occurrence(session, row, identity, now)
         row.status, row.completed_at, row.version = "done", now, row.version + 1
+        if self.model is Task:
+            from app.services.task_run_prerequisites import preserve_completed_activation
+
+            await preserve_completed_activation(session, row, expected_version)
         await session.flush()
         if self.model is PlannerTask:
             from app.services.planner.legacy_migration import compatibility_writer

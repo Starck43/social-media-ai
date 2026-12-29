@@ -38,8 +38,8 @@ FIELDS = frozenset("""
     web_mode web_query web_urls web_max_results web_fetch_top_n web_max_bytes
     web_timeout_seconds web_save_evidence web_data_boundary web_scenario_id web_target_brands web_target_competitors web_target_hashtags web_target_influencer_names web_target_keywords_list web_target_topic_list web_result_hint
     crm_connection_ids crm_scenario_id crm_entity_kind crm_dedup_key crm_destination crm_dry_run crm_dry_run_present
-    crm_max_items crm_watermark
-    disk_key disk_limit
+    crm_max_items crm_watermark crm_deal_files crm_select
+    disk_key disk_limit disk_draft
     mail_connection_ids mail_scenario_id mail_select
     schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest_period usernames last_error
     """.split())
@@ -69,8 +69,18 @@ def clean_fields(form):
         raise ValueError("invalid_editor_draft")
     raw_fields = {key: form[key] for key in sorted(FIELDS) if key in form}
     if hasattr(form, "getlist"):
-        if "mail_connection_ids" in form:
+        # An editor draft overlays the published revision. Omitted checkboxes
+        # must clear old selections when an explicit selector was submitted.
+        crm = form.get("task_type") == "crm" and "crm_select" in form
+        mail = form.get("task_type") == "mail" and "mail_select" in form
+        if crm:
+            raw_fields["crm_deal_files"] = form.get("crm_deal_files", "no")
+        if crm or "crm_connection_ids" in form:
+            raw_fields["crm_connection_ids"] = form.getlist("crm_connection_ids")
+        if mail or "mail_connection_ids" in form:
             raw_fields["mail_connection_ids"] = form.getlist("mail_connection_ids")
+        if crm or "disk_key" in form:
+            raw_fields["disk_key"] = form.getlist("disk_key")
         if "source_ids" in form:
             raw_fields["source_ids"] = form.getlist("source_ids")
         if "source_types" in form:

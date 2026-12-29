@@ -64,6 +64,46 @@ _RUN_ADMISSION_MESSAGES = {
 }
 
 
+_ACTIVATION_REASONS = {
+    "activation_required": "Для запуска по условиям нужно отдельное подтверждение.",
+    "activation_changed": "Задача изменилась. Проверьте актуальную версию и подтвердите запуск заново.",
+    "approval_pending": "Ждём решения по предыдущей задаче.",
+    "approval_denied": "Согласование отклонено. Эта ветка пропущена.",
+    "branch_not_taken": "По результату решения выбрана другая ветка.",
+    "prerequisite_pending": "Ждём завершения предыдущих задач.",
+    "prerequisite_unavailable": "Проверьте доступ и версию результата предыдущей задачи.",
+    "result_required": "Укажите конкретный результат предыдущей задачи.",
+    "predecessor_failed": "Предыдущий запуск не завершён успешно. Проверьте его результат.",
+    "predecessor_cancelled": "Предыдущая задача отменена.",
+    "predecessor_partial": "Предыдущая задача выполнена частично. Нужен полный результат.",
+    "task_paused": "Задача приостановлена.",
+    "task_closed": "Задача закрыта.",
+    "run_denied": "Нет права управлять запуском по условиям.",
+    "plan_required": "Сначала сохраните настройки выполнения.",
+    "task_authorization_lost": "Доступ изменился. Проверьте права и подключения.",
+    "ready": "Условия выполнены. Запуск ждёт проверки планировщика.",
+    "paused": "Ожидание приостановлено.",
+    "cancelled": "Запуск отменён.",
+    "done": "Запуск завершён.",
+    "running": "Задача выполняется.",
+    "pending": "Задача в очереди.",
+    "failed": "Не удалось выполнить задачу. Проверьте историю запуска.",
+    "unknown": "Результат требует проверки.",
+    "payer_unavailable": "Проверьте доступ к оплате модели.",
+    "source_busy": "Ждём освобождения источника.",
+}
+_ACTIVATION_ACTIONS = {
+    "activate": "Включить запуск по условиям",
+    "pause": "Приостановить ожидание",
+    "retry": "Возобновить запуск по условиям",
+    "cancel": "Отменить запуск по условиям",
+}
+
+
+def _activation_reason(reason):
+    return _ACTIVATION_REASONS.get(reason) or _RUN_ADMISSION_MESSAGES.get(reason) or "Проверьте условия запуска."
+
+
 def _error_code(error: Exception, fallback: str) -> str:
     """Only a short machine code leaves the server; free text stays internal."""
     raw = getattr(error, "code", None) or str(error)
@@ -78,7 +118,7 @@ def _run_error(code: str, task_id: int, *, auth_provider: str | None = None) -> 
         "ok": False,
         "code": code,
         "title": title,
-        "message": _RUN_ADMISSION_MESSAGES.get(code, ""),
+        "message": _RUN_ADMISSION_MESSAGES.get(code) or _ACTIVATION_REASONS.get(code, ""),
         "hint": hint,
         "task_url": f"/web/tasks/{task_id}",
     }
@@ -198,6 +238,40 @@ def _deadline(due_date: str, due_time: str, timezone_name: str):
         return None, parsed_date
     parsed = datetime.strptime(value_time, "%H:%M")
     return datetime.combine(parsed_date, parsed.time(), tzinfo=ZoneInfo(timezone_name)), None
+
+
+@router.post("/tasks/folders/{connection_id}/select")
+async def task_folder_selection(request: Request, connection_id: int):
+    from app.web.task_folder_picker import picker
+
+    form = await request.form()
+    _form_checked(request, form)
+    return await picker(request, connection_id, form)
+
+
+@router.get("/tasks/service-inputs", response_class=HTMLResponse)
+async def task_service_choices(request: Request, task_kind: Literal["mail", "crm"]):
+    """Refresh only the current editor step. A new connection is never selected by default."""
+    from app.web.deps import templates
+    from app.web.task_editor import connection_options
+    from app.web.task_service_inputs import crm_choices
+
+    if not (_can(request, "plannertask") and _can(request, "source") and perms_can(request, "plannertask", "update")):
+        raise HTTPException(403, "Task inputs unavailable")
+    try:
+        if task_kind == "mail":
+            operation, title = "messages.read_connected", "Почта и мессенджеры"
+            choices = [row for row in await connection_options() if row["is_correspondence"]]
+        else:
+            operation, title = "crm.read", "Подключения CRM"
+            choices = (await crm_choices())["crm_connections"]
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Task inputs unavailable") from None
+    accounts = templates.env.get_template("web/_task_service_inputs.html").module.accounts
+    return HTMLResponse(
+        accounts(operation, f"{task_kind}_connection_ids", title, choices, []),
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.get("/tasks/eligible-sources")
@@ -641,6 +715,8 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         automation=automation,
         methodology_panel=methodology_panel,
         methodology_state=methodology_state,
+        activation_reason=_activation_reason,
+        activation_actions=_ACTIVATION_ACTIONS,
         event_context=event_context,
         plan_event=query_params.get("plan_event") == "1",
         members=(await hub.members() if data["task"].get("can_share") and is_editable else []),
@@ -751,6 +827,7 @@ async def task_hub_edit(
         form,
         repeated=(
             "collaborator_ids",
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -816,7 +893,7 @@ async def task_hub_edit(
                     session=session,
                 )
             if form.get("has_inline_plan") == "1":
-                await save_inline_plan_if_changed(session, task_id, form)
+                await save_inline_plan_if_changed(session, task_id, form, browser_session=request.session)
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
     except PlannerUnavailable:
@@ -1150,6 +1227,71 @@ def _confirm_page(request, task_id, kind, heading, description, lines, action, c
     )
 
 
+@router.post("/tasks/{task_id}/activation/{operation}/preview")
+async def task_activation_preview(
+    request: Request, operation: Literal["activate", "pause", "retry", "cancel"], task_id: int = Path(gt=0)
+):
+    from app.services.task_run_prerequisites import activation_service
+
+    form = await request.form()
+    _form_checked(request, form)
+    try:
+        preview = await activation_service.preview(task_id, operation)
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Нет доступа к запуску") from None
+    except (PlannerConflict, ValueError):
+        raise HTTPException(409, "Условия изменились. Обновите карточку задачи.") from None
+    description = (
+        "Задача запустится один раз после выполнения условий и наступления срока по расписанию."
+        if preview["scheduled"]
+        else "Задача запустится один раз после выполнения условий."
+    )
+    if operation in {"pause", "cancel"}:
+        description = "Ожидание остановится. Уже выполненные задачи и их результаты сохранятся."
+    response = _confirm_page(
+        request,
+        task_id,
+        "activation",
+        _ACTIVATION_ACTIONS[operation] + "?",
+        description,
+        {
+            "Задача": f"№{task_id}",
+            "Версия плана": preview["revision"],
+            "Условия": _activation_reason(preview["reason"]),
+        },
+        f"/web/tasks/{task_id}/activation/{operation}",
+        preview["confirmation"],
+        "Подтвердить",
+        embedded_editor=_is_embedded(request, form),
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@router.post("/tasks/{task_id}/activation/{operation}")
+async def task_activation_confirm(
+    request: Request,
+    operation: Literal["activate", "pause", "retry", "cancel"],
+    task_id: int = Path(gt=0),
+    confirmation: str = Form(..., max_length=1024),
+    confirm: str = Form(""),
+):
+    from app.services.task_run_prerequisites import activation_service
+
+    form = await request.form()
+    _form_checked(request, form)
+    if confirm != "yes":
+        raise HTTPException(422, "Подтвердите действие")
+    try:
+        await activation_service.confirm(task_id, operation, confirmation)
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Нет доступа к запуску") from None
+    except (PlannerConflict, ValueError) as error:
+        code = _error_code(error, "activation_changed")
+        add_flash(request, "error", _activation_reason(code))
+    return _task_redirect(task_id, embedded=_is_embedded(request, form))
+
+
 @router.post("/tasks/{task_id}/delete/preview")
 async def task_hub_delete_preview(request: Request, task_id: int = Path(gt=0), scope: str = Form("occurrence")):
     form = await request.form()
@@ -1387,6 +1529,7 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -1428,6 +1571,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -1452,6 +1596,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
                 session,
                 task,
                 form,
+                browser_session=request.session,
                 confirmation=confirmation_token if (intent == "publish" and confirmation_token) else None,
                 direct_publish=(intent == "publish" and not confirmation_token),
             )
@@ -1935,6 +2080,13 @@ async def _render_create(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
     values = _form_values(form)
+    if task is not None and error and values.get("task_type") in ("documents", "crm"):
+        # Both compose and automation retry with submitted fields. The loss
+        # of access is server state and cannot be inferred from those fields.
+        from app.web.task_editor import load_editor_task
+
+        _, current = await _editor_target(load_editor_task(task.id))
+        values["disk_missing"] = current.get("disk_missing", False)
     selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     if form is None and task is None and context and context["kind"] == "timeline":
         # Manual by default. Only an explicit change to correspondence opts into an account-wide task.
@@ -2085,6 +2237,7 @@ async def task_quick_create_post(
         request,
         form,
         repeated=(
+            "disk_key",
             "source_ids",
             "source_types",
             "platforms",
@@ -2173,8 +2326,21 @@ async def task_quick_create_post(
                         session=session,
                     )
                     task = task.model_copy(update={"version": version})
-                preview = await prepare_plan(session, task, form, direct_publish=(intent == "publish"))
+                preview = await prepare_plan(
+                    session,
+                    task,
+                    form,
+                    direct_publish=(intent == "publish"),
+                    browser_session=request.session,
+                    creating=True,
+                )
             if intent == "publish":
+                if kind in (TaskKind.DOCUMENTS, TaskKind.CRM) and form.get("disk_draft"):
+                    request.session["task_folder_returns"] = {
+                        key: draft
+                        for key, draft in request.session.get("task_folder_returns", {}).items()
+                        if draft != form["disk_draft"]
+                    }
                 add_flash(request, "success", "Задача и настройки выполнения сохранены.")
                 if parent and not embedded:
                     return RedirectResponse(parent, status_code=303)
@@ -2223,6 +2389,18 @@ async def task_quick_create_post(
             form,
             is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
+    if kind == TaskKind.DOCUMENTS and not form.get("disk_key"):
+        from app.services.task_editor_drafts import save_draft
+
+        try:
+            await save_draft(
+                task.id, task.version, {"task_type": "documents", "disk_limit": form.get("disk_limit", "100")}
+            )
+        except (PermissionError, ValueError, PlannerConflict, PlannerUnavailable):
+            add_flash(request, "warning", "Задача создана. Настройки не сохранены. Выберите папку в мастере настройки.")
+        else:
+            add_flash(request, "success", "Черновик сохранён. Для запуска выберите папку.")
+        return _task_redirect(task.id, embedded=embedded, edit=True, saved=True, close=close)
     add_flash(request, "success", "Задача создана. Запуск не начат.")
     if kind == TaskKind.MANUAL and form.get("plan_event") == "yes":
         return _task_redirect(task.id, embedded=embedded, saved=True, plan_event=True)
@@ -2277,9 +2455,12 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "city_requires_global_search": (
             "Для поиска по городу оставьте источники пустыми " "или включите дополнительный поиск."
         ),
+        "disk_removal_required": "Подтвердите удаление недоступных папок или восстановите подключение.",
+        "disk_confirmation_required": "Снимите отметку и заново подтвердите папку Яндекс.Диска в этой задаче.",
         "disk_folder_required": "Выберите доступную папку диска. Если её нет в списке, проверьте подключение.",
         "invalid_disk_limit": "Укажите лимит от 1 до 1000.",
-        "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",
+        "mail_connection_required": "Выберите доступный аккаунт почты или мессенджера в задаче.",
+        "erp_unavailable": "Для 1С нет разрешённой операции чтения в задачах.",
         "crm_connector_required": "Подключите и подтвердите CRM (Битрикс24) в настройках, чтобы создать CRM-задачу.",
         "crm_read_not_released": "Чтение данных из CRM отключено в текущей конфигурации развёртывания.",
         "ambiguous_source_platform": "Укажите ссылку vk.com или t.me для каждой платформы.",
@@ -2572,7 +2753,7 @@ async def task_hub_results(
     from app.web.digests import task_digest_link
 
     template_name = "web/_task_results_content.html" if partial == 1 else "web/task_results_page.html"
-    return render(
+    response = render(
         request,
         template_name,
         digest_link=await task_digest_link(task_id),
@@ -2582,6 +2763,8 @@ async def task_hub_results(
         selected_run_workspace_id=getattr(request.state, "tenant_id", None),
         **payload,
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @router.get("/tasks/{task_id:int}/results/export/{kind}/{run_id:int}/{item_id:int}/{fingerprint}/{fmt}")

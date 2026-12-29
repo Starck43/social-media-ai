@@ -109,12 +109,16 @@ class AgentSession(Base, TenantScopedMixin, TimestampMixin):
         *,
         tool_calls: list[dict[str, Any]] | None = None,
         tool_call_id: str | None = None,
+        supersede_draft_for: dict[str, Any] | None = None,
     ) -> Any:
-        """Compatibility entry point; new callers should use append_message.
+        """Ordinary messages delegate to append_message. Web requests also retire superseded reviews."""
+        if supersede_draft_for is not None:
+            from ..managers.agent_session_manager import agent_sessions
 
-        Keep the same signature and await the canonical implementation once.
-        No runtime warning or caller migration is introduced in this package.
-        """
+            if role != "user" or self.channel != "web" or tool_calls is not None or tool_call_id is not None:
+                raise ValueError("invalid_web_request")
+            row, self.state = await agent_sessions.append_web_request(self.id, content, supersede_draft_for)
+            return row
         return await self.append_message(role, content, tool_calls=tool_calls, tool_call_id=tool_call_id)
 
     async def touch(self) -> None:

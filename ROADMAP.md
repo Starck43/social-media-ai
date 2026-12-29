@@ -19,22 +19,13 @@ No open items.
 
 ### Priority P1
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T06 are accepted. Follow the dependencies in each open row.
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T10, T12 and T13 are accepted. Follow the dependencies in each open row.
 W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
 Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
 
-#### W3 · Drafts, picker, scheduler and documents
-
-- [P23-T07](docs/tasks/p23-t07.md) Agent creates linked drafts on approval — **IN_PROGRESS** · Astra (local, drafts) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · Agent · needs T01 + T05
-- [P23-T08](docs/tasks/p23-t08.md) Source picker in create and edit — **IN_PROGRESS** · Remote agent (task editor) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W3 · UI · needs T02 + T03 + T04
-- [P23-T09](docs/tasks/p23-t09.md) Run prerequisites, decisions and recovery — **READY** · Astra (local, scheduler) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W3 · Scheduler · needs T05 + T06
-- [P23-T10](docs/tasks/p23-t10.md) Document chains from agent evidence — **IN_PROGRESS** · Antigravity Orchestrator (Opus 5.5 exec) · [dialogue](conversation://46b37f2d-487a-4639-8a6e-df1be9ff2b5c) · `P1` · `C4` · W3 · Documents · needs T06
-
 #### W4 · Assisted launch and providers
 
-- [P23-T11](docs/tasks/p23-t11.md) Agent helps connect and launch — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W4 · Agent · needs T07 + T08 + T09
-- [P23-T12](docs/tasks/p23-t12.md) Local folder in the task dialog — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Browser · needs T06 + T08
-- [P23-T13](docs/tasks/p23-t13.md) Cross-service inputs for business tasks — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4` · W4 · Adapters · needs T06 + T08
+- [P23-T11](docs/tasks/p23-t11.md) Agent helps connect and launch — **IN_PROGRESS** · Owner-designated local agent · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W4 · Agent · needs T07 + T08 + T09
 
 #### W5 · Integration
 
@@ -42,6 +33,12 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### Other P1 work
 
+- [P22-T182](docs/tasks/p22-t182.md) Manual contact creation without provider import — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t182.md#owner-request) · `P1` · `C3`
+- [P22-T183](docs/tasks/p22-t183.md) Workspace-shareable connector identity links and reviewed agent proposals — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183.md#owner-request) · `P1` · `C4` · needs T182 + proven audience contract
+- [P22-T183-F1](docs/tasks/p22-t183-f1.md) Contact aggregate privacy boundary — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f1.md#owner-request) · `P1` · `C4` · needs T183
+- [P22-T183-F2](docs/tasks/p22-t183-f2.md) Explicit connector evidence sharing and safe profile linkage — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f2.md#owner-request) · `P1` · `C4` · needs T183-F1
+- [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **READY** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack · local review only, no PR
+- [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t184.md#owner-request) · `P1` · `C4` · needs T183
 - [P22-T181](docs/tasks/p22-t181.md) Contact-first correspondence navigation and directory refresh — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t181.md#owner-request) · `P1` · `C3`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
@@ -81,6 +78,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 [Claim separately](docs/process/COLLABORATION.md#acceptance) before resuming. Remove only when resolved or tracked by an open item.
 
 ### Maintenance and coverage
+
 
 * [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
 
@@ -131,6 +129,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 * [P22-T92](docs/audit/p22/p22-t92.md) — authorize cloud activation, sync, artifacts, corpus and public migrations separately. Revisit catalog fixture redirect before replay.
 * [P22-T93](docs/audit/p22/p22-t93.md) — require authorization for live accounts, OAuth, activation, CRM writes and public migrations.
 * [P22-T95](docs/audit/p22/p22-t95.md) — authorize draft worker/tool/result wiring, live generation, upload and publication separately.
+* [P23-T10](docs/audit/p23/p23-t10.md#reservations-and-follow-up-hardening) — consider structured cross-service transaction keys if needed beyond explicit deal/invoice IDs.
 
 ## Phase navigation
 

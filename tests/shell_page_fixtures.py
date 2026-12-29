@@ -200,7 +200,7 @@ common["draft"] = {
 
 def offline(html):
     for external, local in [
-        ("https://cdn.tailwindcss.com", "tailwind.js"),
+        ("https://cdn.tailwindcss.com/3.4.17", "tailwind.js"),
         ("https://unpkg.com/htmx.org@1.9.12", "htmx.js"),
         ("https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js", "alpine.js"),
         ("https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js", "marked.js"),

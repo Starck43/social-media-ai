@@ -8,6 +8,8 @@ admitted capability's provider rather than a branching provider chain.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -20,6 +22,7 @@ from app.integrations.file_workspace.yandex_http import YandexMetadataClient
 from app.models.managers.file_catalog_manager import CatalogCapacityError, CatalogInputError, _policy_key
 from app.models.managers.workspace_connection_manager import ConnectionDenied
 from app.services.file_workspace.catalog_refresh import refresh_catalog_page
+from app.services.file_workspace.yandex_reader import list_owned_folder
 from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_operations import StepOutput
 
@@ -111,20 +114,59 @@ def _page_entry(entry, page, observations, offset, limit, maximum):
     }
 
 
+def _prefix_page(page):
+    # Hidden entries occupy provider offset slots but have no local identity.
+    # Their relative order cannot be verified on recovery.
+    if len(page.items) != _MAX_PAGE_SIZE or page.truncated:
+        return None
+    ordered = [(item.path, item.kind) for item in page.items]
+    return hashlib.sha256(json.dumps(ordered, separators=(",", ":")).encode()).hexdigest()
+
+
+async def _verify_prefix(prefix, offset, request):
+    """Validate every committed page of this interrupted folder without catalog writes."""
+    from app.services.task_run_worker import TaskRunStopped
+
+    if len(prefix) * _MAX_PAGE_SIZE != offset or not all(prefix):
+        raise TaskRunStopped("task_step_outcome_requires_review")
+    for index, expected in enumerate(prefix):
+        start = index * _MAX_PAGE_SIZE
+        try:
+            page = await list_owned_folder(**request, offset=start, limit=_MAX_PAGE_SIZE)
+        except MetadataError as error:
+            if _bounded_disk_error(error) in {"policy_revoked", "reauthorization_required"}:
+                raise
+            raise TaskRunStopped("task_step_outcome_requires_review") from None
+        if page.next_offset != start + _MAX_PAGE_SIZE or _prefix_page(page) != expected:
+            raise TaskRunStopped("task_step_outcome_requires_review")
+
+
 async def _walk_folder(context, resource, step, binding, folders, entry, offset, maximum):
     factory = DISK_PROVIDER_FACTORIES.get(entry["provider"])
     if factory is None:
         return {**entry, "status": "unavailable", "error": "provider_unavailable"}
 
     client = factory()
+
+    async def authorize(session, connection):
+        if entry.get("policy") and entry["policy"] != _policy_key(connection.config):
+            raise ConnectionDenied()
+        await context.disk_authorize(session, binding, resource)
+
+    request = dict(
+        tenant_id=context.tenant_id,
+        actor_id=context.principal_id,
+        connection_id=resource.selection.resource_id,
+        folder=resource.selection.path,
+        client=client.client,
+        provider=client.provider,
+        before_read=authorize if context.disk_authorize else None,
+    )
+    prefix = (context.disk_progress or {}).get("prefix", []) if offset else []
+    recovering = bool(offset)
     while offset < maximum:
         limit = min(_MAX_PAGE_SIZE, maximum - offset)
         admitted = None
-
-        async def authorize(session, connection):
-            if entry.get("policy") and entry["policy"] != _policy_key(connection.config):
-                raise ConnectionDenied()
-            await context.disk_authorize(session, binding, resource)
 
         async def checkpoint(session, connection, counts, page, observations):
             nonlocal admitted
@@ -132,25 +174,25 @@ async def _walk_folder(context, resource, step, binding, folders, entry, offset,
             result = {**counts, "next_offset": page.next_offset, "truncated": page.truncated}
             admitted = _page_entry(entry, result, observations, offset, limit, maximum)
             admitted["policy"] = _policy_key(connection.config)
+            if admitted["status"] == "pending":
+                prefix.append(_prefix_page(page))
             progress = {
                 "step": step.name,
+                "prefix": prefix if admitted["status"] == "pending" else [],
                 "folders": [*folders, admitted],
                 "offset": page.next_offset if admitted["status"] == "pending" else 0,
             }
             await context.disk_checkpoint(session, progress)
 
         try:
+            if recovering:
+                await _verify_prefix(prefix, offset, request)
+                recovering = False
             page = await refresh_catalog_page(
-                tenant_id=context.tenant_id,
-                actor_id=context.principal_id,
-                connection_id=resource.selection.resource_id,
-                folder=resource.selection.path,
-                client=client.client,
+                **request,
                 offset=offset,
                 limit=limit,
-                provider=client.provider,
                 include_admitted=True,
-                before_read=authorize if context.disk_authorize else None,
                 on_admitted=checkpoint if context.disk_checkpoint else None,
             )
         except (CatalogCapacityError, ConnectionDenied, CatalogInputError, MetadataError) as error:

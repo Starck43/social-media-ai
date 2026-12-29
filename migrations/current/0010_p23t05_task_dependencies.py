@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p23t05_task_dependencies"
+revision = "0010"
 down_revision = "0009"
 branch_labels = None
 depends_on = None

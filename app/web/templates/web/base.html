@@ -10,9 +10,10 @@
     <script src="{{ url_for('static', path='js/theme.js') }}"></script>
     <script src="{{ static_v('js/web-session.js') }}"></script>
     <script defer src="{{ static_v('js/ui-confirm.js') }}"></script>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
+    {% import "web/_shell_libraries.html" as libraries with context %}
+    {{ libraries.tailwind() }}
+    <script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>
+        if (window.tailwind) tailwind.config = {
             darkMode: "class",
             theme: {
                 extend: {
@@ -30,8 +31,7 @@
             },
         }
     </script>
-    <script src="https://unpkg.com/htmx.org@1.9.12"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+    {{ libraries.widgets() }}
     <link rel="stylesheet" href="{{ static_v('css/theme.css') }}">
     <link rel="stylesheet" href="{{ static_v('css/ui.css') }}">
     <link rel="stylesheet" href="{{ static_v('css/ui-connectors.css') }}">
@@ -115,6 +115,7 @@
     <script defer src="{{ static_v('js/source-connect.js') }}"></script>
 {% endif %}
 {% endif %}
+{% if user and tenant %}{% include "web/_browser_folder_dialog.html" %}{% endif %}
 {% include "web/_confirm.html" %}
 </body>
 </html>

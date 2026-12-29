@@ -295,27 +295,29 @@ def test_revoking_or_reassigning_a_journal_never_restores_legacy_access(mail):
 def test_mail_picker_only_renders_eligible_accounts_and_keeps_multiselect():
     from app.web.deps import templates
 
-    env = templates.env
-    raw = env.loader.get_source(env, "web/_task_editor_automation.html")[0]
-    start = raw.index('<section data-task-step="mail"')
-    panel = raw[start : raw.index("</section>", start)]
-    html = env.from_string(panel).render(
-        current_scenario_id="",
+    from bs4 import BeautifulSoup
+
+    html = templates.env.get_template("web/_task_editor_automation.html").render(
         task_type="mail",
-        step_header=lambda *_: "",
-        back_step=lambda *_: "",
+        human_fields=True,
+        selected_sources=[],
+        timezone_name="UTC",
         values={"mail_connection_ids": ["2", "3"]},
         automation={
+            "platforms": {},
+            "sources": [],
+            "scenarios": [],
             "connections": [
                 {"id": cid, "is_correspondence": cid != 4, "label": f"user-{cid}", "account_key": f"synthetic-{cid}"}
                 for cid in range(1, 5)
-            ]
+            ],
         },
     )
-    assert html.count('name="mail_connection_ids"') == 3
-    assert "synthetic-4" not in html and 'value="1" checked' not in html
-    assert 'value="2" checked' in html and 'value="3" checked' in html
-    assert html.count('class="sc-choice-circle"') == 3
+    panel = BeautifulSoup(html, "html.parser").select_one('[data-task-inputs="messages.read_connected"]')
+    assert len(panel.select('[name="mail_connection_ids"]')) == 3
+    assert "synthetic-4" not in panel.get_text() and not panel.select_one('[value="1"][checked]')
+    assert [row["value"] for row in panel.select("input[checked]")] == ["2", "3"]
+    assert len(panel.select(".sc-choice-circle")) == 3
 
 
 @pytest.mark.asyncio

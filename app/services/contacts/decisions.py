@@ -4,13 +4,15 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, or_, select, update
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeDecision, SharedContactProfile
 from app.models.communications.message import ContactChannelStat, MessageThread, UnifiedMessage
 from app.models.crm.entity import CrmEntity
+from app.models.planner.events import PlannerEventClaim, PlannerEventGroup, PlannerEventRun
+from app.models.planner.task import PlannerTask
 from app.services.contacts.audience import workspace_contact_predicate
 from app.services.contacts.reconcile import merge_contacts
 from app.services.workspace.task_surface import actor_identity
@@ -18,6 +20,8 @@ from app.types import ActionType
 
 MAX_PENDING = 20
 DECISION_TTL = timedelta(days=1)
+SEARCH_SCAN = 200
+SEARCH_PAGE = 50
 
 
 class ContactDecisionUnavailable(LookupError):
@@ -36,6 +40,25 @@ async def _authority(session, *, write=False):
     if ("contact", ActionType.UPDATE) not in workspace_grants(role):
         raise PermissionError("contact_decision_denied")
     return tenant, actor
+
+
+def _related_columns():
+    # All planner generation/reconciliation paths take the tenant lock before
+    # contacts; direct foreign keys also fence concurrent reference insertion.
+    # Do not silently move tasks or event lineage in this local-only review lane.
+    return (
+        (ContactConsent, ContactConsent.contact_id),
+        (MessageThread, MessageThread.contact_id),
+        (UnifiedMessage, UnifiedMessage.contact_id),
+        (ContactChannelStat, ContactChannelStat.contact_id),
+        (CrmEntity, CrmEntity.contact_id),
+        (SharedContactProfile, SharedContactProfile.contact_id),
+        (PlannerTask, PlannerTask.contact_id),
+        (PlannerEventRun, PlannerEventRun.contact_id),
+        (PlannerEventClaim, PlannerEventClaim.contact_id),
+        (PlannerEventClaim, PlannerEventClaim.originated_contact_id),
+        (PlannerEventGroup, PlannerEventGroup.origin_contact_id),
+    )
 
 
 async def _local_pair(session, tenant, source, target, *, lock=False):
@@ -60,10 +83,8 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
     ):
         raise ContactDecisionUnavailable("contact_decision_unavailable")
 
-    for model in (ContactConsent, MessageThread, UnifiedMessage, ContactChannelStat, CrmEntity, SharedContactProfile):
-        linked = await session.scalar(
-            select(model.contact_id).where(model.tenant_id == tenant, model.contact_id.in_(ids)).limit(1)
-        )
+    for model, column in _related_columns():
+        linked = await session.scalar(select(column).where(model.tenant_id == tenant, column.in_(ids)).limit(1))
         if linked is not None:
             raise ContactDecisionUnavailable("contact_decision_unavailable")
 
@@ -114,58 +135,91 @@ def _project(row, contacts):
 
 
 def local_merge_extra_predicates():
-    # Directory visibility is broader than this unverified local-only merge lane.
-    ineligible_identity = exists(
+    ineligible = exists(
         select(ContactIdentity.id)
         .where(
             ContactIdentity.tenant_id == Contact.tenant_id,
             ContactIdentity.contact_id == Contact.id,
-            or_(ContactIdentity.verified.is_(True), ContactIdentity.kind.not_in(("email", "phone"))),
+            or_(
+                ContactIdentity.connection_id.is_not(None),
+                ContactIdentity.verified.is_(True),
+                ContactIdentity.source_native_id_encrypted.is_not(None),
+                ContactIdentity.kind.not_in(("email", "phone")),
+            ),
         )
         .correlate(Contact)
     )
     return [
-        ~ineligible_identity,
+        ~ineligible,
         *(
-            ~exists(
-                select(model.contact_id)
-                .where(
-                    model.tenant_id == Contact.tenant_id,
-                    model.contact_id == Contact.id,
-                )
-                .correlate(Contact)
-            )
-            for model in (ContactConsent, MessageThread, UnifiedMessage, ContactChannelStat, SharedContactProfile)
+            ~exists(select(column).where(model.tenant_id == Contact.tenant_id, column == Contact.id).correlate(Contact))
+            for model, column in _related_columns()
         ),
     ]
 
 
-async def local_merge_choices(session, candidate_ids):
+async def search_local_merge_choices(session, *, query="", before_id=None):
     tenant, _ = await _authority(session)
-    ids = [cid for cid in candidate_ids if type(cid) is int and cid > 0][:50]
-    if not ids:
-        return []
-    rows = (
-        await session.scalars(
-            select(Contact)
-            .where(
-                Contact.tenant_id == tenant,
-                Contact.id.in_(ids),
-                workspace_contact_predicate(),
-                *local_merge_extra_predicates(),
-                Contact.merged_into_id.is_(None),
-            )
-            .order_by(Contact.id)
+    if (
+        not isinstance(query, str)
+        or len(query) > 120
+        or (before_id is not None and (type(before_id) is not int or before_id <= 0))
+    ):
+        raise ContactDecisionUnavailable("contact_decision_unavailable")
+    normalized = query.strip().casefold()
+    # Only decrypt rows already proven eligible and authorized. Search encrypted
+    # names in a bounded keyset window; an empty result can still have a continuation.
+    stmt = (
+        select(Contact)
+        .where(
+            Contact.tenant_id == tenant,
+            workspace_contact_predicate(),
+            Contact.merged_into_id.is_(None),
+            *local_merge_extra_predicates(),
         )
-    ).all()
-    return [_describe(row) for row in rows]
+        .order_by(Contact.id.desc())
+    )
+    exact_id = normalized.lstrip("№#").strip()
+    if exact_id.isascii() and exact_id.isdigit():
+        stmt = (
+            stmt.where(Contact.id == int(exact_id))
+            if len(exact_id) <= 10 and int(exact_id) <= 2147483647
+            else stmt.where(Contact.id == -1)
+        )
+    if before_id is not None:
+        stmt = stmt.where(Contact.id < before_id)
+    rows = (await session.scalars(stmt.limit(SEARCH_SCAN + 1))).all()
+    result = []
+    next_id = None
+    for index, row in enumerate(rows[:SEARCH_SCAN]):
+        item = _describe(row)
+        label = f'{item["name"]} №{item["id"]} {item["created_on"]}'.casefold()
+        if not normalized or (exact_id.isascii() and exact_id.isdigit()) or normalized in label:
+            result.append(item)
+            if len(result) == SEARCH_PAGE:
+                next_id = row.id if index + 1 < len(rows) else None
+                break
+    else:
+        if len(rows) > SEARCH_SCAN:
+            next_id = rows[SEARCH_SCAN - 1].id
+    return {"items": result, "next_before_id": next_id}
 
 
-async def propose_local_merge(session, source, target):
-    tenant, actor = await _authority(session, write=True)
+async def _live_pending(session, tenant, actor):
+    # The tenant write lock serializes creation and resolution. Expired rows
+    # stop occupying capacity; stale hidden snapshots are terminal, not slots.
     now = datetime.now(timezone.utc)
-    snapshot, _ = await _local_pair(session, tenant, source, target, lock=True)
-    pending = (
+    await session.execute(
+        update(ContactMergeDecision)
+        .where(
+            ContactMergeDecision.tenant_id == tenant,
+            ContactMergeDecision.actor_id == actor,
+            ContactMergeDecision.state == "pending",
+            ContactMergeDecision.expires_at <= now,
+        )
+        .values(state="stale")
+    )
+    rows = (
         await session.scalars(
             select(ContactMergeDecision)
             .where(
@@ -174,9 +228,33 @@ async def propose_local_merge(session, source, target):
                 ContactMergeDecision.state == "pending",
                 ContactMergeDecision.expires_at > now,
             )
-            .limit(MAX_PENDING)
+            .order_by(ContactMergeDecision.id)
+            .limit(MAX_PENDING + 1)
+            .with_for_update()
         )
     ).all()
+    live = []
+    for row in rows:
+        try:
+            snapshot, _ = await _local_pair(session, tenant, row.source_contact_id, row.target_contact_id, lock=True)
+        except ContactDecisionUnavailable:
+            snapshot = None
+        if snapshot != row.snapshot or row.expires_at <= datetime.now(timezone.utc):
+            row.state = "stale"
+        else:
+            live.append(row)
+    return live
+
+
+async def propose_local_merge(session, source, target):
+    tenant, actor = await _authority(session, write=True)
+    snapshot, _ = await _local_pair(session, tenant, source, target, lock=True)
+    pending = await _live_pending(session, tenant, actor)
+    now = datetime.now(timezone.utc)
+    for row in pending:
+        if row.expires_at <= now:
+            row.state = "stale"
+    pending = [row for row in pending if row.state == "pending"]
     for row in pending:
         if (row.source_contact_id, row.target_contact_id, row.snapshot) == (source, target, snapshot):
             return row.id
@@ -246,13 +324,19 @@ async def decide_local_merge(session, decision_id, *, approve):
             snapshot, _ = await _local_pair(session, tenant, row.source_contact_id, row.target_contact_id, lock=True)
         except ContactDecisionUnavailable:
             snapshot = None
-        if snapshot != row.snapshot:
+        if snapshot != row.snapshot or row.expires_at <= datetime.now(timezone.utc):
             row.state = "stale"
         else:
             # Deliberate survivor selection preserves all of the survivor's editable fields.
             choices = dict.fromkeys(
                 ("display_name", "notes", "birthday", "anniversary", "standing", "preferred_channel"), "target"
             )
+            # All tenant, contact and eligible identity locks are held here.
+            # Check the review deadline again at the mutation boundary.
+            if row.expires_at <= datetime.now(timezone.utc):
+                row.state = "stale"
+                await session.flush()
+                return row.state
             await merge_contacts(
                 session,
                 source_contact_id=row.source_contact_id,
@@ -265,7 +349,25 @@ async def decide_local_merge(session, decision_id, *, approve):
     return row.state
 
 
-async def review_context(candidate_ids=()):
+async def list_local_merge_outcomes(session):
+    tenant, actor = await _authority(session)
+    rows = (
+        await session.scalars(
+            select(ContactMergeDecision)
+            .where(
+                ContactMergeDecision.tenant_id == tenant,
+                ContactMergeDecision.actor_id == actor,
+                ContactMergeDecision.state.in_(("approved", "rejected", "stale")),
+            )
+            .order_by(ContactMergeDecision.id.desc())
+            .limit(10)
+        )
+    ).all()
+    # No contact identity/name is projected after resolution or revocation.
+    return [{"id": row.id, "state": row.state} for row in rows]
+
+
+async def review_context(candidate_ids=None):
     if not local_merge_available():
         return {}
     from sqlalchemy.exc import SQLAlchemyError
@@ -275,7 +377,12 @@ async def review_context(candidate_ids=()):
     try:
         async with async_session_maker() as session:
             rows = await list_local_merge_decisions(session)
-            choices = await local_merge_choices(session, candidate_ids) if candidate_ids else []
+            outcomes = await list_local_merge_outcomes(session)
+            choices = (
+                await search_local_merge_choices(session)
+                if candidate_ids is not None
+                else {"items": [], "next_before_id": None}
+            )
     except (PermissionError, SQLAlchemyError):
         return {}
     from app.core.tenant_context import current_tenant_id
@@ -283,5 +390,7 @@ async def review_context(candidate_ids=()):
     return {
         "contact_merge_review": rows,
         "contact_merge_workspace": current_tenant_id(),
-        "contact_merge_choices": choices,
+        "contact_merge_choices": choices["items"],
+        "contact_merge_next": choices["next_before_id"],
+        "contact_merge_outcomes": outcomes,
     }

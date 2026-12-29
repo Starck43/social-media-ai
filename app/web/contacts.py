@@ -3,7 +3,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -16,10 +16,11 @@ from app.services.contacts.decisions import (
     local_merge_available,
     propose_local_merge,
     review_context,
+    search_local_merge_choices,
 )
 from app.services.contacts.workspace import list_contacts
 from app.types import ActionType
-from app.web.deps import ensure_csrf, render
+from app.web.deps import add_flash, ensure_csrf, render
 
 router = APIRouter()
 
@@ -75,6 +76,25 @@ def _require_review_post(request, token, workspace_id):
         raise HTTPException(403, "Contact access denied")
 
 
+@router.post("/contacts/review/choices")
+async def contact_review_choices(
+    request: Request,
+    workspace_id: int = Form(...),
+    query: str = Form("", max_length=120),
+    before_id: int | None = Form(None),
+    token: str = Form("", alias="_csrf"),
+):
+    _require_review_post(request, token, workspace_id)
+    try:
+        async with async_session_maker() as session:
+            page = await search_local_merge_choices(session, query=query, before_id=before_id)
+    except ContactDecisionUnavailable:
+        raise HTTPException(400, "Недоступный поиск") from None
+    except PermissionError:
+        raise HTTPException(403, "Contact access denied") from None
+    return JSONResponse(page, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/contacts/review/propose")
 async def propose_contact_review(
     request: Request,
@@ -111,6 +131,11 @@ async def resolve_contact_review(
         raise HTTPException(404, "Contact decision unavailable") from None
     except PermissionError:
         raise HTTPException(403, "Contact access denied") from None
-    if outcome == "stale":
-        raise HTTPException(409, "Предложение устарело. Создайте его заново.")
+    # Report the persisted result, not this tab's requested decision.
+    label = {
+        "approved": "Объединение подтверждено",
+        "rejected": "Объединение отклонено",
+        "stale": "Предложение устарело. Создайте его заново",
+    }[outcome]
+    add_flash(request, "success" if outcome == "approved" else "info", f"Предложение №{decision_id}: {label}.")
     return RedirectResponse("/web/" if origin == "today" else "/web/contacts", status_code=303)

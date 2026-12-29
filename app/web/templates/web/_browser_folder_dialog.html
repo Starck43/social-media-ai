@@ -1,0 +1,61 @@
+{% from "web/_ui_components.html" import status_chip, disclosure %}
+{% from "web/_macros.html" import icon %}
+<link rel="stylesheet" href="{{ static_v('css/browser-folders.css') }}">
+{% if section != 'settings' or tab|default('') != 'connections' %}<script defer src="{{ static_v('js/folder-device-grants.js') }}"></script>{% endif %}
+<script defer src="{{ static_v('js/browser-folders.js') }}"></script>
+<script defer src="{{ static_v('js/browser-folder-panel.js') }}"></script>
+<dialog class="shell-dialog browser-folders" id="browser-folder-dialog" aria-labelledby="browser-folder-title"
+        data-user-id="{{ user.id }}" data-tenant-id="{{ tenant.id }}" data-csrf="{{ csrf }}">
+    <div class="shell-dialog-heading">
+        <h2 id="browser-folder-title">Поиск на локальном диске</h2>
+        <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть поиск">{{ icon('close') }}</button>
+    </div>
+    <div data-browser-body></div>
+</dialog>
+<template id="browser-folder-content">
+    <div class="browser-folder-content">
+    <section>
+        {{ status_chip("Только чтение") }}
+        <p>Имена, текст файлов и поисковый запрос остаются в этом браузере. Поиск выполняется вручную, отдельно от запуска задачи.</p>
+        <div class="ui-toolbar">
+            <button type="button" class="ui-button ui-button-primary" data-bf="choose" disabled>Выбрать папку</button>
+            <button type="button" class="ui-button ui-button-soft" data-bf="granted" disabled hidden>Из разрешённых</button>
+            <button type="button" class="ui-button ui-button-quiet" data-bf="reload" disabled>Проверить статус</button>
+        </div>
+        <p class="ui-muted">Окно можно закрыть. До конца проверки оставьте страницу открытой. После перерыва вернитесь в этот же профиль браузера и нажмите «Продолжить».</p>
+        {% call disclosure("Что хранится и какие есть ограничения") %}
+            <p>Браузер хранит доступ к папке, имена файлов и текст в данных сайта для этого профиля и пространства.
+                Сервер получает только идентификаторы, состояние и счётчик. В черновик можно вставить
+                отдельный фрагмент после просмотра.</p>
+            <p>До 32 папок на пользователя в пространстве. Поддерживаются TXT, MD, CSV, TSV, JSON, LOG и RST в UTF-8. До 512 КиБ на файл, 1 000 файлов и 32 МиБ
+                на папку, до 5 000 записей и 12 уровней. Скрытые элементы, двоичные и слишком большие файлы пропускаются.
+                После изменения файлов нажмите «Обновить индекс».</p>
+            <p>Чтобы восстановить доступ, разрешите чтение по запросу браузера. Если папку переместили, забудьте
+                её и выберите заново. Отозвать разрешение можно в настройках сайта в браузере.</p>
+        {% endcall %}
+        <p data-bf="notice" role="status">Проверяем доступ…</p>
+        <noscript>Для работы с папками включите JavaScript.</noscript>
+    </section>
+    <nav class="ui-toolbar" data-bf="folders" aria-label="Сохранённые папки"></nav>
+    <section class="ui-card" data-bf="folder" hidden>
+        <h3 data-bf="folder-name" dir="auto"></h3>
+        <p class="ui-muted" data-bf="scope"></p>
+        <p data-bf="progress" role="status"></p>
+        <div class="ui-toolbar">
+            <button type="button" data-bf="scan" class="ui-button ui-button-soft">Продолжить</button>
+            <button type="button" data-bf="pause" class="ui-button" hidden>Приостановить</button>
+            <button type="button" data-bf="remove" class="ui-button ui-button-danger-quiet">Забыть папку</button>
+        </div>
+    </section>
+    <section class="ui-card" data-bf="search" hidden>
+        <h3>Поиск по тексту в папке</h3>
+        <div class="ui-inline-form-row">
+            <input data-bf="query" class="ui-control" type="search" aria-label="Поиск по тексту в папке" autocomplete="off" maxlength="120" spellcheck="false"
+                   placeholder="Слово или фраза">
+            <button class="ui-button ui-button-soft" type="button" data-bf="find">Найти</button>
+        </div>
+        <p data-bf="matches" role="status" class="ui-muted"></p>
+        <div data-bf="results"></div>
+    </section>
+    </div>
+</template>

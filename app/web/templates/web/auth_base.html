@@ -6,12 +6,12 @@
     <title>{% block title %}AI Assistant{% endblock %}</title>
     <script src="{{ url_for('static', path='js/theme.js') }}"></script>
     <script src="{{ url_for('static', path='js/web-session.js') }}"></script>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>tailwind.config = { darkMode: 'class' };</script>
+    {% import "web/_shell_libraries.html" as libraries with context %}
+    {{ libraries.tailwind() }}
+    <script{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %}>if (window.tailwind) tailwind.config = { darkMode: 'class' };</script>
     <link rel="stylesheet" href="{{ url_for('static', path='css/theme.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', path='css/ui.css') }}">
-    <script src="https://unpkg.com/htmx.org@1.9.12"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+    {{ libraries.widgets() }}
     <style>[x-cloak]{display:none!important}</style>
 </head>
 <body class="ui-shell bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex min-h-screen items-center justify-center p-6 antialiased">

@@ -8,7 +8,7 @@
     const status = panel.querySelector("[data-disk-status]");
     const refresh = panel.querySelector("[data-refresh-disks]");
     const inputs = () => [...panel.querySelectorAll('[name="disk_key"]')];
-    const applicable = () => form.elements.namedItem("task_type")?.value === "documents";
+    const applicable = () => !panel.querySelector("[name=disk_limit]").disabled;
     let generation = 0;
 
     const draftButton = form.querySelector("[data-folder-draft]");
@@ -20,7 +20,8 @@
     }
     inputs().forEach(showMembership);
     form.addEventListener("change", event => {
-        if (event.target.name === "task_type") generation++;
+        if (["task_type", "crm_entity_kind", "crm_scenario_id", "crm_destination", "crm_dry_run", "crm_deal_files"]
+            .includes(event.target.name)) generation++;
     });
 
     async function choose(input) {

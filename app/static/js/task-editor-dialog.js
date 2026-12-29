@@ -777,7 +777,16 @@
         const planQuery = drawerRoot.querySelector("#task-queries");
         if (queryAnchor && (limitedQuery || planQuery)) {
             selectHubTab(drawerRoot, "edit");
-            if (limitedQuery) requestAnimationFrame(() => limitedQuery.focus());
+            if (limitedQuery) {
+                // Native fragment navigation can reset focus after the first frame, before load.
+                const focusQuery = () => requestAnimationFrame(() => {
+                    if (window.location.hash !== hash || document.activeElement !== document.body ||
+                        document.querySelector("dialog:modal") || !limitedQuery.getClientRects().length) return;
+                    limitedQuery.focus();
+                });
+                if (document.readyState === "complete") focusQuery();
+                else window.addEventListener("load", focusQuery, { once: true });
+            }
         } else if (["chat", "agent"].includes(params.get("tab")) || hash === "#task-chat") {
             selectHubTab(drawerRoot, "agent");
         } else if (params.get("tab") === "results") {

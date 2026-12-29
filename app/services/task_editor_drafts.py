@@ -69,11 +69,17 @@ def clean_fields(form):
         raise ValueError("invalid_editor_draft")
     raw_fields = {key: form[key] for key in sorted(FIELDS) if key in form}
     if hasattr(form, "getlist"):
-        if "crm_connection_ids" in form:
+        # An editor draft overlays the published revision. Omitted checkboxes
+        # must clear old selections when an explicit selector was submitted.
+        crm = form.get("task_type") == "crm" and "crm_select" in form
+        mail = form.get("task_type") == "mail" and "mail_select" in form
+        if crm:
+            raw_fields["crm_deal_files"] = form.get("crm_deal_files", "no")
+        if crm or "crm_connection_ids" in form:
             raw_fields["crm_connection_ids"] = form.getlist("crm_connection_ids")
-        if "mail_connection_ids" in form:
+        if mail or "mail_connection_ids" in form:
             raw_fields["mail_connection_ids"] = form.getlist("mail_connection_ids")
-        if "disk_key" in form:
+        if crm or "disk_key" in form:
             raw_fields["disk_key"] = form.getlist("disk_key")
         if "source_ids" in form:
             raw_fields["source_ids"] = form.getlist("source_ids")

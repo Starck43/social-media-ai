@@ -37,6 +37,13 @@ def test_erp_request_has_no_admitted_port_or_fallback():
             editor_kind(FormData({"task_type": key}), default=TaskKind.SOCIAL)
 
 
+def test_cleared_draft_does_not_restore_previous_membership():
+    crm = clean_fields(FormData({"task_type": "crm", "crm_select": "selected"}))
+    assert crm["crm_connection_ids"] == [] and crm["disk_key"] == [] and crm["crm_deal_files"] == "no"
+    mail = clean_fields(FormData({"task_type": "mail", "mail_select": "selected"}))
+    assert mail["mail_connection_ids"] == []
+
+
 def test_correspondence_displays_only_approved_scope():
     for mail in (True, False):
         key = "test@example.invalid"
@@ -204,7 +211,7 @@ def _editor(values):
         values=values, task_type="crm", human_fields=True, selected_sources=[], timezone_name="UTC", automation=options
     )
     return (
-        '<form data-task-editor data-initial-step="crm"><input name="_csrf" value="fixture">'
+        '<form data-task-editor data-initial-step="crm" data-task-id="17"><input name="_csrf" value="fixture">'
         "<div data-task-step-controls></div><div data-task-summary></div>" + steps + "</form>"
     )
 
@@ -217,6 +224,7 @@ def test_deal_inputs_in_editor_and_reopened_draft(width, theme):
         page = browser.new_page(viewport={"width": width, "height": 840})
         page.set_default_timeout(4500)
         page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.route("**/*", lambda route: route.abort())
 
         def render(values):
             css = "".join(
@@ -226,10 +234,15 @@ def test_deal_inputs_in_editor_and_reopened_draft(width, theme):
                 f"<script>{(ROOT / f'app/static/js/{name}.js').read_text()}</script>"
                 for name in ("shell", "task-editor", "task-folders")
             )
-            page.set_content(
+            # Reopen on a fresh document, just like the saved task link. Replacing
+            # the HTML in-place would leave the old window's event handlers alive.
+            body = (
                 f'<html data-theme="{theme}"><style>{css}</style><body class="task-editor">'
                 f"{_editor(values)}{scripts}</body></html>"
             )
+            url = "http://editor.test/web/tasks/17/automation"
+            page.route(url, lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=body), times=1)
+            page.goto(url)
 
         render({})
         crm = page.locator('[data-task-step="crm"]')
@@ -238,6 +251,8 @@ def test_deal_inputs_in_editor_and_reopened_draft(width, theme):
         expect(crm.locator('input[value="12"]')).to_be_disabled()
         crm.locator("#task-crm-entity-trigger").click()
         page.locator('#task-crm-entity-popover [data-popover-option="deal"]').click()
+        expect(crm.locator("#task-crm-dest-trigger")).to_be_hidden()
+        expect(crm.locator("[name=crm_dry_run]")).to_be_disabled()
         for cid in ("12", "11"):
             crm.locator(f'[name=crm_connection_ids][value="{cid}"]').press("Space")
         crm.locator("[name=crm_deal_files]").press("Space")
@@ -260,6 +275,7 @@ def test_deal_inputs_in_editor_and_reopened_draft(width, theme):
         assert layer.locator("[data-disk-selected] input").evaluate_all("xs => xs.map(x=>x.value)") == ["b", "a"]
         crm.locator("#task-crm-entity-trigger").click()
         page.locator('#task-crm-entity-popover [data-popover-option="contact"]').click()
+        expect(crm.locator("#task-crm-dest-trigger")).to_be_visible()
         assert page.evaluate("new FormData(document.querySelector('form')).getAll('disk_key')") == []
         assert page.evaluate("new FormData(document.querySelector('form')).getAll('crm_connection_ids')") == ["11"]
         assert not errors

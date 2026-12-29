@@ -766,7 +766,7 @@
                                 {% if plan_values.get('disk_missing') or plan_values.get('plan_readonly') %}
                                 <p role="status">Проверьте подключение и заново выберите доступные источники.</p>
                                 {% endif %}
-                                <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step={{ plan_values.task_type }}{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить источники и расписание</span></a>
+                                <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step={{ plan_values.task_type }}{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>{{ "Настроить источники и расписание" if plan_values.task_type == "crm" else "Настроить почту и переписку" }}</span></a>
                             </dd>
                         </div>
                         {% endif %}

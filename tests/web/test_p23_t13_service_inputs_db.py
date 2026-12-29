@@ -175,9 +175,9 @@ async def test_editor_rejects_foreign_ports_duplicates_and_unconfirmed_folder(wo
     monkeypatch.setenv("CRM_READ_RELEASED", "1")
     monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
     with workspace.scope():
+        key = (await eligible_sources("documents"))["sources"][0]["disk_key"]
         async with async_session_maker() as session:
             identity = await task_service.action_actor(session, ActionType.UPDATE)
-            key = (await eligible_sources("documents"))["sources"][0]["disk_key"]
             raw = {
                 "task_type": "crm",
                 "crm_entity_kind": "deal",

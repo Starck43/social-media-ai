@@ -290,20 +290,20 @@
         <div class="task-editor-label">Сущность CRM
             {{ popover_select('crm_entity_kind', 'task-crm-entity', [('', 'По настройкам сценария (или контакты)', ''), ('contact', 'Контакты', ''), ('deal', 'Сделки', ''), ('external_task', 'Задачи CRM', '')], crm_entity_kind, allow_empty=false, label='Сущность CRM') }}
         </div>
-        <div class="task-editor-label">Ключ дедупликации
+        <div class="task-editor-label" data-crm-contact-option>Ключ дедупликации
             {{ popover_select('crm_dedup_key', 'task-crm-dedup', [('', 'По настройкам сценария (или Email)', ''), ('email', 'Email', ''), ('phone', 'Телефон', ''), ('external_id', 'Внешний ID в CRM', '')], crm_dedup_key, allow_empty=false, label='Ключ дедупликации') }}
         </div>
     </div>
     <div class="task-editor-fields">
-        <div class="task-editor-label">Назначение
+        <div class="task-editor-label" data-crm-contact-option>Назначение
             {{ popover_select('crm_destination', 'task-crm-dest', [('', 'По настройкам сценария (только чтение для R2)', ''), ('contact_core', 'Контактное ядро (с дедупликацией и шифрованием ПДн)', ''), ('preview', 'Только предпросмотр', '')], crm_destination, allow_empty=false, label='Назначение') }}
         </div>
         <label class="task-editor-label">Максимум записей за запуск
             <input class="ui-control task-editor-input" type="number" name="crm_max_items" min="1" max="1000" value="{{ values.get('crm_max_items') or '200' }}">
         </label>
     </div>
-    <input type="hidden" name="crm_dry_run_present" value="1">
-    <label class="ui-choice-control task-editor-check-row">
+    <label class="ui-choice-control task-editor-check-row" data-crm-contact-option>
+        <input type="hidden" name="crm_dry_run_present" value="1">
         <input type="checkbox" name="crm_dry_run" value="yes" {% if crm_dry_run_checked %}checked{% endif %}>{{ choice_check() }}
         <span>Пробный запуск (показать, что будет создано и какие дубликаты найдены, ничего не записывать в контактное ядро)</span>
     </label>

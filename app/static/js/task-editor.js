@@ -217,8 +217,7 @@
         const scenarioEntities = JSON.parse(dealFolders?.dataset.scenarioEntities || "{}");
         const crmEntity = () => scenarioEntities[value("crm_scenario_id")] || value("crm_entity_kind") || "contact";
         function allowsDealFolders() {
-            return value("task_type") === "crm" && crmEntity() === "deal" &&
-                value("crm_destination") !== "contact_core" && !!field("crm_dry_run")?.checked;
+            return value("task_type") === "crm" && crmEntity() === "deal";
         }
         const dealReview = () => allowsDealFolders() && field("crm_deal_files")?.checked;
         function wizardStepSequence() {
@@ -322,6 +321,10 @@
             const documents = value("task_type") === "documents";
             if (incomplete) incomplete.disabled = !documents;
             if (dealFolders) {
+                for (const option of form.querySelectorAll("[data-crm-contact-option]")) {
+                    option.hidden = crmEntity() !== "contact";
+                    for (const input of option.querySelectorAll("input")) input.disabled = option.hidden;
+                }
                 dealFolders.hidden = !allowsDealFolders();
                 field("crm_deal_files").disabled = dealFolders.hidden;
             }

@@ -66,6 +66,8 @@ _RESULT_CODES = frozenset(
     {
         "task_authorization_lost",
         "task_cancelled",
+        "prerequisite_unavailable",
+        "activation_changed",
         "task_checkpoint_limit",
         "task_execution_failed",
         "task_execution_refused",
@@ -176,6 +178,7 @@ async def _insert_run(
     search=None,
     parent_id=None,
     automatic=False,
+    prerequisites=None,
     **origin,
 ):
     if task.status in {"done", "cancelled"}:
@@ -207,6 +210,8 @@ async def _insert_run(
         "resources": [asdict(resource) for resource in admitted.resources],
         "limits": {"max_attempts": MAX_RUN_ATTEMPTS},
     }
+    if prerequisites is not None:
+        snapshot["prerequisites"] = prerequisites[1]
     if search is not None:
         snapshot["scheduled_search"] = search
     encrypted = encrypt_pii(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
@@ -217,6 +222,8 @@ async def _insert_run(
             TaskRun.status.in_(ACTIVE_RUN_STATUSES),
         )
     )
+    if prerequisites is not None and active_run_id is not None:
+        raise TaskRunAdmissionError("active_run")
     if (
         active_run_id is None
         and not plan.dry_run
@@ -313,6 +320,10 @@ async def _insert_run(
         session.add(job)
         await session.flush()
         run.job_id = job.id
+        if prerequisites is not None:
+            activation, _ = prerequisites
+            activation.state = activation.reason = "admitted"
+            activation.task_version, activation.run_id = task.version, run.id
         await session.flush()
     if run.status == "skipped":
         try:
@@ -459,6 +470,10 @@ class TaskRunService:
                 expected_version=expected_version,
                 plan_digest=plan_digest,
             )
+        from app.services.task_run_prerequisites import linked
+
+        if await linked(session, task):
+            raise TaskRunAdmissionError("activation_required")
         reference = await execution_plan_service.publish(
             task_id,
             expected_version,
@@ -578,6 +593,9 @@ class TaskRunService:
             if existing.fingerprint != fingerprint:
                 raise TaskRunAdmissionError("request_key_conflict")
             return _receipt(existing, replayed=True)
+        from app.services.task_run_prerequisites import require_prerequisites
+
+        prerequisites = await require_prerequisites(session, task, scheduled=False)
         admitted = await execution_plan_service.load_for_admission(task.id, expected_revision, session=session)
         if replace_run_id is not None:
             await _supersede_waiting(session, task, replace_run_id)
@@ -586,6 +604,7 @@ class TaskRunService:
             task=task,
             admitted=admitted,
             principal_id=actor_id,
+            prerequisites=prerequisites,
             effective_at=datetime.now(timezone.utc),
             fingerprint=fingerprint,
             manual_actor_id=actor_id,
@@ -690,6 +709,10 @@ class TaskRunService:
             or occurrence_at > now
         ):
             raise TaskRunAdmissionError("occurrence_unavailable")
+        from app.services.task_run_prerequisites import require_prerequisites
+
+        with permission_scope(principal, member_grants=workspace_grants(identity[2])):
+            prerequisites = await require_prerequisites(session, task, scheduled=True)
         admitted = await execution_plan_service.load_for_scheduled_admission(
             task.id, stored.revision, principal_id=principal.id, session=session
         )
@@ -718,6 +741,7 @@ class TaskRunService:
             task=task,
             admitted=admitted,
             principal_id=principal.id,
+            prerequisites=prerequisites,
             effective_at=effective_at,
             search=search,
             automatic=True,

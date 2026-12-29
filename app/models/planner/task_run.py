@@ -121,3 +121,31 @@ class TaskSearchBatch(Base, TenantScopedMixin):
     status: Mapped[str] = mapped_column(String(24))
     snapshot: Mapped[dict] = mapped_column(JSON)
     cursor_encrypted: Mapped[str] = mapped_column(Text)
+
+
+class TaskActivation(Base, TenantScopedMixin):
+    """One explicit consent per linked task occurrence. Execution stays in TaskRun."""
+
+    __tablename__ = "task_activations"
+    __table_args__ = (
+        plan_revision_fk(),
+        CheckConstraint("task_version > 0", name="ck_task_activation_version"),
+        CheckConstraint(
+            "state IN ('waiting','blocked','paused','skipped','cancelled','admitted')"
+            " AND (state = 'admitted') = (run_id IS NOT NULL)",
+            name="ck_task_activation_state",
+        ),
+        Index("ix_task_activation_pending", "tenant_id", "task_id", postgresql_where=text("state = 'waiting'")),
+        {"schema": S},
+    )
+
+    tenant_id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int]
+    task_version: Mapped[int]
+    principal_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.users.id", ondelete="SET NULL"))
+    scheduled: Mapped[bool]
+    state: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(String(64))
+    # Like the dependency pin, never retarget or forget an admission after retention.
+    run_id: Mapped[int | None]

@@ -1,13 +1,17 @@
 {% extends "web/base.html" %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
-{% from "web/_ui_components.html" import disclosure, section_banner %}
+{% from "web/_ui_components.html" import disclosure, section_banner, status_chip %}
 {% block title %}Документы и версии — AI Assistant{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/documents.css') }}">
+{% endblock %}
 {% block page_heading %}Документы и версии{% endblock %}
 {% block page_actions %}
 <a href="/web/documents/manage?boundary={{ boundary }}" class="ui-control">Управление документами</a>
 <a href="/web/knowledge" class="ui-control">← К базе знаний</a>
 <a href="/web/cases" class="ui-control">Предложения</a>
-{% if not evidence_rows and not entry_result|default(none) and not entry_error|default(none) %}{{ services_panel_toggle() }}{% endif %}
+{% set _chains_init = document_chains|default({'items': [], 'page': 1, 'page_size': 10, 'total_items': 0, 'total_pages': 0, 'has_prev': false, 'has_next': false, 'prev_page': none, 'next_page': none, 'start_index': 0, 'end_index': 0, 'ambiguous_count': 0, 'incomplete_count': 0, 'complete_count': 0}) %}
+{% if not evidence_rows and not _chains_init['items'] and not entry_result|default(none) and not entry_error|default(none) %}{{ services_panel_toggle() }}{% endif %}
 {% endblock %}
 {% block right_panel %}
 <div class="space-y-3 text-sm">
@@ -16,8 +20,41 @@
 </div>
     {% include "web/_evidence_details.html" %}
 {% endblock %}
+
+{% macro render_chain_slot(slot_items, missing_label, slot_role) -%}
+{% if slot_items %}
+<ul class="doc-chain-slot-list" data-chain-slot="{{ slot_role }}">
+    {% for item in slot_items %}
+    <li class="doc-chain-evidence-item" data-evidence-role="{{ item.document_role }}" data-evidence-source="{{ item.source_kind }}" data-evidence-run="{{ item.run_id }}">
+        <span class="doc-chain-evidence-title">{{ item.title }}</span>
+        <div class="doc-chain-evidence-meta">
+            <span>{{ item.provider_label }}</span>
+            {{ status_chip(item.version_display, tone='accent' if item.known_version else 'muted', extra_class='text-[11px]') }}
+            {% if item.repeat_count|default(1) > 1 %}
+            {{ status_chip('Повторов: ' ~ item.repeat_count, tone='muted', extra_class='text-[11px]') }}
+            {% endif %}
+        </div>
+        <div class="doc-chain-evidence-links">
+            <a href="{{ item.task_url }}" class="doc-chain-link">Задача #{{ item.task_id }}</a>
+            <span>· Запуск #{{ item.run_id }}</span>
+            {% if item.href %}
+            <a href="{{ item.href }}" class="doc-chain-link">Открыть источник</a>
+            {% endif %}
+        </div>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<div class="doc-chain-gap" data-chain-gap="{{ slot_role }}" role="note">
+    {{ status_chip('Пробел', tone='muted') }}
+    <span>{{ missing_label }} не найден в авторизованных результатах.</span>
+</div>
+{% endif %}
+{%- endmacro %}
+
 {% block content %}
-{% set _docs_empty = (not evidence_rows and not entry_result|default(none) and not entry_error|default(none)) %}
+{% set chains_page = document_chains|default({'items': [], 'page': 1, 'page_size': 10, 'total_items': 0, 'total_pages': 0, 'has_prev': false, 'has_next': false, 'prev_page': none, 'next_page': none, 'start_index': 0, 'end_index': 0, 'ambiguous_count': 0, 'incomplete_count': 0, 'complete_count': 0}) %}
+{% set _docs_empty = (not evidence_rows and not chains_page['items'] and not entry_result|default(none) and not entry_error|default(none)) %}
 <div class="space-y-6" data-p12-documents="documents-catalog">
     {% if _docs_empty %}
     {% set evidence_welcome = true %}
@@ -34,6 +71,18 @@
     <div class="empty-services-layout" data-empty-services-layout>
         <div class="empty-services-main space-y-4">
             {% include "web/_evidence_rows.html" %}
+            <section class="ui-card space-y-3" data-p23-t10-chains aria-labelledby="p23-t10-chains-heading">
+                <div class="ui-section-banner-head">
+                    <div>
+                        <h2 id="p23-t10-chains-heading" class="text-sm font-semibold">Цепочки документов по сделкам</h2>
+                        <p class="mt-1 text-xs ui-muted">Строки строятся только из авторизованных доказательств в результатах агента. Подключение диска или почты без результатов агента не добавляет строк.</p>
+                    </div>
+                    {{ status_chip('Цепочек: 0', tone='muted') }}
+                </div>
+                <p class="doc-chains-empty-note" data-p23-t10-chains-empty role="status">
+                    Доказательств по сделкам пока нет. Когда авторизованные запуски агента используют счета из почты, сделки CRM или акты с облачного диска, цепочки появятся здесь без обращения к внешним провайдерам со страницы.
+                </p>
+            </section>
             {% set _secondary_summary = "Параметры области и доступность источников" if source_types|default([]) else "Параметры области" %}
             {% call disclosure(_secondary_summary, data_attrs={"data-empty-secondary-options": true}) %}
                 {% set boundary_filter_embedded = true %}
@@ -54,6 +103,125 @@
         ) }}
     </div>
     {% else %}
+    <section class="ui-card space-y-4" data-p23-t10-chains aria-labelledby="p23-t10-chains-heading">
+        <div class="ui-section-banner-head">
+            <div>
+                <h2 id="p23-t10-chains-heading" class="text-sm font-semibold">Цепочки документов по сделкам</h2>
+                <p class="mt-1 text-xs ui-muted">Строки строятся только из авторизованных доказательств в результатах агента. Связи документов отражают сделку и не зависят от порядка или зависимостей запуска задач.</p>
+            </div>
+            {{ status_chip('Цепочек: ' ~ chains_page['total_items'], tone='accent' if chains_page['total_items'] > 0 else 'muted') }}
+        </div>
+
+        {% if chains_page['items'] %}
+        <div class="doc-chains-summary">
+            <span>Показаны {{ chains_page['start_index'] }}–{{ chains_page['end_index'] }} из {{ chains_page['total_items'] }} · только сохранённые авторизованные результаты</span>
+            <div class="doc-chains-summary-chips">
+                {% if chains_page['complete_count']|default(0) > 0 %}
+                {{ status_chip('Полных: ' ~ chains_page['complete_count'], tone='success') }}
+                {% endif %}
+                {% if chains_page['incomplete_count']|default(0) > 0 %}
+                {{ status_chip('С пробелами: ' ~ chains_page['incomplete_count'], tone='muted') }}
+                {% endif %}
+                {% if chains_page['ambiguous_count']|default(0) > 0 %}
+                {{ status_chip('Требуют проверки: ' ~ chains_page['ambiguous_count'], tone='warning') }}
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="doc-chains-table-wrap">
+            <table class="doc-chains-table" aria-label="Таблица цепочек документов по сделкам">
+                <thead>
+                    <tr>
+                        <th scope="col">Сделка и статус</th>
+                        <th scope="col">Счёт (почта)</th>
+                        <th scope="col">Сделка (CRM)</th>
+                        <th scope="col">Акт (облачный диск)</th>
+                        <th scope="col">Задачи и запуски</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for chain in chains_page['items'] %}
+                    <tr class="{% if chain.ambiguous %}doc-chains-row--ambiguous{% endif %}" data-chain-key="{{ chain.chain_key }}" data-chain-status="{{ chain.status }}" data-relationship-kind="{{ chain.relationship_kind }}">
+                        <td data-label="Сделка и статус">
+                            <div class="doc-chain-head">
+                                <span class="doc-chain-title">{{ chain.label }}</span>
+                                <div>{{ status_chip(chain.status_label, tone=chain.status_tone) }}</div>
+                                <span class="doc-chain-key">{{ chain.chain_key }}</span>
+                                <span class="doc-chain-relation-note">Связь по документам · ревизий: {{ chain.revision_total }}</span>
+                                {% if chain.ambiguous %}
+                                <div class="doc-chain-ambiguity" data-chain-ambiguous role="note">
+                                    <strong>Неоднозначное совпадение</strong> — запись не объединена автоматически.
+                                    {% if chain.candidate_chains %}
+                                    <ul class="doc-chain-ambiguity-list">
+                                        {% for cand in chain.candidate_chains %}
+                                        <li>Кандидат: {{ cand.label }}</li>
+                                        {% endfor %}
+                                    </ul>
+                                    {% endif %}
+                                </div>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td data-label="Счёт (почта)">
+                            {{ render_chain_slot(chain.slots.invoice, 'Счёт (почта)', 'invoice') }}
+                        </td>
+                        <td data-label="Сделка (CRM)">
+                            {{ render_chain_slot(chain.slots.deal, 'Сделка (CRM)', 'deal') }}
+                        </td>
+                        <td data-label="Акт (облачный диск)">
+                            {{ render_chain_slot(chain.slots.act, 'Акт (облачный диск)', 'act') }}
+                        </td>
+                        <td data-label="Задачи и запуски">
+                            <ul class="doc-chain-runs-list">
+                                {% for run_ref in chain.runs %}
+                                <li class="doc-chain-run-entry">
+                                    <a href="{{ run_ref.task_url }}" class="doc-chain-link">Задача #{{ run_ref.task_id }}</a>
+                                    <span>· Запуск #{{ run_ref.run_id }} (rev {{ run_ref.task_revision }})</span>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% if chains_page['total_pages'] > 1 %}
+        <nav class="doc-chains-pagination" aria-label="Навигация по страницам цепочек документов" data-p23-t10-pagination>
+            <span class="doc-chains-pagination-info">Страница {{ chains_page['page'] }} из {{ chains_page['total_pages'] }}</span>
+            <div class="doc-chains-pagination-controls">
+                {% if chains_page['has_prev'] %}
+                <a class="ui-button" href="/web/documents?boundary={{ boundary }}&amp;page={{ chains_page['prev_page'] }}&amp;page_size={{ chains_page['page_size'] }}" aria-label="Предыдущая страница цепочек">← Назад</a>
+                {% else %}
+                <span class="doc-chains-page-disabled" aria-disabled="true">← Назад</span>
+                {% endif %}
+
+                {% for p in range(1, chains_page['total_pages'] + 1) %}
+                {% if chains_page['total_pages'] <= 7 or p == 1 or p == chains_page['total_pages'] or (p >= chains_page['page'] - 1 and p <= chains_page['page'] + 1) %}
+                {% if p == chains_page['page'] %}
+                <a class="ui-button ui-button-soft" href="/web/documents?boundary={{ boundary }}&amp;page={{ p }}&amp;page_size={{ chains_page['page_size'] }}" aria-current="page" aria-label="Страница {{ p }}">{{ p }}</a>
+                {% else %}
+                <a class="ui-button" href="/web/documents?boundary={{ boundary }}&amp;page={{ p }}&amp;page_size={{ chains_page['page_size'] }}" aria-label="Страница {{ p }}">{{ p }}</a>
+                {% endif %}
+                {% endif %}
+                {% endfor %}
+
+                {% if chains_page['has_next'] %}
+                <a class="ui-button" href="/web/documents?boundary={{ boundary }}&amp;page={{ chains_page['next_page'] }}&amp;page_size={{ chains_page['page_size'] }}" aria-label="Следующая страница цепочек">Вперёд →</a>
+                {% else %}
+                <span class="doc-chains-page-disabled" aria-disabled="true">Вперёд →</span>
+                {% endif %}
+            </div>
+        </nav>
+        {% endif %}
+        {% else %}
+        <p class="doc-chains-empty-note" data-p23-t10-chains-empty role="status">
+            Цепочек документов из результатов агента пока нет. Подключение диска или источника без выполненных результатов агента не создаёт строк.
+        </p>
+        {% endif %}
+    </section>
+
     {{ section_banner(
         "Сохранённые версии документов",
         "Просматривайте доступные версии и их источники. Нестандартные условия требуют отдельной проверки.",
@@ -66,13 +234,13 @@
     {% include "web/_source_availability.html" %}
     {% endif %}
 
-    {% if entry_error %}
+    {% if entry_error|default(none) %}
     <section class="ui-card border-rose-700/60 text-sm" data-p22-t92-entry-error>
         <p class="font-medium text-rose-300">{{ entry_error }}</p>
     </section>
     {% endif %}
 
-    {% if entry_result %}
+    {% if entry_result|default(none) %}
     <section class="ui-card space-y-3" data-p22-t92-entry-result>
         <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-sm font-semibold">Результат операции ({{ entry_result.operation }})</h2>

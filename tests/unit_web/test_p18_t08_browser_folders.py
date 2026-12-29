@@ -56,6 +56,8 @@ class Progress:
         self.viewer = {"user_id": 11, "tenant_id": 22}
         self.row = None
         self.calls = []
+        self.starts = []
+        self.lose_start = False
         self.lease = ""
         self.conflict = False
         self.template = environment().get_template("web/browser_folders.html")
@@ -98,6 +100,10 @@ class Progress:
         assert form.pop("folder_id") == [folder] and form.pop("task_id") == ["7"]
         self.calls.append(action)
         if action == "start":
+            self.starts.append(folder)
+            if self.lose_start:
+                assert not form
+                return route.abort("failed")
             self.lease = f"{len(self.calls):064x}"
             self.row = dict(folder_id=folder, state="running", task_id=7, processed=0)
         elif action == "remove":
@@ -324,3 +330,46 @@ def test_first_permission_denial_is_resumable_without_another_picker():
         expect(page.locator("#progress")).to_contain_text("Индекс готов")
         assert server.calls == ["start", "pause", "start", "complete"]
         assert server.row["folder_id"] == original and page.evaluate("window.reads") == ["retry.md"]
+
+
+def test_unconfirmed_start_reuses_first_uuid_even_when_status_lags():
+    with workspace() as (context, server):
+        page = context.new_page()
+        page.goto(PAGE)
+        page.evaluate("write('retry.md', 'text')")
+        server.lose_start = True
+        page.locator("#choose").click()
+        expect(page.locator("#notice")).to_contain_text("Нет связи")
+        (original,) = server.starts
+        assert server.row is None and page.evaluate("window.reads") == []
+        page.reload()
+        expect(page.locator("#progress")).to_contain_text("Запуск не подтверждён")
+        expect(page.locator("#folder-name")).to_contain_text("Недоступная папка")
+        expect(page.locator("#search")).to_be_hidden()
+        expect(page.locator("#scan")).to_be_hidden()
+        server.lose_start = False
+        page.locator("#choose").click()
+        expect(page.locator("#notice")).to_contain_text("Индекс готов")
+        assert server.starts == [original, original]
+        expect(page.locator("#folders button")).to_have_count(1)
+
+
+def test_late_status_settles_pending_identity_before_remote_removal():
+    with workspace() as (context, server):
+        page = context.new_page()
+        page.goto(PAGE)
+        server.lose_start = True
+        page.locator("#choose").click()
+        expect(page.locator("#notice")).to_contain_text("Нет связи")
+        (original,) = server.starts
+        server.row = dict(folder_id=original, state="paused", task_id=7, processed=0)
+        page.locator("#reload").click()
+        expect(page.locator("#scan")).to_be_visible()
+        server.row = None
+        server.lose_start = False
+        page.locator("#scan").click()
+        expect(page.locator("#notice")).to_contain_text("Запись папки изменилась")
+        assert server.starts == [original]
+        page.locator("#choose").click()
+        expect(page.locator("#notice")).to_contain_text("Индекс готов")
+        assert len(server.starts) == 2 and server.starts[1] != original

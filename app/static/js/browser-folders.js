@@ -16,6 +16,7 @@
     let version = 0;
 
     class Notice extends Error {}
+    class FolderLimit extends Notice {}
     function notify(text) { el('notice').textContent = text; }
     function problem(error) {
         if (error instanceof Notice) return error.message;
@@ -76,7 +77,7 @@
         }
         try {
             const response = await fetch(endpoint + action, options);
-            if (response.status === 429) throw new Notice('Сохранено 32 папки. Уберите одну, чтобы добавить новую.');
+            if (response.status === 429) throw new FolderLimit('Сохранено 32 папки. Уберите одну, чтобы добавить новую.');
             if (response.status === 409) {
                 throw new Notice('Проверка уже запущена или срок сеанса истёк. Проверьте статус через 90 секунд.');
             }
@@ -118,7 +119,9 @@
         el('progress').textContent = labels[folder.state] + ' · Обработано файлов: ' + folder.processed;
         if (folder.state === 'orphan') {
             el('scope').textContent = 'Можно удалить сохранённые данные из этого браузера.';
-            el('progress').textContent = 'Запись удалена или доступ к задаче закрыт.';
+            el('progress').textContent = folder.pending ?
+                'Запуск не подтверждён. Проверьте статус или выберите ту же папку ещё раз.' :
+                'Запись удалена или доступ к задаче закрыт.';
         } else if (!folder.handle) {
             el('progress').textContent += '. Откройте в том браузере, где выбрали папку, или выберите её заново.';
         }
@@ -138,11 +141,10 @@
         const folders = new Map();
         notify('');
         try {
-            const rows = await status();
-            const local = await transaction('readonly', roots => roots.getAll());
+            const {rows, local} = await withRegistry(snapshot);
             for (const root of local) {
                 if (!rows.some(row => row.folder_id === root.id && row.task_id === root.task_id)) {
-                    rows.push({folder_id: root.id, state: 'orphan'});
+                    rows.push({folder_id: root.id, state: 'orphan', pending: root.pending});
                 }
             }
             for (const row of rows) {
@@ -267,47 +269,56 @@
     function withRegistry(callback) {
         return navigator.locks.request(db.name, callback);
     }
-    async function reserve(handle, previous) {
+    async function snapshot() {
         const rows = await status();
-        const roots = await transaction('readonly', store => store.getAll());
+        const local = await transaction('readonly', store => store.getAll());
+        // A positive observation settles an ambiguous start. A later absence must fence that UUID.
+        for (const root of local) {
+            if (root.pending && rows.some(row => row.folder_id === root.id && row.task_id === root.task_id)) {
+                delete root.pending;
+                await transaction('readwrite', store => store.put(root));
+            }
+        }
+        return {rows, local};
+    }
+    async function reserve(handle, previous) {
+        const {rows, local} = await snapshot();
         let existing;
-        for (const root of roots) {
+        for (const root of local) {
             if (root.task_id !== task || (previous && previous.id !== root.id)) continue;
             const row = rows.find(item => item.folder_id === root.id && item.task_id === task);
-            if (!row || !await root.handle.isSameEntry(handle)) continue;
-            if (row.state === 'running') throw new Notice('Эту папку уже проверяют в другой вкладке.');
+            // Only an explicit new pick may retry an unresolved UUID without a visible row.
+            if (!row && (previous || !root.pending)) continue;
+            if (!await root.handle.isSameEntry(handle)) continue;
+            if (row?.state === 'running') throw new Notice('Эту папку уже проверяют в другой вкладке.');
             existing = root;
             break;
         }
         if (previous && previous.generation !== existing?.generation) throw new Notice(changed);
         const folder = {id: existing?.id || crypto.randomUUID(), handle, task_id: task, generation: crypto.randomUUID()};
         // Persist the first handle before start, even if permission was denied or the tab closes.
-        if (!existing) await transaction('readwrite', store => store.add(folder));
+        if (!existing) await transaction('readwrite', store => store.add({...folder, pending: true}));
         const now = Date.now();
         let result;
         try {
             result = await api('start', folder);
-            if (!result.lease || result.state !== 'running') throw new Notice(unavailable);
+            if (result?.state !== 'running' || typeof result.lease !== 'string' ||
+                !/^[a-f0-9]{64}$/.test(result.lease)) throw new Notice(unavailable);
         } catch (error) {
-            // A lost response may hide a committed lease. Keep its handle until we can check.
-            if (!existing) {
-                const current = await status().catch(() => null);
-                if (current && !current.some(row => row.folder_id === folder.id)) {
-                    await transaction('readwrite', store => store.delete(folder.id));
-                }
+            // An absent GET row can race the first POST. Only a definite rejection of that POST frees the ID.
+            if (!existing && error instanceof FolderLimit) {
+                await transaction('readwrite', store => store.delete(folder.id));
             }
             throw error;
         }
         const run = {folder, lease: result.lease, count: 0, entries: 0, files: new Map(), bytes: 0,
             skipped: 0, reused: 0, lastProgress: now, expires: now + 90000};
         // Only a successful lease may replace a previous generation.
-        if (existing) {
-            try {
-                await transaction('readwrite', store => store.put(folder));
-            } catch (error) {
-                await api('pause', folder, run).catch(() => {});
-                throw error;
-            }
+        try {
+            await transaction('readwrite', store => store.put(folder));
+        } catch (error) {
+            await api('pause', folder, run).catch(() => {});
+            throw error;
         }
         return run;
     }

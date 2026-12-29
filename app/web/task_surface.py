@@ -249,6 +249,31 @@ async def task_folder_selection(request: Request, connection_id: int):
     return await picker(request, connection_id, form)
 
 
+@router.get("/tasks/service-inputs", response_class=HTMLResponse)
+async def task_service_choices(request: Request, task_kind: Literal["mail", "crm"]):
+    """Refresh only the current editor step. A new connection is never selected by default."""
+    from app.web.deps import templates
+    from app.web.task_editor import connection_options
+    from app.web.task_service_inputs import crm_choices
+
+    if not (_can(request, "plannertask") and _can(request, "source") and perms_can(request, "plannertask", "update")):
+        raise HTTPException(403, "Task inputs unavailable")
+    try:
+        if task_kind == "mail":
+            operation, title = "messages.read_connected", "Почта и мессенджеры"
+            choices = [row for row in await connection_options() if row["is_correspondence"]]
+        else:
+            operation, title = "crm.read", "Подключения CRM"
+            choices = (await crm_choices())["crm_connections"]
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Task inputs unavailable") from None
+    accounts = templates.env.get_template("web/_task_service_inputs.html").module.accounts
+    return HTMLResponse(
+        accounts(operation, f"{task_kind}_connection_ids", title, choices, []),
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
 @router.get("/tasks/eligible-sources")
 async def task_source_choices(request: Request, task_kind: str = Query(min_length=1, max_length=32)):
     from app.services.task_source_eligibility import eligible_sources
@@ -2728,7 +2753,7 @@ async def task_hub_results(
     from app.web.digests import task_digest_link
 
     template_name = "web/_task_results_content.html" if partial == 1 else "web/task_results_page.html"
-    return render(
+    response = render(
         request,
         template_name,
         digest_link=await task_digest_link(task_id),
@@ -2738,6 +2763,8 @@ async def task_hub_results(
         selected_run_workspace_id=getattr(request.state, "tenant_id", None),
         **payload,
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @router.get("/tasks/{task_id:int}/results/export/{kind}/{run_id:int}/{item_id:int}/{fingerprint}/{fmt}")

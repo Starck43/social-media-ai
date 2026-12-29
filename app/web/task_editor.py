@@ -297,8 +297,9 @@ async def editor_options():
             for row in rows:
                 if scenario_task_types[str(row.id)] == "crm" and isinstance(row.scope, dict):
                     crm = row.scope.get("crm")
-                    if isinstance(crm, dict) and crm.get("entity_kind") in CRM_ENTITY_CAPABILITY:
-                        crm_entity_kinds[str(row.id)] = crm["entity_kind"]
+                    kind = crm.get("entity_kind") if isinstance(crm, dict) else None
+                    if isinstance(kind, str) and kind in CRM_ENTITY_CAPABILITY:
+                        crm_entity_kinds[str(row.id)] = kind
     from app.services.task_source_eligibility import search_choice
     from app.services.work_sources.inventory import inventory_work_and_calendar_providers
 

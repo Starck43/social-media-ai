@@ -55,5 +55,6 @@ async def crm_choices():
         "crm_limited": discovery["truncated"],
         "crm_fixture": gate.fixture_only,
         "crm_unavailable": not gate.permitted,
+        "crm_setup_available": gate.permitted and PROVIDERS["bitrix24"].availability != "unavailable",
         "erp_unavailable": not any(cap.provider == "onec" for _, cap, _ in operation_ports("erp.read")),
     }

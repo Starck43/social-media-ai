@@ -821,10 +821,8 @@
         }
         restoreSessionDraft();
         for (const group of form.querySelectorAll("[data-service-accounts]")) {
-            const selected = group.querySelector("[data-service-selected]");
-            const available = group.querySelector("[data-service-available]");
             function move(input) {
-                const parent = input.checked ? selected : available;
+                const parent = group.querySelector(input.checked ? "[data-service-selected]" : "[data-service-available]");
                 if (input.parentElement.parentElement !== parent) parent.append(input.parentElement);
             }
             group.querySelectorAll("input").forEach(move);
@@ -832,7 +830,54 @@
                 move(event.target);
                 event.target.focus({preventScroll: true});
                 group.querySelector("[data-service-status]").textContent =
-                    "Выбрано аккаунтов: " + selected.childElementCount;
+                    "Выбрано аккаунтов: " + group.querySelector("[data-service-selected]").childElementCount;
+            });
+
+            const step = group.closest("[data-task-step]");
+            const kind = step.dataset.taskStep;
+            const dialog = document.getElementById("source-connect-dialog");
+            let request;
+            async function refresh() {
+                if (!group.isConnected || group.disabled) return;
+                request?.abort();
+                const current = request = new AbortController();
+                try {
+                    const response = await fetch("/web/tasks/service-inputs?task_kind=" + kind, {
+                        signal: current.signal, cache: "no-store", redirect: "error"
+                    });
+                    if (!response.ok) throw new Error();
+                    const fragment = document.createElement("template");
+                    fragment.innerHTML = await response.text();
+                    const fresh = fragment.content.querySelector("[data-service-accounts]");
+                    if (fresh?.dataset.taskInputs !== group.dataset.taskInputs) throw new Error();
+                    if (request !== current || !group.isConnected || group.disabled) return;
+                    // Reconcile at response time so intervening user changes and their order survive.
+                    const available = new Map(Array.from(fresh.querySelectorAll("input"), node => [node.value, node]));
+                    const selected = fresh.querySelector("[data-service-selected]");
+                    let missing = false;
+                    for (const old of group.querySelectorAll("input:checked")) {
+                        const input = available.get(old.value);
+                        if (!input) {
+                            missing = true;
+                            continue;
+                        }
+                        input.checked = true;
+                        selected.append(input.parentElement);
+                    }
+                    if (missing) fresh.querySelector("[data-service-status]").textContent =
+                        "Часть аккаунтов недоступна. Проверьте права и выберите источники заново.";
+                    group.replaceChildren(...fresh.childNodes);
+                    updateChoices();
+                } catch (error) {
+                    if (current.signal.aborted) return;
+                    group.querySelector("[data-service-status]").textContent =
+                        "Не удалось обновить подключения. Повторите проверку.";
+                }
+            }
+            step.addEventListener("click", event => {
+                if (event.target.closest("[data-source-connect]")) {
+                    dialog?.addEventListener("close", refresh, {once: true});
+                }
             });
         }
         showStep(form.dataset.initialStep, false);

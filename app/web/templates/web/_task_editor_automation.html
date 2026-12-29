@@ -23,6 +23,10 @@
 {% endif %}
 {%- endmacro %}
 
+{% set crm_connect = can_connect and automation.get('crm_setup_available')
+    and (connector_states|default({})).get('bitrix24') in ['add', 'renew', 'connected']
+    and connectors|default([])|selectattr('platform', 'equalto', 'bitrix24')|list %}
+{% set show_crm = automation.get('has_crm_connection') or task_type == 'crm' or crm_connect %}
 {% import "web/_social_fields.html" as social %}
 {% set raw_platforms = values.getlist('platforms') if values.getlist is defined else (values.get('platforms') or []) %}
 {% if raw_platforms is string %}{% set raw_platforms = [raw_platforms] if raw_platforms else [] %}{% endif %}
@@ -79,7 +83,7 @@
                 <span class="task-editor-choice-desc">Обновлять список файлов из папки Яндекс.Диска или Облака Mail.ru.</span>
             </span>
         </label>
-        {% if automation.get('has_crm_connection') or task_type == 'crm' %}
+        {% if show_crm %}
         <label class="task-editor-choice task-editor-choice-card" data-crm-task-choice>
             <input type="radio" name="task_type" value="crm" {% if task_type == "crm" %}checked{% endif %}>{{ choice_check() }}
             <span class="task-editor-choice-body">
@@ -101,6 +105,8 @@
     {% endif %}
     {% if automation.get('crm_unavailable') %}
     <p class="task-editor-meta">Чтение из Битрикс24 отключено. Подключение аккаунта само по себе не даёт права на запуск.</p>
+    {% elif automation.get('crm_unavailable') is false and not automation.get('has_crm_connection') and not crm_connect %}
+    <p class="task-editor-meta">Для работы с CRM нужен проверенный портал Битрикс24. Подключение нового портала здесь пока недоступно.</p>
     {% endif %}
     <footer class="task-editor-footer task-editor-footer--split">
         {% if human_fields %}{{ back_step("main") }}{% else %}<span></span>{% endif %}
@@ -258,7 +264,7 @@
     </footer>
 </section>
 
-{% if automation.get('has_crm_connection') or task_type == 'crm' %}
+{% if show_crm %}
 {% set raw_crm_ids = values.getlist('crm_connection_ids') if values.getlist is defined else (values.get('crm_connection_ids') or []) %}
 {% if raw_crm_ids is string %}{% set raw_crm_ids = [raw_crm_ids] if raw_crm_ids else [] %}{% endif %}
 {% set selected_crm_ids = raw_crm_ids | map('string') | list %}
@@ -274,6 +280,7 @@
     <input type="hidden" name="crm_select" value="selected">
     {% if values.get('crm_watermark') %}<input type="hidden" name="crm_watermark" value="{{ values.crm_watermark }}">{% endif %}
     {{ accounts("crm.read", "crm_connection_ids", "Подключения CRM", automation.get('crm_connections', [])|selectattr('ready')|list, selected_crm_ids) }}
+    {% if crm_connect %}{{ connector_launcher("bitrix24", "Битрикс24", "Подключить Битрикс24") }}{% endif %}
     {% if automation.get('crm_fixture') %}<p class="task-editor-meta">Тестовый режим CRM. Доступ к рабочим данным не подтверждён.</p>{% endif %}
     {% if automation.get('crm_limited') %}<p class="task-editor-meta">Показана часть доступных подключений.</p>{% endif %}
     {% if automation.get('crm_unavailable') %}<p role="status">Чтение из Битрикс24 отключено.</p>{% endif %}

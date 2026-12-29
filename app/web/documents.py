@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
 
+from app.services.knowledge.document_chains import document_chains_page
 from app.services.knowledge.task_entry import run_entry_operation, source_availability
 from app.services.knowledge.workspace import document_rows
 from app.types import ActionType
@@ -16,12 +17,26 @@ from app.web.deps import ensure_csrf, perms_can, render
 router = APIRouter()
 
 
+def _positive_int(value: object, default: int, *, minimum: int = 1, maximum: int = 1000) -> int:
+    if type(value) is int and minimum <= value <= maximum:
+        return value
+    return default
+
+
 @router.get("/documents")
-async def documents_page(request: Request, boundary: str = Query("cloud", pattern="^(local_only|company|cloud)$")):
-    """Render versioned documents page with immutable SHA256 hashes and approval states."""
+async def documents_page(
+    request: Request,
+    boundary: str = Query("cloud", pattern="^(local_only|company|cloud)$"),
+    page: int = Query(1, ge=1, le=1000),
+    page_size: int = Query(10, ge=1, le=50),
+):
+    """Render versioned documents page with immutable SHA256 hashes and document chains."""
+    page_num = _positive_int(page, 1, minimum=1, maximum=1000)
+    size_num = _positive_int(page_size, 10, minimum=1, maximum=50)
     rows = await document_rows(boundary)
+    chains = await document_chains_page(boundary=boundary, page=page_num, page_size=size_num)
     service_ctx: dict = {}
-    if not rows:
+    if not rows and not chains["items"]:
         from app.web.section_services import section_service_context
 
         service_ctx = await section_service_context(request, "documents")
@@ -30,6 +45,7 @@ async def documents_page(request: Request, boundary: str = Query("cloud", patter
         "web/documents.html",
         section="documents",
         evidence_rows=rows,
+        document_chains=chains,
         boundary=boundary,
         source_types=source_availability(boundary),
         can_create_task=perms_can(request, "plannertask", ActionType.CREATE),
@@ -102,6 +118,7 @@ async def documents_entry_run(request: Request):
         "web/documents.html",
         status_code=status_code,
         evidence_rows=await document_rows(boundary),
+        document_chains=await document_chains_page(boundary=boundary, page=1, page_size=10),
         boundary=boundary,
         source_types=source_availability(boundary),
         can_create_task=perms_can(request, "plannertask", ActionType.CREATE),

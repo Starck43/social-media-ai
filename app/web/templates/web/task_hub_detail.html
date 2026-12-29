@@ -738,9 +738,9 @@
                             <dd>
                                 {% if task.get('sources') and not plan_values.get('plan_readonly') %}{{ task_source_list(task.sources) }}{% else %}Папка диска недоступна{% endif %}
                                 {% if plan_values.get('disk_missing') or plan_values.get('plan_readonly') %}<p role="status">Запуск недоступен. Переподключите диск или выберите другую папку.</p>{% endif %}
-                                {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
+                                {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит на папку за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
                                 <div class="task-panel-actions">
-                                    {% if folder_editor %}<button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden aria-expanded="false" aria-controls="task-type-sidebar">{{ icon('folder') }}<span>Настроить источники</span></button>{% endif %}
+                                    {% if folder_editor %}<button type="button" class="task-methodology-toggle-btn" data-type-toggle data-task-resource-open="disk.list_folder" hidden aria-expanded="false" aria-controls="task-type-sidebar">{{ icon('folder') }}<span>Настроить источники</span></button>{% endif %}
                                     <a class="ui-control" {% if folder_editor %}data-folder-fallback{% endif %} href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить папку диска</span></a>
                                     {% if task.get('can_scan_folder') and not plan_values.get('plan_readonly') %}
                                     <a class="ui-button ui-button-quiet" href="/web/browser-folders?task_id={{ task.id }}" target="_blank" rel="noopener">{{ icon('folder') }}<span>Поиск на локальном диске</span></a>

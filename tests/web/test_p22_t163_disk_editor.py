@@ -233,7 +233,7 @@ async def test_disk_wizard(workspace, width, theme, provider, monkeypatch):
                     content=body.replace(original, "0" * 32),
                     headers={"content-type": "application/x-www-form-urlencoded"},
                 )
-                assert denied.status_code != 303
+                assert denied.status_code != 303 and "заново подтвердите" in denied.text
             saved = await client.post(
                 "/web/tasks/new", content=body, headers={"content-type": "application/x-www-form-urlencoded"}
             )

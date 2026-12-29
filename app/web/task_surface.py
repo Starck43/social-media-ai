@@ -2303,6 +2303,12 @@ async def task_quick_create_post(
                     creating=True,
                 )
             if intent == "publish":
+                if kind == TaskKind.DOCUMENTS and form.get("disk_draft"):
+                    request.session["task_folder_returns"] = {
+                        key: draft
+                        for key, draft in request.session.get("task_folder_returns", {}).items()
+                        if draft != form["disk_draft"]
+                    }
                 add_flash(request, "success", "Задача и настройки выполнения сохранены.")
                 if parent and not embedded:
                     return RedirectResponse(parent, status_code=303)
@@ -2417,6 +2423,7 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "city_requires_global_search": (
             "Для поиска по городу оставьте источники пустыми " "или включите дополнительный поиск."
         ),
+        "disk_confirmation_required": "Снимите отметку и заново подтвердите папку Яндекс.Диска в этой задаче.",
         "disk_folder_required": "Выберите доступную папку диска. Если её нет в списке, проверьте подключение.",
         "invalid_disk_limit": "Укажите лимит от 1 до 1000.",
         "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",

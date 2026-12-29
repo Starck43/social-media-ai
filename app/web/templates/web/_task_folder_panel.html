@@ -9,7 +9,7 @@
     <span class="task-editor-source-name">{{ folder.get('disk_name','') }}</span>
 </label>
 {% endmacro %}
-<div class="task-editor-block" data-folder-panel data-task="{{ picker_id }}">
+<div class="task-editor-block" data-folder-panel data-task-inputs="disk.list_folder" data-task="{{ picker_id }}">
     <input type="hidden" name="disk_draft" value="{{ values.get('disk_draft','') }}">
     {% if values.get('disk_missing') %}
     <label class="ui-choice-control"><input type="checkbox" name="remove_unavailable" value="yes" required>{{ choice_check() }}

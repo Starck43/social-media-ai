@@ -63,8 +63,8 @@ async def require_confirmed(session, identity, task_id, folders, form, browser_s
             folder["disk_key"],
             form.get("disk_draft", ""),
         )
-        if stamp not in (browser_session or {}).get("task_folder_returns", []):
-            raise ValueError("disk_folder_required")
+        if (browser_session or {}).get("task_folder_returns", {}).get(stamp) != form.get("disk_draft", ""):
+            raise ValueError("disk_confirmation_required")
 
 
 async def picker(request: Request, connection_id: int, form):
@@ -159,8 +159,10 @@ async def picker(request: Request, connection_id: int, form):
         selection = await return_folder_choices(**args, tokens=tokens, access="list")
         if [disk_choice_key(b) for b in selection.bindings] != [form["key"]]:
             raise ConnectionDenied()
-        receipts = request.session.get("task_folder_returns", [])
-        request.session["task_folder_returns"] = [r for r in receipts if r != stamp][-15:] + [stamp]
+        receipts = request.session.get("task_folder_returns", {})
+        receipts.pop(stamp, None)
+        receipts[stamp] = draft
+        request.session["task_folder_returns"] = dict(list(receipts.items())[-16:])
         return _selection_response({"refs": selection.refs})
     except (
         ConnectionDenied,

@@ -303,6 +303,8 @@
         const diskStatus = form.querySelector("[data-disk-status]");
 
         function updateChoices() {
+            const incomplete = form.querySelector("[data-folder-draft]");
+            if (incomplete) incomplete.disabled = value("task_type") !== "documents";
             if (field("disk_draft")) field("disk_draft").disabled = value("task_type") !== "documents";
             if (field("disk_limit")) field("disk_limit").disabled = value("task_type") !== "documents";
             for (const input of form.querySelectorAll('[name="disk_key"]')) {
@@ -384,7 +386,7 @@
         }
 
         const folderLayer = form.querySelector("[data-folder-layer]");
-        const desktop = window.matchMedia("(min-width: 64rem)");
+        const desktop = folderLayer && window.matchMedia("(min-width: 64rem)");
         function syncFolders() {
             if (!folderLayer) return;
             if (active !== "documents") {
@@ -402,7 +404,7 @@
             event.preventDefault();
             showStep("type");
         });
-        desktop.addEventListener("change", syncFolders);
+        desktop?.addEventListener("change", syncFolders);
 
         function showStep(step, focus = true) {
             const previous = active;

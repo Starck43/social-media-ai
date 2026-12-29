@@ -438,9 +438,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-arrow {
 	gap: 8px;
 	padding: 7px 10px;
 	border-radius: var(--ui-radius-control);
-	border: 1px solid color-mix(in srgb, var(--ui-accent) 42%, var(--color-border));
 	background: var(--ui-accent-soft);
-	box-shadow: inset 3px 0 var(--ui-accent);
 }
 
 .shell-workspace-current .shell-menu-label {
@@ -1389,14 +1387,14 @@ html[data-shell-motion="ready"] .shell-content {
 /* Unified main container centering across all /web pages (baseline: /web/tasks = 74rem).
    Keeps the scrollbar flush with the viewport edge on wide screens and smoothly
    expands + tightens horizontal padding whenever a docked right sidebar opens. */
-body:not([data-embedded="1"]) .shell-content > :not([hidden]) {
+body:not([data-embedded="1"]) .shell-content > :not([hidden], dialog, script, style, template) {
     box-sizing: border-box;
     width: 100%;
     max-width: 74rem;
     margin-inline: auto;
 }
 
-html[data-shell-motion="ready"] body:not([data-embedded="1"]) .shell-content > :not([hidden]) {
+html[data-shell-motion="ready"] body:not([data-embedded="1"]) .shell-content > :not([hidden], dialog, script, style, template) {
     transition: max-width 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1428,7 +1426,7 @@ html[data-shell-motion="ready"] body:not([data-embedded="1"]) .shell-content > :
         .scenario-workspace-grid.has-open-sidebar,
         .today-workspace-grid.has-open-sidebar,
         .empty-services-layout .empty-services-sidebar:not([hidden])
-    ) > :not([hidden]) {
+    ) > :not([hidden], dialog, script, style, template) {
         max-width: 160rem;
     }
 

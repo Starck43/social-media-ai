@@ -66,6 +66,9 @@ backups/
 /worktrees/
 *.dump
 
+# Local runtime storage (e.g. encrypted task note attachments)
+/data/
+
 
 # Private last-successful image digest for VPS operator commands.
 .deployed-image.*

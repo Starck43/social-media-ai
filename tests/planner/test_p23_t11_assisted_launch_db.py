@@ -8,21 +8,24 @@ Verifies both main web chat and task card chat:
 - preservation of the existing single-task flow.
 """
 
+import asyncio
 import json
 from copy import deepcopy
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
+from starlette.datastructures import FormData
 
 from app.agent import runtime
 from app.agent.quick_replies import split_quick_replies
 from app.agent.tools import ToolConfirmationRequiredError, ToolError, call_tool
-from app.agent.toolset.assisted_launch import task_resource_handoff
+from app.agent.toolset.assisted_launch import prepare_launch_confirmation, task_launch_confirm, task_resource_handoff
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import PermissionDeniedError, permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentMessage, TenantUser, WorkspaceConnection
+from app.integrations.catalog import CATALOG_VERSION
+from app.models import AgentMessage, Tenant, TenantUser, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.agent_session_manager import agent_sessions
 from app.models.managers.workspace_connection_manager import workspace_connections
 from app.models.planner import TaskRun
@@ -30,11 +33,15 @@ from app.models.planner.task_run import TaskActivation
 from app.services.file_workspace.connections import create_yandex_connection
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, dependency_service
+from app.services.planner.tasks import PlannerConflict
 from app.services.task_chat import task_chat_service
 from app.services.task_editor_drafts import read_draft, save_draft
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_prerequisites import activation_service
 from app.services.task_source_eligibility import eligible_sources
+from app.types import ActionType
+from app.utils.crypto import encrypt_secret
+from app.web.task_editor import editor_plan
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -1007,3 +1014,135 @@ async def test_cancelled_predecessor_blocks_preview_staging_and_confirmation(wor
         assert "не удалось подтвердить" in failed_b.lower()
         assert "pending_confirmation" not in await state_b()
         assert (await _counts(tenant_id))["activations"] == 0
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_confirmation_and_cancellation_serialize_on_workspace_lock(workspace, cancel_first):
+    tenant_id = workspace.tenants[0].id
+    with workspace.scope():
+        await create_yandex_connection(
+            tenant_id=tenant_id,
+            actor_id=workspace.user.id,
+            label="Lock fixture",
+            root="/lock",
+            oauth_token="synthetic-token",
+            folder_verified=True,
+        )
+        binding = (await eligible_sources("documents"))["sources"][0]["binding"]
+        pred = await task_service.create(CreateTask(title="Predecessor"))
+        succ = await _link(pred, await task_service.create(CreateTask(title="Successor")))
+        ref = await execution_plan_service.publish(succ.id, succ.version, json.dumps(_disk_plan(binding)))
+        review = await prepare_launch_confirmation(
+            task_id=succ.id, operation="activate", expected_version=ref.task_version, expected_revision=ref.revision
+        )
+        pred = await task_service.get(pred.id)
+
+        async def cancel():
+            return await task_service.update(
+                pred.id, UpdateTask(expected_version=pred.version, scope="occurrence", status="cancelled")
+            )
+
+        async def confirm():
+            return await task_launch_confirm(**review)
+
+        # Queue both writers behind the same tenant row. The second can be blocked
+        # by the first waiter, so follow the chain instead of sleeping for a race.
+        waiting = text(
+            """
+            WITH RECURSIVE queue(pid) AS (
+                SELECT pg_backend_pid()
+                UNION
+                SELECT l.pid FROM pg_locks l JOIN queue q ON q.pid = ANY(pg_blocking_pids(l.pid))
+                WHERE NOT l.granted
+            )
+            SELECT count(*) - 1 FROM queue
+            """
+        )
+        workers = {}
+        try:
+            async with async_session_maker() as gate, gate.begin():
+                await gate.scalar(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update())
+                for action in ((cancel, confirm) if cancel_first else (confirm, cancel)):
+                    workers[action] = asyncio.create_task(action())
+                    async with asyncio.timeout(10):
+                        while await gate.scalar(waiting) < len(workers):
+                            assert not workers[action].done()
+                            await asyncio.sleep(0.01)
+            async with asyncio.timeout(15):
+                assert (await workers[cancel]).status == "cancelled"
+                if cancel_first:
+                    with pytest.raises(PlannerConflict, match="predecessor_cancelled"):
+                        await workers[confirm]
+                    assert (await _counts(tenant_id))["activations"] == 0
+                else:
+                    assert (await workers[confirm])["reason"] == "prerequisite_pending"
+                    assert (await _counts(tenant_id))["activations"] == 1
+                assert (await _counts(tenant_id))["runs"] == 0
+        finally:
+            for worker in workers.values():
+                worker.cancel()
+            await asyncio.gather(*workers.values(), return_exceptions=True)
+
+
+async def test_combined_deal_plan_revoked_folder_does_not_blame_healthy_crm(workspace, monkeypatch):
+    monkeypatch.setenv("CRM_READ_RELEASED", "1")
+    monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
+    tenant_id = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as session, session.begin():
+            portal = WorkspaceConnection(
+                tenant_id=tenant_id,
+                owner_user_id=workspace.user.id,
+                platform="bitrix24",
+                provider_id="bitrix24",
+                auth_method="oauth2",
+                schema_version=CATALOG_VERSION,
+                label="Healthy portal",
+                account_key="portal.example.invalid",
+                config={},
+                state="verified",
+                is_active=True,
+            )
+            session.add(portal)
+            await session.flush()
+            session.add(WorkspaceConnectionSecret(connection_id=portal.id, secret_encrypted=encrypt_secret("fixture")))
+        folder = await create_yandex_connection(
+            tenant_id=tenant_id,
+            actor_id=workspace.user.id,
+            label="Deal documents",
+            root="/deals",
+            oauth_token="synthetic-token",
+            folder_verified=True,
+        )
+        key = (await eligible_sources("documents"))["sources"][0]["disk_key"]
+        async with async_session_maker() as session:
+            identity = await task_service.action_actor(session, ActionType.UPDATE)
+            plan, _ = await editor_plan(
+                session,
+                identity,
+                FormData(
+                    {
+                        "task_type": "crm",
+                        "crm_select": "selected",
+                        "crm_connection_ids": str(portal.id),
+                        "crm_entity_kind": "deal",
+                        "crm_deal_files": "yes",
+                        "disk_key": key,
+                        "disk_limit": "10",
+                        "crm_dry_run": "yes",
+                    }
+                ),
+            )
+        assert [step["operation"] for step in plan["steps"]] == ["crm.read", "disk.list_folder"]
+        task = await task_service.create(CreateTask(title="Deal review"))
+        await execution_plan_service.publish(task.id, task.version, json.dumps(plan))
+        await workspace_connections.disable(tenant_id=tenant_id, actor_id=workspace.user.id, connection_id=folder["id"])
+        discovery = await task_resource_handoff(task_id=task.id)
+        assert discovery["readiness"] == "resource_unavailable"
+        preview = await call_tool("task_launch_preview", {"task_id": task.id, "operation": "activate"})
+        assert any(blocker["code"] == "resource_unavailable" for blocker in preview["blockers"])
+        for handoff in (discovery["handoff"], preview["resource_handoff"]):
+            assert handoff.get("operation") is None
+            assert handoff["recovery_url"] == f"/web/tasks/{task.id}/automation"
+            assert handoff["preserves_draft"] and not handoff["grants_access"] and not handoff["launches_task"]
+            assert "CRM" not in handoff["markdown_link"]

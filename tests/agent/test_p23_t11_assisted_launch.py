@@ -352,3 +352,12 @@ async def test_runtime_capability_discovery_extends_without_prompt_rewrite(monke
         and write_denied["readiness"] == "read_only"
         and write_denied["handoff"] is None
     )
+
+
+def test_combined_plan_does_not_assume_first_operation_needs_repair():
+    plan = {"steps": [{"operation": "crm.read"}, {"operation": "disk.list_folder"}]}
+    assert assisted_launch._infer_operation(None, plan, task_kind=TaskKind.CRM) is None
+    plan["steps"].reverse()
+    assert assisted_launch._infer_operation(None, plan, task_kind=TaskKind.CRM) is None
+    plan["steps"].pop()
+    assert assisted_launch._infer_operation(None, plan, task_kind=TaskKind.DOCUMENTS) == "disk.list_folder"

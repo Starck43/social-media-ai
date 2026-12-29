@@ -413,3 +413,73 @@ async def test_losing_cancel_never_reports_success_after_approval(workspace, mon
         assert "создан" in replies[0].lower() and replies[1] != "Отменено."
         assert "pending_confirmation" not in await state()
         await _inventory(workspace, 3, 2)
+
+
+@pytest.mark.parametrize("card", [False, True])
+async def test_revision_append_retires_review_published_after_session_read(workspace, monkeypatch, card):
+    """The revision sees no intent, then the older model publishes before its user message is stored."""
+    import asyncio
+
+    from app.core.database import async_engine
+
+    with workspace.scope():
+        source = await task_service.create(CreateTask(title="Собрать счета"))
+        uid = workspace.user.id
+        if card:
+            await task_chat_service.ensure_task_conversation(source.id)
+        selector = f"task:{source.id}:{uid}" if card else None
+        entered, publish = asyncio.Event(), asyncio.Event()
+        read_snapshot, append_revision = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def model(messages, specs, *, budget=None):
+            calls.append(messages[-1]["content"])
+            if len(calls) == 1:
+                entered.set()
+                await publish.wait()
+                return {"tool_calls": [{"id": "initial", "name": NAME, "arguments": {"steps": _steps(source.id)}}]}
+            raise TimeoutError("synthetic unavailable model")
+
+        async def send(text):
+            return await runtime.handle_web_message(
+                text, tenant_id=workspace.tenants[0].id, user_id=uid, conversation_chat_id=selector
+            )
+
+        async def pending():
+            row = await agent_sessions.get(channel="web", chat_id=selector or str(uid))
+            return row.state.get("pending_confirmation")
+
+        def pause_after_read(conn, cursor, statement, parameters, context, executemany):
+            # Pause the second request after PostgreSQL supplied its actual
+            # session snapshot. Do not change the query or substitute a row.
+            if (
+                asyncio.current_task() is revision
+                and not read_snapshot.is_set()
+                and "agent_sessions" in statement
+                and statement.lstrip().startswith("SELECT")
+                and "FOR UPDATE" not in statement
+            ):
+                read_snapshot.set()
+                conn.connection.dbapi_connection.run_async(lambda _: append_revision.wait())
+
+        monkeypatch.setattr(runtime, "_chat", model)
+        first = asyncio.create_task(send("Создай связанные черновики."))
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        revision = asyncio.create_task(send("Измени предложение, убери сводку."))
+        event.listen(async_engine.sync_engine, "after_cursor_execute", pause_after_read)
+        try:
+            await asyncio.wait_for(read_snapshot.wait(), timeout=10)
+            assert await pending() is None
+            publish.set()
+            old_button = _button(await asyncio.wait_for(first, timeout=10))
+            assert await pending() is not None
+        finally:
+            event.remove(async_engine.sync_engine, "after_cursor_execute", pause_after_read)
+            publish.set()
+            append_revision.set()
+            await asyncio.wait_for(asyncio.gather(first, revision), timeout=15)
+        assert len(calls) == 2 and "убери сводку" in calls[-1]
+        assert await pending() is None
+        await send(old_button)
+        assert len(calls) == 2
+        await _inventory(workspace, 1)

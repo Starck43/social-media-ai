@@ -80,7 +80,8 @@ async def test_keyset_sql_bound_and_filtered_continuation(monkeypatch):
 
         async def execute(self, query):
             if query.column_descriptions[0]["entity"] is Contact:
-                return SimpleNamespace(scalar_one_or_none=lambda: object())
+                assert list(query.selected_columns.keys()) == ["id"]
+                return SimpleNamespace(scalar_one_or_none=lambda: 8)
             sql = str(query.compile(dialect=postgresql.dialect()))
             assert "ORDER BY" in sql and "sent_at DESC" in sql and "id DESC" in sql and "LIMIT" in sql
             assert "owner_user_id =" in sql and "is_hidden IS false" in sql and "is_active IS true" in sql

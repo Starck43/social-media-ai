@@ -139,13 +139,35 @@ async def _linked(session, tenant, rows):
     if not keys:
         return []
     i = ContactIdentity
+    # A manually entered address is independent of an account-bound peer.
+    # Unknown provenance, verified and provider-derived identities still veto.
+    manual = (
+        select(Contact.id)
+        .where(
+            Contact.tenant_id == tenant,
+            Contact.id == i.contact_id,
+            Contact.merged_into_id.is_(None),
+            workspace_contact_predicate(),
+        )
+        .correlate(i)
+        .exists()
+    )
     identities = (
         await session.execute(
             select(i.connection_id, i.kind, i.blind_index, i.contact_id).where(
                 i.tenant_id == tenant,
                 or_(
                     tuple_(i.connection_id, i.kind, i.blind_index).in_(list(keys)),
-                    and_(i.connection_id.is_(None), tuple_(i.kind, i.blind_index).in_([(k, v) for _, k, v in keys])),
+                    and_(
+                        i.connection_id.is_(None),
+                        tuple_(i.kind, i.blind_index).in_([(k, v) for _, k, v in keys]),
+                        or_(
+                            i.kind.not_in(("email", "phone")),
+                            i.verified.is_not(False),
+                            i.source_native_id_encrypted.is_not(None),
+                            ~manual,
+                        ),
+                    ),
                 ),
             )
         )
@@ -298,7 +320,7 @@ async def contact_page(session, contact_id, *, channel=None, limit=50, before_id
         raise ValueError("invalid_page")
     contact = (
         await session.execute(
-            select(Contact).where(
+            select(Contact.id).where(
                 Contact.tenant_id == tenant, Contact.id == contact_id, Contact.merged_into_id.is_(None)
             )
         )

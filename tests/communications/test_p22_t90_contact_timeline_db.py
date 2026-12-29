@@ -299,3 +299,31 @@ async def test_personal_directory_separate_owners_same_address_and_revocation(pe
             for _, cid in group:
                 with pytest.raises(ContactUnavailable):
                     await list_contact_messages(session, cid)
+
+
+async def test_personal_directory_distinguishes_manual_and_unproven_unbound_identity(workspace, monkeypatch):
+    from app.services.communications.contact_timeline import personal_contact_page
+    from app.services.contacts.manual_create import create_manual_contact
+
+    with workspace.scope():
+        await _seed(workspace, monkeypatch)
+        tenant = workspace.tenants[0].id
+
+        async def directory():
+            async with async_session_maker() as session:
+                return (await personal_contact_page(session))["items"]
+
+        before = await directory()
+        private = next(item["id"] for item in before if item["display_name"] == "b@example.org")
+        manual = await create_manual_contact(workspace_id=tenant, name="Manual B", email="b@example.org")
+        assert private != manual
+        assert await directory() == before
+
+        # A legacy aggregate without positive provenance must retain the ambiguity veto.
+        async with async_session_maker.begin() as session:
+            row = await session.get(Contact, manual)
+            row.workspace_shared = False
+        assert await directory() == [item for item in before if item["id"] != private]
+        async with async_session_maker() as session:
+            with pytest.raises(ContactUnavailable):
+                await list_contact_messages(session, private)

@@ -347,6 +347,12 @@ def test_unconfirmed_start_reuses_first_uuid_even_when_status_lags():
         expect(page.locator("#folder-name")).to_contain_text("Недоступная папка")
         expect(page.locator("#search")).to_be_hidden()
         expect(page.locator("#scan")).to_be_hidden()
+        expect(page.locator("#remove")).to_be_hidden()
+        # A stale control must not bypass the lock-time check of the unresolved reservation.
+        page.locator("#remove").evaluate("el => el.click()")
+        page.locator("[data-confirm-accept]").click()
+        expect(page.locator("#notice")).to_contain_text("Запись папки изменилась")
+        expect(page.locator("#remove")).to_be_hidden()
         server.lose_start = False
         page.locator("#choose").click()
         expect(page.locator("#notice")).to_contain_text("Индекс готов")
@@ -365,6 +371,7 @@ def test_late_status_settles_pending_identity_before_remote_removal():
         server.row = dict(folder_id=original, state="paused", task_id=7, processed=0)
         page.locator("#reload").click()
         expect(page.locator("#scan")).to_be_visible()
+        expect(page.locator("#remove")).to_be_visible()
         server.row = None
         server.lose_start = False
         page.locator("#scan").click()

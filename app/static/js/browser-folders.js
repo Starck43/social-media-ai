@@ -118,7 +118,9 @@
         };
         el('progress').textContent = labels[folder.state] + ' · Обработано файлов: ' + folder.processed;
         if (folder.state === 'orphan') {
-            el('scope').textContent = 'Можно удалить сохранённые данные из этого браузера.';
+            el('scope').textContent = folder.pending ?
+                'До подтверждения запуска папку нельзя забыть. Доступ можно отозвать в настройках сайта.' :
+                'Можно удалить сохранённые данные из этого браузера.';
             el('progress').textContent = folder.pending ?
                 'Запуск не подтверждён. Проверьте статус или выберите ту же папку ещё раз.' :
                 'Запись удалена или доступ к задаче закрыт.';
@@ -132,6 +134,7 @@
         const params = new URLSearchParams({folder_id: folder.id});
         if (folder.task_id) params.set('task_id', folder.task_id);
         el('original').href = '/web/browser-folders?' + params;
+        el('remove').hidden = Boolean(folder.pending);
         el('remove').textContent = folder.handle || folder.state === 'orphan' ? 'Забыть папку' : 'Убрать запись';
     }
     async function refresh(id) {
@@ -405,7 +408,8 @@
                 const row = rows.find(item => item.folder_id === folder.id);
                 const root = await transaction('readonly', roots => roots.get(folder.id));
                 if (folder.state === 'orphan') {
-                    if (row) throw new Notice(changed);
+                    // Empty status cannot rule out a late first POST. Keep the only retry identity.
+                    if (row || root?.pending) throw new Notice(changed);
                 } else {
                     if (root?.generation !== folder.generation || row?.task_id !== folder.task_id) {
                         throw new Notice(changed);

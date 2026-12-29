@@ -2,15 +2,17 @@
 {% from 'web/_icons.html' import icon %}
 {% set key = card.card_key %}
 {% set allowed = card.plan_allowed|default(true) %}
+{% set gmail_verified = key == 'gmail' and card.gmail_oauth_offer|default(false) and card.gmail_oauth_state|default('') == 'verified' and card.gmail_oauth_account|default('') %}
 {% set tone, state = ('bad', 'Недоступно по тарифу') if not allowed else
     (('warn', 'Доступ не проверен') if card.mail_unverified else
-    (('ok', 'Подключено · ' ~ card.mail_count) if card.mail_count else ('idle', 'Не подключён'))) %}
+    (('ok', 'Подключено через Google') if gmail_verified else
+    (('ok', 'Подключено · ' ~ card.mail_count) if card.mail_count else ('idle', 'Не подключён')))) %}
 <section class="settings-connector-card ui-card{% if not allowed %} settings-connector-card--gated{% elif tone == 'ok' %} settings-connector-card--active{% endif %}"
          id="conn-ws-{{ key }}" data-connector-platform="{{ key }}" data-mail-card data-connector-category="mail"
          data-connector-search="{{ (card.title ~ ' ' ~ key ~ ' почта ящик imap')|lower }}"
          data-plan-allowed="{{ 'true' if allowed else 'false' }}" aria-labelledby="conn-{{ key }}"
          {% if card.mail_attention %}data-connector-attention{% endif %}
-         {% if allowed and workspace_connection_write|default(false) %}data-connection-action="{{ 'Проверить' if card.mail_count else 'Подключить' }}"{% endif %}>
+         {% if allowed and workspace_connection_write|default(false) %}data-connection-action="{{ 'Проверить' if card.mail_count or gmail_verified else 'Подключить' }}"{% endif %}>
     <div class="settings-connector-top">
         {{ connector_mark(key) }}
         <div class="settings-connector-head-body">
@@ -18,7 +20,7 @@
             {% if card.mail_attention %}
             <p class="settings-connector-attention-reason" id="conn-reason-{{ key }}">Доступ не подтверждён.</p>
             {% else %}
-            <p class="settings-connector-desc">{{ 'Почта на своём домене' if key == 'custom_mail' else 'Проверка входа по IMAP' }}</p>
+            <p class="settings-connector-desc">{{ 'Почта на своём домене' if key == 'custom_mail' else ('Заголовки писем через Google' if key == 'gmail' and card.gmail_oauth_offer|default(false) else 'Проверка входа по IMAP') }}</p>
             <div class="settings-connector-badge-wrap"><span class="settings-connector-pill settings-connector-pill--{{ tone }}">{{ state }}</span></div>
             {% endif %}
         </div>

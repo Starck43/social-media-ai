@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     PUBLIC_BASE_URL: str = ""
     CALENDAR_EVENT_WRITE_ENABLED: bool = False
     KILL_CALENDAR_EVENT_WRITE: bool = False
+    GMAIL_API_ENABLED: bool = False
+    GMAIL_API_CLIENT_ID: str = ""
+    GMAIL_API_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     GOOGLE_CALENDAR_CLIENT_ID: str = ""
     GOOGLE_CALENDAR_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     YANDEX_DISK_CLIENT_ID: str = ""

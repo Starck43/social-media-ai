@@ -11,7 +11,9 @@
     <div class="source-connect-success" role="status">
         {{ icon('check') }}
         <strong>Сервис подключён</strong>
-        <p class="ui-muted">{{ {
+        <p class="ui-muted">{% if settings_dialog|default(false) and card is defined and card.gmail_oauth_offer|default(false) and card.gmail_oauth_state|default('') == 'verified' and card.gmail_oauth_account|default('') %}
+            Gmail подключён через Google. Доступны только заголовки писем.
+        {% else %}{{ {
             'vk': card.status.detail if source_connect == 'vk' else '',
             'telegram': 'Аккаунт подключён к этому пространству. Для сбора выберите его в источнике.',
             'max': 'Бот может читать сообщения в подключённых чатах и каналах. Выберите их в задаче.',
@@ -22,7 +24,7 @@
             'google_calendar': 'Google Calendar подключён и доступен для синхронизации событий.',
             'yandex_calendar': 'Яндекс Календарь подключён по CalDAV и проверен.',
             'slack': 'Рабочее пространство Slack подключено на чтение выбранных каналов.'
-        }.get('email' if card is defined and card.platform|default('') == 'email' else source_connect, '') }}</p>
+        }.get('email' if card is defined and card.platform|default('') == 'email' else source_connect, '') }}{% endif %}</p>
     </div>
     {% endif %}
     {% if service_state|default('') %}<template data-service-indicator>{{ indicator(source_connect, service_state) }}</template>{% endif %}
@@ -30,6 +32,7 @@
     <p role="status">Добавлен источник «{{ max_source.name }}».</p>
     <a class="ui-button ui-button-quiet" href="/web/sources/{{ max_source.id }}" target="_blank" rel="noopener">Открыть источник</a>
     {% endif %}
+    {% block primary %}{% endblock %}
     {% if management %}
         <details>
             <summary class="settings-connector-summary">{{ 'Добавить аккаунт' if source_connect == 'telegram' else 'Управление подключениями' }}</summary>

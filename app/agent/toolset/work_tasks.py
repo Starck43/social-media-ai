@@ -438,6 +438,204 @@ READ = "planner.task.view"
 WRITE = "planner.task.update"
 
 
+_ADVICE_MAX_STEPS = 12
+_ADVICE_MAX_TEXT = 500
+_ADVICE_STEP_KEY_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+def _advice_invalid(code: str, reason: str) -> dict[str, Any]:
+    return {
+        "valid": False,
+        "advisory_only": True,
+        "persisted": False,
+        "code": code,
+        "reason": reason,
+    }
+
+
+def _bounded_text(value: Any, limit: int = _ADVICE_MAX_TEXT) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = " ".join(value.replace("\x00", " ").split())
+    return cleaned[:limit]
+
+
+def _bounded_list(values: Any, *, max_items: int, item_limit: int = 240) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    items: list[str] = []
+    for raw in values[:max_items]:
+        text = _bounded_text(raw, item_limit)
+        if text:
+            items.append(text)
+    return items
+
+
+def _bounded_draft_preview(draft: Any) -> dict[str, Any]:
+    """Keep task draft fields strictly bounded and typed as inert data."""
+    if not isinstance(draft, dict):
+        return {}
+    fields = draft.get("fields") if isinstance(draft.get("fields"), dict) else draft
+    preview: dict[str, Any] = {}
+    for key, value in list(fields.items())[:12]:
+        if not isinstance(key, str) or key.startswith("_"):
+            continue
+        if isinstance(value, (bool, int, float)):
+            preview[key] = value
+        elif isinstance(value, str):
+            preview[key] = _bounded_text(value, 240)
+        elif isinstance(value, list):
+            preview[key] = _bounded_list(value, max_items=10, item_limit=120)
+    return preview
+
+
+async def task_plan_advice(
+    goal: str,
+    mode: str,
+    rationale: str,
+    steps: list[dict[str, Any]],
+    open_questions: list[str] | None = None,
+    task_id: int | None = None,
+) -> dict[str, Any]:
+    """Read-only bounded planning helper (P23-T01): validates step graph and ordering without side effects."""
+    clean_goal = _bounded_text(goal, 500)
+    clean_rationale = _bounded_text(rationale, 600)
+    if not clean_goal or not clean_rationale:
+        return _advice_invalid("advice_invalid_request", "Goal and rationale must be non-empty.")
+    if mode not in {"single_task", "task_chain"}:
+        return _advice_invalid("advice_invalid_request", "Mode must be single_task or task_chain.")
+    if not isinstance(steps, list) or not (1 <= len(steps) <= _ADVICE_MAX_STEPS):
+        return _advice_invalid("advice_invalid_request", "Provide between 1 and 12 steps.")
+    if mode == "single_task" and len(steps) != 1:
+        return _advice_invalid("advice_mode_mismatch", "A single_task proposal must contain exactly one step.")
+    if mode == "task_chain" and len(steps) < 2:
+        return _advice_invalid("advice_mode_mismatch", "A task_chain proposal must contain at least two steps.")
+
+    normalized_steps: list[dict[str, Any]] = []
+    key_to_id: dict[str, str] = {}
+    raw_deps: dict[str, list[str]] = {}
+    for idx, raw_step in enumerate(steps, start=1):
+        if not isinstance(raw_step, dict):
+            return _advice_invalid("advice_invalid_step", "Each step must be an object.")
+        key = raw_step.get("key")
+        if (
+            not isinstance(key, str)
+            or not (1 <= len(key) <= 32)
+            or not key[0].isalpha()
+            or any(ch not in _ADVICE_STEP_KEY_CHARS for ch in key)
+        ):
+            return _advice_invalid("advice_invalid_step", "Step key must be lowercase alphanumeric/underscore/hyphen.")
+        if key in key_to_id:
+            return _advice_invalid("advice_duplicate_step", f"Duplicate step key: {key}")
+        title = _bounded_text(raw_step.get("title"), 200)
+        output = _bounded_text(raw_step.get("output"), 300)
+        if not title or not output:
+            return _advice_invalid("advice_invalid_step", f"Step {key} requires non-empty title and output.")
+        deps_raw = raw_step.get("depends_on") or []
+        if not isinstance(deps_raw, list) or any(not isinstance(d, str) for d in deps_raw):
+            return _advice_invalid("advice_invalid_step", f"Step {key} depends_on must be a list of step keys.")
+        proposal_id = f"proposal-step-{idx}"
+        key_to_id[key] = proposal_id
+        raw_deps[key] = list(dict.fromkeys(deps_raw))
+        reusable_ref = _bounded_text(raw_step.get("reusable_ref"), 120) if raw_step.get("reusable_ref") else None
+        normalized_steps.append(
+            {
+                "proposal_step_id": proposal_id,
+                "key": key,
+                "title": title,
+                "goal": _bounded_text(raw_step.get("goal"), 400) or title,
+                "inputs": _bounded_list(raw_step.get("inputs"), max_items=20, item_limit=200),
+                "output": output,
+                "depends_on": [],
+                "human_decision": bool(raw_step.get("human_decision", False)),
+                "independent_retries": bool(raw_step.get("independent_retries", False)),
+                "blockers": _bounded_list(raw_step.get("blockers"), max_items=10, item_limit=240),
+                "reusable_ref": reusable_ref,
+            }
+        )
+
+    # Validate prerequisite references (reject self-dependencies and unknown keys).
+    indegree: dict[str, int] = {key: 0 for key in key_to_id}
+    children: dict[str, list[str]] = {key: [] for key in key_to_id}
+    for step in normalized_steps:
+        key = step["key"]
+        resolved_deps: list[str] = []
+        for dep_key in raw_deps[key]:
+            if dep_key == key or dep_key not in key_to_id:
+                return _advice_invalid(
+                    "advice_missing_prerequisite",
+                    f"Step {key} references unknown or self prerequisite: {dep_key}",
+                )
+            resolved_deps.append(key_to_id[dep_key])
+            children[dep_key].append(key)
+            indegree[key] += 1
+        step["depends_on"] = resolved_deps
+
+    # Kahn topological wave sort to detect cycles and expose parallel stages.
+    waves: list[list[str]] = []
+    ready = [step["key"] for step in normalized_steps if indegree[step["key"]] == 0]
+    visited = 0
+    while ready:
+        wave_keys = list(ready)
+        waves.append([key_to_id[k] for k in wave_keys])
+        visited += len(wave_keys)
+        next_ready: list[str] = []
+        for key in wave_keys:
+            for child in children[key]:
+                indegree[child] -= 1
+                if indegree[child] == 0:
+                    next_ready.append(child)
+        ready = next_ready
+
+    if visited != len(normalized_steps):
+        return _advice_invalid("advice_cyclic_prerequisites", "Step prerequisites contain a cycle.")
+
+    current_task_context: dict[str, Any] | None = None
+    if task_id is not None:
+        task_result = await _call(task_service.get(task_id))
+        if _failed(task_result):
+            return task_result
+        dumped = _dump(task_result)
+        from app.services.task_editor_drafts import read_draft
+
+        draft = await read_draft(task_id)
+        current_task_context = {
+            "untrusted_data": True,
+            "task_id": task_id,
+            "title": _bounded_text(dumped.get("title"), 200),
+            "description": _bounded_text(dumped.get("description"), 500),
+            "status": _bounded_text(dumped.get("status"), 40),
+            "version": dumped.get("version"),
+            "editor_draft": _bounded_draft_preview(draft),
+        }
+
+    all_blockers: list[str] = []
+    human_decisions: list[str] = []
+    for step in normalized_steps:
+        if step["human_decision"]:
+            human_decisions.append(step["proposal_step_id"])
+        for blocker in step["blockers"]:
+            if blocker not in all_blockers:
+                all_blockers.append(blocker)
+
+    preview: dict[str, Any] = {
+        "valid": True,
+        "advisory_only": True,
+        "persisted": False,
+        "goal": clean_goal,
+        "mode": mode,
+        "rationale": clean_rationale,
+        "steps": normalized_steps,
+        "execution_order": waves,
+        "human_decisions": human_decisions,
+        "blockers": all_blockers,
+        "open_questions": _bounded_list(open_questions, max_items=5, item_limit=240),
+    }
+    if current_task_context is not None:
+        preview["current_task_context"] = current_task_context
+    return preview
+
+
 def register_work_task_tools() -> None:
     from app.agent.tools import TOOL_REGISTRY, tool
     from app.core.access_catalog import resolve_permission_key
@@ -914,3 +1112,59 @@ def register_work_task_tools() -> None:
             required_permission=permission,
             confirm=confirm,
         )(handler)
+    if "task_plan_advice" not in TOOL_REGISTRY:
+        step_schema = {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+                "title": {"type": "string"},
+                "goal": {"type": "string"},
+                "inputs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "output": {"type": "string"},
+                "depends_on": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "human_decision": {"type": "boolean"},
+                "independent_retries": {"type": "boolean"},
+                "blockers": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "reusable_ref": {"type": ["string", "null"]},
+            },
+            "required": ["key", "title", "output"],
+            "additionalProperties": False,
+        }
+        tool(
+            name="task_plan_advice",
+            description=(
+                "Проверить и структурировать совет «одна задача или цепочка» без сохранения, "
+                "изменения задач, черновиков, подписок и без запуска. Возвращает порядок шагов, "
+                "параллельные ветки, решения человека и блокеры с локальными ID предложения."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "goal": {"type": "string"},
+                    "mode": {"type": "string", "enum": ["single_task", "task_chain"]},
+                    "rationale": {"type": "string"},
+                    "steps": {
+                        "type": "array",
+                        "items": step_schema,
+                    },
+                    "open_questions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                    "task_id": {"type": ["integer", "null"], "minimum": 1},
+                },
+                "required": ["goal", "mode", "rationale", "steps"],
+                "additionalProperties": False,
+            },
+            required_permission=READ,
+            confirm=False,
+        )(task_plan_advice)

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.agent.confirmation import (
+    ADVISORY_PLANNING_TOOLS,
     LEGACY_SCHEDULE_WRITES,
     confirmed_dispatch_scope,
     conversation_task_id,
@@ -1320,6 +1321,133 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
     return allowed
 
 
+_ADVISORY_BLOCKED_NON_CONFIRM_TOOLS = frozenset(
+    {
+        "collect_now",
+        "documents_entry_run",
+        "memory_set",
+        "llm_model_test",
+    }
+)
+
+
+def _is_advisory_blocked_tool(name: str, spec: Any | None) -> bool:
+    if name in LEGACY_SCHEDULE_WRITES or name in _ADVISORY_BLOCKED_NON_CONFIRM_TOOLS:
+        return True
+    return bool(spec is not None and spec.confirm)
+
+
+def _advisory_only_tools(specs: list[dict]) -> list[dict]:
+    """Remove write, launch, and confirmation tools once a turn enters advisory mode."""
+    return [
+        schema
+        for schema in specs
+        if not _is_advisory_blocked_tool(
+            (schema.get("function") or {}).get("name") or "",
+            TOOL_REGISTRY.get((schema.get("function") or {}).get("name") or ""),
+        )
+    ]
+
+
+_CHAT_WRAPPER_PREFIX_RE = re.compile(r"^(?:\[[^\n]*\]\s*\n)+")
+_NON_MUTATION_ADVICE_RE = re.compile(
+    r"(?:без\s+сохранени|не\s+сохраня|не\s+создава|ничего\s+не\s+меня|пока\s+не\s+меня|"
+    r"только\s+совет|просто\s+посовету|без\s+запуск|не\s+запуска|"
+    r"do\s+not\s+save|don't\s+save|don't\s+create|advice\s+only)",
+    re.IGNORECASE,
+)
+_EXPLICIT_MUTATION_RE = re.compile(
+    r"(?:переименуй|измени\s+(?:название|описание|срок|приоритет|статус|задач|черновик|план)|"
+    r"обнови\s+(?:задач|название|описание|срок|приоритет|статус|черновик)|"
+    r"создай\s+задач|сохрани\s+(?:черновик|план|задач|изменен)|"
+    r"опубликуй|запусти\s+(?:задач|сбор|анализ)|поставь\s+расписание|"
+    r"примени\s+шаблон|удали\s+(?:задач|источник)|"
+    r"\b(?:rename|create|update|delete)\s+task\b|\bpublish\s+plan\b|\brun\s+task\b)",
+    re.IGNORECASE,
+)
+_ADVISORY_REQUEST_RE = re.compile(
+    r"(?:одна\s+задача\s+или\s+цепочк|одной\s+задачей\s+или|разби(?:ть|вать)\s+(?:эту\s+задачу\s+)?на\s+цепочк|"
+    r"стоит\s+ли\s+(?:разби|остав)|лучше\s+одна\s+задача\s+или|"
+    r"как\s+лучше\s+(?:построить|организовать|разбить|спланировать|настроить)|"
+    r"(?:подскажи|посоветуй|предложи)\b[^\n]{0,80}(?:задач|цепочк|шаг|структур|план|как\s+лучше)|"
+    r"one\s+task\s+or\s+(?:a\s+)?chain|split\s+into\s+(?:a\s+)?chain|how\s+should\s+(?:i|we)\s+structure)",
+    re.IGNORECASE,
+)
+
+
+def _extract_user_utterance(content: Any) -> str:
+    if isinstance(content, list):
+        parts = [
+            str(item.get("text") or "") for item in content if isinstance(item, dict) and item.get("type") == "text"
+        ]
+        text = "\n".join(parts)
+    else:
+        text = str(content or "")
+    text = text.strip()
+    if not text:
+        return ""
+    return _CHAT_WRAPPER_PREFIX_RE.sub("", text).strip()
+
+
+def _message_tool_names(message: dict[str, Any]) -> set[str]:
+    names: set[str] = set()
+    for call in message.get("tool_calls") or ():
+        if not isinstance(call, dict):
+            continue
+        name = call.get("name")
+        if not name and isinstance(call.get("function"), dict):
+            name = call["function"].get("name")
+        if isinstance(name, str) and name:
+            names.add(name)
+    return names
+
+
+def _has_prior_advisory_exchange(messages: list[dict[str, Any]]) -> bool:
+    """True when the immediately preceding assistant turn invoked an advisory planning tool."""
+    last_user_idx = -1
+    for idx in range(len(messages) - 1, -1, -1):
+        if messages[idx].get("role") == "user":
+            last_user_idx = idx
+            break
+    if last_user_idx <= 0:
+        return False
+    for idx in range(last_user_idx - 1, -1, -1):
+        role = messages[idx].get("role")
+        if role == "user":
+            return False
+        if role == "assistant" and (_message_tool_names(messages[idx]) & ADVISORY_PLANNING_TOOLS):
+            return True
+    return False
+
+
+def _is_advisory_turn(session: Any, messages: list[dict[str, Any]], *, seed_reply: Optional[str] = None) -> bool:
+    """Determine at turn entry whether this exchange is advisory planning/revision.
+
+    Covers the whole advisory exchange from entry through dispatch so even a
+    first write-only model response cannot stage confirmations or run actions,
+    while explicit task edits in separate turns continue to work normally.
+    """
+    if seed_reply is not None:
+        return False
+    utterance = ""
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            utterance = _extract_user_utterance(msg.get("content"))
+            break
+    if not utterance:
+        return False
+    if _NON_MUTATION_ADVICE_RE.search(utterance):
+        return True
+    if _EXPLICIT_MUTATION_RE.search(utterance):
+        return False
+    if _ADVISORY_REQUEST_RE.search(utterance):
+        return True
+    if _has_prior_advisory_exchange(messages):
+        return True
+    state = getattr(session, "state", None)
+    return bool(isinstance(state, dict) and state.get("advisory_exchange_active"))
+
+
 def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
     """Narrow the model's view without changing registry contracts or other conversations."""
     if conversation_task_id(session) is None:
@@ -1336,6 +1464,11 @@ def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
             required = schema["function"]["parameters"]["required"]
             if "expected_revision" not in required:
                 required.append("expected_revision")
+        elif function["name"] in ADVISORY_PLANNING_TOOLS:
+            from copy import deepcopy
+
+            schema = deepcopy(schema)
+            schema["function"]["parameters"]["properties"].pop("task_id", None)
         visible.append(schema)
     return visible
 
@@ -1382,6 +1515,8 @@ async def _dispatch_or_stage(
     args: Any,
     call_id: Any,
     identity: RuntimeIdentity,
+    *,
+    advisory_only: bool = False,
 ) -> tuple[str, bool]:
     """Fresh identity and declared rights for every tool, before any effect."""
     if name in LEGACY_SCHEDULE_WRITES:
@@ -1395,6 +1530,21 @@ async def _dispatch_or_stage(
         refusal = task_command_refusal(session, spec, args)
         if refusal:
             return refusal, True
+    if advisory_only and _is_advisory_blocked_tool(name, spec):
+        return (
+            _format_tool_result(
+                name,
+                {
+                    "error": "Advisory planning turn cannot mutate tasks, launch work, or stage confirmations.",
+                    "code": "advisory_write_blocked",
+                },
+            ),
+            False,
+        )
+    if name in ADVISORY_PLANNING_TOOLS and getattr(session, "channel", None) == "web":
+        card_id = conversation_task_id(session)
+        if card_id is not None and args.get("task_id") is None:
+            args = {**args, "task_id": int(card_id)}
     fresh = await refresh_runtime_identity(identity)
     if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
         return "Доступ изменился. Инструмент не выполнен.", True
@@ -1479,6 +1629,9 @@ async def _run_tool_loop(
     if getattr(session, "channel", None) == "web":
         specs = _conversation_tools(session, specs)
     reply: Optional[str] = seed_reply
+    advisory_turn = _is_advisory_turn(session, messages, seed_reply=seed_reply)
+    if advisory_turn:
+        specs = _advisory_only_tools(specs)
     for _iteration in range(max(1, settings.AGENT_MAX_ITERATIONS)):
         fresh = await refresh_runtime_identity(identity)
         if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
@@ -1542,6 +1695,10 @@ async def _run_tool_loop(
             }
         )
 
+        if not advisory_turn and any((call.get("name") or "") in ADVISORY_PLANNING_TOOLS for call in tool_calls):
+            advisory_turn = True
+            specs = _advisory_only_tools(specs)
+
         stop_loop = False
         stop_output = None
         tool_output = ""
@@ -1553,7 +1710,14 @@ async def _run_tool_loop(
                 # or replace the first staged intent in this assistant batch.
                 tool_output = "Не выполнено: обработка остановлена на предыдущем инструменте."
             else:
-                tool_output, stop_loop = await _dispatch_or_stage(session, name, args, call.get("id"), identity)
+                tool_output, stop_loop = await _dispatch_or_stage(
+                    session,
+                    name,
+                    args,
+                    call.get("id"),
+                    identity,
+                    advisory_only=advisory_turn,
+                )
                 if stop_loop:
                     stop_output = tool_output
             await session.append("tool", tool_output, tool_call_id=call.get("id"))

@@ -14,7 +14,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 6. [P23-T06](../audit/p23/p23-t06.md) — DONE 2026-12-29. Multi-source execution, safe resumption and authorized provenance (bea2ff971).
 7. [P23-T07](../audit/p23/p23-t07.md) — DONE 2026-12-29. Confirmed linked drafts in both web chats (9e51225fe).
 8. [P23-T08](../tasks/p23-t08.md) — Source picker in create and edit.
-9. [P23-T09](../tasks/p23-t09.md) — Run prerequisites, decisions and recovery.
+9. [P23-T09](../audit/p23/p23-t09.md) — DONE 2026-12-30. Explicit activation, dependency checks and one-shot recovery (0de6329d7).
 10. [P23-T10](../tasks/p23-t10.md) — Document chains from agent evidence.
 11. [P23-T11](../tasks/p23-t11.md) — Agent helps connect and launch.
 12. [P23-T12](../tasks/p23-t12.md) — Local folder in the task dialog.

@@ -22,7 +22,7 @@ async def test_legacy_analytics_urls_redirect_to_the_product_entry(factory, path
     async with AsyncClient(transport=ASGITransport(app=factory()), base_url="http://testserver") as client:
         result = await client.get(path, follow_redirects=False)
     assert result.status_code == 301
-    assert result.headers["location"] == "/"
+    assert result.headers["location"] == "/web/"
 
 
 def test_no_route_serves_the_legacy_analytics_paths() -> None:

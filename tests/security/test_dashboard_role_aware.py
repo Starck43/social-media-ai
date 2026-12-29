@@ -46,7 +46,7 @@ async def test_owner_and_viewer_get_only_permitted_overview_content() -> None:
     try:
         async with await _client() as c:
             owner, tenant_id = await _register(c, "DashOwn")
-            page = await c.get("/")
+            page = await c.get("/web/")
             assert page.status_code == 200
             for href in ("/sources", "/digests", "/chat"):
                 assert f'href="{href}"' in page.text, f"owner misses {href}"
@@ -63,7 +63,7 @@ async def test_owner_and_viewer_get_only_permitted_overview_content() -> None:
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/")
+            page = await c.get("/web/")
             assert page.status_code == 200
             # Nothing on the page leads to a section the viewer cannot open.
             for href in ("/tasks", "/scenarios", "/onboarding"):

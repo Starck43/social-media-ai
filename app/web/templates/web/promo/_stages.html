@@ -1,0 +1,37 @@
+{% from "web/_ui_components.html" import status_chip %}
+{% set stages = [
+    ('sources', 'Источники', 'Читайте не всё, а нужное', 'Выберите доступные сообщества VK и каналы Telegram, чтобы собрать материалы за нужный период.', [('Подключение', 'Выбрать источники'), ('Сбор', 'Указать период')]),
+    ('analysis', 'Анализ', 'Отделите частые вопросы от шума', 'Задайте признак поиска: например, вопросы о доставке, наличии и возврате. Агент сгруппирует материалы по темам.', [('Сценарий', 'Задать критерии'), ('Группировка', 'Выделить повторяющиеся темы')]),
+    ('digest', 'Дайджест', 'Решите, что обсудить с командой', 'В демопримере чаще всего спрашивали о сроках доставки. Сводка показывает темы и исходные публикации, чтобы выводы было проще проверить.', [('Вывод', 'Вопросы о сроках доставки'), ('Проверка', 'Сверить с источниками')])
+] %}
+<div class="ui-card promo-stages">
+    <div class="promo-choice-column">
+        <p class="promo-meta">Сценарий мониторинга</p>
+        <div class="promo-choices" data-promo-choices="promo-stage-result" role="group" aria-label="Этапы работы">
+            {% for key, label, title, hint, steps in stages %}
+            <button class="ui-segment" type="button" data-promo-choice="promo-stage-{{ key }}" aria-controls="promo-stage-result" aria-pressed="false">
+                <span class="promo-step-number" aria-hidden="true">{{ "%02d"|format(loop.index) }}</span>{{ label }}
+            </button>
+            {% endfor %}
+        </div>
+    </div>
+    <div id="promo-stage-result" class="promo-stage-panel" aria-live="polite" aria-atomic="true">
+        <div>
+            <div class="promo-panel-meta"><span class="promo-meta">Мониторинг отзывов</span>{{ status_chip('Демопример', 'muted') }}</div>
+            <h3>Узнайте, какие вопросы клиенты задают чаще.</h3>
+            <p class="ui-muted">Агент замечает повторяющиеся вопросы и собирает примеры для вашей команды. Выберите этап, чтобы увидеть, как это работает.</p>
+        </div>
+    </div>
+</div>
+{% for key, label, title, hint, steps in stages %}
+<template id="promo-stage-{{ key }}">
+    <div>
+        <div class="promo-panel-meta"><span class="promo-meta">{{ label }}</span>{{ status_chip('Демопример', 'muted') }}</div>
+        <h3>{{ title }}</h3>
+        <p class="ui-muted">{{ hint }}</p>
+        <ol class="promo-mini-flow">
+            {% for label, text in steps %}<li class="ui-card ui-surface-subtle"><small class="promo-meta">{{ label }}</small><span>{{ text }}</span></li>{% endfor %}
+        </ol>
+    </div>
+</template>
+{% endfor %}

@@ -474,7 +474,7 @@ async def test_fixed_workspace_role_presets_bound_home_queries(home, role_code, 
             monkeypatch.setattr(dashboard, "_recent_tasks", observe_tasks)
             event.listen(async_engine.sync_engine, "before_cursor_execute", observe_sources)
             try:
-                page = await client.get("/")
+                page = await client.get("/web/")
             finally:
                 event.remove(async_engine.sync_engine, "before_cursor_execute", observe_sources)
             assert page.status_code == 200
@@ -506,7 +506,7 @@ async def test_empty_owner_home_has_one_permitted_setup_step(home):
         await Source.objects.filter(tenant_id=sources[0].tenant_id).delete()
     async with await _client() as client:
         await _login(client, users[0].username)
-        page = await client.get("/")
+        page = await client.get("/web/")
         assert page.status_code == 200
         assert "data-today-onboarding-only" in page.text
         assert "С чего начать" in page.text and "data-fresh-run=" not in page.text

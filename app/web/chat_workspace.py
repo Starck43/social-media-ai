@@ -210,7 +210,7 @@ def build_brief_card(items: list[dict] | None = None) -> dict | None:
                 "title": str(item.get("title") or "")[:160],
                 "reason": str(item.get("reason") or "")[:200],
                 "priority": str(item.get("priority") or "medium"),
-                "authoritative_url": str(item.get("route") or item.get("authoritative_url") or "/"),
+                "authoritative_url": str(item.get("route") or item.get("authoritative_url") or "/web/"),
                 "authoritative_ref": str(item.get("authoritative_ref") or item.get("key") or ""),
             }
         )
@@ -225,9 +225,9 @@ def build_brief_card(items: list[dict] | None = None) -> dict | None:
             "summary": f"Сигналов, требующих внимания: {len(safe_items)}",
             "items": safe_items,
             "authoritative_ref": "workspace:today",
-            "authoritative_url": "/?stay=1",
+            "authoritative_url": "/web/",
             "actions": [
-                {"kind": "link", "label": "Открыть «Сегодня»", "href": "/?stay=1"},
+                {"kind": "link", "label": "Открыть «Сегодня»", "href": "/web/"},
             ],
         }
     )

@@ -4,9 +4,11 @@
     'use strict';
     const valid = ['light', 'dark', 'system'];
     const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const pageDefault = document.documentElement.dataset.defaultTheme;
+    const fallback = valid.includes(pageDefault) ? pageDefault : 'system';
     function readPreference() {
-        try { const value = localStorage.getItem('theme'); return valid.includes(value) ? value : 'system'; }
-        catch (_) { return 'system'; }
+        try { const value = localStorage.getItem('theme'); return valid.includes(value) ? value : fallback; }
+        catch (_) { return fallback; }
     }
     const theme = {
         mode: readPreference(),

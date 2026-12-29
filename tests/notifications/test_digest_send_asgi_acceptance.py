@@ -56,7 +56,7 @@ async def logged_in(subject):
             data={"username": subject.user.username, "password": subject.workspace.password, "_csrf": token},
         )
         assert response.status_code == 302
-        assert response.headers["location"] == "/"
+        assert response.headers["location"] == "/web/"
         # A login redirect alone does not prove a usable authenticated session.
         token, page = await csrf(client, "/digests")
         yield client, token, page

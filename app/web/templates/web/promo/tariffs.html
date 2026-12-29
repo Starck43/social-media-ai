@@ -1,0 +1,37 @@
+{% extends "web/promo/base.html" %}
+{% from "web/_macros.html" import icon %}
+{% block title %}Тарифы · AI Assistant{% endblock %}
+{% block content %}
+<section class="promo-wrap promo-page-head">
+    <div class="promo-meta promo-accent">{{ icon('chart') }} Планы рабочих пространств</div>
+    <h1>Тарифы</h1>
+    <p class="promo-lead">Сравните базовые лимиты. Назначенный вашему пространству план доступен в настройках.</p>
+</section>
+<section class="promo-wrap promo-plans" aria-label="Сравнение лимитов">
+    <p class="ui-callout">Публичная цена подписки не указана. Бюджет ИИ в сутки — лимит расхода, а не стоимость тарифа.</p>
+    <div class="promo-plan-grid">
+        {% for plan in plans %}
+        <article class="ui-card promo-plan" aria-labelledby="promo-plan-{{ plan }}">
+            <h2 id="promo-plan-{{ plan }}">{{ plan_labels[plan] }}</h2>
+            <dl>
+                {% for row in plan_rows %}
+                <div class="promo-plan-row" data-plan-key="{{ row.key }}">
+                    <dt>{{ row.label }}</dt>
+                    <dd>{% if row[plan] is none %}{{ 'Задаёт оператор' if row.key == 'daily_cost_limit' else 'Без лимита тарифа' }}{% else %}{{ row[plan] }}{% endif %}</dd>
+                </div>
+                {% endfor %}
+            </dl>
+        </article>
+        {% endfor %}
+    </div>
+    <p class="ui-muted promo-plan-note">Показаны базовые значения. Лимиты вашего пространства могут быть ниже.</p>
+    <div class="promo-actions">
+        {% if promo_username %}
+        <a class="ui-button ui-button-primary" href="/web/settings?tab=tariff">{{ icon('chart') }} Тариф и лимиты в настройках</a>
+        {% else %}
+        <a class="ui-button ui-button-primary" href="/web/">{{ icon('panel-left') }} Начать сейчас</a>
+        {% endif %}
+        <a class="ui-button ui-button-quiet" href="{{ promo_example_href }}">Посмотреть пример работы</a>
+    </div>
+</section>
+{% endblock %}

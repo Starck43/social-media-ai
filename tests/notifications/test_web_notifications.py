@@ -115,7 +115,7 @@ async def test_notifications_list_and_read_all(client: AsyncClient, logged_in: i
     titles = {n["id"]: n["title"] for n in items}
     assert (titles[n1.id], titles[n2.id]) == (n1.title, n2.title)
 
-    page = await client.get("/")
+    page = await client.get("/web/")
     csrf = CSRF_RE.search(page.text).group(1)
     form = {"_csrf": csrf, "workspace_id": str(tenant_id)}
     assert (await client.post("/notifications/read-all", data=form)).status_code == 422
@@ -133,7 +133,7 @@ async def test_notification_read_one_marks_single(client: AsyncClient, logged_in
         n1 = await _notify(_name("n1"), "hello", "REPORT_READY", [logged_in])
         n2 = await _notify(_name("n2"), "world", "REPORT_READY", [logged_in])
 
-    page = await client.get("/")
+    page = await client.get("/web/")
     csrf = CSRF_RE.search(page.text).group(1)
     rejected = await client.post(f"/notifications/read/{n1.id}")
     assert rejected.status_code == 403
@@ -147,7 +147,7 @@ async def test_notification_read_one_marks_single(client: AsyncClient, logged_in
 
 
 async def test_notifications_bell_modal_in_base(client: AsyncClient, logged_in: int) -> None:
-    page = await client.get("/")
+    page = await client.get("/web/")
     assert page.status_code == 200
     # Bell modal component present and the endpoint wired in; the dashboard's
     # standalone notifications block is gone.

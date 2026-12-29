@@ -166,7 +166,7 @@ async def test_real_shell_roles_and_workspace_snapshot(attention, level):
     _, workspaces, _ = data
     async with await _client() as client:
         await _login(client, user.username)
-        page = await client.get("/")
+        page = await client.get("/web/")
         assert page.status_code == 200 and page.text.count("<h1") == 1
         assert "notificationsBell(" in page.text
         assert ("data-invite-open" in page.text) == (level in {"owner", "admin"})
@@ -183,7 +183,7 @@ async def test_real_shell_roles_and_workspace_snapshot(attention, level):
         assert limited["count"] == 1 and limited["has_more"] == (payload["count"] > 1)
         response = await client.post(
             f"/notifications/read/{own.id}",
-            data={"_csrf": await _csrf(client, "/"), "workspace_id": str(workspaces[0])},
+            data={"_csrf": await _csrf(client, "/web/"), "workspace_id": str(workspaces[0])},
         )
         # Every member who can see the receipt can mark it read.
         assert response.status_code == 200 and response.json()["ok"] is True
@@ -202,7 +202,7 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
     failure = await event(workspaces[0], "task", task.id, "API_ERROR")
     async with await _client() as client:
         await _login(client, user.username)
-        token = await _csrf(client, "/")
+        token = await _csrf(client, "/web/")
         form = {"_csrf": token, "workspace_id": str(workspaces[0])}
         before = await snapshot(client)
         # A failed task's event is an ordinary receipt here; it never resolves the
@@ -272,7 +272,7 @@ async def test_stale_context_and_csrf_reject_writes(attention):
     users, workspaces, _ = data
     async with await _client() as client:
         await _login(client, user.username)
-        token = await _csrf(client, "/")
+        token = await _csrf(client, "/web/")
         # The active workspace is server-owned (`tenant_users`), so a posted or
         # header workspace can never widen the read: the shipped shell sends its
         # own `X-App-Workspace` and a foreign `?tenant_id` is answered with the
@@ -317,7 +317,7 @@ async def test_role_and_membership_revocation_are_checked_on_each_request(attent
     membership = (await TenantUserManager().web_memberships(user.id))[0]
     async with await _client() as client:
         await _login(client, user.username)
-        token = await _csrf(client, "/")
+        token = await _csrf(client, "/web/")
         assert own.id in event_ids(await snapshot(client))
         await TenantUserManager().update_by_id(membership.id, role_id=None)
         assert not event_ids(await snapshot(client))

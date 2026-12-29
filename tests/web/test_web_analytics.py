@@ -284,7 +284,7 @@ async def test_incomplete_analysis_is_marked_on_detail_and_dashboard(client: Asy
         assert resp.status_code == 200
         assert 'data-coverage="incomplete"' not in resp.text
 
-        resp = await client.get("/")
+        resp = await client.get("/web/")
         assert resp.status_code == 200
         assert resp.text.count('data-coverage="incomplete"') == 1
     finally:

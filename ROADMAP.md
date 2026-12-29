@@ -25,7 +25,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### W5 · Integration
 
-- [P23-T14](docs/tasks/p23-t14.md) End-to-end task and process journeys — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W5 · Integration · needs T11 + T12 + T13
+- [P23-T14](docs/tasks/p23-t14.md) End-to-end task and process journeys — **IN_PROGRESS** · Codex + Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · W5 · Integration · needs T11 + T12 + T13
 
 #### Other P1 work
 

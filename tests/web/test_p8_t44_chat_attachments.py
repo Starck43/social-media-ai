@@ -454,7 +454,8 @@ class TestAgentRuntimeAttachmentConfirmationAndMultimodalTurn:
             user_content = build_turn_user_message_content(raw_user_text or "text", turn_attachments)
             return [{"role": "system", "content": "sys"}, {"role": "user", "content": user_content}]
 
-        async def _fake_tool_loop(sess, messages, specs, limit, ident, seed_reply=None):
+        async def _fake_tool_loop(sess, messages, specs, limit, ident, *, seed_reply=None, user_request=None):
+            assert user_request == "Собираем задачу по этому ТЗ"
             captured_messages.append(messages)
             reply = "Принял ТЗ из файла large_brief.txt, готов составить задачу."
             await sess.append("assistant", reply)

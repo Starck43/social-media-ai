@@ -882,7 +882,8 @@
             </div>
             {% endif %}
             {% if 'reopen' in refs and not editable %}
-            <form data-limited-edit method="post" action="/web/tasks/{{ task.id }}/deadline{{ _emb_q }}" class="task-editor-actions">
+            <form data-limited-edit{% if edit_step | default('') == 'timing' and form_error | default(false) %} data-retry-draft{% endif %}
+                  method="post" action="/web/tasks/{{ task.id }}/deadline{{ _emb_q }}" class="task-editor-actions">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_version" value="{{ task.version }}">
                 <label>Новый срок <input class="ui-control" type="date" name="due_date" value="{{ values.get('due_date', task.due_input) }}"></label>

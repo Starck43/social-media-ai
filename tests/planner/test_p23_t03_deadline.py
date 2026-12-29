@@ -46,6 +46,7 @@ def _deadline_form(response, path, *, editing):
         assert card.select_one('[data-hub-tab-btn="edit"][aria-selected="true"]')
     (form,) = pane.select("form[data-limited-edit]")
     assert form["action"] == f"{path}/deadline?embedded=1"
+    assert form.has_attr("data-retry-draft") == (response.status_code in {409, 422})
     return form["action"], {field["name"]: field["value"] for field in form.select("input[name]")}
 
 

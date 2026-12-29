@@ -211,7 +211,7 @@
     const limitedForms = new Map([...document.querySelectorAll("form[data-limited-edit]")]
         .map(form => [form, formSnapshot(form)]));
     const dirtyLimited = (except = null) => [...limitedForms].some(
-        ([form, initial]) => form !== except && formSnapshot(form) !== initial
+        ([form, initial]) => form !== except && (form.hasAttribute("data-retry-draft") || formSnapshot(form) !== initial)
     );
     const confirmDiscard = () => window.uiConfirm?.({
         title: "Оставить изменения несохранёнными?",
@@ -309,7 +309,6 @@
             initialDirtySnapshot = formSnapshot(dirtyForm);
             notifyParentDirty();
         }, { once: true });
-        notifyParentDirty();
         dirtyForm.addEventListener("submit", (event) => {
             if (saveButton && !isFormDirty()) {
                 event.preventDefault();
@@ -320,6 +319,8 @@
             }
         });
     }
+
+    if (dirtyForm || limitedForms.size) notifyParentDirty();
 
     async function requestModalClose(forceDiscard = false) {
         if (window.self !== window.top) {
@@ -1344,7 +1345,8 @@
             previousFrameDocument = null;
             watchCenteredFrame();
             setDialogLoading(false);
-            iframeDirty = false;
+            // The child's initial dirty message may arrive before iframe load.
+            iframeDirty = Boolean(doc?.querySelector("form[data-retry-draft]"));
             setInstructionsOpen(Boolean(frame.contentDocument?.querySelector(".task-workspace-grid.has-open-sidebar")));
             try {
                 if (frame.contentDocument?.body) {

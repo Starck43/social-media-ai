@@ -361,3 +361,94 @@ def test_limited_draft_guards_real_departure(embedded, departure):
             page.wait_for_url(SITE + target[1])
         assert prompts == ["beforeunload", "beforeunload"] and visits == [target]
         browser.close()
+
+
+@pytest.mark.parametrize("finish", ["discard", "save"])
+def test_embedded_deadline_retry_is_unsaved_before_typing(finish):
+    wrapper = render().replace(
+        '<header class="shell-page-heading">',
+        '<a href="/web/tasks/9?edit=1" data-unified-task-editor>Открыть карточку</a>'
+        '<header class="shell-page-heading">',
+        1,
+    )
+    ctx = _detail_ctx()
+    ctx.update(embedded_editor=True, can_manage=False)
+    ctx["request"].query_params = {"embedded": "1", "edit": "1"}
+    ctx["task"].update(status="done", status_label="Завершено")
+    ctx["actions"]["actions"] = [{"reference": "reopen"}]
+    template = _templates().get_template("web/task_hub_detail.html")
+    clean = template.render(**ctx)
+    ctx["request"].query_params = {"embedded": "1"}
+    draft = {"due_date": "2030-04-03", "due_time": "13:45"}
+    rejected = template.render(**ctx, edit_step="timing", form_error="Сверьте срок.", form_values=draft)
+    ctx["task"].update(due_input=draft["due_date"], due_time_input=draft["due_time"])
+    saved = template.render(**ctx)
+    posts, prompts = [], []
+
+    def serve(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.netloc != "task.test":
+            return route.abort()
+        if url.path == "/fixture":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=wrapper)
+        if url.path == "/web/tasks/9":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=saved if posts else clean)
+        if url.path == "/web/tasks/9/deadline" and req.method == "POST":
+            posts.append(parse_qs(req.post_data))
+            if len(posts) == 1:
+                return route.fulfill(status=409, content_type="text/html; charset=utf-8", body=rejected)
+            return route.fulfill(status=303, headers={"Location": "/web/tasks/9?embedded=1&saved=1"})
+        asset = ROOT / "app" / url.path[1:]
+        if url.path.startswith("/static/") and asset.is_file():
+            return route.fulfill(path=asset)
+        return route.abort()
+
+    def dismiss(dialog):
+        prompts.append(dialog.type)
+        dialog.dismiss()
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None)
+        page = browser.new_page()
+        page.set_default_timeout(3500)
+        page.context.route("**/*", serve)
+        page.on("dialog", dismiss)
+        page.goto(SITE + "/fixture")
+        page.get_by_role("link", name="Открыть карточку").click()
+        host = page.locator("[data-unified-editor-dialog]")
+        frame = host.locator(":scope > iframe")
+        card = page.frame_locator("[data-unified-editor-dialog] > iframe")
+        expect(frame).to_have_attribute("aria-busy", "false")
+        for name, value in draft.items():
+            card.locator(f'[name="{name}"]').fill(value)
+        frame.evaluate("el => el.addEventListener('load', () => el.dataset.loaded = el.contentWindow.location.search)")
+        submit = card.get_by_role("button", name="Сохранить срок")
+        submit.click()
+        expect(frame).to_have_attribute("data-loaded", "?embedded=1")
+        expect(card.get_by_text("Сверьте срок.")).to_be_visible()
+        close = host.locator('header form[method="dialog"] button')
+        close.click()
+        confirm = card.get_by_role("dialog", name="Оставить изменения несохранёнными?")
+        expect(confirm).to_be_visible()
+        confirm.locator("[data-confirm-cancel]").click()
+        for name, value in draft.items():
+            expect(card.locator(f'[name="{name}"]')).to_have_value(value)
+        if finish == "discard":
+            card.get_by_role("tab", name="Управление").click()
+            with page.expect_event("dialog"):
+                card.get_by_role("button", name="Вернуть в работу").click()
+            assert prompts == ["beforeunload"]
+            close.click()
+            confirm.locator("[data-confirm-accept]").click()
+            assert len(posts) == 1
+        else:
+            submit.click()
+            expect(frame).to_have_attribute("data-loaded", "?embedded=1&saved=1")
+            expect(card.locator('input[name="due_date"]')).to_have_value(draft["due_date"])
+            expect(card.locator("[data-retry-draft]")).to_have_count(0)
+            assert len(posts) == 2 and posts[1] == posts[0]
+            close.click()
+        expect(host).to_be_hidden()
+        assert prompts == (["beforeunload"] if finish == "discard" else [])
+        browser.close()

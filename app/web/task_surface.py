@@ -249,6 +249,31 @@ async def task_folder_selection(request: Request, connection_id: int):
     return await picker(request, connection_id, form)
 
 
+@router.get("/tasks/service-inputs", response_class=HTMLResponse)
+async def task_service_choices(request: Request, task_kind: Literal["mail", "crm"]):
+    """Refresh only the current editor step. A new connection is never selected by default."""
+    from app.web.deps import templates
+    from app.web.task_editor import connection_options
+    from app.web.task_service_inputs import crm_choices
+
+    if not (_can(request, "plannertask") and _can(request, "source") and perms_can(request, "plannertask", "update")):
+        raise HTTPException(403, "Task inputs unavailable")
+    try:
+        if task_kind == "mail":
+            operation, title = "messages.read_connected", "Почта и мессенджеры"
+            choices = [row for row in await connection_options() if row["is_correspondence"]]
+        else:
+            operation, title = "crm.read", "Подключения CRM"
+            choices = (await crm_choices())["crm_connections"]
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Task inputs unavailable") from None
+    accounts = templates.env.get_template("web/_task_service_inputs.html").module.accounts
+    return HTMLResponse(
+        accounts(operation, f"{task_kind}_connection_ids", title, choices, []),
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
 @router.get("/tasks/eligible-sources")
 async def task_source_choices(request: Request, task_kind: str = Query(min_length=1, max_length=32)):
     from app.services.task_source_eligibility import eligible_sources
@@ -2055,7 +2080,7 @@ async def _render_create(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
     values = _form_values(form)
-    if task is not None and error and values.get("task_type") == "documents":
+    if task is not None and error and values.get("task_type") in ("documents", "crm"):
         # Both compose and automation retry with submitted fields. The loss
         # of access is server state and cannot be inferred from those fields.
         from app.web.task_editor import load_editor_task
@@ -2310,7 +2335,7 @@ async def task_quick_create_post(
                     creating=True,
                 )
             if intent == "publish":
-                if kind == TaskKind.DOCUMENTS and form.get("disk_draft"):
+                if kind in (TaskKind.DOCUMENTS, TaskKind.CRM) and form.get("disk_draft"):
                     request.session["task_folder_returns"] = {
                         key: draft
                         for key, draft in request.session.get("task_folder_returns", {}).items()
@@ -2434,7 +2459,8 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "disk_confirmation_required": "Снимите отметку и заново подтвердите папку Яндекс.Диска в этой задаче.",
         "disk_folder_required": "Выберите доступную папку диска. Если её нет в списке, проверьте подключение.",
         "invalid_disk_limit": "Укажите лимит от 1 до 1000.",
-        "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",
+        "mail_connection_required": "Выберите доступный аккаунт почты или мессенджера в задаче.",
+        "erp_unavailable": "Для 1С нет разрешённой операции чтения в задачах.",
         "crm_connector_required": "Подключите и подтвердите CRM (Битрикс24) в настройках, чтобы создать CRM-задачу.",
         "crm_read_not_released": "Чтение данных из CRM отключено в текущей конфигурации развёртывания.",
         "ambiguous_source_platform": "Укажите ссылку vk.com или t.me для каждой платформы.",
@@ -2727,7 +2753,7 @@ async def task_hub_results(
     from app.web.digests import task_digest_link
 
     template_name = "web/_task_results_content.html" if partial == 1 else "web/task_results_page.html"
-    return render(
+    response = render(
         request,
         template_name,
         digest_link=await task_digest_link(task_id),
@@ -2737,6 +2763,8 @@ async def task_hub_results(
         selected_run_workspace_id=getattr(request.state, "tenant_id", None),
         **payload,
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @router.get("/tasks/{task_id:int}/results/export/{kind}/{run_id:int}/{item_id:int}/{fingerprint}/{fmt}")

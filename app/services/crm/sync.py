@@ -244,7 +244,8 @@ class BitrixSyncService:
             ).scalar_one_or_none()
 
         if contact_row is not None and contact_row.workspace_shared:
-            return contact_row.id, [], []
+            # Do not create or strengthen a CRM association to an explicit manual contact.
+            return None, [], []
 
         if contact_row is not None and contact_row.merged_into_id is not None:
             # Never overwrite a contact that was merged into another record; keep reference stable.
@@ -253,6 +254,7 @@ class BitrixSyncService:
         if contact_row is None:
             contact_row = Contact(
                 tenant_id=tenant_id,
+                workspace_shared=False,
                 display_name_encrypted=title,
                 notes_encrypted=notes if notes else None,
                 birthday_encrypted=birthday,
@@ -382,7 +384,12 @@ class BitrixSyncService:
                 )
             )
         ).scalar_one_or_none()
-        return ident.contact_id if ident is not None else None
+        if ident is None:
+            return None
+        contact = (
+            await session.execute(select(Contact).where(Contact.id == ident.contact_id, Contact.tenant_id == tenant_id))
+        ).scalar_one_or_none()
+        return ident.contact_id if contact is not None and not contact.workspace_shared else None
 
     async def _upsert_entity_record(
         self,
@@ -448,6 +455,9 @@ class BitrixSyncService:
                 phones=phones,
                 existing_contact_id=contact_id,
             )
+            if contact_id is None and existing is not None:
+                # Preserve a historical association for review rather than moving/deleting it.
+                contact_id = existing.contact_id
         elif entity_kind == "deal":
             deal_contact_ext = str(record.get("CONTACT_ID") or "").strip()
             if deal_contact_ext and deal_contact_ext != "0":

@@ -15,21 +15,21 @@
 {% endblock %}
 {% block content %}
 {% include "web/_contact_merge_review.html" %}
-{% if contact_merge_workspace|default(none) and items|length >= 2 %}
+{% if contact_merge_workspace|default(none) and contact_merge_choices|default([])|length >= 2 %}
 <details>
   <summary>Предложить объединение контактов</summary>
-  <p>Контакты будут объединены только после подтверждения. Пока доступны только карточки без связанных профилей и переписки.</p>
-  <form method="post" action="/web/contacts/review/propose">
+  <p>Контакты будут объединены только после подтверждения. Только карточки, явно созданные вручную и без связанных профилей или истории. Выберите, какая из них останется.</p>
+  <form method="post" action="/web/contacts/review/propose" class="space-y-3">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="workspace_id" value="{{ contact_merge_workspace }}">
-    <label>Объединить контакт
-      <select name="source" required><option value="">Выберите контакт</option>
-      {% for row in items %}<option value="{{ row.id }}">{{ row.display_name }} · №{{ row.id }}</option>{% endfor %}
+    <label class="block min-w-0">Присоединить (отдельная карточка исчезнет)
+      <select class="ui-control block w-full" name="source" required><option value="">Выберите контакт</option>
+      {% for row in contact_merge_choices %}<option value="{{ row.id }}">{{ row.name }} · №{{ row.id }}{% if row.created_on %} · {{ row.created_on }}{% endif %}</option>{% endfor %}
       </select>
     </label>
-    <label>Оставить карточку
-      <select name="target" required><option value="">Выберите контакт</option>
-      {% for row in items %}<option value="{{ row.id }}">{{ row.display_name }} · №{{ row.id }}</option>{% endfor %}
+    <label class="block min-w-0">Оставить (сохранить эту карточку)
+      <select class="ui-control block w-full" name="target" required><option value="">Выберите контакт</option>
+      {% for row in contact_merge_choices %}<option value="{{ row.id }}">{{ row.name }} · №{{ row.id }}{% if row.created_on %} · {{ row.created_on }}{% endif %}</option>{% endfor %}
       </select>
     </label>
     <button type="submit" class="ui-button">На подтверждение</button>

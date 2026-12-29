@@ -695,7 +695,13 @@
     if (drawerRoot) {
         const params = new URLSearchParams(window.location.search);
         const hash = window.location.hash;
-        if (["chat", "agent"].includes(params.get("tab")) || hash === "#task-chat") {
+        const queryAnchor = ["#task-query-editor", "#task-queries"].includes(hash);
+        const limitedQuery = drawerRoot.querySelector("#task-query-editor textarea");
+        const planQuery = drawerRoot.querySelector("#task-queries");
+        if (queryAnchor && (limitedQuery || planQuery)) {
+            selectHubTab(drawerRoot, "edit");
+            if (limitedQuery) requestAnimationFrame(() => limitedQuery.focus());
+        } else if (["chat", "agent"].includes(params.get("tab")) || hash === "#task-chat") {
             selectHubTab(drawerRoot, "agent");
         } else if (params.get("tab") === "results") {
             selectHubTab(drawerRoot, "results");

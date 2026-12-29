@@ -20,6 +20,7 @@ from .connections import router as connections_router
 from .connector_accounts import router as connector_accounts_router
 from .contact_create import router as contact_create_router
 from .contacts import router as contacts_router
+from .contact_profiles import router as contact_profiles_router
 from .dashboard import router as dashboard_router
 from .deps import pending_approvals_badge
 from .digests import router as digests_router
@@ -67,6 +68,7 @@ web_router.include_router(communications_router)
 web_router.include_router(connections_router)
 web_router.include_router(connector_accounts_router)
 web_router.include_router(contacts_router)
+web_router.include_router(contact_profiles_router)
 web_router.include_router(contact_create_router)
 web_router.include_router(planner_router)
 web_router.include_router(reply_router)

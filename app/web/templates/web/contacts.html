@@ -3,6 +3,9 @@
 {% block title %}Контакты — AI Assistant{% endblock %}
 {% block page_heading %}Контакты{% endblock %}
 {% block page_actions %}
+{% if perms and perms.can('contact', 'update') and perms.can('unifiedmessage', 'view') %}
+<a class="ui-button" href="/web/contacts/profiles">Подключить профиль</a>
+{% endif %}
 {% if perms and perms.can('contact', 'view') and perms.can('contact', 'create') %}
 <a class="ui-button ui-button--primary" href="/web/contacts/new" data-contact-create-link>Создать контакт</a>
 {% endif %}

@@ -18,6 +18,7 @@ def upgrade():
         "shared_contact_profiles",
         sa.Column("id", sa.Integer, primary_key=True),
         sa.Column("tenant_id", sa.Integer, sa.ForeignKey(f"{S}.tenants.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("ref", sa.String(36), unique=True, nullable=False),
         sa.Column("grantor_id", sa.Integer, sa.ForeignKey(f"{S}.users.id", ondelete="CASCADE"), nullable=False),
         sa.Column("connection_id", sa.Integer, nullable=False),
         sa.Column("message_id", sa.Integer, nullable=False),

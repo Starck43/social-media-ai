@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.core.access_catalog import workspace_grants
-from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeDecision
+from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeDecision, SharedContactProfile
 from app.models.communications.message import ContactChannelStat, MessageThread, UnifiedMessage
 from app.models.crm.entity import CrmEntity
 from app.services.contacts.reconcile import merge_contacts
@@ -40,7 +40,7 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
     if set(contacts) != set(ids) or any(row.merged_into_id is not None for row in contacts.values()):
         raise ContactDecisionUnavailable("contact_decision_unavailable")
 
-    for model in (ContactConsent, MessageThread, UnifiedMessage, ContactChannelStat, CrmEntity):
+    for model in (ContactConsent, MessageThread, UnifiedMessage, ContactChannelStat, CrmEntity, SharedContactProfile):
         linked = await session.scalar(
             select(model.contact_id).where(model.tenant_id == tenant, model.contact_id.in_(ids)).limit(1)
         )

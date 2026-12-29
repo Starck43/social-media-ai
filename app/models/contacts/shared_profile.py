@@ -35,6 +35,7 @@ class SharedContactProfile(Base, TenantScopedMixin, TimestampMixin):
         {"schema": S},
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ref: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
     grantor_id: Mapped[int] = mapped_column(ForeignKey(f"{S}.users.id", ondelete="CASCADE"), nullable=False)
     connection_id: Mapped[int] = mapped_column(Integer, nullable=False)
     message_id: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -1001,6 +1001,15 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     # 1) Confirmation flow first (before touching the model)
     pending = _pending_confirmation(session)
     draft_pending = pending is not None and pending.get("name") == "task_plan_drafts"
+    if draft_pending and (
+        is_confirmation_verdict(user_request)
+        or is_confirmation_verdict(user_request, agree=False)
+        or user_request.strip().casefold() == "покажи данные"
+    ):
+        # A web evidence excerpt may precede the request, even while a review
+        # is open. Only the typed response can answer it. Keep the full model
+        # context for a revision or an unrelated follow-up.
+        text = user_request.strip()
     # A quick reply from a superseded, cancelled or consumed review must never
     # authorize the new draft set, a different tool, or a new model turn.
     if user_request.casefold().startswith("да, подтверждаю: создать черновики №") or (

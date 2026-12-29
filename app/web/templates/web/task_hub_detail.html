@@ -65,7 +65,7 @@
 {% set collaborator_participants = participants | selectattr('role', 'equalto', 'collaborator') | list %}
 {% set collaborators = collaborator_participants | map(attribute='username') | list %}
 {% set selected_collaborators = values.getlist('collaborator_ids') if values.getlist is defined else (values.get('collaborator_ids') if values.get('collaborator_ids') is iterable and values.get('collaborator_ids') is not string else (collaborator_participants | map(attribute='user_id') | map('string') | list)) %}
-{% set req_edit = (request is defined and request.query_params.get('edit') == '1') or (edit_step | default('') == 'main') %}
+{% set req_edit = (request is defined and request.query_params.get('edit') == '1') or (edit_step | default('') in ('main', 'timing')) %}
 {% set req_manage = (request is defined and request.query_params.get('tab') == 'manage') or (edit_step | default('') == 'manage') %}
 {% set req_results = (request is defined and request.query_params.get('tab') == 'results') or (edit_step | default('') == 'results') %}
 {% set default_tab = 'results' if (req_results and not is_new_assist) else ('edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage'))) %}
@@ -306,13 +306,6 @@
                 </dl>
             </div>
 
-            {% if task.get('can_scan_folder') %}
-            <div class="ui-toolbar">
-                <a class="ui-button ui-button-quiet" href="/web/browser-folders?task_id={{ task.id }}" target="_blank" rel="noopener">
-                    {{ icon('folder') }} Поиск на локальном диске
-                </a>
-            </div>
-            {% endif %}
             {% if can_plan_event %}{% include "web/_task_event.html" %}{% endif %}
 
             {% set _commitment = task.get('commitment') if task is mapping else none %}
@@ -419,32 +412,9 @@
             </form>
             {% endif %}
             {% endif %}
-            {% for field in task.get('query_fields', []) %}
-            <form {% if loop.first %}id="task-query-editor" {% endif %}method="post" action="/web/tasks/{{ task.id }}/queries{{ _emb_q }}" class="task-drawer-form">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="hidden" name="expected_version" value="{{ task.version }}">
-                <input type="hidden" name="step" value="{{ field.step }}">
-                <label class="task-editor-label">Поисковые запросы
-                    <textarea class="ui-control" name="queries" rows="3" required>{{ field.queries | join('\n') }}</textarea>
-                </label>
-                {% if task.get('trigger') and task.trigger.enabled %}
-                <p class="task-editor-meta">Сохранение приостановит расписание и сбросит период поиска. Расписание нужно будет включить снова.</p>
-                {% endif %}
-                <button type="submit" class="ui-button ui-button-soft">Сохранить запросы</button>
-            </form>
-            {% endfor %}
             {% endif %}
             {% if editable or ('reopen' in refs) or 'run' in refs or 'retry_run' in refs %}
             <div class="task-drawer-section task-drawer-section--actions" aria-label="Действия с задачей">
-                {% if 'reopen' in refs %}
-                <form method="post" action="/web/tasks/{{ task.id }}/deadline" class="task-editor-actions">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="expected_version" value="{{ task.version }}">
-                    <label>Новый срок <input class="ui-control" type="date" name="due_date" value="{{ task.due_input }}"></label>
-                    <label>Время <input class="ui-control" type="time" name="due_time" value="{{ task.due_time_input }}"></label>
-                    <button class="ui-control" type="submit">Сохранить срок</button>
-                </form>
-                {% endif %}
                 <div class="task-editor-actions">
                     {% if editable %}
                         {% if task.get('paused_at') %}
@@ -636,9 +606,9 @@
         {% endif %}
 
         <!-- TAB 2: EDIT (Редактировать) -->
-        {% if editable %}
         <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
             {# Assistant onboarding has no Manage pane. Keep the manual action outside the edit form. #}
+            {% if editable %}
             {% if is_new_assist and can_plan_event %}{% include "web/_task_event.html" %}{% endif %}
             <form method="post" action="/web/tasks/{{ task.id }}/edit{{ _emb_q }}" id="task-edit" class="task-drawer-form" data-track-dirty{% if form_error | default(false) %} data-retry-draft{% endif %}>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -737,11 +707,7 @@
                             <span>{{ automation_type_label }}</span>
                             <span class="task-hub-pill task-hub-pill--scenario">Настроено</span>
                         </div>
-                        {% if editable and task.get('can_edit_plan') and plan_values.get('task_type') == 'documents' %}
-                        <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">
-                            {{ icon('sliders') }}<span>Настроить папку диска</span>
-                        </a>
-                        {% elif social_instruction_action %}
+                        {% if social_instruction_action %}
                         <div class="task-panel-actions">
                             {% if has_type_settings %}
                             <button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden
@@ -759,10 +725,20 @@
 
                     <dl class="task-editor-facts">
                         {% if plan_values.get('task_type') == 'documents' %}
-                        {% if plan_values.get('disk_limit') %}
-                        <div><dt>Лимит за запуск</dt><dd>{{ plan_values.disk_limit }}</dd></div>
-                        {% elif editable and task.get('can_edit_plan') %}
-                        <div><dt>Папка диска</dt><dd>Нет доступа. Проверьте подключение или выберите другую папку.</dd></div>
+                        {% if task.get('can_edit_plan') %}
+                        <div data-task-source-summary>
+                            <dt>Источник</dt>
+                            <dd>
+                                {% if task.get('sources') and not plan_values.get('plan_readonly') %}{{ task_source_list(task.sources) }}{% else %}Папка диска недоступна{% endif %}
+                                {% if plan_values.get('disk_limit') %}<span class="task-editor-meta">Лимит за запуск: {{ plan_values.disk_limit }}</span>{% endif %}
+                                <div class="task-panel-actions">
+                                    <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">{{ icon('sliders') }}<span>Настроить папку диска</span></a>
+                                    {% if task.get('can_scan_folder') and not plan_values.get('plan_readonly') %}
+                                    <a class="ui-button ui-button-quiet" href="/web/browser-folders?task_id={{ task.id }}" target="_blank" rel="noopener">{{ icon('folder') }}<span>Поиск на локальном диске</span></a>
+                                    {% endif %}
+                                </div>
+                            </dd>
+                        </div>
                         {% endif %}
                         {% else %}
                         <div class="task-editor-fact-scenario">
@@ -779,10 +755,14 @@
                             <dd>{{ task.get('platform_label') }}</dd>
                         </div>
                         {% endif %}
-                        {% if task.get('sources') %}
-                        <div>
+                        {% set phrase_search = has_type_settings and plan_values.get('queries') %}
+                        {% if plan_values.get('task_type') != 'documents' and not plan_values.get('plan_readonly') and (task.get('sources') or phrase_search) %}
+                        <div data-task-source-summary>
                             <dt>Источники:</dt>
-                            <dd>{{ task_source_list(task.sources) }}</dd>
+                            <dd>
+                                {% if task.get('sources') %}{{ task_source_list(task.sources) }}{% endif %}
+                                {% if phrase_search %}<span>Поиск по фразам</span>{% endif %}
+                            </dd>
                         </div>
                         {% endif %}
                     </dl>
@@ -889,9 +869,7 @@
                     </div>
                 </div>
             </form>
-        </div>
-        {% else %}
-        <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
+            {% else %}
             <div class="task-drawer-summary-box">
                 {% if methodology_panel | default(none) %}
                 <div class="task-drawer-summary-actions">{{ instructions_launcher(methodology_panel) }}</div>
@@ -902,8 +880,34 @@
                 <p class="task-editor-meta">Только просмотр.</p>
                 {% endif %}
             </div>
+            {% endif %}
+            {% if 'reopen' in refs and not editable %}
+            <form data-limited-edit{% if edit_step | default('') == 'timing' and form_error | default(false) %} data-retry-draft{% endif %}
+                  method="post" action="/web/tasks/{{ task.id }}/deadline{{ _emb_q }}" class="task-editor-actions">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="expected_version" value="{{ task.version }}">
+                <label>Новый срок <input class="ui-control" type="date" name="due_date" value="{{ values.get('due_date', task.due_input) }}"></label>
+                <label>Время <input class="ui-control" type="time" name="due_time" value="{{ values.get('due_time', task.due_time_input) }}"></label>
+                <button class="ui-control" type="submit">Сохранить срок</button>
+            </form>
+            {% endif %}
+            {% if task.status in ('todo', 'in_progress') and not (editable and has_type_settings) %}
+            {% for field in task.get('query_fields', []) %}
+            <form data-limited-edit {% if loop.first %}id="task-query-editor" {% endif %}method="post" action="/web/tasks/{{ task.id }}/queries{{ _emb_q }}" class="task-drawer-form">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="expected_version" value="{{ task.version }}">
+                <input type="hidden" name="step" value="{{ field.step }}">
+                <label class="task-editor-label">Поисковые запросы
+                    <textarea class="ui-control" name="queries" rows="3" required>{{ field.queries | join('\n') }}</textarea>
+                </label>
+                {% if task.get('trigger') and task.trigger.enabled %}
+                <p class="task-editor-meta">Сохранение приостановит расписание и сбросит период поиска. Расписание нужно будет включить снова.</p>
+                {% endif %}
+                <button type="submit" class="ui-button ui-button-soft">Сохранить запросы</button>
+            </form>
+            {% endfor %}
+            {% endif %}
         </div>
-        {% endif %}
 
         {% if not is_new_assist %}
         <div class="task-drawer-pane" data-hub-tab-pane="results" {% if default_tab != 'results' %}hidden{% endif %}>

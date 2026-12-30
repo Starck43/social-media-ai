@@ -68,3 +68,5 @@ Final accepted source: `ae2c877dd3e467dbaa1cea4b0ecad6d2d7399c01` (commit date
 - [P11-T52](../audit/p11/p11-t52.md) — DONE 2026-11-22: the test-schema bootstrap seeds a migrated schema (bootstrap workspace gets its payer, preflight compares column nullability read-only and records the `0155` exception); accepted `4e992df0`. `--reset` still loses the `0156` capability rows — P11-T53.- [P11-T53](../audit/p11/p11-t53.md) — DONE 2026-11-22: `--reset` restores the capability-only catalogue rows from migration `0156`'s own registry (identities, permissions and the workspace grants re-derived from the catalog); accepted `d49bab02`, follow-up test `9316feae`.
 
 - [P11-T54](../audit/p11/p11-t54.md) — DONE 2026-12-16. Compact queue, current gates, separate evidence and repaired links. Accepted and integrated `fa318fc8`.
+
+- [P11-T55](../tasks/p11-t55.md) — Restore current dev CI and qualify pytest 9; see ROADMAP.

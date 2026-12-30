@@ -69,4 +69,4 @@ Final accepted source: `ae2c877dd3e467dbaa1cea4b0ecad6d2d7399c01` (commit date
 
 - [P11-T54](../audit/p11/p11-t54.md) — DONE 2026-12-16. Compact queue, current gates, separate evidence and repaired links. Accepted and integrated `fa318fc8`.
 
-- [P11-T55](../tasks/p11-t55.md) — Restore current dev CI and qualify pytest 9; see ROADMAP.
+- [P11-T55](../audit/p11/p11-t55.md) — DONE 2026-12-30. Pytest 9 CI restored, credential rotation/reference seed safeguards completed; PG16.16 24/24; integrated `0c98e63d`.

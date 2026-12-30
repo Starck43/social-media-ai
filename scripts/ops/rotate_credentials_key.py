@@ -12,14 +12,19 @@ import argparse
 import base64
 import logging
 import os
+import stat
 import sys
+import tempfile
+from pathlib import Path
 
 import sqlalchemy as sa
 from cryptography.fernet import Fernet, InvalidToken
 
 # Reviewed encrypted-store layouts; unknown revisions must continue to fail closed.
-# Post-Initial 0001–0014 retain these credential stores. The 0005 search cursor
+# Post-Initial 0001–0015 retain these credential stores. The 0005 search cursor
 # and 0006 note filename are PII envelopes, not CREDENTIALS_KEY ciphertext.
+# 0015 adds only nullable user avatar data, media type and ETag columns.
+# The separate retained-note and 1C layout guards below must also pass.
 GENERATIONS = {
     "0124": (False, False, False),
     "p12t14_accounts": (True, False, False),
@@ -94,6 +99,7 @@ GENERATIONS = {
             "0012",
             "0013",
             "0014",
+            "0015",
         ),
         (True, True, True),
     ),
@@ -135,7 +141,15 @@ VERSIONED_GENERATIONS = frozenset(
         "0012",
         "0013",
         "0014",
+        "0015",
     )
+)
+
+
+# 0153 follows the historical 1C history migration; Initial includes it.
+ONEC_HISTORY_GENERATIONS = VERSIONED_GENERATIONS | {"p17t03_onec_history", "p17t08_onec_history_status"}
+NOTE_ATTACHMENT_GENERATIONS = frozenset(
+    {"0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015"}
 )
 
 
@@ -152,6 +166,60 @@ def _fernet(key: str | None) -> Fernet:
         raise RotationError("A credential key is invalid") from None
 
 
+def _storage_roots(configured: Path | None) -> tuple[Path, ...]:
+    # Same roots as AttachmentSpool, task_note_attachments and ImageDraftArtifactStore.
+    # A configured shared root contains all three; scan it conservatively in full.
+    if configured is not None:
+        return (Path(configured),)
+    try:
+        temporary = Path(tempfile.gettempdir())
+        return (
+            temporary / "social-media-ai-attachments",
+            (Path("data") / "task_note_attachments").absolute(),
+            temporary / "social-media-ai-image-drafts",
+        )
+    except OSError:
+        raise RotationError("Attachment storage roots could not be resolved; rotation refused") from None
+
+
+def require_empty_attachment_storage(roots: tuple[Path, ...]) -> None:
+    """Refuse any retained payload, orphan, metadata or ambiguous path; never delete.
+
+    The caller must have stopped all writers and confirmed these are the actual
+    mounted roots from every deployment instance, not empty substitute paths.
+    Empty directories and real top-level/nested spool lock files are harmless.
+    """
+    if not roots:
+        raise RotationError("Attachment storage roots were not confirmed")
+    for root in roots:
+        try:
+            root = root.absolute()
+            # Never follow symlinked ancestors or roots into an unverified volume.
+            for component in (*reversed(root.parents), root):
+                try:
+                    mode = component.lstat().st_mode
+                except FileNotFoundError:
+                    break  # An absent real ancestor means this root is absent.
+                if not stat.S_ISDIR(mode):
+                    raise RotationError("Attachment storage layout is ambiguous; rotation refused")
+            else:
+                pending = [root]
+                while pending:
+                    directory = pending.pop()
+                    for entry in directory.iterdir():
+                        mode = entry.lstat().st_mode
+                        if stat.S_ISDIR(mode):
+                            pending.append(entry)
+                        elif entry.name == ".spool.lock" and stat.S_ISREG(mode) and entry.stat().st_size == 0:
+                            continue
+                        else:
+                            raise RotationError(
+                                "Retained attachment storage requires separate safe re-encryption or drain"
+                            )
+        except OSError:
+            raise RotationError("Attachment storage could not be verified; rotation refused") from None
+
+
 def rotate_in_transaction(
     conn, *, schema: str, old_key: str, new_key: str, apply: bool, allow_private_results_purge: bool = False
 ) -> dict[str, int]:
@@ -160,6 +228,8 @@ def rotate_in_transaction(
     This administrative operation assumes a maintenance window: database locks
     protect the transaction, not the subsequent process-configuration switch.
     Failure must propagate to the caller, which rolls the transaction back.
+    This is the database-only helper: non-CLI callers must first independently
+    verify empty attachment storage on every stopped writer instance.
     """
     if not conn.in_transaction():
         raise RotationError("Rotation requires a transaction")
@@ -213,7 +283,17 @@ def rotate_in_transaction(
     }
     if has_version != (revisions[0] in VERSIONED_GENERATIONS):
         raise RotationError("Credential version layout does not match the reviewed migration head")
+    has_onec_history = inspector.has_table("onec_query_history", schema=schema)
+    has_notes = inspector.has_table("task_note_attachments", schema=schema)
+    if has_onec_history != (revisions[0] in ONEC_HISTORY_GENERATIONS):
+        raise RotationError("1C history layout does not match the reviewed migration head")
+    if has_notes != (revisions[0] in NOTE_ATTACHMENT_GENERATIONS):
+        raise RotationError("Task note attachment layout does not match the reviewed migration head")
     names = ["llm_providers", "user_credentials", "workspace_connection_secrets"]
+    if has_onec_history:
+        names.append("onec_query_history")
+    if has_notes:
+        names.append("task_note_attachments")
     if has_authorizations:
         names.append("personal_connector_authorizations")
     if has_logins:
@@ -222,6 +302,14 @@ def rotate_in_transaction(
         names.extend(private_tables)
     for name in names:
         conn.exec_driver_sql(f"LOCK TABLE {qualified(name)} IN ACCESS EXCLUSIVE MODE")
+    # Note metadata is encrypted with a separate PII key, but its retained file
+    # body uses ExportCipher under CREDENTIALS_KEY. No atomic file/DB rewrap
+    # exists. Never rotate while a note attachment is recorded.
+    if (
+        has_notes
+        and conn.exec_driver_sql(f"SELECT EXISTS (SELECT 1 FROM {qualified('task_note_attachments')})").scalar_one()
+    ):
+        raise RotationError("Retained task note attachments require separate safe re-encryption; rotation refused")
     private_counts = {}
     if has_private_results:
         for label, name in (
@@ -288,6 +376,16 @@ def rotate_in_transaction(
         ),
         ("llm_providers", providers, providers.c.id, providers.c.encrypted_api_key, True, True),
     )
+    if has_onec_history:
+        history = sa.Table(
+            "onec_query_history",
+            metadata,
+            sa.Column("id", sa.Integer, primary_key=True),
+            sa.Column("question_encrypted", sa.Text),
+            schema=schema,
+        )
+        # Direct Fernet, not the separately keyed PII envelope.
+        stores += (("onec_questions", history, history.c.id, history.c.question_encrypted, True, False),)
     if has_authorizations:
         authorizations = sa.Table(
             "personal_connector_authorizations",
@@ -318,6 +416,10 @@ def rotate_in_transaction(
     counts = {}
     for label, table, identity, column, allow_none, allow_empty in stores:
         count = 0
+        # T22 uses exact ciphertext equality as the generation fence for
+        # multiple roots of one Yandex Disk grant. Preserve that equivalence,
+        # never group independently encrypted grants by plaintext.
+        shared_replacements = {} if label == "workspace_connections" and revisions[0] == "0015" else None
         for row in conn.execute(sa.select(identity, column)):
             row_id, ciphertext = row
             if ciphertext is None:
@@ -327,12 +429,31 @@ def rotate_in_transaction(
             if ciphertext == "":
                 if allow_empty:
                     continue
+                if label == "personal_access" and revisions[0] == "0015":
+                    # T22 consumes the VK verifier before HTTP exchange, leaving
+                    # an inactive, unlabelled tombstone with no refresh secret.
+                    # This is not a missing active credential.
+                    consumed = conn.execute(
+                        sa.text(
+                            f"SELECT EXISTS (SELECT 1 FROM {qualified('user_credentials')} "
+                            "WHERE id=:id AND platform='vk' AND kind='oauth_pending' "
+                            "AND is_active IS FALSE AND label IS NULL AND refresh_secret_encrypted IS NULL)"
+                        ),
+                        {"id": row_id},
+                    ).scalar_one()
+                    if consumed:
+                        continue
                 raise RotationError("A required encrypted credential is empty")
             if not isinstance(ciphertext, str):
                 raise RotationError("An encrypted credential has an invalid type")
             try:
                 plaintext = old.decrypt(ciphertext.encode("ascii"))
-                replacement = new.encrypt(plaintext).decode("ascii")
+                if shared_replacements is not None and ciphertext in shared_replacements:
+                    replacement = shared_replacements[ciphertext]
+                else:
+                    replacement = new.encrypt(plaintext).decode("ascii")
+                    if shared_replacements is not None:
+                        shared_replacements[ciphertext] = replacement
                 # Verify every generated ciphertext before writing.
                 if new.decrypt(replacement.encode("ascii")) != plaintext:
                     raise RotationError("Credential re-encryption verification failed")
@@ -368,6 +489,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Approve clearing private file consent and retained results during credential rotation",
     )
+    parser.add_argument(
+        "--attachment-storage-confirmed",
+        action="store_true",
+        help="Confirm actual mounted attachment, note and draft roots are present on every stopped instance",
+    )
     args = parser.parse_args(argv)
     if not args.target_approved:
         parser.error("--target-approved is required, including for a dry run")
@@ -375,7 +501,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--writers-stopped is required, including for a dry run")
     if args.apply and not args.backup_confirmed:
         parser.error("--apply requires --backup-confirmed")
+    if not args.attachment_storage_confirmed:
+        parser.error("--attachment-storage-confirmed is required, including for a dry run")
     from app.core.config import settings
+
+    try:
+        require_empty_attachment_storage(_storage_roots(settings.ATTACHMENT_STORAGE_DIR))
+    except RotationError as error:
+        # The preflight emits fixed messages only, never filenames or payloads.
+        print(str(error), file=sys.stderr)
+        return 1
+
     from app.core.database import engine
 
     try:

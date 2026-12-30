@@ -25,6 +25,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 15. [P23-T15](../audit/p23/p23-t15.md) — DONE 2026-12-30. Confirmed Yandex text creation service only (87a954394). UI and activation pending.
 16. [P23-T16](../audit/p23/p23-t16.md) — DONE 2026-12-30. Visual dependency editor, chat revisions and authorized recovery. (25a66b227).
 17. [P23-T17](../audit/p23/p23-t17.md) — DONE 2026-12-30. Google localhost, folder selection and disconnection, shared logo (56b6d045c).
+18. [P23-T18](../audit/p23/p23-t18.md) — DONE 2026-12-30. Safe provider-account binding and portrait editor, PG16 (4/4); integrated `bb0431cf`.
 19. [P23-T19](../audit/p23/p23-t19.md) — DONE 2026-12-30. Isolated Yandex competing creation preserved the first file (50e049556).
 20. [P23-T20](../audit/p23/p23-t20.md) — DONE 2026-12-30. Encrypted read-only Yandex Disk grant renewal and a separate folder selection deadline (989097f3d).
 21. [P23-T21](../audit/p23/p23-t21.md) — DONE 2026-12-30. Isolated Yandex Disk device grants, safe consent recovery and callback log privacy (387975e6d).

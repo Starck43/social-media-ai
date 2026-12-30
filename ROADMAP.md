@@ -25,8 +25,6 @@ No open items.
 
 ### Priority P2
 
-- [P23-T18](docs/tasks/p23-t18.md) Account portrait upload (image/SVG) and Google/Yandex OAuth sign-in/registration — **IN_PROGRESS** · Astra · [review thread #791](https://github.com/Starck43/social-media-ai/issues/791#issuecomment-8225331260) · `P2` · `C3`
-
 **[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T16 are accepted. T15 delivered the disabled service.
 
 - [P23-T25](docs/tasks/p23-t25.md) Yandex Disk file confirmation for task runs — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
@@ -87,6 +85,8 @@ No open items.
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T18](docs/audit/p23/p23-t18.md#rollout-boundaries) — Before activating external sign-in, verify separately registered Google/Yandex sign-in callbacks and the live account/link flows. Resolve pre-existing mixed-case email collisions or unbound OAuth-only accounts only through separately verified owner recovery; never auto-link by email.
 
 * [P22-T85](docs/audit/p22/p22-t85.md#operational-holds) — Preserve unconfirmed outcomes and historical receipts. Require independent evidence before release or replay. Keep the two [T105 test sources](docs/audit/p22/p22-t105.md) inactive and separate from new searches.
 * [P22-T164](docs/audit/p22/p22-t164.md#rollout) — Verify the intended release includes 0004 and check current payer consent before live delegated billing. Production evidence remains with [P2-T09](docs/tasks/p2-t09.md).

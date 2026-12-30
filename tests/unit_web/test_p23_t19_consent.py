@@ -97,7 +97,7 @@ def test_preflight_requires_exact_callback(monkeypatch, status, registered):
 
     monkeypatch.setattr(consent, "request", lookup)
     if status == 200 and registered:
-        consent.check_registration("test-client")
+        assert consent.check_registration("test-client") is True
     else:
         with pytest.raises(consent.ProbeError, match="не подтвердил регистрацию"):
             consent.check_registration("test-client")
@@ -175,3 +175,49 @@ def test_excludes_extra_oauth_scope_without_logging_token(flow, monkeypatch, cap
     result = browser("/confirm", body="confirmation=confirmation-nonce")
     assert not probes and server.result == 1
     assert TOKEN not in result and TOKEN not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("default", "scopes", "expected"),
+    [
+        (consent.WEB_REDIRECT_URI, consent.SCOPES.split(), False),
+        (consent.WEB_REDIRECT_URI + "/", consent.SCOPES.split(), None),
+        (consent.WEB_REDIRECT_URI + " https://other.example/callback", consent.SCOPES.split(), None),
+        (consent.WEB_REDIRECT_URI, ["cloud_api:disk.read"], None),
+    ],
+)
+def test_preflight_fallback_requires_exact_original_web_default_and_scopes(monkeypatch, default, scopes, expected):
+    def lookup(_host, _method, _url, *, metadata):
+        return 200, {"id": "test-client", "callback": default, "scope": scopes}
+
+    monkeypatch.setattr(consent, "request", lookup)
+    if expected is None:
+        with pytest.raises(consent.ProbeError):
+            consent.check_registration("test-client")
+    else:
+        assert consent.check_registration("test-client") is expected
+
+
+@pytest.mark.parametrize("operator_input, allowed", [("", False), (consent.REDIRECT_URI, True)])
+def test_unlisted_callback_requires_explicit_operator_confirmation(monkeypatch, operator_input, allowed):
+    import sys
+
+    settings = SimpleNamespace(
+        YANDEX_DISK_CLIENT_ID="test-client",
+        YANDEX_DISK_CLIENT_SECRET=SimpleNamespace(get_secret_value=lambda: "fake-secret"),
+    )
+    monkeypatch.setitem(sys.modules, "app.core.config", SimpleNamespace(settings=settings))
+    monkeypatch.setattr(sys, "argv", ["yandex_disk_consent.py"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    monkeypatch.setattr(consent, "check_registration", lambda _client: False)
+    monkeypatch.setattr("builtins.input", lambda _prompt: operator_input)
+    entered = []
+
+    def listener(*_args):
+        entered.append(True)
+        raise consent.ProbeError("Synthetic stop before any listener or browser.")
+
+    monkeypatch.setattr(consent, "ConsentServer", listener)
+    assert consent.main() == 1
+    assert bool(entered) is allowed

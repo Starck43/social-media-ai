@@ -20,6 +20,7 @@ HOST = "localhost:18765"
 ORIGIN = f"http://{HOST}"
 CALLBACK = "/yandex/callback"
 REDIRECT_URI = ORIGIN + CALLBACK
+WEB_REDIRECT_URI = "http://localhost/settings/yandex-connections/oauth/callback"
 OAUTH_HOST = "oauth.yandex.ru"
 SCOPES = "cloud_api:disk.read cloud_api:disk.write"
 FORM = """<h1>Проверка записи на Яндекс Диск</h1>
@@ -45,11 +46,13 @@ def check_registration(client_id):
         raise ProbeError("Некорректный идентификатор приложения Яндекса.")
     status, info = request(OAUTH_HOST, "GET", f"/client/{client_id}/info", metadata=True)
     callbacks = info.get("callback") if status == 200 and info.get("id") == client_id else None
-    if not isinstance(callbacks, str) or REDIRECT_URI not in callbacks.split():
+    registered = callbacks.split() if isinstance(callbacks, str) else []
+    if REDIRECT_URI not in registered and registered != [WEB_REDIRECT_URI]:
         raise ProbeError(f"Яндекс не подтвердил регистрацию {REDIRECT_URI}. Браузер не открыт.")
     scopes = info.get("scope")
     if not isinstance(scopes, list) or not all(scope in scopes for scope in SCOPES.split()):
         raise ProbeError("Для приложения не зарегистрированы права чтения и записи Диска.")
+    return REDIRECT_URI in registered
 
 
 def authorization_url(client_id, state, verifier):
@@ -227,7 +230,16 @@ def main():
         client_secret = settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value()
         if not client_secret:
             raise ProbeError("Секрет приложения Яндекса отсутствует.")
-        check_registration(client_id)
+        callback_listed = check_registration(client_id)
+        signal.setitimer(signal.ITIMER_REAL, 300)
+        if not callback_listed:
+            print(
+                "Яндекс показывает только основной адрес. Проверьте регистрацию отдельного адреса "
+                "в настройках OAuth-приложения.",
+                file=sys.stderr,
+            )
+            if input(f"Введите зарегистрированный адрес {REDIRECT_URI} целиком: ") != REDIRECT_URI:
+                raise ProbeError("Регистрация отдельного адреса не подтверждена. Браузер не открыт.")
         with ConsentServer(client_id, client_secret) as server:
             signal.setitimer(signal.ITIMER_REAL, 300)
             if not webbrowser.open(authorization_url(client_id, server.state, server.verifier)):

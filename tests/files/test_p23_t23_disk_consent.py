@@ -325,3 +325,18 @@ async def test_direct_write_selection_cannot_reuse_a_read_grant(disk):
             **OWNER, folders=list(CHOICES), oauth_token="original", disk_grant=None
         )
     assert not disk.store.rows
+
+
+async def test_no_write_registration_refuses_consent_before_provider_or_picker(monkeypatch):
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "http://localhost")
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_ID", "client")
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_SECRET", SecretStr("synthetic"))
+    store = Store()
+    monkeypatch.setattr(yandex_oauth, "async_session_maker", store.session)
+    change = folder_picker.PendingFolder(
+        BINDING, "yandex_disk", "original", datetime.now(timezone.utc) + timedelta(minutes=5), choices=CHOICES
+    )
+    with tenant_scope(1), permission_scope(NS(id=2, is_active=True)):
+        with pytest.raises(yandex_oauth.YandexOAuthError, match="write_not_configured"):
+            await yandex_oauth.start_yandex_oauth(**OWNER, session_id="browser", change=change)
+    assert not store.rows

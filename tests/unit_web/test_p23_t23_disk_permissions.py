@@ -81,3 +81,36 @@ def test_settings_browse_and_selection_use_same_consent_choice(width, theme):
         page.keyboard.press("Enter")
         assert page.locator("[name=choices]").evaluate("field => JSON.parse(field.value)[0].access") == "read_write"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_unconfigured_write_is_hidden_and_explained_on_all_three_surfaces():
+    from bs4 import BeautifulSoup
+
+    settings = (
+        environment()
+        .get_template("web/_yandex_disk_connections.html")
+        .render(
+            card={"platform": "yandex_disk"},
+            settings_dialog=True,
+            workspace_connection_rows=[
+                dict(
+                    id=7,
+                    label="work",
+                    root_access="read",
+                    policy_revision="revision",
+                    is_active=True,
+                    state="verified",
+                    provider_id="yandex_disk",
+                )
+            ],
+            workspace_connection_write=True,
+            yandex_oauth_configured=True,
+            yandex_browse_csrf="csrf",
+            csrf="csrf",
+        )
+    )
+    for html in (settings, browse(), picker()):
+        doc = BeautifulSoup(html, "html.parser")
+        assert not doc.select('[data-popover-option="read_write"]')
+        assert "Для записи нужно отдельное подключение Яндекса" in doc.get_text()
+        assert doc.select('[data-popover-option="read"]')

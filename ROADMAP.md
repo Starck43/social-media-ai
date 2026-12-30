@@ -40,7 +40,7 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 ### Priority P3
 
-- [P23-T16](docs/tasks/p23-t16.md) Visual process editor — **IN_PROGRESS** · Codex + Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P3` · `C5` · W6 · UI · needs T14
+- [P23-T16](docs/tasks/p23-t16.md) Visual process editor — **READY** · Codex + Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P3` · `C5` · W6 · UI · needs T14
 
 ## Deferred by explicit owner decision
 

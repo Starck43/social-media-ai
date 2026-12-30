@@ -26,7 +26,6 @@ No open items.
 
 ### Priority P2
 
-- [P23-T23](docs/tasks/p23-t23.md) Yandex Disk folder permissions and explicit OAuth upgrades — **READY** · Astra · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P23-T18](docs/tasks/p23-t18.md) Account portrait upload (image/SVG) and Google/Yandex OAuth sign-in/registration — **READY** · AI Studio · — · `P2` · `C3`
 
 **[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T14 and T16 are accepted. T15 awaits live read validation and provider safeguards.
@@ -102,6 +101,7 @@ No open items.
 * [P23-T17](docs/audit/p23/p23-t17.md) — verify Google sign-in, Gmail and Calendar against configured web clients and actual consent before activation.
 * [P23-T20](docs/audit/p23/p23-t20.md#live-provider-check) — verify live Yandex Disk grant renewal with fresh owner consent before relying on automatic renewal.
 * [P23-T21](docs/audit/p23/p23-t21.md#live-provider-check) — the owner confirmed live Yandex Disk read-only consent and the folder picker succeeded. Register separate Yandex sign-in, Calendar and Mail clients with their callbacks before enabling those flows.
+* [P23-T23](docs/audit/p23/p23-t23.md) — verify live dual-client consent and renewal before enabling Disk writes. Track existing Gmail and Mail.ru unified dialog test failures separately.
 * [P23-T22](docs/audit/p23/p23-t22.md#live-provider-check) — before relying on automatic renewal for a multi-folder Disk grant, verify shared rotation and workspace disconnect with a separately authorized provider account. Use a separately authorized VK account for a live disconnect check.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.

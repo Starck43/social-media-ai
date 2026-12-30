@@ -316,7 +316,11 @@ async def test_resolve_token_auto_refreshes_expired_user_token(
     assert token == "fresh-access"
 
 
-async def test_settings_disconnect_removes_only_personal_vk_credentials(credentials_key, owner_user, clean_vault):
+async def test_settings_disconnect_removes_only_personal_vk_credentials(
+    credentials_key, owner_user, clean_vault, bootstrap_tenant_id, monkeypatch
+):
+    import asyncio
+
     import httpx
     from bs4 import BeautifulSoup
 
@@ -348,7 +352,31 @@ async def test_settings_disconnect_removes_only_personal_vk_credentials(credenti
         csrf = form.select_one('[name="_csrf"]')["value"]
         assert (await client.post(action, data={"_csrf": "bad"})).status_code == 403
         assert len(await user_credentials.filter(user_id=owner_user.id)) == 3
-        assert (await client.post(action, data={"_csrf": csrf}, headers=headers)).status_code == 302
+        monkeypatch.setattr(settings, "VK_APP_ID", "123456")
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def exchange(payload):
+            assert payload["code_verifier"] == "test-verifier"
+            started.set()
+            await release.wait()
+            return {"access_token": "late-grant", "user_id": 42}
+
+        monkeypatch.setattr(vk_oauth, "_post_form", exchange)
+        state = generate_state()
+        await vk_oauth._store_pending(
+            user_id=owner_user.id, tenant_id=bootstrap_tenant_id, state=state, verifier="test-verifier"
+        )
+        callback = asyncio.create_task(vk_oauth.complete_authorization("synthetic-code", state))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            assert not await _pending_row(state)
+            result = await asyncio.wait_for(client.post(action, data={"_csrf": csrf}, headers=headers), timeout=5)
+            assert result.status_code == 302
+        finally:
+            release.set()
+            await asyncio.gather(callback, return_exceptions=True)
+        with pytest.raises(vk_oauth.OAuthStateExpired):
+            callback.result()
         assert [row.id for row in await user_credentials.filter(user_id=owner_user.id)] == [kept.id]
         after = await client.get("/web/settings?tab=connections", headers=headers)
         assert after.status_code == 200 and action not in after.text

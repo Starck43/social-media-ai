@@ -42,14 +42,18 @@ def test_vk_login_is_oauth_only_and_personal_disconnect_is_visible_in_settings(s
             NS(id=14, kind="user_token", label="fictional-private-label", is_active=True),
             NS(id=15, kind="oauth_pending", label="fictional-state", is_active=True),
         ]
-    html = environment().get_template("web/_source_connect_card.html").render(
-        **ctx,
-        card=card,
-        source_connect="vk",
-        settings_dialog=settings,
-        service_state=step,
-        vk_history_workspace=7,
-        vk_history_active=linked,
+    html = (
+        environment()
+        .get_template("web/_source_connect_card.html")
+        .render(
+            **ctx,
+            card=card,
+            source_connect="vk",
+            settings_dialog=settings,
+            service_state=step,
+            vk_history_workspace=7,
+            vk_history_active=linked,
+        )
     )
     doc = BeautifulSoup(html, "html.parser")
     assert not doc.select('input[type="password"], input[name="secret"], form[action="/web/settings/credentials"]')
@@ -75,23 +79,31 @@ def test_vk_login_is_oauth_only_and_personal_disconnect_is_visible_in_settings(s
     assert bool(doc.select_one('form[action="/settings/vk-history/enable"]')) == (state != "reauth")
 
 
-def test_plan_denial_keeps_only_existing_history_opt_out():
+def test_plan_denial_keeps_personal_disconnect_and_existing_history_opt_out():
     ctx = settings_context(vk_plan_allowed=False)
     card = ctx["connections"][0]
+    card["status"].state = "unavailable"
     card["rows"] = [NS(id=16, kind="user_token", label="fictional-private-label", is_active=True)]
-    html = environment().get_template("web/_source_connect_card.html").render(
-        **ctx,
-        card=card,
-        source_connect="vk",
-        settings_dialog=True,
-        service_state="unavailable",
-        vk_history_workspace=7,
-        vk_history_active=True,
+    html = (
+        environment()
+        .get_template("web/_source_connect_card.html")
+        .render(
+            **ctx,
+            card=card,
+            source_connect="vk",
+            settings_dialog=True,
+            service_state="unavailable",
+            vk_history_workspace=7,
+            vk_history_active=True,
+        )
     )
     doc = BeautifulSoup(html, "html.parser")
     assert doc.select_one('[data-plan-gated="vk"]')
     assert not doc.select("[data-vk-connect], input[type=password]")
-    assert [form["action"] for form in doc.select("form")] == ["/settings/vk-history/disable"]
+    assert [form["action"] for form in doc.select("form")] == [
+        "/connections/vk/disconnect",
+        "/settings/vk-history/disable",
+    ]
 
 
 @pytest.mark.parametrize(("width", "theme"), [(390, "dark"), (1440, "light")])
@@ -157,6 +169,16 @@ async def test_vk_disconnect_rejects_changed_context_and_deletes_only_own_keys_a
         session={},
         form=AsyncMock(return_value={}),
     )
+    from contextlib import asynccontextmanager
+
+    session = object()
+
+    @asynccontextmanager
+    async def lock_owner(*, user_id):
+        assert user_id == 101
+        yield session
+
+    monkeypatch.setattr(user_credentials, "locked_vk_owner", lock_owner)
     read = AsyncMock(side_effect=AssertionError("Disconnect must not fetch secret-bearing rows"))
     delete = AsyncMock(return_value=2)
     monkeypatch.setattr(user_credentials, "filter", read)
@@ -175,4 +197,6 @@ async def test_vk_disconnect_rejects_changed_context_and_deletes_only_own_keys_a
     result = await connection_disconnect(request, "vk")
     assert result.status_code == 302 and result.headers["location"] == "/settings?tab=connections"
     read.assert_not_awaited()
-    delete.assert_awaited_once_with(user_id=101, platform="vk", kind__in=("user_token", "oauth_pending"))
+    delete.assert_awaited_once_with(
+        session=session, user_id=101, platform="vk", kind__in=("user_token", "oauth_pending")
+    )

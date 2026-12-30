@@ -189,7 +189,10 @@ async def connection_disconnect(request: Request, platform: str):
 
         # The vault is personal across workspaces. Remove the owner's keys and
         # abandoned authorizations together without loading any secret columns.
-        removed = await user_credentials.delete(user_id=user_id, platform="vk", kind__in=(spec.kind, "oauth_pending"))
+        async with user_credentials.locked_vk_owner(user_id=user_id) as session:
+            removed = await user_credentials.delete(
+                session=session, user_id=user_id, platform="vk", kind__in=(spec.kind, "oauth_pending")
+            )
     else:
         removed = 0
         for row in await user_credentials.filter(user_id=user_id, platform=platform, kind=spec.kind):

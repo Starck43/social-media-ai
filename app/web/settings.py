@@ -620,6 +620,13 @@ async def settings_page(request: Request):
                 from app.admin.csrf import issue_token
 
                 card["vk_disconnect_csrf"] = issue_token(request)
+                # Product entitlements gate use and login, never personal revocation.
+                card["vk_personal_access"] = getattr(statuses.get("vk"), "state", "") in {
+                    "connected",
+                    "renewable",
+                    "renewal_unverified",
+                    "reauth",
+                }
             if settings_dialog and platform == "yandex_disk" and can_configure:
                 from app.models.managers.workspace_connection_manager import yandex_service_revision
 

@@ -34,7 +34,7 @@
     {% else %}
     <p class="text-xs ui-muted" role="status">Подключение Яндекс Диска временно недоступно. Обратитесь к администратору.</p>
     {% endif %}
-    {% if active_folders %}
+    {% if active_folders and yandex_service_revision|default('') %}
     <form method="post" action="/web/settings/yandex-connections/disconnect"
           data-confirm-title="Отключить Яндекс Диск?" data-confirm-label="Отключить"
           data-confirm="Все ваши папки Яндекс Диска в этом пространстве станут недоступны задачам. Файлы на Диске сохранятся. Для подключения потребуется снова войти через Яндекс ID.">

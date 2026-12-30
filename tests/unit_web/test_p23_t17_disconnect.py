@@ -64,6 +64,11 @@ def test_disable_is_scoped_to_settings_and_current_permissions():
     assert source.select_one("details:not([open])")
     assert ctx["workspace_connection_rows"][0]["working_folder"] not in source.get_text()
     assert "Annual" not in env.get_template("web/settings.html").render(**ctx)
+    revision = ctx.pop("yandex_service_revision")
+    incomplete = BeautifulSoup(fragment(env, ctx), "html.parser")
+    assert incomplete.select_one('form[action$="/disconnect"]') is None
+    assert incomplete.select_one('form[action$="/17/disable"]')
+    ctx["yandex_service_revision"] = revision
     ctx["workspace_connection_write"] = False
     viewer = BeautifulSoup(fragment(env, ctx), "html.parser")
     assert "disk:/Projects/<Annual>" in viewer.get_text()

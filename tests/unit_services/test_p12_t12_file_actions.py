@@ -197,10 +197,13 @@ def test_one_storage_hop_uses_fresh_request_without_credentials(host, authority)
     assert calls == [api, api, host, _STORAGE_HOST, api]
     assert all(w.closed for w in writers)
     assert all(b"Authorization: OAuth SYNTHETIC\r\n" in writers[i].request for i in (0, 1, 2, 4))
-    assert writers[3].request == (
-        f"GET {_STORAGE_TARGET} HTTP/1.1\r\nHost: {_STORAGE_HOST}\r\n"
-        "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
-    ).encode()
+    assert (
+        writers[3].request
+        == (
+            f"GET {_STORAGE_TARGET} HTTP/1.1\r\nHost: {_STORAGE_HOST}\r\n"
+            "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        ).encode()
+    )
 
 
 @pytest.mark.parametrize(
@@ -279,7 +282,9 @@ def test_original_download_shares_one_budget_across_storage_hop(monkeypatch):
 
     monkeypatch.setattr(asyncio, "timeout", record_timeout)
     manager = SimpleNamespace(authorize=AsyncMock(return_value=access()))
-    client, calls, writers = stream_client(body=response(b"", 302, location_header()), storage=response(b"hello\nworld"))
+    client, calls, writers = stream_client(
+        body=response(b"", 302, location_header()), storage=response(b"hello\nworld")
+    )
     result = run(FileContentService(manager, client=client).original(**SCOPE))
     assert result.payload == b"hello\nworld" and calls[3] == _STORAGE_HOST
     assert manager.authorize.await_count == 2 and all(w.closed for w in writers)

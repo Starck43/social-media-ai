@@ -27,6 +27,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 17. [P23-T17](../audit/p23/p23-t17.md) — DONE 2026-12-30. Google localhost, folder selection and disconnection, shared logo (56b6d045c).
 19. [P23-T19](../audit/p23/p23-t19.md) — DONE 2026-12-30. Isolated Yandex competing creation preserved the first file (50e049556).
 20. [P23-T20](../audit/p23/p23-t20.md) — DONE 2026-12-30. Encrypted read-only Yandex Disk grant renewal and a separate folder selection deadline (989097f3d).
+21. [P23-T21](../audit/p23/p23-t21.md) — DONE 2026-12-30. Isolated Yandex Disk device grants, safe consent recovery and callback log privacy (387975e6d).
 
 ## First wave handoff
 

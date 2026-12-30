@@ -33,7 +33,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 23. [P23-T23](../audit/p23/p23-t23.md) — DONE 2026-12-30. Separate per-folder Disk write consent (013a435d0).
 24. [P23-T24](../audit/p23/p23-t24.md) — DONE 2026-12-30. Unified connector dialog regression checks (c6907b507).
 
-25. [P23-T25](../tasks/p23-t25.md) — Confirmed Yandex Disk text creation for eligible task runs.
+25. [P23-T25](../audit/p23/p23-t25.md) — DONE 2026-12-30. Yandex Disk file confirmation UI (afab0025d). Live activation pending.
 
 ## First wave handoff
 

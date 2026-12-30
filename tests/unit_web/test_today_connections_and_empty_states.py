@@ -126,6 +126,16 @@ async def test_today_connections_surfaces_only_broken_configured_services_with_1
                     last_error_code="token_revoked",
                     updated_at=None,
                 ),
+                NS(
+                    tenant_id=7,
+                    id=14,
+                    provider_id="yandex_mail",
+                    platform="email",
+                    label="Яндекс Почта",
+                    state="reauth",
+                    last_error_code="token_revoked",
+                    updated_at=None,
+                ),
             ]
 
         async def digest_runs(self, *_a, **_k):
@@ -145,9 +155,9 @@ async def test_today_connections_surfaces_only_broken_configured_services_with_1
 
     items = snap["by_key"]["attention"]["items"]
     platforms = [it.get("connect_platform") for it in items]
-    # Broken VK + broken Google Calendar + broken Yandex Disk are shown;
+    # Broken VK + broken Google Calendar + broken Yandex Disk and Mail are shown;
     # missing Telegram, runtime_disabled MAX, healthy Slack are excluded.
-    assert platforms == ["vk", "google_calendar", "yandex_disk"]
+    assert platforms == ["vk", "google_calendar", "yandex_disk", "email"]
     assert items[0]["connect_state"] == "renew"
     assert items[1]["connect_state"] == "renew"
 
@@ -160,11 +170,12 @@ async def test_today_connections_surfaces_only_broken_configured_services_with_1
     buttons = section.select('button[data-dialog-open="source-connect-dialog"][data-source-connect]')
     assert [button["data-source-connect"] for button in buttons] == platforms
     disabled = _templates().get_template("web/dashboard.html").render(
-        **_dashboard_context(perms, snap), unconfigured_connectors=platforms
+        **_dashboard_context(perms, snap),
+        unconfigured_connectors=["vk", "google_calendar", "yandex_disk", "yandex_mail"],
     )
     hidden = BeautifulSoup(disabled, "html.parser")
     assert not hidden.select("#today-attention [data-source-connect], button[data-search-renew]")
-    assert len(hidden.select('#today-attention a.today-connection-btn[href="/web/settings?tab=connections"]')) == 3
+    assert len(hidden.select('#today-attention a.today-connection-btn[href="/web/settings?tab=connections"]')) == 4
     assert len(dom.select("dialog#source-connect-dialog")) == 1
     assert len(dom.select('script[src$="/source-connect.js"]')) == 1
 

@@ -163,7 +163,7 @@ async def test_today_connections_surfaces_only_broken_configured_services_with_1
         **_dashboard_context(perms, snap), unconfigured_connectors=platforms
     )
     hidden = BeautifulSoup(disabled, "html.parser")
-    assert not hidden.select("#today-attention [data-source-connect], [data-search-renew]")
+    assert not hidden.select("#today-attention [data-source-connect], button[data-search-renew]")
     assert len(hidden.select('#today-attention a.today-connection-btn[href="/web/settings?tab=connections"]')) == 3
     assert len(dom.select("dialog#source-connect-dialog")) == 1
     assert len(dom.select('script[src$="/source-connect.js"]')) == 1

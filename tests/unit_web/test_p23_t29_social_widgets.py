@@ -132,3 +132,32 @@ def test_yandex_widget_uses_code_and_pkce_without_exposing_verifier(google_widge
     assert params["redirect_uri"] == "https://testserver/web/auth/oauth/yandex/callback"
     assert params["scope"] == "login:email login:info login:avatar" and pending.widget
     assert pending.code_verifier not in str(config) and "yandex-test-secret" not in str(config)
+
+
+@pytest.mark.parametrize("declared", ["20481", None, "8"], ids=["declared", "streamed", "understated"])
+async def test_google_credential_stops_oversized_body_before_parsing(declared):
+    import httpx
+    from fastapi import FastAPI
+    from starlette.middleware.sessions import SessionMiddleware
+
+    from app.web.auth import router
+
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="synthetic-session")
+    app.include_router(router, prefix="/web")
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if declared is not None:
+        headers["Content-Length"] = declared
+
+    async def body():
+        if declared == "20481":
+            pytest.fail("declared oversized form was read")
+        yield b"credential=" + b"a" * (10240 - len(b"credential="))
+        yield b"b" * 10241
+        pytest.fail("continued reading past the credential form limit")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://testserver") as client:
+        response = await client.post("/web/auth/oauth/google/credential", headers=headers, content=body())
+    assert response.status_code == 413 and not response.content
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"

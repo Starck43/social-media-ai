@@ -208,7 +208,7 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
                         connector.locator("[name=calendar_id]").fill("/calendars/owner@example.org/work/")
                 connector.locator("[value=read_write]").check()
                 connector.locator("[name=write_consent]").press("Space")
-                submit = connector.locator("button.settings-connector-btn--primary").last
+                submit = connector.locator("button.ui-button-primary").last
                 if provider == "google_calendar":
                     with page.context.expect_page() as external:
                         submit.press("Enter")

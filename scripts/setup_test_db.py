@@ -553,20 +553,30 @@ async def _seed_permissions() -> None:
 
 
 def _capability_registry():
-    """Preserve the two capability-only identities from historical 0156."""
-    return (
-        ("onec.data", "onecdata", "onec_data", ("VIEW", "EXPORT")),
-        ("onec.command", "oneccommand", "onec_command", ("CREATE", "CONFIGURE")),
+    """Select the catalog identities that do not require a physical table."""
+    from app.core.access_catalog import RESOURCES
+
+    keys = {"onec.data", "onec.command", "scheduling.task"}
+    return tuple(
+        (
+            resource.key,
+            resource.model_name,
+            resource.table_name,
+            tuple(sorted(action.name for action in resource.actions)),
+        )
+        for resource in RESOURCES
+        if resource.key in keys
     )
 
 
 def _seed_capability_resources(conn) -> None:
-    """Restore catalogue rows whose table name is a contract, not a physical table.
+    """Restore catalog rows whose table name is a contract, not a physical table.
 
-    Migration 0156 inserts them once; ``--reset`` truncates ``model_types`` and
-    the ordinary registration path skips every resource whose table is absent, so
-    without this step the schema loses ``onec.data``/``onec.command`` and
-    ``tests/conftest.py`` refuses it. Additive and idempotent.
+    The 1C capabilities come from historical 0156. T101 retired the task table
+    without retiring the scheduling.task permission identity. Physical-table
+    registration skips all three after ``--reset`` or a fresh test-schema seed.
+    Restore only these declared references; do not create legacy tables or
+    models. Additive and idempotent, including partially populated permissions.
     """
     from sqlalchemy import select
 
@@ -582,7 +592,7 @@ def _seed_capability_resources(conn) -> None:
                     resource_key=key,
                     model_name=model_name,
                     table_name=table_name,
-                    description="OneC workspace capability",
+                    description="Registered platform resource",
                     is_managed=True,
                 )
                 .returning(ModelType.id)

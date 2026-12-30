@@ -101,8 +101,8 @@ def test_plan_denial_keeps_personal_disconnect_and_existing_history_opt_out():
     assert doc.select_one('[data-plan-gated="vk"]')
     assert not doc.select("[data-vk-connect], input[type=password]")
     assert [form["action"] for form in doc.select("form")] == [
-        "/connections/vk/disconnect",
         "/settings/vk-history/disable",
+        "/connections/vk/disconnect",
     ]
 
 

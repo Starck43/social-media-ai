@@ -67,19 +67,24 @@ def test_mail_forms_are_catalog_driven_and_do_not_render_secrets():
         )
         doc = BeautifulSoup(result, "html.parser")
         forms = doc.select("form[action='/web/settings/workspace-connections']")
+        assert MARKER not in result and MARKER not in str(page)
+        assert not doc.select('[name="imap_host"], [name="secret"], [name="tenant_id"]')
+        if pid == "gmail":
+            # Gmail is Google Account OAuth only; password/IMAP forms are never rendered.
+            assert not forms and not doc.select("input[type=password]")
+            assert "Google" in result
+            continue
         assert forms
         assert {f.select_one("[name=provider_id]")["value"] for f in forms} == {pid}
         for field in card["provider_forms"][0].methods[0].fields:
             assert doc.find(id=f"mail-{pid}-{field.name}")
         assert doc.select_one("input[type=password]") and doc.select_one("[name=account_login]")
-        assert MARKER not in result and MARKER not in str(page)
         assert "Отправка писем выключена" in result
-        assert not doc.select('[name="imap_host"], [name="secret"], [name="tenant_id"]')
         assert ("Проверить вход по IMAP" in result) is (pid == "mailru_mail")
     combined = env.get_template("web/_source_connect_card.html").render(
         **ctx, card=raw, source_connect="email", service_state="saved"
     )
-    assert {p.id for p in WORKSPACE_PROVIDERS} == {
+    assert {p.id for p in WORKSPACE_PROVIDERS if p.id != "gmail"} == {
         element["data-provider"] for element in BeautifulSoup(combined, "html.parser").select("[data-provider]")
     }
 

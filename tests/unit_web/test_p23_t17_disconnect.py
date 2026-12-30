@@ -239,7 +239,7 @@ def test_google_disconnect_is_visible_even_if_reconnect_is_unavailable():
         )
     )
     form = BeautifulSoup(html, "html.parser").select_one('form[action="/settings/oauth/gmail/disconnect"]')
-    assert form.find_parent("details").has_attr("open")
+    assert form is not None and not form.find_parent("details")
     assert form.select_one('[name="_csrf"]')["value"] == "scoped"
 
 

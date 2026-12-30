@@ -386,3 +386,116 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     .disk-folder .work-picker { display: inline-flex; }
     .disk-folder .shell-popover-panel { left: 0; right: auto; }
 }
+
+/* Unified connector dialog rhythm (modeled on Yandex Disk + UI_STYLE_GUIDE.md) */
+.connector-summary strong,
+.connector-row-title,
+.connector-row-actions,
+.connector-actions-inline {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+}
+.connector-summary strong {
+    font-size: 1rem;
+    color: var(--color-text);
+}
+.connector-summary strong svg {
+    color: var(--color-success);
+    flex: none;
+}
+.connector-summary p {
+    margin-top: .35rem;
+}
+.connector-items {
+    display: grid;
+    gap: .25rem;
+    padding-top: .5rem;
+    border-top: 1px solid var(--color-border);
+}
+.connector-row {
+    display: grid;
+    gap: .45rem;
+    padding-block: .5rem;
+    font-size: .85rem;
+}
+.connector-row + .connector-row {
+    border-top: 1px solid var(--color-border);
+}
+.connector-row-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .35rem .6rem;
+}
+.connector-row-title {
+    min-width: 0;
+    font-weight: 600;
+    color: var(--color-text);
+}
+.connector-row-title svg {
+    color: var(--ui-accent);
+    flex: none;
+}
+.connector-row-title bdi,
+.connector-row-title span {
+    overflow-wrap: anywhere;
+}
+.connector-row-meta {
+    font-size: .78rem;
+    color: var(--color-text-secondary);
+}
+.connector-row-actions,
+.connector-actions-inline {
+    flex-wrap: wrap;
+    gap: .35rem .5rem;
+}
+.connector-field {
+    display: grid;
+    gap: .3rem;
+    font-size: .8rem;
+    font-weight: 500;
+    color: var(--color-text);
+}
+.connector-field-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .25rem .6rem;
+}
+.connector-field-link {
+    font-size: .75rem;
+    font-weight: 500;
+    color: var(--ui-accent);
+    text-decoration: none;
+}
+.connector-field-link:hover {
+    text-decoration: underline;
+}
+.connector-choice-group {
+    display: grid;
+    gap: .4rem;
+    border: 0;
+    padding: 0;
+    margin: 0;
+}
+.connector-choice-group legend {
+    font-size: .8rem;
+    font-weight: 500;
+    color: var(--color-text);
+    margin-bottom: .25rem;
+}
+.connector-danger-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem .6rem;
+    padding-top: .75rem;
+    border-top: 1px solid var(--color-border);
+}
+.connector-row-danger {
+    padding-top: .35rem;
+    border-top: 1px solid var(--color-border);
+}

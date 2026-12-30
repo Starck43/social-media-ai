@@ -718,10 +718,8 @@ def test_sources_sidebar_and_in_place_dialog_cards_render_cleanly(platform):
         assert 'name="connection_id" value="71"' in dialog_html
     elif platform == "yandex_calendar":
         assert 'formaction="/web/settings/calendar-connections/yandex/discover"' in dialog_html
-        assert (
-            '<option value="/calendars/alice@yandex.ru/events-1/">Рабочий (/calendars/alice@yandex.ru/events-1/)</option>'
-            in dialog_html
-        )
+        assert 'data-popover-option="/calendars/alice@yandex.ru/events-1/"' in dialog_html
+        assert "Рабочий (/calendars/alice@yandex.ru/events-1/)" in dialog_html
 
     # Slack in "saved" state (without transport) MUST NOT claim "Сервис подключён"
     if platform == "slack":

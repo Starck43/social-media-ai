@@ -20,7 +20,7 @@ expand_mail_cards = runpy.run_path(str(ROOT / "app/web/settings_connector_cards.
 @pytest.mark.parametrize("width", [390, 1440])
 def test_mail_tiles_and_scoped_result(width, theme):
     ctx = settings_context(attention=False)
-    actors = ("gmail", "mailru_mail")
+    actors = ("yandex_mail", "mailru_mail")
     rows = [
         dict(
             id=index,
@@ -28,8 +28,8 @@ def test_mail_tiles_and_scoped_result(width, theme):
             provider_label="Fixture",
             label=f"Account-{provider}",
             account_login=f"{provider}@example.test",
-            state="unverified" if provider == "gmail" else "verified",
-            state_label="Сохранено" if provider == "gmail" else "Проверено",
+            state="unverified" if provider == "yandex_mail" else "verified",
+            state_label="Сохранено" if provider == "yandex_mail" else "Проверено",
             auth_method="app_password",
             is_active=True,
             checked_at=None,
@@ -61,7 +61,7 @@ def test_mail_tiles_and_scoped_result(width, theme):
         if url.path.startswith("/static/") and (ROOT / "app" / url.path[1:]).is_file():
             return route.fulfill(path=ROOT / "app" / url.path[1:])
         if url.path == "/web/settings/workspace-connections/1/check":
-            assert req.method == "POST" and req.headers["x-source-connect"] == "gmail"
+            assert req.method == "POST" and req.headers["x-source-connect"] == "yandex_mail"
             assert set(parse_qs(req.post_data)) == {"_csrf"}
             rows[0].update(state="verified", state_label="Проверено")
             return route.fulfill(status=303, headers={"Location": "/web/settings?tab=connections#conn-ws-email"})
@@ -107,7 +107,9 @@ def test_mail_tiles_and_scoped_result(width, theme):
             """el => {const s=getComputedStyle(el); return s.padding==='0px' && s.borderTopWidth==='0px' &&
                 s.boxShadow==='none' && el.getBoundingClientRect().width > 10;}"""
         )
-        expect(gmail.locator("[data-connector-attention-action]")).to_be_visible()
+        yandex_card = page.locator("#conn-ws-yandex_mail")
+        expect(yandex_card.locator("[data-connector-attention-action]")).to_be_visible()
+        expect(gmail.locator(".settings-connector-pill")).to_contain_text("Не подключён")
         expect(mailru.locator(".settings-connector-pill")).to_contain_text("Подключено")
         for alias in ("conn-ws-email", "add-email-account"):
             page.evaluate("hash => {location.hash=hash}", alias)
@@ -124,16 +126,6 @@ def test_mail_tiles_and_scoped_result(width, theme):
         page.keyboard.press("Escape")
         expect(custom.get_by_role("button")).to_be_focused()
 
-        yandex = page.locator("#conn-ws-yandex_mail [data-source-connect]")
-        yandex.press("Enter")
-        expect(dialog.locator("[data-connector-platform=yandex_mail]")).to_be_visible()
-        expect(dialog.locator("input[type=password]")).to_be_visible()
-        primary = dialog.get_by_role("button", name="Сохранить подключение")
-        assert primary.bounding_box()["width"] < dialog.bounding_box()["width"] - 95
-        mockup(page, width, theme, "yandex-mail")
-        page.keyboard.press("Escape")
-        expect(yandex).to_be_focused()
-
         override["provider"] = "mailru_mail"
         gmail.get_by_role("button").press("Enter")
         expect(dialog).to_contain_text("Сервис недоступен")
@@ -142,16 +134,27 @@ def test_mail_tiles_and_scoped_result(width, theme):
         override.clear()
 
         gmail.get_by_role("button").press("Enter")
-        expect(dialog).to_contain_text("Account-gmail")
+        expect(dialog.locator("input[type=password]")).to_have_count(0)
         expect(dialog.locator('a[href*="accounts.google.com/o/oauth2"]')).to_have_count(0)
-        expect(dialog).not_to_contain_text("Account-mailru")
-        dialog.get_by_role("button", name="Проверить вход по IMAP").click()
-        expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
         page.keyboard.press("Escape")
-        expect(gmail.locator(".settings-connector-pill")).to_contain_text("Подключено")
+        expect(gmail.locator("[data-source-connect]")).to_be_focused()
+
+        yandex = yandex_card.locator("[data-source-connect]")
+        yandex.press("Enter")
+        expect(dialog.locator("[data-connector-platform=yandex_mail]")).to_be_visible()
+        expect(dialog).to_contain_text("Account-yandex_mail")
+        expect(dialog).not_to_contain_text("Account-mailru")
+        expect(dialog.locator("input[type=password]")).to_be_visible()
+        primary = dialog.get_by_role("button", name="Сохранить подключение")
+        assert primary.bounding_box()["width"] < dialog.bounding_box()["width"] - 95
+        mockup(page, width, theme, "yandex-mail")
+        dialog.get_by_role("button", name="Проверить вход по IMAP").click()
+        expect(dialog.get_by_text("Яндекс Почта подключена")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(yandex_card.locator(".settings-connector-pill")).to_contain_text("Подключено")
         expect(page.locator("[data-connectors-attention]")).to_be_hidden()
-        expect(gmail.get_by_role("button")).to_be_focused()
+        expect(yandex).to_be_focused()
         expect(mailru.locator(".settings-connector-pill")).to_contain_text("Подключено")
-        assert requests == ["custom_mail", "yandex_mail", "gmail", "gmail", "gmail"]
+        assert requests == ["custom_mail", "gmail", "gmail", "yandex_mail", "yandex_mail"]
         assert page.url == URL + "#add-email-account"
         browser.close()

@@ -93,3 +93,18 @@ def safe_effect_preview(raw) -> dict | None:
             return None
         result[name] = value
     return result
+
+
+def disk_create_confirmation(intent, *, supplied=None):
+    """Sign only the exact opaque intent. Never serialize a path, credential or body."""
+    from itsdangerous import BadData, URLSafeTimedSerializer
+
+    signer = URLSafeTimedSerializer(settings.SECRET_KEY, salt="yandex-create-v1")
+    if supplied is None:
+        return signer.dumps(intent)
+    try:
+        if isinstance(supplied, str) and len(supplied) <= 512 and signer.loads(supplied, max_age=300) == intent:
+            return
+    except BadData:
+        pass
+    raise PermissionError("disk_create_preview_required")

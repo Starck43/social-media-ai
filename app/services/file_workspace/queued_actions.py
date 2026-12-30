@@ -38,6 +38,7 @@ from app.services.file_workspace.catalog_scan import (
     resume_catalog_scan,
     start_catalog_scan,
 )
+from app.services.file_workspace.disk_create import DiskCreateRequest, DiskCreateService
 from app.services.file_workspace.file_content import FileContentService
 
 FILE_WORKSPACE_JOB_TYPE = "file_workspace.action"
@@ -566,6 +567,8 @@ async def execute_file_workspace_action(
 __all__ = [
     "DEFAULT_ACTION_ATTEMPTS",
     "DISABLED_MUTATION_ACTIONS",
+    "DiskCreateRequest",
+    "disk_create",
     "FILE_WORKSPACE_JOB_TYPE",
     "FileWorkspaceActionError",
     "FileWorkspaceBudgetError",
@@ -581,3 +584,8 @@ __all__ = [
     "execute_file_workspace_action",
     "validate_file_workspace_action_payload",
 ]
+
+
+# Deliberately separate from Job payloads, retries and generic mutation names.
+# A trusted caller must present the preview and obtain explicit owner confirmation.
+disk_create = DiskCreateService()

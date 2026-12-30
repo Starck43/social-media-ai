@@ -350,3 +350,54 @@ async def run_synthetic_effect(claim):
     if not isinstance(receipt, str) or receipt != key:
         raise ExecutionPlanError("task_step_outcome_requires_review")
     await _advance(claim, key, position=0, settle=True)
+
+
+async def disk_create_receipt(session, run, job, key, intent, *, start=False):
+    """The caller holds the owner, run and connection locks. Never resume a PUT."""
+    row = await session.scalar(
+        select(TaskEffectReceipt)
+        .where(TaskEffectReceipt.tenant_id == run.tenant_id, TaskEffectReceipt.effect_key == key)
+        .with_for_update()
+    )
+    if start:
+        if row is not None:
+            raise PermissionError("disk_create_already_claimed")
+        now = await _effect_now(session)
+        row = TaskEffectReceipt(
+            tenant_id=run.tenant_id,
+            task_id=run.task_id,
+            run_id=run.id,
+            revision=run.revision,
+            principal_id=run.principal_id,
+            job_id=job.id,
+            claim_attempt=job.attempts,
+            claim_started_at=job.started_at,
+            step_name="disk.create",
+            effect_key=key,
+            intent_digest=intent,
+            state="started",
+            reserved_at=now,
+            started_at=now,
+        )
+        session.add(row)
+    elif (
+        row is None
+        or row.intent_digest != intent
+        or row.run_id != run.id
+        or row.task_id != run.task_id
+        or row.revision != run.revision
+        or row.principal_id != run.principal_id
+        or row.job_id != job.id
+        or row.claim_attempt != job.attempts
+        or row.claim_started_at != job.started_at
+    ):
+        raise PermissionError("disk_create_receipt_mismatch")
+    return row
+
+
+async def settle_disk_create(session, receipt, outcome):
+    """Keep the terminal disposition private and distinct from the run's own result."""
+    if receipt.state != "started" or outcome not in {"created", "conflict", "content_verified"}:
+        raise PermissionError("disk_create_receipt_mismatch")
+    receipt.step_name = f"disk.create.{outcome}"
+    receipt.state, receipt.settled_at = "settled", await _effect_now(session)

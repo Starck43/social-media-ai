@@ -158,6 +158,18 @@
   width: min(29rem, calc(100vw - 2rem));
   overflow: hidden;
 }
+/* One action for the portrait and its label, without a second tab stop. */
+.settings-avatar-trigger, .settings-avatar-choice { display: flex; align-items: center; gap: .625rem; }
+.settings-avatar-trigger { position: relative; width: fit-content; max-width: 100%; }
+.settings-avatar-trigger button::after { content: ""; position: absolute; inset: 0; }
+.settings-page .settings-avatar-dialog { box-sizing: border-box; width: min(25rem, calc(100vw - 2rem)); }
+.settings-avatar-file { display: grid; justify-items: start; gap: .375rem; min-width: 0; }
+.settings-avatar-file [role="status"] { margin: 0; overflow-wrap: anywhere; }
+.settings-avatar-dialog [hidden] { display: none; }
+.settings-avatar-dialog [role="alert"]:not([hidden]) { margin: .75rem 0 0; }
+.settings-avatar-dialog .settings-dialog-actions { justify-content: flex-end; }
+.settings-avatar-dialog .settings-dialog-actions form { margin-inline-end: auto; }
+
 .settings-page .settings-plans { width: min(48rem, calc(100vw - 2rem)); }
 .settings-dialog[open] { display: flex; flex-direction: column; }
 .settings-dialog-body {

@@ -712,7 +712,8 @@ Changing the environment key alone makes existing ciphertext unreadable.
 The rotation utility covers all supported stores in a single PostgreSQL
 transaction; it is not an automatic deploy step. Personal authorization bundles
 are rotated once, not copied into each workspace grant; temporary encrypted login
-material is included. Empty disconnected/revoked placeholders are preserved.
+material is included. Encrypted 1C query questions are rewrapped in the same
+transaction; NULL questions and empty disconnected/revoked placeholders are preserved.
 The supported reviewed migration generations and exact store/layout fences are
 defined in `scripts/ops/rotate_credentials_key.py`;
 unknown/future/multiple heads or a store layout that does not match the head are refused rather than silently
@@ -725,7 +726,11 @@ A live dry run or apply needs separate owner approval. Prepare and verify a
 restorable encrypted database backup and retain the old key securely; decide
 backup retention separately because old database pages/backups can contain
 legacy plaintext refresh tokens. Stop **all** application writers and keep them
-stopped through the configuration switch. Supply the current `CREDENTIALS_KEY`
+stopped through the configuration switch. Confirm the actual mounted storage
+roots of every stopped instance (including the application working directory
+and temporary directory if defaults are used). `--attachment-storage-confirmed`
+is a separate mandatory operator assertion for both dry run and apply; do not
+point the utility at an empty substitute directory. Supply the current `CREDENTIALS_KEY`
 and the replacement `P12T14_NEW_CREDENTIALS_KEY` through protected environment
 configuration, not command-line arguments, chat, logs or version control.
 
@@ -734,14 +739,24 @@ following dry run locks the relevant tables and verifies that every stored
 ciphertext can be read using the old key; it makes no changes:
 
 ```bash
-python -m scripts.ops.rotate_credentials_key --target-approved --writers-stopped
+python -m scripts.ops.rotate_credentials_key --target-approved --writers-stopped --attachment-storage-confirmed
 ```
 
 Only after the owner approves apply and the backup and stopped-writer checks:
 
 ```bash
-python -m scripts.ops.rotate_credentials_key --target-approved --writers-stopped --backup-confirmed --apply
+python -m scripts.ops.rotate_credentials_key --target-approved --writers-stopped --attachment-storage-confirmed --backup-confirmed --apply
 ```
+
+The program scans the effective attachment storage without modifying it.
+It refuses retained note attachment rows, any file or orphan in the configured
+shared attachment volume (or the default note, outbox-spool and image-draft roots),
+unreadable or symlinked storage, apart from empty directories and empty spool lock
+files. Drain transient work normally before rotation. Durable note attachments
+require a separately reviewed re-encryption/recovery procedure; never delete them
+to make this command pass. Private-result purge approval does not waive this fence.
+For multiple local storage instances, independently confirm all roots are inspected
+and empty, or do not rotate.
 
 The program fails closed on a missing database guard, old revision, malformed or
 wrong key, empty required secret or unreadable ciphertext. It never prints key,

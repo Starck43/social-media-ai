@@ -188,12 +188,19 @@ def _rotation_stores(conn, schema, old):
         (old.encrypt(b"SYNTHETIC_CONNECTION").decode(),),
     )
     conn.exec_driver_sql(
+        f'CREATE TABLE "{schema}".onec_query_history (id INTEGER PRIMARY KEY, question_encrypted TEXT)'
+    )
+    conn.exec_driver_sql(
+        f'INSERT INTO "{schema}".onec_query_history VALUES (1,%s),(2,NULL)',
+        (old.encrypt(b"SYNTHETIC_QUESTION").decode(),),
+    )
+    conn.exec_driver_sql(
         f'UPDATE "{schema}".llm_providers SET encrypted_api_key=%s WHERE id=1',
         (old.encrypt(b"SYNTHETIC_PROVIDER").decode(),),
     )
 
 
-@pytest.mark.parametrize("revision", ["0153", "0014"])
+@pytest.mark.parametrize("revision", ["0153", "0014", "0015"])
 def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synthetic_schema, caplog, revision):
     conn, schema, migration = synthetic_schema
     migration.upgrade()
@@ -204,15 +211,31 @@ def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synth
     _rotation_stores(conn, schema, old)
     pii = Fernet(Fernet.generate_key())
     pii_columns = {}
-    if revision == "0014":
-        for table, column in (
-            ("task_search_batches", "cursor_encrypted"),
-            ("task_note_attachments", "filename_encrypted"),
-        ):
-            conn.exec_driver_sql(f'CREATE TABLE "{schema}".{table} (id INTEGER PRIMARY KEY, {column} TEXT NOT NULL)')
-            envelope = "pii:v1:" + pii.encrypt(b"SYNTHETIC_PII").decode()
-            conn.exec_driver_sql(f'INSERT INTO "{schema}".{table} VALUES (1,%s)', (envelope,))
-            pii_columns[(table, column)] = envelope
+    if revision in {"0014", "0015"}:
+        conn.exec_driver_sql(
+            f'CREATE TABLE "{schema}".task_note_attachments (id INTEGER PRIMARY KEY, filename_encrypted TEXT)'
+        )
+        table, column = "task_search_batches", "cursor_encrypted"
+        conn.exec_driver_sql(f'CREATE TABLE "{schema}".{table} (id INTEGER PRIMARY KEY, {column} TEXT NOT NULL)')
+        envelope = "pii:v1:" + pii.encrypt(b"SYNTHETIC_PII").decode()
+        conn.exec_driver_sql(f'INSERT INTO "{schema}".{table} VALUES (1,%s)', (envelope,))
+        pii_columns[(table, column)] = envelope
+    avatar_snapshot = None
+    if revision == "0015":
+        conn.exec_driver_sql(f'CREATE TABLE "{schema}".users (id INTEGER PRIMARY KEY)')
+        spec = importlib.util.spec_from_file_location(
+            "_p23t18_avatar", ROOT / "migrations/current/0015_p23t18_user_avatar.py"
+        )
+        avatar_migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(avatar_migration)
+        avatar_migration.upgrade()
+        conn.exec_driver_sql(
+            f'INSERT INTO "{schema}".users (id, avatar_data, avatar_content_type, avatar_etag) VALUES (1,%s,%s,%s)',
+            (b"synthetic-avatar", "image/png", "synthetic-etag"),
+        )
+        avatar_snapshot = conn.exec_driver_sql(
+            f'SELECT avatar_data, avatar_content_type, avatar_etag FROM "{schema}".users WHERE id=1'
+        ).one()
     before = _version(conn, schema)
     counts = rotate_in_transaction(conn, schema=schema, old_key=old_key, new_key=new_key, apply=False)
     assert _version(conn, schema) == before
@@ -225,6 +248,7 @@ def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synth
             "llm_providers",
             "personal_authorizations",
             "telegram_login_attempts",
+            "onec_questions",
         )
     )
     with pytest.raises(RotationError, match="cannot be decrypted"), conn.begin_nested():
@@ -239,6 +263,7 @@ def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synth
         ("llm_providers", "encrypted_api_key"),
         ("personal_connector_authorizations", "secret_encrypted"),
         ("telegram_login_attempts", "secret_encrypted"),
+        ("onec_query_history", "question_encrypted"),
     )
     for table, column in columns:
         identity = "connection_id" if table == "workspace_connection_secrets" else "id"
@@ -251,7 +276,97 @@ def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synth
         after_pii = conn.exec_driver_sql(f'SELECT {column} FROM "{schema}".{table} WHERE id=1').scalar_one()
         assert after_pii == before_pii
         assert pii.decrypt(after_pii.removeprefix("pii:v1:").encode()) == b"SYNTHETIC_PII"
+    assert (
+        conn.exec_driver_sql(f'SELECT question_encrypted FROM "{schema}".onec_query_history WHERE id=2').scalar_one()
+        is None
+    )
+    if avatar_snapshot is not None:
+        assert (
+            conn.exec_driver_sql(
+                f'SELECT avatar_data, avatar_content_type, avatar_etag FROM "{schema}".users WHERE id=1'
+            ).one()
+            == avatar_snapshot
+        )
     assert "SYNTHETIC_" not in caplog.text and old_key not in caplog.text and new_key not in caplog.text
+
+
+@pytest.mark.parametrize("revision", ["0014", "0015"])
+def test_retained_note_metadata_blocks_rotation_without_writes(synthetic_schema, revision):
+    conn, schema, migration = synthetic_schema
+    migration.upgrade()
+    _provider(conn, schema)
+    conn.exec_driver_sql(f'UPDATE "{schema}".alembic_version SET version_num=%s', (revision,))
+    old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    _rotation_stores(conn, schema, Fernet(old_key.encode()))
+    conn.exec_driver_sql(
+        f'CREATE TABLE "{schema}".task_note_attachments (id INTEGER PRIMARY KEY, filename_encrypted TEXT)'
+    )
+    envelope = "pii:v1:" + Fernet(Fernet.generate_key()).encrypt(b"SYNTHETIC_FILENAME").decode()
+    conn.exec_driver_sql(f'INSERT INTO "{schema}".task_note_attachments VALUES (1,%s)', (envelope,))
+    before = conn.exec_driver_sql(
+        f'SELECT encrypted_api_key, credential_version FROM "{schema}".llm_providers WHERE id=1'
+    ).one()
+    before_question = conn.exec_driver_sql(
+        f'SELECT question_encrypted FROM "{schema}".onec_query_history WHERE id=1'
+    ).scalar_one()
+    for apply in (False, True):
+        with pytest.raises(RotationError, match="Retained task note attachments"):
+            rotate_in_transaction(
+                conn, schema=schema, old_key=old_key, new_key=new_key, apply=apply, allow_private_results_purge=True
+            )
+        assert (
+            conn.exec_driver_sql(
+                f'SELECT encrypted_api_key, credential_version FROM "{schema}".llm_providers WHERE id=1'
+            ).one()
+            == before
+        )
+        assert (
+            conn.exec_driver_sql(
+                f'SELECT question_encrypted FROM "{schema}".onec_query_history WHERE id=1'
+            ).scalar_one()
+            == before_question
+        )
+        assert (
+            conn.exec_driver_sql(
+                f'SELECT filename_encrypted FROM "{schema}".task_note_attachments WHERE id=1'
+            ).scalar_one()
+            == envelope
+        )
+
+
+def test_unreadable_onec_history_rolls_back_prior_credential_updates(synthetic_schema):
+    conn, schema, migration = synthetic_schema
+    migration.upgrade()
+    _provider(conn, schema)
+    conn.exec_driver_sql(f"UPDATE \"{schema}\".alembic_version SET version_num='0153'")
+    old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    _rotation_stores(conn, schema, Fernet(old_key.encode()))
+    unrelated = Fernet(Fernet.generate_key()).encrypt(b"SYNTHETIC_OTHER_QUESTION").decode()
+    conn.exec_driver_sql(f'UPDATE "{schema}".onec_query_history SET question_encrypted=%s WHERE id=1', (unrelated,))
+    before = conn.exec_driver_sql(
+        f'SELECT secret_encrypted, refresh_secret_encrypted FROM "{schema}".user_credentials WHERE id=1'
+    ).one()
+    provider_before = conn.exec_driver_sql(
+        f'SELECT encrypted_api_key, credential_version FROM "{schema}".llm_providers WHERE id=1'
+    ).one()
+    with pytest.raises(RotationError, match="cannot be decrypted"), conn.begin_nested():
+        rotate_in_transaction(conn, schema=schema, old_key=old_key, new_key=new_key, apply=True)
+    assert (
+        conn.exec_driver_sql(
+            f'SELECT secret_encrypted, refresh_secret_encrypted FROM "{schema}".user_credentials WHERE id=1'
+        ).one()
+        == before
+    )
+    assert (
+        conn.exec_driver_sql(
+            f'SELECT encrypted_api_key, credential_version FROM "{schema}".llm_providers WHERE id=1'
+        ).one()
+        == provider_before
+    )
+    assert (
+        conn.exec_driver_sql(f'SELECT question_encrypted FROM "{schema}".onec_query_history WHERE id=1').scalar_one()
+        == unrelated
+    )
 
 
 def test_private_rotation_purge_needs_existing_explicit_approval(synthetic_schema):

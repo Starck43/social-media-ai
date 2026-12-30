@@ -463,3 +463,55 @@ async def test_inverse_refuses_populated_shared_profiles(personal_world):
         row = await session.scalar(select(SharedContactProfile).where(SharedContactProfile.ref == ref))
         assert row is not None and row.state == "pending"
         await session.rollback()
+
+
+@pytest.mark.parametrize("operation", ["grant", "confirm"])
+async def test_evidence_writer_locks_imap_connection_before_message(personal_world, operation):
+    from sqlalchemy import text
+
+    world = personal_world
+    seed = await _seed(world)
+    preview = await _call(world, preview_shared_profile, message_id=seed.mid, contact_id=seed.target)
+    existing = await _grant(world, seed, preview["snapshot"]) if operation == "confirm" else None
+
+    async def write_share():
+        if existing is None:
+            return await _grant(world, seed, preview["snapshot"])
+        return await _confirm(world, seed, existing)
+
+    writer = None
+    try:
+        async with async_session_maker.begin() as session:
+            await session.scalar(
+                select(WorkspaceConnection.id).where(WorkspaceConnection.id == seed.connection).with_for_update()
+            )
+            writer = asyncio.create_task(write_share())
+            async with asyncio.timeout(10):
+                while not await session.scalar(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted "
+                        "AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+                    )
+                ):
+                    assert not writer.done()
+                    await asyncio.sleep(0.01)
+            # An IMAP sync can touch this message while holding the connector.
+            # Before the connector-first fix, the writer already locked it.
+            message = await session.scalar(
+                select(UnifiedMessage).where(UnifiedMessage.id == seed.mid).with_for_update(nowait=True)
+            )
+            message.is_hidden = True
+        with pytest.raises(ShareUnavailable):
+            await asyncio.wait_for(writer, timeout=10)
+    finally:
+        if writer is not None:
+            if not writer.done():
+                writer.cancel()
+            await asyncio.gather(writer, return_exceptions=True)
+    async with async_session_maker() as session:
+        refs = (
+            await session.scalars(
+                select(SharedContactProfile.ref).where(SharedContactProfile.contact_id == seed.target)
+            )
+        ).all()
+        assert refs == ([existing] if existing is not None else [])

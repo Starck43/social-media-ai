@@ -177,7 +177,12 @@ def test_real_automation_route_removes_or_replaces_revoked_selection(monkeypatch
     plan = {
         "bindings": [],
         "steps": [
-            {"name": "read", "operation": "messages.read_connected", "account_scope": "selected", "connection_ids": [6]},
+            {
+                "name": "read",
+                "operation": "messages.read_connected",
+                "account_scope": "selected",
+                "connection_ids": [6],
+            },
             {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
             {
                 "name": "adopt",
@@ -189,7 +194,9 @@ def test_real_automation_route_removes_or_replaces_revoked_selection(monkeypatch
         "trigger": {"type": "once"},
     }
     stored = SimpleNamespace(definition_encrypted=encrypt_pii(json.dumps({"plan": plan})))
-    task = SimpleNamespace(id=5, tenant_id=1, owner_user_id=2, version=3, status="in_progress", recurrence_source="planner")
+    task = SimpleNamespace(
+        id=5, tenant_id=1, owner_user_id=2, version=3, status="in_progress", recurrence_source="planner"
+    )
 
     class Session:
         async def __aenter__(self):
@@ -227,7 +234,13 @@ def test_real_automation_route_removes_or_replaces_revoked_selection(monkeypatch
         if grant_id == stale:
             raise shared_profiles.ShareUnavailable("profile_unavailable")
         assert grant_id in {live, new}
-        return {"grant_id": grant_id, "message_id": 7, "connection_id": 6, "account_pin": "a" * 64, "history_pin": "b" * 64}
+        return {
+            "grant_id": grant_id,
+            "message_id": 7,
+            "connection_id": 6,
+            "account_pin": "a" * 64,
+            "history_pin": "b" * 64,
+        }
 
     resolver = AsyncMock(side_effect=resolve)
     monkeypatch.setattr(shared_profiles, "resolve_shared_contact_profile", resolver)

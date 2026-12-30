@@ -1133,9 +1133,7 @@ async def prepare_plan(
             if form.get("mail_grants_present") != "yes" or form.get("task_type") != "mail":
                 raise ExecutionPlanError("sink_unavailable")
             previous = _decode_editor_plan(current)  # Refuse replacing a custom multi-stage plan.
-            submitted = (
-                form.getlist("mail_grant_refs") if hasattr(form, "getlist") else form.get("mail_grant_refs", [])
-            )
+            submitted = form.getlist("mail_grant_refs") if hasattr(form, "getlist") else form.get("mail_grant_refs", [])
             from app.services.task_contact_evidence import validate_contact_grant_refs
 
             submitted = validate_contact_grant_refs(submitted) if submitted else ()

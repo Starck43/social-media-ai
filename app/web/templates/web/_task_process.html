@@ -34,3 +34,66 @@
     {% endfor %}
 </ol>
 {% endif %}
+{% if can_edit_process|default(false) %}
+<div class="task-process-controls">
+    {% if editing|default(false) %}
+    {% from "web/_pickers.html" import popover_select, work_picker %}
+    {% macro base_fields() %}
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="expected_version" value="{{ tasks[task_id].version }}">
+    {% endmacro %}
+    <h3 class="task-drawer-section-label" tabindex="-1" data-process-heading>Условия для задачи №{{ task_id }}</h3>
+    <p class="task-editor-meta">Сохраняйте каждую связь отдельно. Для запуска потребуется отдельное подтверждение.</p>
+    {% for edge in reports[task_id].requirements if edge.predecessor_id in editable_edges %}
+    {% set previous = tasks[edge.predecessor_id] %}
+    {% set options = [] %}
+    {% for key in editable_edges[previous.id] %}{% set _ = options.append((key, conditions[key])) %}{% endfor %}
+    <form method="post" action="/web/tasks/{{ task_id }}/process" data-process-change
+          aria-label="Связь с задачей №{{ previous.id }}">
+        {{ base_fields() }}
+        <input type="hidden" name="predecessor" value="{{ previous.id }}:{{ previous.version }}">
+        <strong>№{{ previous.id }} · {{ previous.title }}</strong>
+        {% if options|length > 1 %}
+        {{ work_picker('requires', 'edge-' ~ previous.id, options, edge.requires, 'Условие для задачи №' ~ previous.id) }}
+        {% if options|length == 2 %}<p class="task-editor-meta">Привязанное решение сохранится.</p>{% endif %}
+        {% else %}
+        <input type="hidden" name="requires" value="{{ edge.requires }}">
+        <p class="task-editor-meta">{{ conditions[edge.requires] }} · Закреплён конкретный результат.</p>
+        {% endif %}
+        <div class="task-editor-actions">
+            {% if options|length > 1 %}
+            <button type="submit" class="ui-button ui-button-soft" name="operation" value="edit">Сохранить условие</button>
+            {% endif %}
+            <button type="submit" class="ui-button ui-button-danger-quiet" name="operation" value="remove"
+                    data-confirm-title="Удалить связь с задачей №{{ previous.id }}?"
+                    data-confirm="Задача №{{ task_id }} больше не будет ждать это условие. Обе задачи и их результаты сохранятся."
+                    data-confirm-label="Удалить связь">Удалить связь</button>
+        </div>
+    </form>
+    {% endfor %}
+    {% if masked %}
+    <p class="task-editor-meta">Добавление связей недоступно, пока часть условий скрыта.</p>
+    {% elif choices %}
+    <form method="post" action="/web/tasks/{{ task_id }}/process" data-process-change aria-label="Новая связь">
+        {{ base_fields() }}
+        <strong>Предыдущая задача</strong>
+        {{ popover_select('predecessor', 'process-predecessor', choices, placeholder='Выберите задачу',
+                          allow_empty=false, label='Предыдущая задача', work=true, searchable=true) }}
+        {{ work_picker('requires', 'process-condition', conditions.items(), 'success', 'Условие новой связи') }}
+        <button type="submit" class="ui-button ui-button-soft" name="operation" value="add" disabled>Добавить связь</button>
+    </form>
+    {% else %}
+    <p class="task-editor-meta">На этой странице нет других доступных задач.</p>
+    {% endif %}
+    <div class="task-editor-actions">
+        {% if next_page %}<button type="button" class="ui-button" data-process-edit="{{ next_page }}">Следующие задачи</button>{% endif %}
+        {% if before %}<button type="button" class="ui-button" data-process-edit>К началу списка</button>{% endif %}
+        <button type="button" class="ui-button ui-button-quiet" data-process-view>К схеме</button>
+    </div>
+    <p role="alert" tabindex="-1" data-process-error hidden></p>
+    <button type="button" class="ui-button" data-process-edit hidden>Обновить схему</button>
+    {% else %}
+    <button type="button" class="ui-button" data-process-edit>Изменить связи</button>
+    {% endif %}
+</div>
+{% endif %}

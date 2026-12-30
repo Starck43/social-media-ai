@@ -2554,11 +2554,13 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
 
 
 @router.get("/tasks/{task_id:int}/process")
-async def task_process(request: Request, task_id: int = Path(gt=0)):
+async def task_process(
+    request: Request, task_id: int = Path(gt=0, le=2**31 - 1), before: int | None = Query(None, gt=0, le=2**31 - 1)
+):
     from app.web.task_process import ProcessTooLarge, ProcessUnavailable, process_layout
 
     try:
-        layout = await process_layout(task_id)
+        layout = await process_layout(task_id, editing=request.query_params.get("edit") == "1", before=before)
     except ProcessTooLarge:
         layout = {"too_large": True}
     except ProcessUnavailable:
@@ -2575,6 +2577,27 @@ async def task_process(request: Request, task_id: int = Path(gt=0)):
     )
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+@router.post("/tasks/{task_id:int}/process")
+async def update_task_process(request: Request, task_id: int = Path(gt=0, le=2**31 - 1)):
+    from app.web.task_process import ProcessUnavailable, save_process_edge
+
+    form = await request.form()
+    _form_checked(request, form)
+    try:
+        await save_process_edge(task_id, form)
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except PlannerConflict as error:
+        if str(error) == "stale_version":
+            return JSONResponse({"error": "Задача изменилась. Обновите схему и повторите правку."}, status_code=409)
+        return JSONResponse(
+            {"error": "Связь не сохранена. Проверьте, нет ли повтора или цикла в зависимостях."}, status_code=409
+        )
+    except (PlannerUnavailable, ProcessUnavailable, ValueError):
+        return JSONResponse({"error": "Связь недоступна. Проверьте задачи и условие."}, status_code=400)
+    return JSONResponse({"saved": True})
 
 
 _NOTE_HEADERS = {"Cache-Control": "private, no-store"}

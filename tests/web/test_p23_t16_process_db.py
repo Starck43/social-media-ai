@@ -1,9 +1,12 @@
 """Registered task card, PostgreSQL dependency projections and offline Chromium."""
 
+import json
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -11,12 +14,15 @@ from playwright.async_api import async_playwright, expect
 from sqlalchemy import select
 
 from app.core.database import async_session_maker
+from app.core.pii import encrypt_pii
 from app.main import create_application
-from app.models.planner import Task, TaskDependency
+from app.models import CollectedItem
+from app.models.planner import Task, TaskDependency, TaskRun
 from app.models.planner.task_run import TaskActivation
 from app.services.commands.task_decisions import task_decision_service
-from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.dependencies import DependencyChange, DependencyEdit, dependency_service
+from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
+from app.services.planner.dependencies import DependencyChange, DependencyEdit, ResultPin, dependency_service
+from app.services.task_execution_plans import execution_plan_service
 from app.web.task_process import MAX_INSPECTIONS, MAX_TASKS
 from tests.shared.web_session import session_cookie
 
@@ -231,3 +237,219 @@ async def test_stages_in_task_card_are_navigable_and_inert(workspace, width):
         await page.wait_for_url(f"{ROOT}/web/tasks/{end.id}?tab=manage")
     with workspace.scope():
         assert await snapshot() == before
+
+
+async def process_form(client, before, after, *, operation="add", requires="success"):
+    card = await client.get(f"/web/tasks/{after.id}")
+    assert card.status_code == 200
+    return {
+        "_csrf": re.search(r'name="_csrf" value="([^"]+)"', card.text)[1],
+        "operation": operation,
+        "predecessor": f"{before.id}:{before.version}",
+        "expected_version": str(after.version),
+        "requires": requires,
+    }
+
+
+async def test_mutation_rechecks_roles_versions_input_and_cycles(workspace):
+    with workspace.scope():
+        start, end = [
+            await task_service.create(CreateTask(title=name, visibility="workspace")) for name in ("Начало", "Конец")
+        ]
+        await link((start, end, "success"))
+        end = await task_service.get(end.id)
+    url = f"/web/tasks/{start.id}/process"
+    async with signed_in(workspace, viewer=True) as viewer:
+        read = await viewer.get(url + "?edit=1")
+        assert read.status_code == 200 and "data-process-edit" not in read.text and "<form" not in read.text
+        payload = await process_form(viewer, end, start)
+        assert (await viewer.post(url, data=payload)).status_code == 403
+    async with signed_in(workspace) as client:
+        payload = await process_form(client, end, start)
+        assert (await client.post(url, data={**payload, "_csrf": ""})).status_code == 403
+        assert (await client.post(url, data={**payload, "operation": ["add", "edit"]})).status_code == 403
+        for bad in [{"predecessor": "2147483648:1"}, {"expected_version": "2147483648"}, {"pin": "forged"}]:
+            assert (await client.post(url, data={**payload, **bad})).status_code == 400
+        cycle = await client.post(url, data=payload)
+        assert cycle.status_code == 409 and "цикла" in cycle.text
+        with workspace.scope():
+            await task_service.update(end.id, UpdateTask(expected_version=end.version, title="Изменилось"))
+        stale = await client.post(url, data=payload)
+        assert stale.status_code == 409 and "изменилась" in stale.text
+    with workspace.scope():
+        assert (await task_service.get(start.id)).version == start.version
+        assert not (await dependency_service.inspect(start.id)).requirements
+
+
+async def test_edit_preserves_review_and_cannot_probe_redacted_links(workspace):
+    with workspace.scope():
+        parent, child, unrelated = [
+            await task_service.create(CreateTask(title=title)) for title in ("Решение", "Ветка", "Другое")
+        ]
+        reference = await task_decision_service.propose(
+            parent.id,
+            expected_version=parent.version,
+            reviewer_id=workspace.user.id,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            reason="Скрытый текст решения",
+        )
+        decision_id = int(reference.split(":")[1])
+        await dependency_service.apply(
+            DependencyEdit(
+                expected_versions={parent.id: parent.version, child.id: child.version},
+                changes=[
+                    DependencyChange(
+                        operation="add",
+                        predecessor_id=parent.id,
+                        successor_id=child.id,
+                        requires="accepted",
+                        decision_id=decision_id,
+                    )
+                ],
+            )
+        )
+        child = await task_service.get(child.id)
+    url = f"/web/tasks/{child.id}/process"
+    async with signed_in(workspace) as client:
+        editor = await client.get(url + "?edit=1")
+        assert "Привязанное решение сохранится" in editor.text and "Скрытый текст" not in editor.text
+        payload = await process_form(client, parent, child, operation="edit", requires="rejected")
+        assert (await client.post(url, data={**payload, "requires": "success"})).status_code == 400
+        assert (await client.post(url, data=payload)).status_code == 200
+        assert (await client.post(url, data=payload)).status_code == 409
+        with workspace.scope():
+            async with async_session_maker() as db:
+                edge = await db.scalar(select(TaskDependency).where(TaskDependency.successor_id == child.id))
+                assert edge.decision_id == decision_id and edge.requires == "rejected"
+            await task_service.update(parent.id, UpdateTask(expected_version=parent.version, title="Скрытая связь"))
+            parent, child = await task_service.get(parent.id), await task_service.get(child.id)
+        hidden = await client.get(url + "?edit=1")
+        assert parent.title not in hidden.text and "data-process-change" not in hidden.text
+        for before, operation in [(parent, "edit"), (parent, "remove"), (parent, "add"), (unrelated, "add")]:
+            forged = await process_form(client, before, child, operation=operation)
+            response = await client.post(url, data=forged)
+            assert response.status_code == 400 and response.json() == {
+                "error": "Связь недоступна. Проверьте задачи и условие."
+            }
+    with workspace.scope():
+        assert (await task_service.get(child.id)).version == child.version
+
+
+async def test_saved_result_cannot_be_silently_replaced(workspace, vk_sources):
+    source = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    plan = {
+        "version": 1,
+        "bindings": [
+            {"name": "vk", "capability": "vk.posts.read", "resource_id": source, "vk_access": {"mode": "api"}}
+        ],
+        "steps": [
+            {
+                "name": "collect",
+                "operation": "social.collect",
+                "bindings": ["vk"],
+                "window": {"type": "rolling", "days": 7},
+            }
+        ],
+    }
+    with workspace.scope():
+        parent, child = [await task_service.create(CreateTask(title=t)) for t in ("Материалы", "Проверка")]
+        await execution_plan_service.publish(parent.id, parent.version, json.dumps(plan))
+        parent = await task_service.get(parent.id)
+        async with async_session_maker() as db, db.begin():
+            item = CollectedItem(tenant_id=tenant, source_id=source, content_hash=uuid4().hex, text="Закрытый материал")
+            db.add(item)
+            await db.flush()
+            run = TaskRun(
+                tenant_id=tenant,
+                task_id=parent.id,
+                revision=1,
+                principal_id=workspace.user.id,
+                manual_actor_id=workspace.user.id,
+                request_key=uuid4().hex,
+                fingerprint=uuid4().hex,
+                status="done",
+                effective_at=datetime.now(timezone.utc),
+                admitted_inputs_encrypted=encrypt_pii(json.dumps({"plan": plan, "resources": []})),
+                checkpoint_encrypted=encrypt_pii("private checkpoint"),
+                result={
+                    "artifacts": {"collect": [{"kind": "collected", "id": item.id, "source_ids": [source]}]},
+                    "coverage": "complete",
+                    "steps": {"collect": {"status": "done", "count": 1}},
+                },
+            )
+            db.add(run)
+            await db.flush()
+            pin = ResultPin(revision=1, run_id=run.id, artifact_id=item.id)
+        await dependency_service.apply(
+            DependencyEdit(
+                expected_versions={parent.id: parent.version, child.id: child.version},
+                changes=[
+                    DependencyChange(
+                        operation="add", predecessor_id=parent.id, successor_id=child.id, requires="collected", pin=pin
+                    )
+                ],
+            )
+        )
+        child = await task_service.get(child.id)
+    url = f"/web/tasks/{child.id}/process"
+    async with signed_in(workspace) as client:
+        editor = await client.get(url + "?edit=1")
+        assert "Закреплён конкретный результат" in editor.text and "Закрытый материал" not in editor.text
+        payload = await process_form(client, parent, child, operation="edit", requires="collected")
+        assert (await client.post(url, data={**payload, "requires": "success"})).status_code == 400
+        assert (await client.post(url, data=payload)).status_code == 200
+    with workspace.scope():
+        resolved = (await dependency_service.inspect(child.id)).requirements[0].resolved
+        assert resolved.model_dump() == {**pin.model_dump(), "kind": "collected", "task_id": parent.id}
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+async def test_edit_from_card_keyboard_touch_and_remove_confirmation(workspace, width):
+    with workspace.scope():
+        parent, child = [await task_service.create(CreateTask(title=t)) for t in ("Заявки", "Проверка")]
+    async with signed_in(workspace) as client, chromium_page(client, width) as page:
+        card = f"{ROOT}/web/tasks/{child.id}?tab=manage&process=1"
+        assert (await page.goto(card, wait_until="networkidle")).status == 200
+        panel = page.locator("[data-task-process]")
+        edit = panel.get_by_role("button", name="Изменить связи")
+        await edit.click()
+        picker = panel.get_by_role("button", name="Предыдущая задача")
+        if width < 600:
+            await picker.tap()
+            await panel.get_by_role("option", name="Заявки").tap()
+        else:
+            await picker.press("ArrowDown")
+            await page.keyboard.press("Enter")
+        add = panel.get_by_role("button", name="Добавить связь")
+        await expect(add).to_be_enabled()
+        async with page.expect_navigation(wait_until="networkidle"):
+            await add.click()
+        await expect(panel).to_contain_text(f"Завершение задачи · №{parent.id} {parent.title}")
+        await edit.click()
+        condition = panel.get_by_role("button", name=f"Условие для задачи №{parent.id}")
+        await condition.click()
+        await panel.get_by_role("option", name="Согласование", exact=True).click()
+        async with page.expect_navigation(wait_until="networkidle"):
+            await panel.get_by_role("button", name="Сохранить условие").click()
+        await page.reload(wait_until="networkidle")
+        await expect(panel).to_contain_text(f"Согласование · №{parent.id} {parent.title}")
+        await edit.click()
+        remove = panel.get_by_role("button", name="Удалить связь")
+        await remove.click()
+        await page.locator("[data-confirm-cancel]").click()
+        await expect(remove).to_be_focused()
+        with workspace.scope():
+            assert (await task_service.get(child.id)).version == child.version + 2
+        await remove.click()
+        async with page.expect_navigation(wait_until="networkidle"):
+            await page.locator("[data-confirm-accept]").click()
+        await expect(panel).to_contain_text("нет доступных связей")
+    with workspace.scope():
+        assert (await task_service.get(child.id)).version == child.version + 3
+        assert (await task_service.get(parent.id)).version == parent.version
+        assert not (await dependency_service.inspect(child.id)).requirements
+        async with async_session_maker() as db:
+            tenant = workspace.tenants[0].id
+            assert await db.scalar(select(TaskActivation.task_id).where(TaskActivation.tenant_id == tenant)) is None
+            assert await db.scalar(select(TaskRun.id).where(TaskRun.tenant_id == tenant)) is None

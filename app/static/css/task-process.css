@@ -33,3 +33,37 @@
     .task-process-branches { grid-template-columns: minmax(0, 1fr); }
     .task-process [data-process-link] { min-height: var(--ui-control-height-touch); }
 }
+
+.task-process-controls,
+.task-process-controls form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem;
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+}
+
+.task-process-controls {
+    margin-top: 1rem;
+}
+
+.task-process-controls form {
+    border-top: 1px solid var(--color-border);
+    padding-top: .875rem;
+}
+
+.task-process-controls :is(.shell-popover, [data-popover-trigger]) {
+    width: 100%;
+    min-width: 0;
+}
+
+.task-process-controls [data-popover-label] {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.task-process-controls > button,
+.task-process-controls form > button {
+    justify-self: start;
+}

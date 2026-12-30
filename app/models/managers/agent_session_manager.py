@@ -209,6 +209,40 @@ class AgentSessionManager(BaseManager["AgentSession"]):
             row.state = state
         return state
 
+    async def revise_draft_confirmation(
+        self, session_id: int, chat_id: str, expected: dict, replacement: dict, review: str
+    ) -> bool:
+        """Swap exactly the displayed web draft and publish its review in one transaction."""
+        from .agent_message_manager import agent_messages
+
+        snapshot = _confirmation_snapshot(expected)
+        if (
+            snapshot is None
+            or expected.get("name") != "task_plan_drafts"
+            or replacement.get("name") != expected["name"]
+        ):
+            return False
+        async with self._get_owned_session() as db:
+            row = await db.scalar(
+                select(self.model)
+                .where(
+                    self.model.id == session_id,
+                    *self._tenant_criterion(),
+                    self.model.channel == "web",
+                    self.model.chat_id == chat_id,
+                    self.model.is_active.is_(True),
+                )
+                .with_for_update()
+            )
+            if row is None or _confirmation_snapshot((row.state or {}).get("pending_confirmation")) != snapshot:
+                return False
+            row.state = {**row.state, "pending_confirmation": replacement}
+            # A new user turn also fences late tool replies from the previous turn.
+            for role, content in (("user", "Отредактировано предложение связанных задач."), ("assistant", review)):
+                await agent_messages.create(session=db, session_id=session_id, role=role, content=content)
+            row.last_message_at = datetime.now(timezone.utc)
+        return True
+
     async def consume_pending_confirmation(
         self,
         session_id: int,

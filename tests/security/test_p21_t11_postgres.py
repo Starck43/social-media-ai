@@ -193,14 +193,26 @@ def _rotation_stores(conn, schema, old):
     )
 
 
-def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synthetic_schema, caplog):
+@pytest.mark.parametrize("revision", ["0153", "0014"])
+def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synthetic_schema, caplog, revision):
     conn, schema, migration = synthetic_schema
     migration.upgrade()
     _provider(conn, schema)
-    conn.exec_driver_sql(f"UPDATE \"{schema}\".alembic_version SET version_num='0153'")
+    conn.exec_driver_sql(f'UPDATE "{schema}".alembic_version SET version_num=%s', (revision,))
     old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
     old, new = Fernet(old_key.encode()), Fernet(new_key.encode())
     _rotation_stores(conn, schema, old)
+    pii = Fernet(Fernet.generate_key())
+    pii_columns = {}
+    if revision == "0014":
+        for table, column in (
+            ("task_search_batches", "cursor_encrypted"),
+            ("task_note_attachments", "filename_encrypted"),
+        ):
+            conn.exec_driver_sql(f'CREATE TABLE "{schema}".{table} (id INTEGER PRIMARY KEY, {column} TEXT NOT NULL)')
+            envelope = "pii:v1:" + pii.encrypt(b"SYNTHETIC_PII").decode()
+            conn.exec_driver_sql(f'INSERT INTO "{schema}".{table} VALUES (1,%s)', (envelope,))
+            pii_columns[(table, column)] = envelope
     before = _version(conn, schema)
     counts = rotate_in_transaction(conn, schema=schema, old_key=old_key, new_key=new_key, apply=False)
     assert _version(conn, schema) == before
@@ -235,6 +247,10 @@ def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synth
         with pytest.raises(InvalidToken):
             old.decrypt(ciphertext.encode())
         assert ciphertext not in caplog.text
+    for (table, column), before_pii in pii_columns.items():
+        after_pii = conn.exec_driver_sql(f'SELECT {column} FROM "{schema}".{table} WHERE id=1').scalar_one()
+        assert after_pii == before_pii
+        assert pii.decrypt(after_pii.removeprefix("pii:v1:").encode()) == b"SYNTHETIC_PII"
     assert "SYNTHETIC_" not in caplog.text and old_key not in caplog.text and new_key not in caplog.text
 
 

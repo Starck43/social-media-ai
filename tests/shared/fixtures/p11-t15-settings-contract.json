@@ -11,6 +11,12 @@
     "factory": false,
     "required": false
   },
+  "AGENT_CONTEXT_LIMIT": {
+    "annotation": "<class 'int'>",
+    "default": 131072,
+    "factory": false,
+    "required": false
+  },
   "AGENT_DAILY_COST_LIMIT": {
     "annotation": "<class 'float'>",
     "default": 5.0,
@@ -116,6 +122,18 @@
     "factory": false,
     "required": false
   },
+  "BRIEF_PROTECTED_HANDOFF_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "BRIEF_WRITER_SELECTOR_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
   "CALENDAR_EVENT_WRITE_ENABLED": {
     "annotation": "<class 'bool'>",
     "default": false,
@@ -125,6 +143,18 @@
   "CHANGE_PASSWORD_RATE_LIMIT": {
     "annotation": "<class 'str'>",
     "default": "5/minute",
+    "factory": false,
+    "required": false
+  },
+  "CONTACT_LOCAL_MERGE_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "CONTACT_PROFILE_SHARING_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
     "factory": false,
     "required": false
   },
@@ -170,6 +200,24 @@
     "factory": false,
     "required": false
   },
+  "DIGEST_CANONICAL_DELIVERY_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "DIGEST_PROTECTED_HANDOFF_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
   "ENVIRONMENT": {
     "annotation": "<class 'str'>",
     "default": "development",
@@ -189,6 +237,24 @@
     "required": false
   },
   "FILE_WORKSPACE_ACTIONS_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "GMAIL_API_CLIENT_ID": {
+    "annotation": "<class 'str'>",
+    "default": "",
+    "factory": false,
+    "required": false
+  },
+  "GMAIL_API_CLIENT_SECRET": {
+    "annotation": "<class 'pydantic.types.SecretStr'>",
+    "default": "<secret>",
+    "factory": false,
+    "required": false
+  },
+  "GMAIL_API_ENABLED": {
     "annotation": "<class 'bool'>",
     "default": false,
     "factory": false,
@@ -392,6 +458,30 @@
     "factory": false,
     "required": false
   },
+  "NATIVE_EFFECT_PREVIEW_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "NATIVE_EFFECT_REHEARSAL_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "NATIVE_MORNING_BRIEF_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "NOTIFICATION_CLEANUP_INTERVAL_HOURS": {
+    "annotation": "<class 'int'>",
+    "default": 24,
+    "factory": false,
+    "required": false
+  },
   "PASSWORD_MIN_LENGTH": {
     "annotation": "<class 'int'>",
     "default": "<required>",
@@ -506,6 +596,24 @@
     "factory": false,
     "required": true
   },
+  "SOCIAL_BATCH_INPUTS": {
+    "annotation": "<class 'int'>",
+    "default": 30,
+    "factory": false,
+    "required": false
+  },
+  "SOCIAL_BATCH_SCANNED": {
+    "annotation": "<class 'int'>",
+    "default": 100,
+    "factory": false,
+    "required": false
+  },
+  "SOCIAL_BATCH_SECONDS": {
+    "annotation": "<class 'int'>",
+    "default": 120,
+    "factory": false,
+    "required": false
+  },
   "SOCIAL_COLLECT_HARD_LIMIT": {
     "annotation": "<class 'int'>",
     "default": 1000,
@@ -569,6 +677,18 @@
   "SUBSCRIPTION_PAYMENT_PROVIDER": {
     "annotation": "typing.Literal['yookassa']",
     "default": "yookassa",
+    "factory": false,
+    "required": false
+  },
+  "TASK_OUTCOME_TOAST_SECONDS": {
+    "annotation": "<class 'int'>",
+    "default": 4,
+    "factory": false,
+    "required": false
+  },
+  "TASK_RUN_HISTORY_LIMIT": {
+    "annotation": "<class 'int'>",
+    "default": 10,
     "factory": false,
     "required": false
   },

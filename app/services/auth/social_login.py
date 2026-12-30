@@ -30,6 +30,7 @@ from app.integrations.oauth.network import (
 )
 
 STATE_TTL_SECONDS = 600
+WIDGET_TTL_SECONDS = 300
 MAX_PENDING_STATES = 4096
 
 GOOGLE_AUTH_CALLBACK_PATH = "/web/auth/oauth/google/callback"
@@ -94,6 +95,9 @@ class SocialAuthPendingState:
     link_user_id: int | None = None
     link_nonce: str | None = None
     resume_provider_id: str | None = None
+    widget: bool = False
+    widget_nonce: str | None = field(default=None, repr=False)
+    widget_challenge: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -141,14 +145,18 @@ class SocialAuthStateStore:
         link_user_id: int | None = None,
         link_nonce: str | None = None,
         resume_provider_id: str | None = None,
+        widget: bool = False,
+        widget_challenge: str | None = None,
         now: datetime | None = None,
     ) -> SocialAuthPendingState:
         if provider_id not in SOCIAL_AUTH_SPECS or not browser_session_id:
             raise SocialAuthError("invalid_state")
         if (
-            mode not in {"login", "register", "link", "challenge", "reauth"}
-            or (mode in {"link", "challenge", "reauth"}) != bool(link_user_id)
-            or (mode == "link") != bool(link_nonce)
+            mode not in {"login", "register", "link", "challenge", "reauth", "resume"}
+            or (widget and mode in {"challenge", "resume"})
+            or (widget and mode == "reauth") != bool(widget_challenge)
+            or (mode in {"link", "challenge", "reauth", "resume"}) != bool(link_user_id)
+            or (mode in {"link", "resume"}) != bool(link_nonce)
             or (mode == "reauth") != bool(resume_provider_id)
             or (
                 resume_provider_id
@@ -173,10 +181,25 @@ class SocialAuthStateStore:
             link_user_id=link_user_id,
             link_nonce=link_nonce,
             resume_provider_id=resume_provider_id,
-            expires_at=current + timedelta(seconds=STATE_TTL_SECONDS),
+            widget=widget,
+            widget_nonce=secrets.token_urlsafe(32) if widget and provider_id == "google" else None,
+            widget_challenge=widget_challenge,
+            expires_at=current
+            + timedelta(seconds=WIDGET_TTL_SECONDS if widget or mode == "resume" else STATE_TTL_SECONDS),
         )
         self._records[token] = pending
         return pending
+
+    def lookup(self, state_token: str, browser_session_id: str) -> SocialAuthPendingState | None:
+        """Preview a browser-local challenge or callback channel, never grant access."""
+        pending = self._records.get(state_token)
+        if (
+            pending
+            and pending.browser_session_id == browser_session_id
+            and datetime.now(timezone.utc) < pending.expires_at
+        ):
+            return pending
+        return None
 
     def invalidate_browser(self, browser_session_id: str) -> None:
         for token, pending in tuple(self._records.items()):
@@ -286,10 +309,12 @@ def start_social_auth(
     link_user_id: int | None = None,
     link_nonce: str | None = None,
     resume_provider_id: str | None = None,
+    widget: bool = False,
+    widget_challenge: str | None = None,
     store: SocialAuthStateStore = social_auth_state_store,
-) -> str:
+) -> str | dict[str, Any]:
     spec = SOCIAL_AUTH_SPECS.get(provider_id)
-    if spec is None or mode == "challenge":
+    if spec is None or mode in {"challenge", "resume"}:
         raise SocialAuthError("unsupported_provider")
     cid, csec = _auth_client_credentials(provider_id)
     redirect_uri = _auth_redirect_uri(spec.callback_path)
@@ -305,6 +330,8 @@ def start_social_auth(
         link_user_id=link_user_id,
         link_nonce=link_nonce,
         resume_provider_id=resume_provider_id,
+        widget=widget,
+        widget_challenge=widget_challenge,
     )
     params = {
         "response_type": "code",
@@ -319,6 +346,11 @@ def start_social_auth(
         params["prompt"] = "select_account"
     elif provider_id == "yandex":
         params["force_confirm"] = "yes"
+    if widget:
+        payload = {"provider_id": provider_id, "state": pending.state_token, "client_id": cid}
+        if provider_id == "google":
+            return {**payload, "nonce": pending.widget_nonce}
+        return {**payload, "params": params}
     return f"{spec.authorize_url}?{urlencode(params)}"
 
 
@@ -346,7 +378,7 @@ async def exchange_social_identity(
     if spec is None:
         raise SocialAuthError("unsupported_provider")
     pending = store.consume(state, provider_id=provider_id, browser_session_id=browser_session_id)
-    if pending.mode == "challenge":
+    if pending.mode in {"challenge", "resume"} or (provider_id == "google" and pending.widget):
         raise SocialAuthError("invalid_state")
     if cancelled:
         raise SocialAuthError("cancelled")
@@ -409,12 +441,18 @@ async def exchange_social_identity(
     if not isinstance(profile, dict):
         raise SocialAuthError("userinfo_failed")
 
+    return _identity_from_profile(profile, pending, (access_token, clean_code, csec)), pending
+
+
+def _identity_from_profile(
+    profile: dict, pending: SocialAuthPendingState, private: tuple[str, ...]
+) -> SocialAuthIdentity:
     from app.services.auth.google_portrait import google_photo_url
     from app.services.auth.yandex_profile import avatar_id, profile_name
 
     # Drop reflected credentials before truncating, normalizing or deriving any
     # persistent account field, including the username and workspace title.
-    private = (access_token, clean_code, csec)
+    provider_id = pending.provider_id
     profile = {
         key: value
         for key, value in profile.items()
@@ -457,21 +495,18 @@ async def exchange_social_identity(
             email = None
         if email and len(email) > 100:
             email = None
-    if pending.mode == "register" and not email:
+    if (pending.mode == "register" or pending.widget_nonce) and not email:
         raise SocialAuthError("email_not_verified" if provider_id == "google" else "email_unavailable")
     name = preferred.strip() if isinstance(preferred, str) else ""
     display = display_name.strip()[:80] if isinstance(display_name, str) else ""
-    return (
-        SocialAuthIdentity(
-            provider_id=provider_id,
-            subject=subject,
-            email=email,
-            preferred_username=sanitize_username_base(name, email or "user@invalid"),
-            display_name=display if not any(secret in display for secret in private) else "",
-            avatar_id=portrait,
-            google_photo_url=google_photo,
-        ),
-        pending,
+    return SocialAuthIdentity(
+        provider_id=provider_id,
+        subject=subject,
+        email=email,
+        preferred_username=sanitize_username_base(name, email or "user@invalid"),
+        display_name=display if not any(secret in display for secret in private) else "",
+        avatar_id=portrait,
+        google_photo_url=google_photo,
     )
 
 

@@ -62,6 +62,14 @@ PUBLIC_PATHS = frozenset(
         "/web/auth/oauth/google/callback",
         "/web/auth/oauth/yandex/start",
         "/web/auth/oauth/yandex/callback",
+        "/auth/oauth/google/widget",
+        "/auth/oauth/google/credential",
+        "/auth/oauth/yandex/widget",
+        "/auth/oauth/yandex/complete",
+        "/web/auth/oauth/google/widget",
+        "/web/auth/oauth/google/credential",
+        "/web/auth/oauth/yandex/widget",
+        "/web/auth/oauth/yandex/complete",
     }
 )
 # Pages reachable while logged in but without any workspace membership.
@@ -90,6 +98,8 @@ PERSONAL_ACCOUNT_PATHS = frozenset(
         "/notifications/preferences/reset",
         "/billing/account",
         *ACCOUNT_SUMMARY_PATHS,
+        "/auth/oauth/yandex/continue",
+        "/web/auth/oauth/yandex/continue",
         "/auth/oauth/google/reauth",
         "/auth/oauth/yandex/reauth",
         "/web/auth/oauth/google/reauth",
@@ -102,6 +112,14 @@ PERSONAL_ACCOUNT_PATHS = frozenset(
         "/web/auth/oauth/google/callback",
         "/web/auth/oauth/yandex/start",
         "/web/auth/oauth/yandex/callback",
+        "/auth/oauth/google/widget",
+        "/auth/oauth/google/credential",
+        "/auth/oauth/yandex/widget",
+        "/auth/oauth/yandex/complete",
+        "/web/auth/oauth/google/widget",
+        "/web/auth/oauth/google/credential",
+        "/web/auth/oauth/yandex/widget",
+        "/web/auth/oauth/yandex/complete",
         "/billing/account/daily-limit",
     }
 )

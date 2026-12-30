@@ -8,14 +8,15 @@ token is *not* a tenant claim — `TenantUIMiddleware` resolves workspaces from
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 import time
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.admin.csrf import issue_token, rotate_session_id, verify_request_token
+from app.admin.csrf import ensure_session_id, issue_token, rotate_session_id, verify_request_token
 from app.core.hashing import verify_password
 from app.models import Role, User
 from app.models.managers.tenant_manager import (
@@ -362,6 +363,8 @@ _OAUTH_HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-r
 def _invalidate_social_auth(request: Request) -> None:
     from app.services.auth.social_login import social_auth_state_store
 
+    request.session.pop("_widget_continue", None)
+    request.session.pop("_widget_completion", None)
     browser_id = request.session.pop(_AUTH_BROWSER_KEY, None)
     if isinstance(browser_id, str):
         social_auth_state_store.invalidate_browser(browser_id)
@@ -401,7 +404,9 @@ async def _unique_username(base: str) -> str:
 def _auth_browser(request: Request) -> str:
     browser_id = request.session.get(_AUTH_BROWSER_KEY)
     if not isinstance(browser_id, str) or len(browser_id) < 32:
-        browser_id = secrets.token_urlsafe(32)
+        # Concurrent bootstrap requests from one page share the existing CSRF
+        # session. Its rotation on login also rotates this browser binding.
+        browser_id = hashlib.sha256(("social:" + ensure_session_id(request)).encode()).hexdigest()
         request.session[_AUTH_BROWSER_KEY] = browser_id
     return browser_id
 
@@ -542,6 +547,132 @@ def _yandex_link_hint(request):
     )
 
 
+@router.post("/auth/oauth/{provider_id}/widget")
+async def social_widget(
+    request: Request,
+    provider_id: str,
+    mode: str = Form(""),
+    next: str = Form(""),
+    challenge: str = Form(""),
+    token: str = Form("", alias="_csrf"),
+):
+    from app.services.auth.social_login import (
+        SocialAuthError,
+        social_auth_state_store,
+        social_signin_profiles,
+        start_social_auth,
+    )
+
+    def denied(code="invalid_state", status=403):
+        return JSONResponse({"error": code}, status_code=status, headers=_OAUTH_HEADERS)
+
+    if not verify_request_token(request, token) or mode not in {"login", "register", "link", "reauth"}:
+        return denied()
+    user = getattr(request.state, "web_user", None)
+    browser = _auth_browser(request)
+    actor_id = nonce = resume = None
+    if mode in {"link", "reauth"}:
+        if not getattr(user, "is_active", False):
+            return denied()
+        actor_id = user.id
+        if mode == "link":
+            nonce = recent_auth_nonce(request)
+            if not nonce:
+                return denied("reauth_required", 409)
+        else:
+            original = social_auth_state_store.lookup(challenge, browser)
+            if not original or original.mode != "challenge" or original.link_user_id != actor_id:
+                return denied()
+            resume = original.provider_id
+            profiles = await social_signin_profiles(actor_id)
+            if not any(p["linked"] and p["configured"] and p["id"] == provider_id for p in profiles):
+                return denied()
+    elif user is not None:
+        return denied()
+    try:
+        config = start_social_auth(
+            provider_id=provider_id,
+            browser_session_id=browser,
+            next_target=_login_target(next),
+            mode=mode,
+            link_user_id=actor_id,
+            link_nonce=nonce,
+            resume_provider_id=resume,
+            widget=True,
+            widget_challenge=challenge or None,
+        )
+    except SocialAuthError:
+        return denied("unavailable", 409)
+    return JSONResponse(config, headers=_OAUTH_HEADERS)
+
+
+@router.post("/auth/oauth/google/credential")
+async def google_widget_credential(request: Request):
+    from app.services.auth.google_identity import exchange_google_widget
+    from app.services.auth.social_login import SocialAuthError
+
+    fallback = _ACCOUNT_SECURITY if getattr(request.state, "web_user", None) is not None else "/web/login"
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
+        return _oauth_error(request, "Некорректный запрос входа.", fallback)
+    form = await request.form()
+    browser_id = request.session.get(_AUTH_BROWSER_KEY)
+    if (
+        not browser_id
+        or any(len(form.getlist(key)) != 1 for key in ("_csrf", "state", "credential"))
+        or not verify_request_token(request, form.get("_csrf"))
+    ):
+        return _oauth_error(request, "Сессия истекла, попробуйте ещё раз.", fallback)
+    try:
+        identity, pending = await exchange_google_widget(
+            browser_session_id=browser_id, state=form["state"], credential=form["credential"]
+        )
+    except SocialAuthError:
+        return _oauth_error(request, "Не удалось подтвердить вход через Google.", fallback)
+    return await _finish_social_auth(request, identity, pending)
+
+
+@router.get("/auth/oauth/yandex/complete")
+async def yandex_widget_complete(request: Request):
+    from .deps import templates
+
+    completion = request.session.pop("_widget_completion", None)
+    if not completion or not 0 <= time.time() - completion[2] < 120:
+        return RedirectResponse(_APP_HOME, status_code=303, headers=_OAUTH_HEADERS)
+    state, target, _ = completion
+    if not target.startswith("/") or target.startswith("//") or "\\" in target:
+        target = _APP_HOME
+    return templates.TemplateResponse(
+        request=request,
+        name="web/social_widget_complete.html",
+        context={"state": state, "target": target},
+        headers={
+            **_OAUTH_HEADERS,
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+    )
+
+
+@router.get("/auth/oauth/yandex/continue")
+async def yandex_widget_continue(request: Request):
+    from app.services.auth.social_login import SocialAuthError, social_auth_state_store
+
+    try:
+        pending = social_auth_state_store.consume(
+            request.session.pop("_widget_continue", None),
+            provider_id="google",
+            browser_session_id=request.session.get(_AUTH_BROWSER_KEY),
+        )
+    except SocialAuthError:
+        return RedirectResponse(_ACCOUNT_SECURITY, status_code=303, headers=_OAUTH_HEADERS)
+    if (
+        pending.mode != "resume"
+        or recent_auth_nonce(request) != pending.link_nonce
+        or pending.link_user_id != request.state.web_user.id
+    ):
+        return _oauth_error(request, "Подтверждение истекло. Начните подключение заново.", _ACCOUNT_SECURITY)
+    return _begin_social_auth(request, pending.provider_id, "link")
+
+
 @router.get("/auth/oauth/{provider_id}/callback")
 async def social_oauth_callback(
     request: Request,
@@ -550,14 +681,7 @@ async def social_oauth_callback(
     code: str = "",
     error: str = "",
 ):
-    from sqlalchemy import func, select
-    from sqlalchemy.exc import IntegrityError
-
-    from app.core.database import async_session_maker
-    from app.models import SocialAuthBinding
-    from app.models.managers.tenant_manager import PlanLimitError
-    from app.services.auth.social_login import SocialAuthError, exchange_social_identity
-    from app.services.auth.yandex_profile import fill_social_profile
+    from app.services.auth.social_login import SocialAuthError, exchange_social_identity, social_auth_state_store
 
     user = getattr(request.state, "web_user", None)
     fallback = _ACCOUNT_SECURITY if user is not None else "/web/login"
@@ -567,6 +691,7 @@ async def social_oauth_callback(
     if any(len(request.query_params.getlist(k)) > 1 for k in ("state", "code", "error")) or bool(code) == bool(error):
         return _oauth_error(request, "Некорректный ответ провайдера авторизации.", fallback)
 
+    channel = social_auth_state_store.lookup(state, browser_id)
     try:
         identity, pending = await exchange_social_identity(
             provider_id=provider_id,
@@ -578,9 +703,32 @@ async def social_oauth_callback(
     except SocialAuthError as exc:
         if exc.code == "cancelled":
             add_flash(request, "info", "Вход через сторонний сервис отменён.")
-            return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
-        return _oauth_error(request, "Не удалось подтвердить вход через внешний аккаунт.", fallback)
+            response = RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
+        else:
+            response = _oauth_error(request, "Не удалось подтвердить вход через внешний аккаунт.", fallback)
+    else:
+        response = await _finish_social_auth(request, identity, pending)
 
+    if channel and channel.widget and provider_id == channel.provider_id == "yandex":
+        # Change only Location to preserve workspace cookies and flashes.
+        request.session["_widget_completion"] = [channel.state_token, response.headers["location"], int(time.time())]
+        response.headers["location"] = "/web/auth/oauth/yandex/complete"
+    return response
+
+
+async def _finish_social_auth(request, identity, pending):
+    from sqlalchemy import func, select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.core.database import async_session_maker
+    from app.models import SocialAuthBinding
+    from app.models.managers.tenant_manager import PlanLimitError
+    from app.services.auth.social_login import SocialAuthError, social_auth_state_store
+    from app.services.auth.yandex_profile import fill_social_profile
+
+    provider_id = identity.provider_id
+    user = getattr(request.state, "web_user", None)
+    fallback = _ACCOUNT_SECURITY if user is not None else "/web/login"
     bound = select(SocialAuthBinding).where(
         SocialAuthBinding.provider_id == identity.provider_id,
         SocialAuthBinding.provider_subject == identity.subject,
@@ -598,6 +746,33 @@ async def social_oauth_callback(
             )
         if existing is None:
             return _oauth_error(request, "Этот профиль не подключён к текущему аккаунту.", fallback)
+        if pending.widget:
+            # Keep the password form usable until proof by a bound provider.
+            # A concurrent submit must win exactly once across all methods.
+            try:
+                challenge = social_auth_state_store.consume(
+                    pending.widget_challenge,
+                    provider_id=pending.resume_provider_id,
+                    browser_session_id=pending.browser_session_id,
+                )
+            except SocialAuthError:
+                return _oauth_error(request, "Подтверждение истекло. Начните подключение заново.", fallback)
+            if challenge.mode != "challenge" or challenge.link_user_id != user.id:
+                return _oauth_error(request, "Аккаунт изменился. Начните подключение заново.", fallback)
+            if provider_id == "yandex":
+                # Resume in the original tab. No provider URL or fresh OAuth state
+                # crosses the popup messaging boundary.
+                _remember_recent_auth(request, user.id)
+                resume = social_auth_state_store.issue(
+                    provider_id=pending.resume_provider_id,
+                    browser_session_id=_auth_browser(request),
+                    mode="resume",
+                    link_user_id=user.id,
+                    link_nonce=recent_auth_nonce(request),
+                    redirect_uri="",
+                )
+                request.session["_widget_continue"] = resume.state_token
+                return RedirectResponse("/web/auth/oauth/yandex/continue", status_code=303, headers=_OAUTH_HEADERS)
         return _resume_link(request, pending.resume_provider_id)
 
     if pending.mode == "link":

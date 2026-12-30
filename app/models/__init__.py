@@ -58,6 +58,7 @@ from .file_workspace.private_insights import (
     FilePrivateInsight,
 )
 from .identity import LoginAttempt, ModelType, Permission, PlatformRole, Role, User, UserCredential
+from .identity.social_auth import SocialAuthBinding
 from .integrations import (
     LocalConnector,
     LocalConnectorPairing,
@@ -178,6 +179,7 @@ __all__ = [
     "WorkspaceRole",
     "User",
     "LoginAttempt",
+    "SocialAuthBinding",
     # Multi-tenant
     "Tenant",
     "EntitlementUsage",

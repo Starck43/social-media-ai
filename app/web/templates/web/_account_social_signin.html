@@ -1,0 +1,23 @@
+{% if social_signin_profiles|default([]) %}
+<div class="space-y-2">
+    <h4>Вход через внешние профили</h4>
+    {% for profile in social_signin_profiles %}
+    {% if profile.linked or profile.configured %}
+    <div class="settings-row">
+        <span>{{ profile.label }}</span>
+        {% if profile.linked %}
+        <span class="ui-muted">Подключён{% if not profile.configured %} · вход недоступен{% endif %}</span>
+        {% elif social_link_recent %}
+        <form method="post" action="/web/auth/oauth/{{ profile.id }}/start">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="mode" value="link">
+            <button type="submit" class="ui-button ui-button-quiet">Подключить</button>
+        </form>
+        {% else %}
+        <span class="ui-muted">Войдите заново для подключения</span>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% endfor %}
+</div>
+{% endif %}

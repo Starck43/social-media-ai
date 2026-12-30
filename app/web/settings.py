@@ -344,7 +344,23 @@ async def settings_page(request: Request):
     }
 
     if tab == "account":
+        from sqlalchemy import select
+
+        from app.core.database import async_session_maker
+        from app.models import SocialAuthBinding
+        from app.services.account.avatar import MAX_AVATAR_BYTES
+        from app.services.auth.social_login import social_auth_configured
+        from .auth import recent_auth_nonce
+
+        context["avatar_max_bytes"] = MAX_AVATAR_BYTES
         context["avatar_error"] = request.session.pop("_avatar_error", None)
+        async with async_session_maker() as session:
+            linked = set((await session.scalars(select(SocialAuthBinding.provider_id).where(SocialAuthBinding.user_id == user.id))).all())
+        context["social_signin_profiles"] = [
+            {"id": provider, "label": label, "linked": provider in linked, "configured": social_auth_configured(provider)}
+            for provider, label in (("google", "Google"), ("yandex", "Яндекс ID"))
+        ]
+        context["social_link_recent"] = recent_auth_nonce(request) is not None
         context["password_error"] = request.session.pop("_password_error", None)
     elif tab == "tariff":
         from .account_limits import account_limits

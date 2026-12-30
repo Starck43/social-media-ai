@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import time
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
@@ -156,6 +157,7 @@ async def login_submit(
     await clear_login_failures(username)
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
+    _remember_recent_auth(request, user.id)
     request.session.pop("app_tenant_id", None)
     request.session.pop("_flashes", None)
     request.session.pop("evidence_context", None)
@@ -171,6 +173,8 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
         if user is not None and type(getattr(user, "id", None)) is int and type(last_tid) is int and last_tid > 0:
             write_workspace_cookie(request, response, user.id, last_tid)
         request.session.pop("token", None)
+        request.session.pop(_AUTH_BROWSER_KEY, None)
+        request.session.pop(_RECENT_AUTH_KEY, None)
         request.session.pop("app_tenant_id", None)
         request.session.pop("_flashes", None)
         request.session.pop("evidence_context", None)
@@ -204,6 +208,7 @@ async def register_submit(
             error="Сессия истекла, попробуйте ещё раз",
             **_social_auth_flags(),
         )
+    email = email.strip().lower()
     errors = []
     if len(username) < 3 or len(username) > 50:
         errors.append("Имя пользователя — от 3 до 50 символов")
@@ -245,6 +250,7 @@ async def register_submit(
         return render(request, "web/register.html", status_code=409, error=str(error), **_social_auth_flags())
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
+    _remember_recent_auth(request, user.id)
     add_flash(request, "success", "Workspace создан. Добавьте первый источник, когда будете готовы.")
     return remember_workspace(
         request, RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE), user.id, tenant_id
@@ -335,7 +341,35 @@ async def select_workspace(request: Request, tenant_id: int = Form(...), token: 
 # ------------------------------------------------------- social oauth ----
 
 _AUTH_BROWSER_KEY = "_auth_oauth_browser"
+_RECENT_AUTH_KEY = "_social_recent_auth"
+_RECENT_AUTH_SECONDS = 600
+_ACCOUNT_SECURITY = "/web/settings?tab=account#account-security"
 _OAUTH_HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
+
+
+def _remember_recent_auth(request: Request, user_id: int) -> None:
+    request.session.pop(_AUTH_BROWSER_KEY, None)
+    request.session[_RECENT_AUTH_KEY] = {
+        "uid": user_id, "at": int(time.time()), "nonce": secrets.token_urlsafe(32)
+    }
+
+
+def recent_auth_nonce(request: Request) -> str | None:
+    user = getattr(request.state, "web_user", None)
+    marker = request.session.get(_RECENT_AUTH_KEY)
+    if not user or not user.is_active or not isinstance(marker, dict):
+        return None
+    issued = marker.get("at")
+    nonce = marker.get("nonce")
+    if (
+        marker.get("uid") == user.id
+        and type(issued) is int
+        and 0 <= time.time() - issued < _RECENT_AUTH_SECONDS
+        and isinstance(nonce, str)
+        and len(nonce) >= 32
+    ):
+        return nonce
+    return None
 
 
 async def _unique_username(base: str) -> str:
@@ -355,10 +389,17 @@ async def social_oauth_start(
 ):
     from app.services.auth.social_login import SocialAuthError, start_social_auth
 
-    fallback = "/web/register" if mode == "register" else "/web/login"
-    if not ensure_csrf(request, token):
+    user = getattr(request.state, "web_user", None)
+    fallback = _ACCOUNT_SECURITY if mode == "link" else "/web/register" if mode == "register" else "/web/login"
+    if not ensure_csrf(request, token) or mode not in {"login", "register", "link"}:
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз.")
         return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
+    nonce = recent_auth_nonce(request) if mode == "link" else None
+    if mode == "link" and not nonce:
+        add_flash(request, "error", "Для подключения профиля снова войдите в свой аккаунт.")
+        return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
+    if user is not None and mode != "link":
+        return RedirectResponse(_APP_HOME, status_code=303, headers=_OAUTH_HEADERS)
     browser_id = request.session.get(_AUTH_BROWSER_KEY)
     if not isinstance(browser_id, str) or len(browser_id) < 32:
         browser_id = secrets.token_urlsafe(32)
@@ -369,12 +410,18 @@ async def social_oauth_start(
             browser_session_id=browser_id,
             next_target=_login_target(next),
             mode=mode,
+            link_user_id=user.id if mode == "link" else None,
+            link_nonce=nonce,
         )
     except SocialAuthError:
-        label = "Google" if provider_id == "google" else "Яндекс ID"
-        add_flash(request, "error", f"Вход через {label} пока не настроен на сервере.")
+        add_flash(request, "error", "Вход через внешний сервис пока не настроен.")
         return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
     return RedirectResponse(authorize_url, status_code=303, headers=_OAUTH_HEADERS)
+
+
+def _oauth_error(request: Request, text: str, target: str) -> RedirectResponse:
+    add_flash(request, "error", text)
+    return RedirectResponse(target, status_code=303, headers=_OAUTH_HEADERS)
 
 
 @router.get("/auth/oauth/{provider_id}/callback")
@@ -389,59 +436,103 @@ async def social_oauth_callback(
     from sqlalchemy.exc import IntegrityError
 
     from app.core.database import async_session_maker
+    from app.models import SocialAuthBinding
     from app.models.managers.tenant_manager import PlanLimitError
     from app.services.auth.social_login import SocialAuthError, exchange_social_identity
 
+    user = getattr(request.state, "web_user", None)
+    fallback = _ACCOUNT_SECURITY if user is not None else "/web/login"
     browser_id = request.session.get(_AUTH_BROWSER_KEY)
     if not isinstance(browser_id, str) or not browser_id:
-        add_flash(request, "error", "Сеанс входа истёк. Попробуйте ещё раз.")
-        return RedirectResponse("/web/login", status_code=303, headers=_OAUTH_HEADERS)
+        return _oauth_error(request, "Сеанс входа истёк. Попробуйте ещё раз.", fallback)
     if any(len(request.query_params.getlist(k)) > 1 for k in ("state", "code", "error")) or bool(code) == bool(error):
-        add_flash(request, "error", "Некорректный ответ провайдера авторизации.")
-        return RedirectResponse("/web/login", status_code=303, headers=_OAUTH_HEADERS)
+        return _oauth_error(request, "Некорректный ответ провайдера авторизации.", fallback)
 
-    cancelled = error == "access_denied" and not code
     try:
         identity, pending = await exchange_social_identity(
             provider_id=provider_id,
             browser_session_id=browser_id,
             state=state,
             code=code,
-            cancelled=cancelled,
+            cancelled=error == "access_denied" and not code,
         )
     except SocialAuthError as exc:
         if exc.code == "cancelled":
             add_flash(request, "info", "Вход через сторонний сервис отменён.")
-        elif exc.code == "email_not_verified":
-            add_flash(request, "error", "E-mail в аккаунте провайдера не подтверждён.")
-        else:
-            add_flash(request, "error", "Не удалось подтвердить вход через внешний аккаунт.")
-        return RedirectResponse("/web/login", status_code=303, headers=_OAUTH_HEADERS)
+            return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
+        return _oauth_error(request, "Не удалось подтвердить вход через внешний аккаунт.", fallback)
 
-    async with async_session_maker() as session:
-        existing = await session.scalar(select(User).where(func.lower(User.email) == identity.email))
+    bound = select(SocialAuthBinding).where(
+        SocialAuthBinding.provider_id == identity.provider_id,
+        SocialAuthBinding.provider_subject == identity.subject,
+    )
+    if pending.mode == "link":
+        if (
+            user is None
+            or not pending.link_nonce
+            or recent_auth_nonce(request) != pending.link_nonce
+            or user.id != pending.link_user_id
+        ):
+            return _oauth_error(request, "Для подключения профиля снова войдите в свой аккаунт.", fallback)
+        try:
+            async with async_session_maker() as session, session.begin():
+                current = await session.scalar(select(User).where(User.id == user.id).with_for_update())
+                if not current or not current.is_active:
+                    return _oauth_error(request, "Не удалось подтвердить подключение.", fallback)
+                existing = await session.scalar(bound)
+                if existing is not None and existing.user_id != current.id:
+                    return _oauth_error(request, "Не удалось подключить этот профиль.", fallback)
+                if existing is None:
+                    # Both the external subject and each user's provider slot are unique.
+                    session.add(SocialAuthBinding(
+                        user_id=current.id, provider_id=identity.provider_id, provider_subject=identity.subject
+                    ))
+                    await session.flush()
+        except IntegrityError:
+            return _oauth_error(request, "Не удалось подключить этот профиль.", fallback)
+        add_flash(request, "success", "Внешний профиль подключён для входа в аккаунт.")
+        return RedirectResponse(_ACCOUNT_SECURITY, status_code=303, headers=_OAUTH_HEADERS)
 
-    if existing is not None:
-        if not existing.is_active:
-            add_flash(request, "error", "Аккаунт отключён. Обратитесь к администратору.")
-            return RedirectResponse("/web/login", status_code=303, headers=_OAUTH_HEADERS)
-        tokens = create_tokens_pair(subject=str(existing.id))
-        request.session["token"] = tokens["access_token"]
-        request.session.pop("app_tenant_id", None)
-        request.session.pop("_flashes", None)
-        request.session.pop("evidence_context", None)
-        request.session.pop(_AUTH_BROWSER_KEY, None)
+    if user is not None:
+        return _oauth_error(request, "Сеанс изменился. Начните вход заново.", fallback)
+    if pending.mode == "login":
+        async with async_session_maker() as session:
+            existing_user = await session.scalar(
+                select(User).join(SocialAuthBinding, SocialAuthBinding.user_id == User.id).where(
+                    SocialAuthBinding.provider_id == identity.provider_id,
+                    SocialAuthBinding.provider_subject == identity.subject,
+                    User.is_active.is_(True),
+                )
+            )
+        if existing_user is None:
+            return _oauth_error(
+                request,
+                "Не удалось войти. Зарегистрируйтесь или войдите привычным способом и подключите профиль в настройках.",
+                fallback,
+            )
+        request.session["token"] = create_tokens_pair(subject=str(existing_user.id))["access_token"]
+        _remember_recent_auth(request, existing_user.id)
+        for key in ("app_tenant_id", "_flashes", "evidence_context"):
+            request.session.pop(key, None)
         return RedirectResponse(pending.next_target or _APP_HOME, status_code=303, headers=_OAUTH_HEADERS)
 
+    if pending.mode != "register" or not identity.email:
+        return _oauth_error(request, "Не удалось подтвердить регистрацию.", "/web/register")
     viewer = await Role.objects.get(codename=PlatformRoleType.USER.value)
     if viewer is None:
-        add_flash(request, "error", "Не настроены роли — обратитесь к оператору.")
-        return RedirectResponse("/web/register", status_code=303, headers=_OAUTH_HEADERS)
+        return _oauth_error(request, "Не настроены роли — обратитесь к оператору.", "/web/register")
 
     username = await _unique_username(identity.preferred_username)
-    workspace_name = identity.display_name or username
     try:
         async with async_session_maker() as session, session.begin():
+            # Existing addresses are a conflict only; never an authentication factor.
+            if await session.scalar(bound) is not None or await session.scalar(
+                select(User.id).where(func.lower(User.email) == identity.email)
+            ) is not None:
+                return _oauth_error(
+                    request, "Не удалось зарегистрироваться. Войдите привычным способом и подключите профиль.",
+                    "/web/login",
+                )
             user = await User.objects.create_user(
                 username=username,
                 email=identity.email,
@@ -449,20 +540,16 @@ async def social_oauth_callback(
                 role_id=viewer.id,
                 session=session,
             )
-            tenant_id = await _create_workspace(user, workspace_name, session=session)
-    except PlanLimitError as exc:
-        add_flash(request, "error", str(exc))
-        return RedirectResponse("/web/register", status_code=303, headers=_OAUTH_HEADERS)
-    except IntegrityError:
-        add_flash(request, "error", "Аккаунт с этим адресом уже существует. Попробуйте войти ещё раз.")
-        return RedirectResponse("/web/login", status_code=303, headers=_OAUTH_HEADERS)
+            session.add(SocialAuthBinding(user_id=user.id, provider_id=identity.provider_id, provider_subject=identity.subject))
+            await session.flush()
+            tenant_id = await _create_workspace(user, identity.display_name or username, session=session)
+    except (PlanLimitError, IntegrityError):
+        return _oauth_error(request, "Не удалось завершить регистрацию. Попробуйте снова или войдите привычным способом.", "/web/register")
 
-    tokens = create_tokens_pair(subject=str(user.id))
-    request.session["token"] = tokens["access_token"]
-    request.session.pop("app_tenant_id", None)
-    request.session.pop("_flashes", None)
-    request.session.pop("evidence_context", None)
-    request.session.pop(_AUTH_BROWSER_KEY, None)
+    request.session["token"] = create_tokens_pair(subject=str(user.id))["access_token"]
+    _remember_recent_auth(request, user.id)
+    for key in ("app_tenant_id", "_flashes", "evidence_context"):
+        request.session.pop(key, None)
     add_flash(request, "success", "Аккаунт и workspace созданы. Добро пожаловать!")
     return remember_workspace(
         request, RedirectResponse(pending.next_target or _APP_HOME, status_code=303, headers=_OAUTH_HEADERS), user.id, tenant_id

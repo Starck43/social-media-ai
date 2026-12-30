@@ -1,0 +1,219 @@
+"""Check the Settings dialog with synthetic responses only. No DB or provider traffic."""
+
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from bs4 import BeautifulSoup
+from playwright.sync_api import expect, sync_playwright
+
+from tests.shared.settings_layout_fixtures import ROOT, context, environment, offline
+
+__source_only__ = True
+
+
+def disk_context():
+    ctx = context("connections")
+    ctx.update(
+        connections=[
+            dict(
+                platform="yandex_disk",
+                title="Яндекс Диск",
+                purpose="Файлы",
+                is_oauth=False,
+                status=None,
+                rows=[],
+                manual_kinds=[],
+                plan_allowed=True,
+            )
+        ],
+        workspace_connection_rows=[
+            dict(
+                id=17,
+                label="Disk",
+                provider_id="yandex_disk",
+                is_active=True,
+                state="verified",
+                working_folder="disk:/Projects/<Annual>",
+            )
+        ],
+        workspace_connection_write=True,
+        yandex_oauth_configured=True,
+        file_catalog_enabled=False,
+        yandex_browse_csrf="browse-only",
+        csrf="settings-only",
+    )
+    return ctx
+
+
+def fragment(env, ctx, settings=True):
+    return env.get_template("web/_source_connect_card.html").render(
+        **ctx,
+        card=ctx["connections"][0],
+        source_connect="yandex_disk",
+        settings_dialog=settings,
+        service_state="connected" if any(row["is_active"] for row in ctx["workspace_connection_rows"]) else "add",
+    )
+
+
+def test_disable_is_scoped_to_settings_and_current_permissions():
+    env, ctx = environment(), disk_context()
+    source = BeautifulSoup(fragment(env, ctx, False), "html.parser")
+    assert source.select_one('form[action$="/disable"]') is None
+    assert source.select_one("details:not([open])")
+    assert ctx["workspace_connection_rows"][0]["working_folder"] not in source.get_text()
+    assert "Annual" not in env.get_template("web/settings.html").render(**ctx)
+    ctx["workspace_connection_write"] = False
+    viewer = BeautifulSoup(fragment(env, ctx), "html.parser")
+    assert "disk:/Projects/<Annual>" in viewer.get_text()
+    assert "/17/disable" not in str(viewer)
+    assert viewer.select_one('form[action$="/oauth/start"]') is None
+
+
+def test_yandex_projection_only_includes_active_folder_on_opt_in():
+    from app.models.managers.workspace_connection_manager import _projection
+
+    row = SimpleNamespace(
+        id=17,
+        label="Disk",
+        provider_id="yandex_disk",
+        auth_method="oauth_token",
+        config={"file_policy": {"root": "disk:/Projects/<Annual>", "restrictions": ["private"]}, "other": "private"},
+        state="verified",
+        check_code=None,
+        checked_at=None,
+        is_active=True,
+    )
+    ordinary = _projection(row)
+    assert _projection(row, include_yandex_folder=True) == {**ordinary, "working_folder": "disk:/Projects/<Annual>"}
+    assert "working_folder" not in ordinary
+    row.is_active = False
+    assert "working_folder" not in _projection(row, include_yandex_folder=True)
+    row.is_active = True
+    row.provider_id = "mailru_cloud"
+    assert "working_folder" not in _projection(row, include_yandex_folder=True)
+
+
+def test_disk_settings_can_add_folder_or_start_reauthorization():
+    env, ctx = environment(), disk_context()
+    doc = BeautifulSoup(fragment(env, ctx), "html.parser")
+    assert doc.select_one('form[action$="/oauth/start"] button').get_text(strip=True) == "Подключить ещё папку"
+    ctx["workspace_connection_rows"][0]["state"] = "reauth"
+    doc = BeautifulSoup(fragment(env, ctx), "html.parser")
+    assert "Требуется повторный вход" in doc.get_text()
+    form = doc.select_one('form[action$="/oauth/start"]')
+    assert form.has_attr("data-connect-navigate")
+    assert form.select_one("button").get_text(strip=True) == "Войти заново или добавить папку"
+    assert "Повторный вход создаст новое подключение" in doc.get_text()
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
+    env, ctx = environment(), disk_context()
+    submissions = []
+    ctx["workspace_connection_rows"].append(
+        dict(
+            id=28,
+            label="Disk",
+            provider_id="yandex_disk",
+            is_active=True,
+            state="verified",
+            working_folder="disk:/Other",
+        )
+    )
+
+    def respond(route):
+        request = route.request
+        url = urlsplit(request.url)
+        if url.hostname != "fixture.test":
+            return route.abort()
+        if url.path.startswith("/static/"):
+            asset = ROOT / "app" / url.path[1:]
+            return route.fulfill(path=asset) if asset.is_file() else route.fulfill(status=404)
+        if url.path == "/web/settings":
+            if request.headers.get("x-source-connect") == "yandex_disk":
+                assert request.headers["x-connector-surface"] == "settings"
+                return route.fulfill(content_type="text/html", body=fragment(env, ctx))
+            return route.fulfill(
+                content_type="text/html", body=offline(env.get_template("web/settings.html").render(**ctx))
+            )
+        if request.method == "POST":
+            submissions.append((url.path, parse_qs(request.post_data)))
+            connection_id = int(url.path.split("/")[-2])
+            row = next(row for row in ctx["workspace_connection_rows"] if row["id"] == connection_id)
+            row.update(is_active=False, state="disabled")
+            return route.fulfill(status=303, headers={"Location": "/web/settings?tab=connections"})
+        return route.fulfill(status=404)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": width, "height": 844})
+        page.set_default_timeout(4000)
+        page.route("**/*", respond)
+        page.goto("http://fixture.test/web/settings?tab=connections")
+        tile = page.locator("#conn-ws-yandex_disk")
+        tile.locator("[data-source-connect]").click()
+        dialog = page.locator("#source-connect-dialog")
+        first = dialog.locator('[data-yandex-connection="17"]')
+        second = dialog.locator('[data-yandex-connection="28"]')
+        button = first.get_by_role("button", name="Отключить", exact=True)
+        expect(first.get_by_text("disk:/Projects/<Annual>")).to_be_visible()
+        expect(second.get_by_text("disk:/Other")).to_be_visible()
+        expect(first.get_by_text("Только чтение", exact=False)).to_be_visible()
+        expect(button).to_be_visible(timeout=3000)
+        button.click()
+        expect(page.locator("#ui-confirm-message")).to_contain_text("disk:/Projects/<Annual>")
+        page.locator("[data-confirm-cancel]").click()
+        assert not submissions
+        button.click()
+        page.locator("[data-confirm-accept]").click()
+        expect(first.get_by_text("Отключено", exact=True)).to_be_visible()
+        expect(first.get_by_text("disk:/Projects/<Annual>")).to_have_count(0)
+        expect(second.get_by_text("disk:/Other")).to_be_visible()
+        expect(button).to_have_count(0)
+        dialog.locator("[data-dialog-close]").click()
+        expect(tile.locator(".settings-connector-pill")).to_have_text("Подключено")
+        tile.locator("[data-source-connect]").click()
+        second.get_by_role("button", name="Отключить", exact=True).click()
+        expect(page.locator("#ui-confirm-message")).to_contain_text("disk:/Other")
+        page.locator("[data-confirm-accept]").click()
+        expect(second.get_by_text("Отключено", exact=True)).to_be_visible()
+        dialog.locator("[data-dialog-close]").click()
+        expect(tile.locator(".settings-connector-pill")).to_have_text("Не подключён")
+        assert submissions == [
+            ("/web/settings/yandex-connections/17/disable", {"_csrf": ["settings-only"]}),
+            ("/web/settings/yandex-connections/28/disable", {"_csrf": ["settings-only"]}),
+        ]
+        browser.close()
+
+
+def test_google_disconnect_is_visible_even_if_reconnect_is_unavailable():
+    html = (
+        environment()
+        .get_template("web/_gmail_oauth_actions.html")
+        .render(
+            card=dict(
+                gmail_oauth_offer=False,
+                gmail_oauth_state="reauth",
+                gmail_oauth_tenant=7,
+                gmail_oauth_actor=11,
+                gmail_oauth_csrf="scoped",
+            )
+        )
+    )
+    form = BeautifulSoup(html, "html.parser").select_one('form[action="/settings/oauth/gmail/disconnect"]')
+    assert form.find_parent("details").has_attr("open")
+    assert form.select_one('[name="_csrf"]')["value"] == "scoped"
+
+
+def test_telegram_disconnect_opens_workspace_grants_without_opening_login():
+    ctx = context("connections")
+    ctx.update(
+        request={"headers": {"X-Source-Connect": "telegram", "X-Connector-Surface": "settings"}},
+        can_attach=False,
+        service_state="connected",
+    )
+    html = environment().get_template("web/telegram_login.html").render(**ctx)
+    link = BeautifulSoup(html, "html.parser").select_one('a[href="/web/settings/telegram-accounts/workspace"]')
+    assert "Отключить" in link.text and not link.find_parent("details")
+    assert "<form" not in html

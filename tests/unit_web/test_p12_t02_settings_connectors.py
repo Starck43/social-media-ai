@@ -303,6 +303,8 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
 
     from starlette.responses import HTMLResponse, RedirectResponse
 
+    import app.models
+
     connections = _load_connections()
     source_path = ROOT / "app/web/settings.py"
     tree = ast.parse(source_path.read_text())
@@ -365,10 +367,16 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     class Denied(PermissionError):
         pass
 
+    requested_folder_projection = []
+
     class FakeConnections:
-        async def list_for_actor(self, **kwargs):
-            assert kwargs == {"tenant_id": 7, "actor_id": 101}
-            return [{"id": 900, "state": "unverified"}], True
+        async def list_for_actor(self, *, tenant_id, actor_id, include_yandex_folder=False):
+            assert (tenant_id, actor_id) == (7, 101)
+            requested_folder_projection.append(include_yandex_folder)
+            row = {"id": 900, "provider_id": "yandex_disk", "state": "unverified", "is_active": True}
+            if include_yandex_folder:
+                row["working_folder"] = "disk:/Selected folder"
+            return [row], True
 
     workspace_mod.ConnectionDenied = Denied
     workspace_mod.workspace_connections = FakeConnections()
@@ -410,7 +418,9 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     )
     resp = await ns["settings_page"](req)
     assert resp.context["tab"] == "connections"
-    assert resp.context["workspace_connection_rows"] == [{"id": 900, "state": "unverified"}]
+    assert resp.context["workspace_connection_rows"] == [
+        {"id": 900, "provider_id": "yandex_disk", "state": "unverified", "is_active": True}
+    ]
     mail_cards = [c for c in resp.context["connections"] if c["platform"] == "email"]
     assert len(mail_cards) == 4
     assert {c["card_key"] for c in mail_cards} == {
@@ -431,3 +441,19 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     dialog = await ns["settings_page"](req)
     assert dialog.context["settings_dialog"] and dialog.context["card"]["platform"] == "local_gateway"
     assert dialog.headers["Cache-Control"] == "private, no-store"
+
+    req.headers = {"X-Source-Connect": "yandex_disk"}
+    source = await ns["settings_page"](req)
+    assert not source.context["settings_dialog"]
+    assert "working_folder" not in source.context["workspace_connection_rows"][0]
+
+    req.headers.update({"X-Connector-Surface": "settings", "X-App-Workspace": "7", "X-App-User": "101"})
+    disk = await ns["settings_page"](req)
+    assert disk.context["settings_dialog"]
+    assert disk.context["workspace_connection_rows"][0]["working_folder"] == "disk:/Selected folder"
+    assert disk.headers["Cache-Control"] == "private, no-store"
+
+    req.headers["X-App-User"] = "102"
+    mismatch = await ns["settings_page"](req)
+    assert mismatch.status_code == 409
+    assert requested_folder_projection == [False, False, False, True]

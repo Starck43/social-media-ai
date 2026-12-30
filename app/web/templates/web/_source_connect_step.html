@@ -34,7 +34,7 @@
     {% endif %}
     {% block primary %}{% endblock %}
     {% if management %}
-        <details>
+        <details{% if settings_dialog|default(false) and source_connect != 'telegram' %} open{% endif %}>
             <summary class="settings-connector-summary">{{ 'Добавить аккаунт' if source_connect == 'telegram' else 'Управление подключениями' }}</summary>
     {% endif %}
     {% if not connected or management %}

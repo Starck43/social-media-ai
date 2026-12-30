@@ -311,6 +311,15 @@ async def settings_page(request: Request):
         )
         from app.services.tenancy.entitlements import decide
 
+        headers = getattr(request, "headers", {})
+        platform = headers.get("X-Source-Connect")
+        settings_dialog = platform and headers.get("X-Connector-Surface") == "settings"
+        if settings_dialog and (
+            headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
+            or headers.get("X-App-User", str(user.id)) != str(user.id)
+        ):
+            return HTMLResponse("Аккаунт или пространство изменились.", status_code=409)
+
         credentials = await user_credentials.web_metadata_for_user(user_id=user.id)
         statuses = {status.platform: status for status in await connection_statuses(user.id)}
         # One card per connector: the P12 catalog decides which connectors exist
@@ -327,7 +336,9 @@ async def settings_page(request: Request):
         }
         try:
             workspace_rows, can_configure = await workspace_connections.list_for_actor(
-                tenant_id=tenant_id, actor_id=user.id
+                tenant_id=tenant_id,
+                actor_id=user.id,
+                **({"include_yandex_folder": True} if settings_dialog and platform == "yandex_disk" else {}),
             )
         except ConnectionDenied:
             workspace_rows, can_configure = [], False
@@ -462,9 +473,6 @@ async def settings_page(request: Request):
         from app.web.settings_connector_cards import expand_mail_cards
 
         catalog_cards = expand_mail_cards(connection_cards, workspace_rows, can_configure)
-        headers = getattr(request, "headers", {})
-        platform = headers.get("X-Source-Connect")
-        settings_dialog = platform and headers.get("X-Connector-Surface") == "settings"
 
         # Gmail API is a dedicated credential. Never mix its status into the
         # existing IMAP state or source routes that identify the IMAP method.
@@ -494,12 +502,6 @@ async def settings_page(request: Request):
         # A Sources dialog requests just one card. Keep the same workspace,
         # plan, credential metadata and CSRF decisions as the full page.
         if platform:
-            # Presentation only: all permission, plan and tenant checks remain those above.
-            if settings_dialog and (
-                request.headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
-                or request.headers.get("X-App-User", str(user.id)) != str(user.id)
-            ):
-                return HTMLResponse("Аккаунт или пространство изменились.", status_code=409)
             # The original Sources dialog selects the whole email platform.
             choices = connection_cards if platform == "email" else catalog_cards
             card = next((item for item in choices if item.get("card_key", item["platform"]) == platform), None)

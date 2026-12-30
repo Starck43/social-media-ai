@@ -1,36 +1,19 @@
-<p class="settings-connector-hint mt-3">Задача может собрать названия и типы файлов из выбранной папки без сценария. Запись и удаление в пилоте выключены. Открытие и анализ файлов ещё в разработке.</p>
+<p class="settings-connector-hint mt-3">Задача может собрать названия и типы файлов из выбранной папки без сценария. Только чтение. Запись и удаление недоступны. Открытие и анализ файлов ещё в разработке.</p>
 {% include 'web/_cloud_connection_rows.html' %}
 {% if workspace_connection_write|default(false) %}
 <div class="settings-connector-quickbar mt-3">
     {% if yandex_oauth_configured|default(false) %}
-    <p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. После входа выберите одну папку. Приложение ограничит сбор этой папкой.</p>
+    {% set active_folders = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_disk')|selectattr('is_active')|list if settings_dialog|default(false) else [] %}
+    {% set reauth = active_folders|selectattr('state', 'equalto', 'reauth')|list %}
+    <p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. После входа выберите одну папку. Приложение ограничит сбор этой папкой.{% if active_folders %} Для повторного входа выберите ту же папку. Повторный вход создаст новое подключение. Затем выберите новое подключение в задачах и отключите старое.{% endif %}</p>
     <form method="post" action="/web/settings/yandex-connections/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"{% if settings_dialog|default(false) %} data-connect-navigate{% elif source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %} class="inline">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
-        <button aria-describedby="yandex-read-scope" class="settings-connector-btn settings-connector-btn--primary">Подключить через Яндекс</button>
+        <button aria-describedby="yandex-read-scope" class="settings-connector-btn settings-connector-btn--primary">{{ 'Войти заново или добавить папку' if reauth else 'Подключить ещё папку' if active_folders else 'Подключить через Яндекс ID' }}</button>
     </form>
     {% else %}
-    <p class="text-xs ui-muted" role="status">Вход через Яндекс пока не настроен. Можно подключить папку вручную токеном на чтение.</p>
+    <p class="text-xs ui-muted" role="status">Подключение Яндекс Диска временно недоступно. Обратитесь к администратору.</p>
     {% endif %}
 </div>
-<details class="settings-connector-drawer settings-connector-drawer--dashed mt-3"{% if source_connect|default(false) and not settings_dialog|default(false) %} open{% endif %}>
-    <summary class="settings-connector-summary">Подключить Яндекс.Диск вручную</summary>
-    <p class="mt-2 text-xs ui-muted">Используйте личный OAuth-токен с разрешением на чтение, без разрешения на запись. Токен хранится в зашифрованном виде. Для задач укажите отдельную папку, сохраните подключение и нажмите «Проверить папку для задач». До проверки доступен только ручной просмотр.</p>
-    <form method="post" action="/web/settings/yandex-connections" class="mt-3 space-y-3" autocomplete="off">
-        <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <label class="block text-xs font-medium" for="yandex-file-label">Название подключения</label>
-        <input class="ui-control w-full" id="yandex-file-label" name="label" maxlength="100" placeholder="Например: Рабочие документы">
-        <label class="block text-xs font-medium" for="yandex-file-root">Путь выбранной папки на Диске</label>
-        <input class="ui-control w-full" id="yandex-file-root" name="root" required placeholder="/Документы">
-        <p class="text-xs ui-muted">Начните путь с /, без конечного /; символ % пока не поддерживается.</p>
-        <label class="block text-xs font-medium" for="yandex-file-token">OAuth-токен</label>
-        {% if card.provider|default(none) and card.provider.source_url %}
-        <a href="{{ card.provider.source_url }}" target="_blank" rel="noopener noreferrer" class="text-xs text-sky-600 dark:text-sky-400">Инструкция: как получить OAuth-токен</a>
-        {% endif %}
-        <input class="ui-control w-full" id="yandex-file-token" name="oauth_token" type="password" autocomplete="off" required>
-        <label class="block text-xs"><input type="checkbox" name="scope_ack" value="on" required> Понимаю, что разрешение Яндекса может охватывать весь диск.</label>
-        <button class="settings-connector-btn settings-connector-btn--primary">Сохранить подключение</button>
-    </form>
-</details>
 {% else %}
 <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
     <p class="text-xs ui-muted">Создавать и отключать свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>

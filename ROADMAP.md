@@ -28,7 +28,7 @@ No open items.
 
 ### Priority P2
 
-- [P23-T17](docs/tasks/p23-t17.md) Local Google OAuth and cloud folder selection — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C2`
+- [P23-T17](docs/tasks/p23-t17.md) Local Google OAuth and cloud folder selection — **READY** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C2`
 - [P23-T18](docs/tasks/p23-t18.md) Account portrait upload (image/SVG) and Google/Yandex OAuth sign-in/registration — **IN_PROGRESS** · AI Studio · — · `P2` · `C3`
 - [P23-T19](docs/tasks/p23-t19.md) Isolated Disk concurrency proof — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 

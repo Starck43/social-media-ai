@@ -1,38 +1,107 @@
-<!doctype html>
-<html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Выбор папки</title>
-<style>
-:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-body { max-width: 48rem; margin: 0 auto; padding: 2rem 1rem; }
-p, button { overflow-wrap: anywhere; }
-form { margin: .5rem 0; }
-button { font: inherit; min-height: 44px; max-width: 100%; padding: .4rem .75rem; cursor: pointer; }
-button:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; }
-</style>
-</head>
-<body><main>
-<h1>Выберите папку</h1>
-<p>{{ folder }}</p>
-{% macro picker_button(label, path, action='list', offset=0) %}
+{% from 'web/_icons.html' import icon %}
+{% macro control(label, path, action='list', offset=0, kind='', glyph='', name=none) %}
 <form method="post" action="/web/settings/cloud-folders/pick{% if from_sources|default(false) %}?from_sources=1{% endif %}">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="handle" value="{{ handle }}">
     <input type="hidden" name="folder" value="{{ path }}">
     <input type="hidden" name="offset" value="{{ offset }}">
-    <button name="action" value="{{ action }}">{{ label }}</button>
+    <button type="submit" class="{{ kind }}" name="action" value="{{ action }}"{% if name %} aria-label="Выбрать папку {{ name }}"{% endif %}>
+        {% if glyph %}{{ icon(glyph) }}{% endif %}<bdi>{{ label }}</bdi>
+        {% if kind == 'open' %}{{ icon('chevron-down', 'next') }}{% endif %}
+    </button>
 </form>
 {% endmacro %}
-{% if parent is not none %}
-    {{ picker_button('На уровень выше', parent) }}
-{% endif %}
-{% if can_confirm %}
-    {{ picker_button('Использовать эту папку', folder, 'confirm') }}
-{% endif %}
-{% for item in items %}
-    {{ picker_button(item.name, item.path) }}
-{% endfor %}
-{% if offset %}{{ picker_button('Предыдущая страница', folder, offset=[0, offset - 100]|max) }}{% endif %}
-{% if next_offset is not none %}{{ picker_button('Следующая страница', folder, offset=next_offset) }}{% endif %}
-{{ picker_button('Отменить', folder, 'cancel') }}
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Выбор папки · AI Assistant</title>
+{# The private response permits inline styles only, including on the OAuth callback. #}
+<style>
+:root {
+    color-scheme: light dark;
+    --bg: #f8fafc; --surface: #fff; --text: #0f172a; --muted: #475569; --border: #e2e8f0;
+    --accent: #0e7490; --soft: #ecfeff; --ink: #fff;
+    font: 16px/1.5 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #020617; --surface: #0f172a; --text: #f1f5f9; --muted: #a5b4c8; --border: #29384e;
+        --accent: #67e8f9; --soft: #103342; --ink: #083344;
+    }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+main { max-width: 46rem; margin: auto; padding: clamp(1rem, 6vh, 4rem) 1rem; }
+header, nav, .row, button, .location, footer, .context { display: flex; align-items: center; gap: .65rem; }
+header, .row, footer { justify-content: space-between; }
+.context { font-size: .875rem; font-weight: 600; color: var(--accent); }
+.ui-icon { width: 1.2rem; height: 1.2rem; flex: none; }
+h1 { font-size: clamp(1.5rem, 4vw, 2rem); letter-spacing: -.035em; margin: .9rem 0 .25rem; }
+p { color: var(--muted); font-size: .9375rem; margin: 0; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 1rem;
+    box-shadow: 0 8px 28px #0f172a09; margin: 1.4rem 0 .9rem; }
+nav, footer { flex-wrap: wrap; }
+nav { padding: .4rem .75rem 0; gap: .25rem; }
+.location { flex-wrap: wrap; padding: 1rem 1.25rem; }
+.location div { flex: 1 1 12rem; min-width: 0; }
+small { color: var(--muted); display: block; margin-bottom: .15rem; }
+strong, bdi { overflow-wrap: anywhere; }
+.row { padding: .4rem 1.15rem; border-top: 1px solid var(--border); }
+.row:first-child { border: 0; }
+.row form:first-child { flex: 1; min-width: 0; }
+button { background: transparent; border: 1px solid transparent; border-radius: .55rem;
+    padding: .55rem .8rem; color: var(--muted); font: 550 .875rem/1.4 system-ui, sans-serif;
+    cursor: pointer; min-height: 44px; justify-content: center; }
+button:hover { background: var(--bg); color: var(--text); }
+button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.open { width: 100%; color: var(--text); justify-content: flex-start; text-align: left; padding: .4rem 0; font-size: .95rem; }
+.open .ui-icon:first-child { color: var(--accent); background: var(--soft); padding: .45rem; width: 2.25rem; height: 2.25rem; border-radius: .6rem; }
+.next { margin-left: auto; color: var(--muted); transform: rotate(-90deg); width: 1rem; }
+.choose { background: var(--soft); color: var(--accent); }
+.primary { background: var(--accent); color: var(--ink); }
+.primary:hover, .choose:hover { background: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 2px var(--text); }
+.empty { padding: 1.75rem 1rem; text-align: center; border-top: 1px solid var(--border); }
+@media (max-width: 34rem) {
+    .row, .location { padding-inline: .75rem; }
+    .location form, .primary { width: 100%; }
+    .row, nav { gap: .25rem; }
+    nav button { padding-inline: .35rem; }
+}
+</style>
+</head>
+<body><main>
+<header>
+    <div class="context">{{ icon('cloud') }} Подключение облака</div>
+    {{ control('Отменить', folder, 'cancel', glyph='close') }}
+</header>
+<h1>Выберите папку</h1>
+<p>Нажмите на название, чтобы посмотреть вложенные папки. Кнопка «Выбрать» сразу подключит папку.</p>
+<section aria-label="Папки">
+    {% if parent is not none %}
+    <nav aria-label="Навигация по папкам">
+        {{ control('На уровень выше', parent, glyph='arrow-left') }}
+        {% if parent != '/' %}{{ control('Все папки', '/', glyph='folder') }}{% endif %}
+    </nav>
+    {% endif %}
+    <div class="location">
+        <div><small>Текущая папка</small><strong><bdi>{{ folder if folder != '/' else 'Корень диска' }}</bdi></strong></div>
+        {% if can_confirm %}{{ control('Использовать эту папку', folder, 'confirm', kind='primary', glyph='check') }}{% endif %}
+    </div>
+    {% for item in items %}
+    <div class="row">
+        {{ control(item.name, item.path, kind='open', glyph='folder') }}
+        {{ control('Выбрать', item.path, 'confirm', kind='choose', name=item.name) }}
+    </div>
+    {% else %}
+    <p class="empty">{{ 'На этой странице нет папок' if offset or next_offset is not none else 'Вложенных папок нет' }}</p>
+    {% endfor %}
+</section>
+{% if not can_confirm %}<p>Весь Яндекс Диск подключить нельзя. Выберите одну папку.</p>{% endif %}
+<footer>
+    {% if offset %}{{ control('Предыдущая страница', folder, offset=[0, offset - 100]|max) }}{% endif %}
+    {% if next_offset is not none %}{{ control('Следующая страница', folder, offset=next_offset) }}{% endif %}
+</footer>
 </main></body>
 </html>

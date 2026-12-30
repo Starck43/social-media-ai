@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker, with_db_session
 from app.integrations.calendar.caldav import YandexCalendar
 from app.integrations.calendar.google import GoogleCalendar
+from app.integrations.oauth.google_origin import google_origin
 from app.integrations.oauth.service import OAuthFlowError, WorkspaceOAuthService, decode_secret_bundle
 from app.models import ActionAuditEvent, BusinessCommand, Tenant, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.actions.business_command import BusinessCommandTarget
@@ -131,8 +132,8 @@ class CalendarService:
     @with_db_session
     async def connect_google(self, request, session):
         identity = await planner_service._actor(session, ActionType.CREATE)
-        base = settings.PUBLIC_BASE_URL.rstrip("/")
-        if not base.startswith("https://"):
+        base = google_origin(settings.PUBLIC_BASE_URL)
+        if not base:
             raise CalendarError("calendar_oauth_not_configured")
         if request.connection_id is not None:
             conn = await self._connection(session, request.connection_id, identity, verified=False)

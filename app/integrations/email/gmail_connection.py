@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 from sqlalchemy import select
@@ -17,6 +17,7 @@ from app.core.tenant_context import is_bypass
 from app.integrations.catalog import CATALOG_VERSION
 from app.integrations.catalog.task_capabilities import connector_product_capabilities
 from app.integrations.email.gmail_api import GMAIL_SCOPE, GmailAPIError, read_gmail_headers, verify_gmail_account
+from app.integrations.oauth.google_origin import google_origin
 from app.integrations.oauth.network import OAuthNetworkError, post_oauth_form
 from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle, encode_secret_bundle
 from app.integrations.oauth.state import OAuthStateError, OAuthStateStore
@@ -46,23 +47,10 @@ class GmailConnectionError(RuntimeError):
 def _client_config() -> tuple[str, str, str]:
     client_id = settings.GMAIL_API_CLIENT_ID.strip()
     client_secret = settings.GMAIL_API_CLIENT_SECRET.get_secret_value().strip()
-    try:
-        origin = urlsplit(settings.PUBLIC_BASE_URL.strip())
-        if (
-            origin.scheme != "https"
-            or not origin.hostname
-            or origin.username is not None
-            or origin.password is not None
-            or origin.path not in ("", "/")
-            or origin.query
-            or origin.fragment
-            or origin.port not in (None, 443)
-        ):
-            raise ValueError()
-    except ValueError:
-        raise GmailConnectionError("oauth_unconfigured") from None
+    origin = google_origin(settings.PUBLIC_BASE_URL, gmail=True)
     if (
-        not settings.GMAIL_API_ENABLED
+        not origin
+        or not settings.GMAIL_API_ENABLED
         or not client_id
         or not client_secret
         or client_id == settings.GOOGLE_CALENDAR_CLIENT_ID.strip()
@@ -72,7 +60,7 @@ def _client_config() -> tuple[str, str, str]:
         _fernet()
     except RuntimeError:
         raise GmailConnectionError("oauth_unconfigured") from None
-    return client_id, client_secret, f"https://{origin.netloc}{CALLBACK_PATH}"
+    return client_id, client_secret, f"{origin}{CALLBACK_PATH}"
 
 
 def gmail_configured() -> bool:

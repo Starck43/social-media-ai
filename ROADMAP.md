@@ -28,6 +28,8 @@ No open items.
 
 ### Priority P2
 
+- [P23-T17](docs/tasks/p23-t17.md) Local Google OAuth and cloud folder selection — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C2`
+
 **[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T14 and T16 are accepted. T15 awaits live read validation and provider safeguards.
 
 - [P23-T15](docs/tasks/p23-t15.md) Approved file and business writes — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4` · W5 · Actions · needs T13 + owner/provider gate
@@ -46,6 +48,8 @@ No open items.
 
 
 ### Priority P2
+
+- [P23-T17](docs/tasks/p23-t17.md) Local Google OAuth and cloud folder selection — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C2`
 
 
 ### Priority P3

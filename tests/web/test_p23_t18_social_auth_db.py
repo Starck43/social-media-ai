@@ -13,16 +13,26 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from bs4 import BeautifulSoup
+from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from sqlalchemy import func, select, update
 
 from app.core.database import async_session_maker
+from app.main import create_application
 from app.models import SocialAuthBinding, Tenant, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.services.auth import social_login
-from tests.web.test_web_settings import _cleanup, _client, _csrf, _register
+from tests.web.test_web_settings import _cleanup, _csrf, _register
 
 pytestmark = pytest.mark.tenancy
+
+
+async def _client() -> AsyncClient:
+    # Production-like test settings emit Secure session cookies. HTTPS in the
+    # in-process transport preserves them without weakening cookie policy.
+    return AsyncClient(
+        transport=ASGITransport(app=create_application()), base_url="https://testserver", follow_redirects=True
+    )
 
 
 async def _form_csrf(client, path, action):
@@ -45,7 +55,7 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
     owner = other = new_user = None
     identity = None
 
-    monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
+    monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "https://testserver")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-signin-client")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "synthetic-signin-secret")
 
@@ -57,11 +67,13 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
 
     monkeypatch.setattr(social_login, "exchange_social_identity", exchange)
 
-    async def oauth(client, mode):
+    async def oauth(client, mode, *, already_linked=False):
         path = (
             "/web/settings?tab=account" if mode == "link" else "/web/register" if mode == "register" else "/web/login"
         )
-        csrf = await _form_csrf(client, path, "/web/auth/oauth/google/start")
+        csrf = await _form_csrf(
+            client, path, "/web/settings/account/avatar" if already_linked else "/web/auth/oauth/google/start"
+        )
         start = await client.post(
             "/web/auth/oauth/google/start", data={"_csrf": csrf, "mode": mode}, follow_redirects=False
         )
@@ -98,8 +110,12 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
             assert not await signed_in(third) and not await bindings()
 
             # Owner authenticated by password; explicit link is stored exactly once.
+            assert 'action="/web/auth/oauth/google/start"' in (await first.get("/web/settings?tab=account")).text
             assert (await oauth(first, "link")).headers["location"].endswith("#account-security")
-            assert (await oauth(first, "link")).headers["location"].endswith("#account-security")
+            # The linked UI hides its start form. Repeat with the current bound
+            # account token from the avatar form, never a generic page token.
+            assert 'action="/web/auth/oauth/google/start"' not in (await first.get("/web/settings?tab=account")).text
+            assert (await oauth(first, "link", already_linked=True)).headers["location"].endswith("#account-security")
             assert [(row.user_id, row.provider_subject) for row in await bindings()] == [(owner.id, subject)]
             assert 'action="/web/auth/oauth/google/start"' not in (await first.get("/web/settings?tab=account")).text
             assert 'action="/web/auth/oauth/google/start"' in (await second.get("/web/settings?tab=account")).text
@@ -191,7 +207,7 @@ async def test_p23_t18_concurrent_case_variant_registration_is_atomic(monkeypatc
     password_workspace = f"Password race {nonce}"
     oauth_workspace = f"OAuth race {nonce}"
     identity = social_login.SocialAuthIdentity("google", subject, address, oauth_username, oauth_workspace)
-    monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
+    monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "https://testserver")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-signin-client")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "synthetic-signin-secret")
 

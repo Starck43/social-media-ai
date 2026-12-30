@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 
 from cryptography.fernet import Fernet
@@ -30,7 +31,9 @@ import pytest
 
 __source_only__ = True
 
+from app.core.access_catalog import workspace_grants
 from app.core.config import settings
+from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.bitrix24.client import Bitrix24Error
 from app.models.contacts.core import Contact, ContactIdentity
@@ -64,23 +67,42 @@ class FakeCardsSession:
         self.identities: list[ContactIdentity] = []
         self.crm_entities: list[CrmEntity] = []
 
+    async def scalar(self, stmt: Any) -> Any:
+        from app.models import Tenant, TenantUser, User, WorkspaceRole
+
+        entity = stmt.column_descriptions[0]["entity"]
+        return {User: 101, Tenant: 10, TenantUser: SimpleNamespace(role_id=1), WorkspaceRole: "owner"}[entity]
+
     async def execute(self, stmt: Any) -> _ScalarResult:
         params = stmt.compile().params
         tables = {getattr(f, "name", "") for f in stmt.get_final_froms()}
         tid = params.get("tenant_id_1")
         if "workspace_connections" in tables:
-            return _ScalarResult([c for c in self.connections if c.tenant_id == tid])
+            assert "is_active IS true" in str(stmt)
+            return _ScalarResult(
+                [
+                    c
+                    for c in self.connections
+                    if c.tenant_id == tid
+                    and c.owner_user_id == params["owner_user_id_1"]
+                    and c.state == params["state_1"]
+                    and c.provider_id == params["provider_id_1"]
+                    and c.is_active
+                ]
+            )
         if "contacts" in tables and "contact_identities" not in tables:
             return _ScalarResult([c for c in self.contacts if c.tenant_id == tid])
         if "contact_identities" in tables:
             return _ScalarResult([i for i in self.identities if i.tenant_id == tid])
         if "crm_entities" in tables:
             kind = params.get("entity_kind_1")
-            conn_id = params.get("connection_id_1")
+            admitted = params["connection_id_1"]
+            conn_id = params.get("connection_id_2")
             rows = [
                 e
                 for e in self.crm_entities
                 if e.tenant_id == tid
+                and e.connection_id in admitted
                 and not e.is_deleted_remote
                 and (kind is None or e.entity_kind == kind)
                 and (conn_id is None or e.connection_id == conn_id)
@@ -258,7 +280,8 @@ async def test_p14_t03_cards_list_detail_deals_and_duplicates() -> None:
     session.crm_entities.extend([ent1, ent2_dup, deal_open, deal_closed, ent_other_tenant])
 
     svc = CrmContactCardService()
-    with tenant_scope(10):
+    actor = SimpleNamespace(id=101, is_active=True)
+    with tenant_scope(10), permission_scope(actor, member_grants=workspace_grants("owner")):
         bday_list = await svc.list_crm_contacts(
             tenant_id=10,
             actor_id=101,

@@ -43,9 +43,10 @@ from app.services.communications.followups import create_followup_item
 from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
+    _visible_connection,
     require_message_permission,
-    vk_inbox_visibility,
 )
+from app.services.contacts.audience import workspace_contact_predicate
 from app.types import ActionType
 
 TRIAGE_NEEDS_REPLY = "needs_reply"
@@ -1179,7 +1180,7 @@ async def triage_thread(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
-                vk_inbox_visibility(MessageThread, tenant_id),
+                _visible_connection(MessageThread, tenant_id),
             )
         )
     ).scalar_one_or_none()
@@ -1210,6 +1211,7 @@ async def triage_thread(
                 select(Contact).where(
                     Contact.tenant_id == tenant_id,
                     Contact.id == thread.contact_id,
+                    workspace_contact_predicate(),
                 )
             )
         ).scalar_one_or_none()
@@ -1224,7 +1226,9 @@ async def triage_thread(
                 .where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
-                    vk_inbox_visibility(UnifiedMessage, tenant_id),
+                    UnifiedMessage.connection_id == thread.connection_id,
+                    UnifiedMessage.is_hidden.is_(False),
+                    _visible_connection(UnifiedMessage, tenant_id),
                 )
                 .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
             )
@@ -1287,7 +1291,7 @@ async def list_triaged_threads(
                 "skipped_revoked_connections": 0,
             }
     stmt = select(MessageThread).where(
-        MessageThread.tenant_id == tenant_id, vk_inbox_visibility(MessageThread, tenant_id)
+        MessageThread.tenant_id == tenant_id, _visible_connection(MessageThread, tenant_id)
     )
     if thread_ids is not None:
         stmt = stmt.where(MessageThread.id.in_(thread_ids))
@@ -1333,6 +1337,7 @@ async def list_triaged_threads(
                     select(Contact).where(
                         Contact.tenant_id == tenant_id,
                         Contact.id.in_(contact_ids),
+                        workspace_contact_predicate(),
                     )
                 )
             )
@@ -1351,7 +1356,8 @@ async def list_triaged_threads(
                     .where(
                         UnifiedMessage.tenant_id == tenant_id,
                         UnifiedMessage.thread_id.in_(thread_ids),
-                        vk_inbox_visibility(UnifiedMessage, tenant_id),
+                        UnifiedMessage.is_hidden.is_(False),
+                        _visible_connection(UnifiedMessage, tenant_id),
                     )
                     .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
                 )
@@ -1359,8 +1365,13 @@ async def list_triaged_threads(
             .scalars()
             .all()
         )
+        thread_accounts = {int(th.id): getattr(th, "connection_id", None) for th in threads}
         for m in msg_rows:
-            if getattr(m, "tenant_id", None) == tenant_id and m.thread_id in msgs_by_thread:
+            if (
+                getattr(m, "tenant_id", None) == tenant_id
+                and m.thread_id in msgs_by_thread
+                and getattr(m, "connection_id", None) == thread_accounts[m.thread_id]
+            ):
                 msgs_by_thread[int(m.thread_id)].append(m)
 
     overrides_by_thread: dict[int, dict[str, Any]] = {}

@@ -26,6 +26,7 @@ from app.services.communications.commitments import (
     CommitmentSourceUnavailable,
     commitment_service,
 )
+from app.services.communications.contact_timeline import personal_contact_page, timeline_start
 from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
@@ -45,7 +46,6 @@ from app.services.communications.triage_tasks import (
     triage_task_service,
 )
 from app.services.contacts.reconcile import suggest_contact_merges
-from app.services.contacts.workspace import list_contacts
 from app.services.knowledge.workspace import snippet_rows
 from app.tasks.cron import resolve_tz
 from app.web.contacts_merge import router as contacts_merge_router
@@ -80,6 +80,7 @@ async def contact_timeline_page(
         "web/_contact_timeline.html",
         section="communications",
         timeline=page,
+        timeline_start=timeline_start(cursor),
         timeline_channel=channel or "",
         channel_badges=CHANNEL_BADGES,
     )
@@ -98,22 +99,28 @@ async def communications_page(
     is_archived: bool | None = Query(None),
     q: str | None = Query(None, max_length=200),
     before_id: int | None = Query(None, gt=0),
+    cursor: str | None = Query(None, max_length=512),
 ):
     """Render unified inbox tabs, triage classifications/proposals, chronological thread messages, and outbox catalog."""
     # ``None`` means the archive parameter was omitted.  The inbox still
     # defaults to non-archived rows, but an ordinary deep link must remain
     # usable; an explicitly supplied archive filter must constrain selection.
     archive_filter = False if is_archived is None else is_archived
-    contact_page = {"items": [], "next_before_id": None}
+    contact_page = {"items": [], "next_cursor": None}
     if tab == "contacts":
         if not perms_can(request, "unifiedmessage", "view"):
             raise HTTPException(403, "Message access denied")
         if not perms_can(request, "contact", "view"):
             raise HTTPException(403, "Contact access denied")
         try:
-            contact_page = await list_contacts(limit=50, before_id=before_id)
+            if before_id is not None:
+                raise ValueError("invalid_cursor")
+            async with async_session_maker() as session:
+                contact_page = await personal_contact_page(session, limit=50, cursor=cursor)
         except (PermissionError, TenantContextError):
             raise HTTPException(403, "Contact access denied") from None
+        except ValueError:
+            raise HTTPException(400, "Invalid contact cursor") from None
 
     evidence_rows = await snippet_rows("communication", boundary) if tab in {"inbox", "outbox"} else []
     inbox_threads: list[dict[str, Any]] = []

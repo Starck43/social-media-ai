@@ -25,7 +25,6 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 #### Other P1 work
 
-- [P22-T183-F1](docs/tasks/p22-t183-f1.md) Contact aggregate privacy boundary — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f1.md#owner-request) · `P1` · `C4` · needs T183
 - [P22-T183-F2](docs/tasks/p22-t183-f2.md) Explicit connector evidence sharing and safe profile linkage — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f2.md#owner-request) · `P1` · `C4` · needs T183-F1
 - [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **READY** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack · local review only, no PR
 - [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t184.md#owner-request) · `P1` · `C4` · needs T183

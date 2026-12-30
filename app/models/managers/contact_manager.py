@@ -9,6 +9,7 @@ from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import TenantContextError, current_tenant_id
 from app.models.contacts.core import CHANNELS, PURPOSES, Contact
 from app.models.managers.base_manager import BaseManager
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.contacts.identity import identity_index, identity_values
 from app.types import ActionType
 
@@ -94,7 +95,9 @@ class ContactManager(BaseManager):
 
     async def _locked(self, contact_id, session):
         result = await session.execute(
-            select(Contact).where(Contact.id == contact_id, Contact.tenant_id == current_tenant_id()).with_for_update()
+            select(Contact)
+            .where(Contact.id == contact_id, Contact.tenant_id == current_tenant_id(), workspace_contact_predicate())
+            .with_for_update()
         )
         contact = result.scalar_one_or_none()
         if contact is None or contact.merged_into_id is not None:
@@ -104,7 +107,9 @@ class ContactManager(BaseManager):
     @with_db_session
     async def create(self, session, **values):
         tenant = require_contact_permission(ActionType.CREATE)
-        return await super().create(session=session, tenant_id=tenant, **contact_values(values, creating=True))
+        return await super().create(
+            session=session, tenant_id=tenant, workspace_shared=True, **contact_values(values, creating=True)
+        )
 
     async def bulk_create(self, *args, **kwargs):
         raise ValueError("Use contact aggregate writers")
@@ -137,7 +142,7 @@ class ContactManager(BaseManager):
             raise ValueError("Invalid contact page size")
         if before_id is not None and (not isinstance(before_id, int) or before_id <= 0):
             raise ValueError("Invalid contact cursor")
-        query = self.filter(merged_into_id=None)
+        query = self.filter(workspace_contact_predicate(), merged_into_id=None)
         if before_id is not None:
             query = query.filter(Contact.id < before_id)
         return await query.order_by(Contact.id.desc()).limit(limit).all()
@@ -153,14 +158,18 @@ class ContactManager(BaseManager):
             ContactIdentity.blind_index == identity_index(kind, value),
             ContactIdentity.connection_id == connection_id,
         )
-        return await self.filter(Contact.id.in_(ids), merged_into_id=None).order_by(Contact.id).all()
+        return (
+            await self.filter(workspace_contact_predicate(), Contact.id.in_(ids), merged_into_id=None)
+            .order_by(Contact.id)
+            .all()
+        )
 
     @with_db_session
     async def attach_identity(
         self, contact_id, kind, value, session, *, connection_id=None, verified=False, source_native_id=None
     ):
         tenant = require_contact_permission(ActionType.UPDATE)
-        from app.models import ContactIdentity, WorkspaceConnection
+        from app.models import ContactIdentity
 
         pair = identity_values(kind, value)
         if not isinstance(verified, bool):
@@ -168,17 +177,8 @@ class ContactManager(BaseManager):
         if source_native_id is not None and (not isinstance(source_native_id, str) or len(source_native_id) > 512):
             raise ValueError("Invalid source identifier")
         await self._locked(contact_id, session)
-        if connection_id is not None:
-            connection = (
-                await session.execute(
-                    select(WorkspaceConnection.id).where(
-                        WorkspaceConnection.tenant_id == tenant,
-                        WorkspaceConnection.id == connection_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if connection is None:
-                raise ContactUnavailable("Connection unavailable")
+        if connection_id is not None or source_native_id is not None:
+            raise ContactUnavailable("Connection profile requires an explicit grant")
         row = ContactIdentity(
             tenant_id=tenant,
             contact_id=contact_id,

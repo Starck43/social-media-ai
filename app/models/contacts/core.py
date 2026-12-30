@@ -61,6 +61,7 @@ class Contact(Base, TenantScopedMixin, TimestampMixin):
         {"schema": S},
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    workspace_shared: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     display_name_encrypted: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
     notes_encrypted: Mapped[str | None] = mapped_column(EncryptedText())
     birthday_encrypted: Mapped[str | None] = mapped_column(EncryptedText())

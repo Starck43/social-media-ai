@@ -2,6 +2,7 @@
 {% from "web/_macros.html" import empty_state_card %}
 {% from "web/_ui_components.html" import section_banner, status_chip %}
 {% set channel = timeline_channel | default('') %}
+{% set start = timeline_start | default('') %}
 {% set fallback_channels = {'email': {'label': 'Почта'}, 'telegram': {'label': 'Telegram'}} %}
 {% set channel_options = [('', 'Все каналы')] %}
 {% for code, badge in (channel_badges | default(fallback_channels)).items() %}
@@ -22,7 +23,7 @@
 {% if timeline['items'] or channel %}
 <nav class="ui-segments" aria-label="Каналы истории">
 {% for code, label in channel_options %}
-    <a class="ui-segment" href="/web/communications/contacts/{{ timeline.contact_id }}{% if code %}?channel={{ code | urlencode }}{% endif %}"{% if code == channel %} aria-current="page"{% endif %}>{{ label }}</a>
+    <a class="ui-segment" href="/web/communications/contacts/{{ timeline.contact_id }}{% if start %}?cursor={{ start | urlencode }}{% endif %}{% if code %}{{ '&' if start else '?' }}channel={{ code | urlencode }}{% endif %}"{% if code == channel %} aria-current="page"{% endif %}>{{ label }}</a>
 {% endfor %}
 </nav>
 {% endif %}
@@ -60,7 +61,7 @@
 {% if timeline.next_cursor or channel %}
 <nav class="mt-4 flex flex-wrap gap-2" aria-label="Страницы переписки">
     {% if timeline.next_cursor %}<a class="ui-button" href="?cursor={{ timeline.next_cursor | urlencode }}{% if channel %}&amp;channel={{ channel | urlencode }}{% endif %}">Более ранние</a>{% endif %}
-    <a class="ui-button ui-button-quiet" href="/web/communications/contacts/{{ timeline.contact_id }}">Все каналы</a>
+    <a class="ui-button ui-button-quiet" href="/web/communications/contacts/{{ timeline.contact_id }}{% if start %}?cursor={{ start | urlencode }}{% endif %}">Все каналы</a>
 </nav>
 {% endif %}
 {% endcall %}

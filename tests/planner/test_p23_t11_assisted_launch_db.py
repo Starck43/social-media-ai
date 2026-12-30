@@ -1047,7 +1047,8 @@ async def test_confirmation_and_cancellation_serialize_on_workspace_lock(workspa
 
         # Queue both writers behind the same tenant row. The second can be blocked
         # by the first waiter, so follow the chain instead of sleeping for a race.
-        waiting = text("""
+        waiting = text(
+            """
             WITH RECURSIVE queue(pid) AS (
                 SELECT pg_backend_pid()
                 UNION
@@ -1055,12 +1056,13 @@ async def test_confirmation_and_cancellation_serialize_on_workspace_lock(workspa
                 WHERE NOT l.granted
             )
             SELECT count(*) - 1 FROM queue
-            """)
+            """
+        )
         workers = {}
         try:
             async with async_session_maker() as gate, gate.begin():
                 await gate.scalar(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update())
-                for action in ((cancel, confirm) if cancel_first else (confirm, cancel)):
+                for action in (cancel, confirm) if cancel_first else (confirm, cancel):
                     workers[action] = asyncio.create_task(action())
                     async with asyncio.timeout(10):
                         while await gate.scalar(waiting) < len(workers):

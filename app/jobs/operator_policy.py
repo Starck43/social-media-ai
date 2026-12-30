@@ -210,7 +210,9 @@ async def _launches_excluded(session) -> bool:
         return False
     # Keep the validated constraint and its original FK target through commit.
     await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN ACCESS SHARE MODE"))
-    return await session.scalar(text("""
+    return await session.scalar(
+        text(
+            """
         SELECT EXISTS (
             SELECT FROM pg_constraint
             WHERE conrelid = 't101_hold.agent_tasks'::regclass AND conname = 't101_no_launch'
@@ -220,7 +222,9 @@ async def _launches_excluded(session) -> bool:
             WHERE conrelid = 't12_drill.jobs'::regclass AND conname = 'fk_jobs_agent_task'
               AND contype = 'f' AND convalidated AND confrelid = 't101_hold.agent_tasks'::regclass
         )
-    """))
+    """
+        )
+    )
 
 
 async def available_operations(session, job, *, lock=False) -> tuple[str, ...]:

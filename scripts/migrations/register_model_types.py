@@ -47,11 +47,13 @@ def _register_legacy_model_types(connection, is_upgrade: bool = True):
         print(f"✅ {app_label}.{table_name}: {model_name} added")
 
         connection.execute(
-            text(f"""
+            text(
+                f"""
 				INSERT INTO "{schema}"."model_types" 
 				(app_name, model_name, table_name, description, is_managed, created_at, updated_at) 
 				VALUES (:app_label, :model_name, :table_name, 'Automatically registered model', true, NOW(), NOW())
-			"""),
+			"""
+            ),
             {
                 "app_label": app_label.lower(),
                 "model_name": model_name.lower(),

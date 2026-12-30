@@ -171,9 +171,11 @@ def test_switching_model_and_effort_replaces_visible_balance(mode, width, dark):
         expect(status).to_contain_text("×3")
         assert status.evaluate("el => el.scrollWidth <= el.clientWidth")
         if mode == "chat":
-            picker.evaluate("""el => el.dispatchEvent(new CustomEvent('model-picker:saved', {
+            picker.evaluate(
+                """el => el.dispatchEvent(new CustomEvent('model-picker:saved', {
                     bubbles: true, detail: {model_id: 1, effort: 'low', attachment_policy: {}}
-                }))""")
+                }))"""
+            )
             picker.locator("summary").press("Enter")
         else:
             picker.evaluate(

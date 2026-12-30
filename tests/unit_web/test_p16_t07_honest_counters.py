@@ -40,7 +40,10 @@ def _run(status="failed", steps=None):
 def _macro(phases):
     env = Environment(
         loader=ChoiceLoader(
-            [DictLoader({"base.html": "{% block content %}{% endblock %}"}), FileSystemLoader(ROOT / "app/web/templates")],
+            [
+                DictLoader({"base.html": "{% block content %}{% endblock %}"}),
+                FileSystemLoader(ROOT / "app/web/templates"),
+            ],
         ),
         autoescape=select_autoescape(("html",)),
     )

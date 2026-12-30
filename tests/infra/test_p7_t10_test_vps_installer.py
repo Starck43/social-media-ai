@@ -30,6 +30,7 @@ class RoutingTest(TestCase):
         self.cmd = Mock(endpoint="unix:///var/run/docker.sock")
         self.instance = installer.Install(self.cli, self.cmd, "e" * 40, "engine")
         self.instance.compose = Mock()
+
         def compose(state, *args, **kw):
             if args[0] == "ps":
                 return PROXY_CONTAINER if args[-1] == "proxy" else CONTAINER
@@ -53,8 +54,7 @@ class RoutingTest(TestCase):
                 networks = [PROJECT + "_default"] + ([PROJECT + "_edge"] if proxy else [])
                 return json.dumps(dict.fromkeys(networks))
             if tail == "{{json .NetworkSettings.Ports}}":
-                return ('{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}'
-                        if proxy else '{"8000/tcp":null}')
+                return '{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}' if proxy else '{"8000/tcp":null}'
             raise AssertionError(args)
 
         self.cmd.docker.side_effect = docker
@@ -118,24 +118,41 @@ class RoutingTest(TestCase):
         self.instance.cli.resume = True
         config = b"synthetic"
         state = {
-            **self.state, "version": 2, "tag": PROJECT + ":local", "proxy_tag": PROJECT + ":proxy",
+            **self.state,
+            "version": 2,
+            "tag": PROJECT + ":local",
+            "proxy_tag": PROJECT + ":proxy",
             "commit": "e" * 40,
-            "engine": "engine", "endpoint": self.cmd.endpoint, "url": URL, "port": 18080,
-            "complete": False, "config": hashlib.sha256(config).hexdigest(),
+            "engine": "engine",
+            "endpoint": self.cmd.endpoint,
+            "url": URL,
+            "port": 18080,
+            "complete": False,
+            "config": hashlib.sha256(config).hexdigest(),
         }
         for key, value in [
-            ("engine", "other"), ("commit", "changed"), ("target", None), ("port", 18081),
-            ("endpoint", "changed"), ("complete", True), ("config", "changed"), ("url", "changed"),
+            ("engine", "other"),
+            ("commit", "changed"),
+            ("target", None),
+            ("port", 18081),
+            ("endpoint", "changed"),
+            ("complete", True),
+            ("config", "changed"),
+            ("url", "changed"),
         ]:
-            with self.subTest(key=key), patch.object(installer, "private"), \
-                    patch.object(Path, "read_text", return_value=json.dumps({**state, key: value})), \
-                    patch.object(Path, "read_bytes", return_value=config):
+            with (
+                self.subTest(key=key),
+                patch.object(installer, "private"),
+                patch.object(Path, "read_text", return_value=json.dumps({**state, key: value})),
+                patch.object(Path, "read_bytes", return_value=config),
+            ):
                 with self.assertRaises(installer.Refusal):
                     self.instance.resume()
         self.instance.compose.side_effect = None
         self.instance.compose.side_effect = [PG["db"], PG["redis"]]
         self.cmd.docker.side_effect = [
-            f"{PROJECT} db healthy", f"{PROJECT} redis healthy",
+            f"{PROJECT} db healthy",
+            f"{PROJECT} redis healthy",
             json.dumps([{"Type": "volume", "Name": PG["volume"], "Destination": "/var/lib/postgresql/data"}]),
         ]
         self.instance.probe = Mock(return_value={"db": "test_install", "major": 16, "system": "9876"})
@@ -146,8 +163,12 @@ class RoutingTest(TestCase):
         commands = Mock()
         commands.head.return_value = "e" * 40
         commands.engine.return_value = "engine"
-        with patch.object(installer, "Commands", return_value=commands), patch.object(Path, "mkdir") as mkdir, \
-                patch.object(installer, "Install") as install, redirect_stdout(io.StringIO()):
+        with (
+            patch.object(installer, "Commands", return_value=commands),
+            patch.object(Path, "mkdir") as mkdir,
+            patch.object(installer, "Install") as install,
+            redirect_stdout(io.StringIO()),
+        ):
             self.assertEqual(installer.main(["--public-url", URL, "--dry-run"]), 0)
         mkdir.assert_not_called()
         install.assert_not_called()
@@ -179,9 +200,17 @@ class RoutingTest(TestCase):
             )
             signature = installer.put_json(instance.config, spec)
             state = {
-                **self.state, "version": 2, "tag": PROJECT + ":local", "proxy_tag": PROJECT + ":proxy",
-                "commit": "e" * 40, "engine": "engine", "endpoint": self.cmd.endpoint,
-                "url": URL, "port": 18080, "complete": False, "config": signature,
+                **self.state,
+                "version": 2,
+                "tag": PROJECT + ":local",
+                "proxy_tag": PROJECT + ":proxy",
+                "commit": "e" * 40,
+                "engine": "engine",
+                "endpoint": self.cmd.endpoint,
+                "url": URL,
+                "port": 18080,
+                "complete": False,
+                "config": signature,
             }
             installer.put_json(instance.journal, state)
             before = instance.config.read_bytes()
@@ -198,6 +227,7 @@ class RoutingTest(TestCase):
             (PROXY_CONTAINER, "proxy", "missing"),
         ):
             with self.subTest(service=service, status=status):
+
                 def docker(*args):
                     if args[-1] == container and ".State.Health" in args[-2]:
                         return status

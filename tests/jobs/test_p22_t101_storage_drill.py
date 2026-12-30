@@ -123,11 +123,17 @@ async def test_removal_retires_routine_dependencies_and_restores_definitions(wor
 
     async def definitions():
         async with async_session_maker() as db:
-            return (await db.execute(text("""
+            return (
+                await db.execute(
+                    text(
+                        """
                 SELECT oid, pg_get_functiondef(oid) FROM pg_proc
                 WHERE pronamespace = 't12_drill'::regnamespace
                   AND prosrc ~* 'agent_tasks|agent_task_sources' ORDER BY oid
-            """))).all()
+            """
+                    )
+                )
+            ).all()
 
     before = await definitions()
     assert len(before) == 4
@@ -362,10 +368,14 @@ async def test_catalog_drift_stops_before_contraction(workspace, statements):
         assert "unreviewed" not in str(drift)
         with pytest.raises(RuntimeError, match="Schedule storage dependencies changed"):
             await contract_schedules(db)
-        assert not await db.scalar(text("""
+        assert not await db.scalar(
+            text(
+                """
             SELECT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 't12_drill.jobs'::regclass
                 AND conname = 't101_jobs_without_schedules')
-        """))
+        """
+            )
+        )
         assert await storage_dependencies(db) == drift
         await point.rollback()
         assert await storage_dependencies(db) == before

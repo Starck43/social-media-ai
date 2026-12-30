@@ -102,7 +102,9 @@ async def test_due_discovery_plans():
         await _check_target(db)
         assert await db.scalar(text("SELECT pg_try_advisory_xact_lock(1370093)"))
         assert not await db.scalar(text("SELECT count(*) FROM t12_drill.maintenance_schedules"))
-        await db.execute(text("""
+        await db.execute(
+            text(
+                """
                 WITH holder AS (
                     INSERT INTO t12_drill.users (username, email, hashed_password, is_active, role_id)
                     VALUES ('t97-due-holder', 't97-due-holder@example.invalid', 'synthetic', true,
@@ -112,25 +114,31 @@ async def test_due_discovery_plans():
                 INSERT INTO t12_drill.tenants (id, name, slug, plan_holder_user_id)
                 SELECT t.id, 'T97', 't97-' || t.id, holder.id
                 FROM generate_series(10001, 12048) AS t(id) CROSS JOIN holder
-                """))
+                """
+            )
+        )
         await db.execute(
-            text("""
+            text(
+                """
                 INSERT INTO t12_drill.maintenance_schedules
                     (tenant_id, id, name, enabled, definition_hash, next_run_at)
                 SELECT id, row_number() OVER (), name, true, 'fixture',
                        CASE WHEN id = 10001 THEN CAST(:future AS timestamptz) ELSE CAST(:due AS timestamptz) END
                 FROM generate_series(10001, 12048) AS id
                 CROSS JOIN unnest(CAST(:names AS text[])) AS name
-                """),
+                """
+            ),
             {"names": sorted(SYSTEM_NAMES), "future": NOW + timedelta(hours=1), "due": NOW},
         )
         await db.execute(
-            text("""
+            text(
+                """
                 INSERT INTO t12_drill.maintenance_schedules
                     (tenant_id, id, name, enabled, definition_hash, next_run_at)
                 SELECT 10003, -id, 'unknown-' || id, true, 'fixture', :due
                 FROM generate_series(1, 4096) AS id
-                """),
+                """
+            ),
             {"due": NOW - timedelta(days=1)},
         )
         await db.execute(text("ANALYZE t12_drill.maintenance_schedules"))

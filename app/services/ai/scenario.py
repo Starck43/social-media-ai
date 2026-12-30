@@ -274,7 +274,9 @@ async def _check_scenario_storage(session):
             raise RuntimeError("scenario guard missing") from exc
         # A lookalike table can carry the same CHECK. Follow the jobs FK to
         # the original store and verify that its scenario FK uses the sealed column.
-        if not await session.scalar(text("""
+        if not await session.scalar(
+            text(
+                """
             SELECT EXISTS (
                 SELECT FROM pg_constraint seal
                 JOIN pg_constraint job ON job.confrelid = seal.conrelid
@@ -289,7 +291,9 @@ async def _check_scenario_storage(session):
                   AND pin.confrelid = 't12_drill.agent_scenarios'::regclass AND pin.contype = 'f'
                   AND pin.convalidated AND pin.confdeltype = 'n'
             )
-        """)):
+        """
+            )
+        ):
             raise RuntimeError("scenario guard missing")
     else:
         # Foreign keys survive a rename of both their schema and constraint.

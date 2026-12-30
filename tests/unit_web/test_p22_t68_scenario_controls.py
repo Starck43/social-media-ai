@@ -359,11 +359,13 @@ def test_playwright_light_theme_contrast_compact_pills_popover_and_sliders():
 
         # 2. Check edit page: compact platform pills (<= 32px), sliders, visual scope reactivity
         page.goto("http://p22t68.test/edit")
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             window.__ed = window.scenarioEditor();
             window.__ed.init();
             document.querySelector('[data-social-analysis-section]').removeAttribute('x-cloak');
-        }""")
+        }"""
+        )
         assert errors == []
 
         pill_box = page.locator(".scenario-platform-btn").first.bounding_box()

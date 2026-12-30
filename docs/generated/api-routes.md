@@ -9,7 +9,6 @@ and execution permissions remain in the handwritten references and code.
 
 | Method | Path | Operation ID |
 | --- | --- | --- |
-| GET | / | root__get |
 | POST | /admin/llm-model/test | submit_llm_model_test_admin_llm_model_test_post |
 | POST | /admin/llm-model/test-real | llm_model_test_real_admin_llm_model_test_real_post |
 | GET | /admin/user/change-password/{user_id} | change_password_form_path_admin_user_change_password__user_id__get |
@@ -115,6 +114,10 @@ and execution permissions remain in the handwritten references and code.
 | POST | /api/v1/documents | create_document_api_v1_documents_post |
 | GET | /api/v1/documents/approvals/pending | pending_approvals_api_v1_documents_approvals_pending_get |
 | POST | /api/v1/documents/draft | draft_document_api_v1_documents_draft_post |
+| POST | /api/v1/documents/entries/run | execute_entry_operation_api_v1_documents_entries_run_post |
+| GET | /api/v1/documents/entries/sources | get_entry_sources_api_v1_documents_entries_sources_get |
+| GET | /api/v1/documents/entries/tasks/{task_id} | get_entry_task_result_api_v1_documents_entries_tasks__task_id__get |
+| DELETE | /api/v1/documents/entries/tasks/{task_id}/link | delete_entry_task_link_api_v1_documents_entries_tasks__task_id__link_delete |
 | GET | /api/v1/documents/templates | list_templates_api_v1_documents_templates_get |
 | POST | /api/v1/documents/templates | create_template_api_v1_documents_templates_post |
 | DELETE | /api/v1/documents/templates/{template_id} | delete_template_api_v1_documents_templates__template_id__delete |
@@ -214,19 +217,12 @@ and execution permissions remain in the handwritten references and code.
 | GET | /api/v1/sources/{source_id} | get_source_api_v1_sources__source_id__get |
 | PATCH | /api/v1/sources/{source_id} | update_source_api_v1_sources__source_id__patch |
 | GET | /api/v1/tasks | list_tasks_api_v1_tasks_get |
-| POST | /api/v1/tasks | create_task_api_v1_tasks_post |
 | GET | /api/v1/tasks/entitlements | get_task_entitlements_api_v1_tasks_entitlements_get |
 | POST | /api/v1/tasks/plan | preview_task_plan_api_v1_tasks_plan_post |
-| POST | /api/v1/tasks/run | run_task_oneoff_api_v1_tasks_run_post |
-| POST | /api/v1/tasks/run/plan | run_task_plan_api_v1_tasks_run_plan_post |
 | GET | /api/v1/tasks/vk-connections | get_vk_connections_api_v1_tasks_vk_connections_get |
 | GET | /api/v1/tasks/vk-search-categories | get_vk_search_categories_api_v1_tasks_vk_search_categories_get |
-| DELETE | /api/v1/tasks/{task_id} | delete_task_api_v1_tasks__task_id__delete |
 | GET | /api/v1/tasks/{task_id} | get_task_api_v1_tasks__task_id__get |
-| PATCH | /api/v1/tasks/{task_id} | update_task_api_v1_tasks__task_id__patch |
-| PATCH | /api/v1/tasks/{task_id}/pause | pause_task_api_v1_tasks__task_id__pause_patch |
 | GET | /api/v1/tasks/{task_id}/result | get_task_result_api_v1_tasks__task_id__result_get |
-| POST | /api/v1/tasks/{task_id}/run | run_task_api_v1_tasks__task_id__run_post |
 | POST | /api/v1/tasks/{task_id}/runs/{job_id}/digest/send | send_composed_task_digest_api_v1_tasks__task_id__runs__job_id__digest_send_post |
 | GET | /api/v1/users | get_users_api_v1_users_get |
 | GET | /api/v1/users/me | get_current_user_api_v1_users_me_get |
@@ -243,6 +239,7 @@ and execution permissions remain in the handwritten references and code.
 | GET | /api/v1/web-research/status | get_web_research_status_api_v1_web_research_status_get |
 | GET | /api/v2/tasks | list_tasks_api_v2_tasks_get |
 | POST | /api/v2/tasks | create_task_api_v2_tasks_post |
+| GET | /api/v2/tasks/eligible-sources | list_eligible_sources_api_v2_tasks_eligible_sources_get |
 | GET | /api/v2/tasks/legacy/{namespace}/{legacy_id} | resolve_legacy_api_v2_tasks_legacy__namespace___legacy_id__get |
 | GET | /api/v2/tasks/run-window | get_run_window_api_v2_tasks_run_window_get |
 | GET | /api/v2/tasks/runs/{run_id}/results | run_results_api_v2_tasks_runs__run_id__results_get |
@@ -257,10 +254,17 @@ and execution permissions remain in the handwritten references and code.
 | POST | /api/v2/tasks/{task_id}/delete | confirm_delete_api_v2_tasks__task_id__delete_post |
 | POST | /api/v2/tasks/{task_id}/delete/preview | preview_delete_api_v2_tasks__task_id__delete_preview_post |
 | POST | /api/v2/tasks/{task_id}/editor-draft | save_editor_draft_api_v2_tasks__task_id__editor_draft_post |
+| POST | /api/v2/tasks/{task_id}/participants | set_participant_api_v2_tasks__task_id__participants_post |
 | POST | /api/v2/tasks/{task_id}/pause | pause_task_api_v2_tasks__task_id__pause_post |
 | GET | /api/v2/tasks/{task_id}/plan | get_plan_api_v2_tasks__task_id__plan_get |
+| POST | /api/v2/tasks/{task_id}/plan/instruction-template | apply_instruction_template_api_v2_tasks__task_id__plan_instruction_template_post |
+| POST | /api/v2/tasks/{task_id}/plan/instruction-template/preview | preview_instruction_template_api_v2_tasks__task_id__plan_instruction_template_preview_post |
 | POST | /api/v2/tasks/{task_id}/plan/preview | preview_plan_api_v2_tasks__task_id__plan_preview_post |
 | POST | /api/v2/tasks/{task_id}/plan/publish | publish_plan_api_v2_tasks__task_id__plan_publish_post |
+| GET | /api/v2/tasks/{task_id}/plan/revisions | plan_revisions_api_v2_tasks__task_id__plan_revisions_get |
+| POST | /api/v2/tasks/{task_id}/plan/rollback | rollback_revision_api_v2_tasks__task_id__plan_rollback_post |
+| POST | /api/v2/tasks/{task_id}/plan/sync-scenario | sync_scenario_api_v2_tasks__task_id__plan_sync_scenario_post |
+| POST | /api/v2/tasks/{task_id}/queries | update_queries_api_v2_tasks__task_id__queries_post |
 | POST | /api/v2/tasks/{task_id}/reopen | reopen_task_api_v2_tasks__task_id__reopen_post |
 | POST | /api/v2/tasks/{task_id}/reopen/preview | preview_reopen_api_v2_tasks__task_id__reopen_preview_post |
 | GET | /api/v2/tasks/{task_id}/results | get_task_results_api_v2_tasks__task_id__results_get |

@@ -348,7 +348,9 @@ async def test_migration_refuses_downgrade_with_subscription_history(workspace, 
     from alembic.operations import Operations
 
     await prepare(workspace, vk_sources)
-    path = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0167_p22t55_digest_subscriptions.py"
+    path = (
+        Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0167_p22t55_digest_subscriptions.py"
+    )
     spec = importlib.util.spec_from_file_location("p22_t55_migration", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)

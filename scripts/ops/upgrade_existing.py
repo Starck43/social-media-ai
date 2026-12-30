@@ -197,8 +197,12 @@ def inventory(c):
     c.exec_driver_sql("SET LOCAL row_security=off")
     c.exec_driver_sql("SET LOCAL timezone='UTC'")
     c.exec_driver_sql("SET LOCAL search_path=pg_catalog,public")
-    rows = c.execute(text("""SELECT relname, relkind FROM pg_class WHERE relnamespace='public'::regnamespace
-                              AND relkind IN ('r','S','p','m','f') ORDER BY relname""")).all()
+    rows = c.execute(
+        text(
+            """SELECT relname, relkind FROM pg_class WHERE relnamespace='public'::regnamespace
+                              AND relkind IN ('r','S','p','m','f') ORDER BY relname"""
+        )
+    ).all()
     require(all(kind in ("r", "S") for _, kind in rows), "Неподдерживаемые типы таблиц.")
     tables = {name for name, kind in rows if kind == "r"}
     require(
@@ -212,17 +216,25 @@ def inventory(c):
 
 
 def permissions(c):
-    return dict(c.exec_driver_sql("""
+    return dict(
+        c.exec_driver_sql(
+            """
         SELECT relname, (pg_get_userbyid(relowner),relacl::text)::text
         FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','S')
-    """).all())
+    """
+        ).all()
+    )
 
 
 def columns(c):
-    return dict(c.exec_driver_sql("""
+    return dict(
+        c.exec_driver_sql(
+            """
         SELECT table_name, array_agg(column_name::text ORDER BY ordinal_position)
         FROM information_schema.columns WHERE table_schema='public' GROUP BY table_name
-    """).all())
+    """
+        ).all()
+    )
 
 
 def snapshot(c, rows, original=None):
@@ -271,6 +283,7 @@ def upgrade(c, cfg, before, rows, current, head, original):
     if current == PARENT:
         from alembic.migration import MigrationContext
         from alembic.operations import Operations
+
         from migrations.bridges import search_labels_0191
 
         with Operations.context(MigrationContext.configure(c)):
@@ -339,10 +352,14 @@ def execute(args):
     db = engine(url)
     with db.connect() as c:
         c.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        identity = c.execute(text("""SELECT current_database(),inet_server_port(),host(inet_server_addr()),
+        identity = c.execute(
+            text(
+                """SELECT current_database(),inet_server_port(),host(inet_server_addr()),
                     current_setting('server_version_num')::int,current_setting('server_encoding'),
                     datcollate,datctype,system_identifier
-                    FROM pg_control_system(), pg_database WHERE datname=current_database()""")).one()
+                    FROM pg_control_system(), pg_database WHERE datname=current_database()"""
+            )
+        ).one()
         require(
             identity[0] == url.database
             and identity[1] == (url.port or 5432)

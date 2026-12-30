@@ -27,8 +27,13 @@ function setup({ missing = false, broken = false } = {}) {
         }
     }
     const cancel = new Element(), accept = new Element(), title = new Element(), message = new Element();
-    const dialog = new Element();
-    dialog.querySelector = selector => selector.includes('cancel') ? cancel : accept;
+    const dialog = new Element(), emailField = new Element(), email = new Element();
+    emailField.querySelector = selector => selector === 'input' ? email : null;
+    dialog.querySelector = selector => ({
+        '[data-confirm-cancel]': cancel,
+        '[data-confirm-accept]': accept,
+        '[data-confirm-email-field]': emailField,
+    })[selector] || null;
     dialog.showModal = () => { if (broken) throw Error('unavailable'); dialog.open = true; };
     dialog.close = () => { dialog.open = false; dialog.fire('close'); };
     dialog.getBoundingClientRect = () => ({ left: 10, right: 100, top: 10, bottom: 100 });
@@ -46,7 +51,7 @@ function setup({ missing = false, broken = false } = {}) {
     vm.runInNewContext(code, sandbox);
     const form = new Form({ confirm: 'Delete #42?', confirmTitle: 'Delete?', confirmLabel: 'Delete forever' });
     const button = new Element(); button.form = form;
-    return { form, button, dialog, document, title, message, accept, cancel, submit, Form, Element, uiConfirm: sandbox.uiConfirm };
+    return { form, button, dialog, document, title, message, accept, cancel, email, emailField, submit, Form, Element, uiConfirm: sandbox.uiConfirm };
 }
 
 test('opening stops submit and busy handlers; acceptance replays original submitter once', () => {
@@ -117,11 +122,20 @@ test('template consumers reuse one shell and no native confirms', () => {
     const base = fs.readFileSync(path.join(root, 'base.html'), 'utf8');
     assert.equal(base.split('{% include "web/_confirm.html" %}').length, 2);
     assert.match(base, /defer[^\n]+ui-confirm\.js/);
-    for (const name of ['jobs', 'analytics_chains', 'analytics_chain_detail']) {
+    for (const name of ['analytics_chains', 'analytics_chain_detail']) {
         const text = fs.readFileSync(path.join(root, `${name}.html`), 'utf8');
         assert.doesNotMatch(text, /\bconfirm\s*\(/);
         assert.match(text, /data-confirm/); assert.match(text, /name="_csrf"/);
     }
+    // Job controls now live in SQLAdmin: links lead to the separate, CSRF-bound POST confirmation.
+    assert.equal(fs.existsSync(path.join(root, 'jobs.html')), false);
+    const admin = path.join(__dirname, '../../app/templates/sqladmin');
+    const controls = fs.readFileSync(path.join(admin, '_job_controls.html'), 'utf8');
+    const action = fs.readFileSync(path.join(admin, 'action_confirm.html'), 'utf8');
+    assert.match(controls, /data-job-action/);
+    assert.doesNotMatch(controls, /<form/);
+    assert.match(action, /method="post"/);
+    assert.match(action, /name="csrf_token"/);
     // The source detail body moved to its own partial so the same markup can
     // render inside the settings/wizard dialog.
     const sourcePage = fs.readFileSync(path.join(root, 'source_detail.html'), 'utf8');
@@ -198,4 +212,24 @@ test('document-level Escape cancels even when focus moved outside the dialog', (
     assert.equal(h.document.activeElement, h.button);
     const idle = { key: 'Escape', preventDefault() { throw Error('idle intercepted'); } };
     h.document.keydown(idle);
+});
+
+test('email confirmation requires exact typed value before a one-shot submit', () => {
+    const h = setup();
+    const input = { value: '' };
+    h.form.dataset.confirmEmail = 'fixture@example.invalid';
+    h.form.elements = { namedItem(name) { return name === 'confirmation' ? input : null; } };
+    const original = h.form.requestSubmit.bind(h.form);
+    h.form.requestSubmit = submitter => {
+        assert.equal(input.value, 'fixture@example.invalid');
+        original(submitter);
+    };
+    h.submit(h.form, h.button);
+    assert.equal(h.emailField.hidden, false);
+    assert.equal(h.accept.disabled, true);
+    h.email.value = 'wrong@example.invalid'; h.email.oninput(); h.accept.fire('click');
+    assert.equal(h.form.requests, undefined);
+    h.email.value = 'fixture@example.invalid'; h.email.oninput(); h.accept.fire('click');
+    assert.equal(h.form.requests, 1);
+    assert.equal(input.value, '');
 });

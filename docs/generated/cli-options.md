@@ -46,6 +46,11 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main collection lanes | --platform | option | str | no | null |
 | python -m cli.main collection lanes | --tenant | option | str | no | null |
 | python -m cli.main collection lanes | --apply | option | boolean | no | false |
+| python -m cli.main communications contact-timeline | contact_id | argument | int range | yes | null |
+| python -m cli.main communications contact-timeline | --tenant | option | str | yes | null |
+| python -m cli.main communications contact-timeline | --user | option | int range | yes | null |
+| python -m cli.main communications contact-timeline | --limit | option | int range | no | 20 |
+| python -m cli.main communications contact-timeline | --cursor | option | str | no | null |
 | python -m cli.main communications reply-draft | thread_id | argument | int range | yes | null |
 | python -m cli.main communications reply-draft | inbound_message_id | argument | int range | yes | null |
 | python -m cli.main communications reply-draft | --body, -b | option | str | yes | null |
@@ -86,6 +91,26 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main documents diff | --tenant | option | str | yes | null |
 | python -m cli.main documents diff | --actor | option | str | yes | null |
 | python -m cli.main documents diff | --granularity | option | str | no | "line" |
+| python -m cli.main documents entries-run | --operation | option | str | yes | null |
+| python -m cli.main documents entries-run | --inputs | option | str | yes | null |
+| python -m cli.main documents entries-run | --tenant | option | str | yes | null |
+| python -m cli.main documents entries-run | --actor | option | str | yes | null |
+| python -m cli.main documents entries-run | --boundary | option | str | no | "cloud" |
+| python -m cli.main documents entries-run | --granularity | option | str | no | "line" |
+| python -m cli.main documents entries-run | --create-task | option | boolean | no | false |
+| python -m cli.main documents entries-run | --task-title | option | str | no | null |
+| python -m cli.main documents entries-run | --visibility | option | str | no | "private" |
+| python -m cli.main documents entries-sources | --tenant | option | str | yes | null |
+| python -m cli.main documents entries-sources | --actor | option | str | yes | null |
+| python -m cli.main documents entries-sources | --boundary | option | str | no | "cloud" |
+| python -m cli.main documents entries-sources | --query | option | str | no | "" |
+| python -m cli.main documents entries-task-result | task_id | argument | int | yes | null |
+| python -m cli.main documents entries-task-result | --tenant | option | str | yes | null |
+| python -m cli.main documents entries-task-result | --actor | option | str | yes | null |
+| python -m cli.main documents entries-task-result | --boundary | option | str | no | "cloud" |
+| python -m cli.main documents entries-unlink | task_id | argument | int | yes | null |
+| python -m cli.main documents entries-unlink | --tenant | option | str | yes | null |
+| python -m cli.main documents entries-unlink | --actor | option | str | yes | null |
 | python -m cli.main documents history | document_id | argument | int | yes | null |
 | python -m cli.main documents history | --tenant | option | str | yes | null |
 | python -m cli.main documents history | --actor | option | str | yes | null |
@@ -226,152 +251,39 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main sources search | --limit | option | int range | no | 10 |
 | python -m cli.main task | --output | option | choice | no | "human" |
 | python -m cli.main task | --operator-user | option | int range | no | null |
-| python -m cli.main task add | name | argument | str | yes | null |
-| python -m cli.main task add | cron | argument | str | yes | null |
-| python -m cli.main task add | job_type | argument | str | yes | null |
-| python -m cli.main task add | --sources, -s | option | str | no | null |
-| python -m cli.main task add | --tracked | option | str | no | null |
-| python -m cli.main task add | --scenario | option | int | no | null |
-| python -m cli.main task add | --start-date | option | str | no | null |
-| python -m cli.main task add | --end-date | option | str | no | null |
-| python -m cli.main task add | --force-refresh | option | boolean | no | false |
-| python -m cli.main task add | --payload, -p | option | str | no | "{}" |
-| python -m cli.main task add | --task-plan | option | str | no | null |
 | python -m cli.main task add | --tenant | option | str | yes | null |
-| python -m cli.main task add | --brands | option | str | no | null |
-| python -m cli.main task add | --competitors | option | str | no | null |
-| python -m cli.main task add | --hashtags | option | str | no | null |
-| python -m cli.main task add | --influencers | option | str | no | null |
-| python -m cli.main task add | --keywords | option | str | no | null |
-| python -m cli.main task add | --topics | option | str | no | null |
-| python -m cli.main task analyze | --task, -t | option | str | no | null |
-| python -m cli.main task analyze | --sources, -s | option | str | no | null |
-| python -m cli.main task analyze | --tracked | option | str | no | null |
-| python -m cli.main task analyze | --keywords | option | str | no | null |
-| python -m cli.main task analyze | --scenario | option | int | no | null |
-| python -m cli.main task analyze | --period | option | str | no | null |
+| python -m cli.main task add | name | argument | str | no | null |
 | python -m cli.main task analyze | --tenant | option | str | yes | null |
-| python -m cli.main task analyze | --force-refresh | option | boolean | no | false |
-| python -m cli.main task analyze | --start-date | option | str | no | null |
-| python -m cli.main task analyze | --end-date | option | str | no | null |
-| python -m cli.main task analyze | --brands | option | str | no | null |
-| python -m cli.main task analyze | --competitors | option | str | no | null |
-| python -m cli.main task analyze | --hashtags | option | str | no | null |
-| python -m cli.main task analyze | --influencers | option | str | no | null |
-| python -m cli.main task analyze | --topics | option | str | no | null |
-| python -m cli.main task collect | --task, -t | option | str | no | null |
-| python -m cli.main task collect | --sources, -s | option | str | no | null |
-| python -m cli.main task collect | --tracked | option | str | no | null |
-| python -m cli.main task collect | --keywords | option | str | no | null |
-| python -m cli.main task collect | --scenario | option | int | no | null |
-| python -m cli.main task collect | --period | option | str | no | null |
+| python -m cli.main task analyze | name | argument | str | no | null |
 | python -m cli.main task collect | --tenant | option | str | yes | null |
-| python -m cli.main task collect | --force-refresh | option | boolean | no | false |
-| python -m cli.main task collect | --start-date | option | str | no | null |
-| python -m cli.main task collect | --end-date | option | str | no | null |
-| python -m cli.main task collect | --brands | option | str | no | null |
-| python -m cli.main task collect | --competitors | option | str | no | null |
-| python -m cli.main task collect | --hashtags | option | str | no | null |
-| python -m cli.main task collect | --influencers | option | str | no | null |
-| python -m cli.main task collect | --topics | option | str | no | null |
-| python -m cli.main task digest | --task, -t | option | str | no | null |
-| python -m cli.main task digest | --sources, -s | option | str | no | null |
-| python -m cli.main task digest | --tracked | option | str | no | null |
-| python -m cli.main task digest | --keywords | option | str | no | null |
-| python -m cli.main task digest | --scenario | option | int | no | null |
-| python -m cli.main task digest | --period | option | str | no | null |
+| python -m cli.main task collect | name | argument | str | no | null |
 | python -m cli.main task digest | --tenant | option | str | yes | null |
-| python -m cli.main task digest | --force-refresh | option | boolean | no | false |
-| python -m cli.main task digest | --start-date | option | str | no | null |
-| python -m cli.main task digest | --end-date | option | str | no | null |
-| python -m cli.main task digest | --brands | option | str | no | null |
-| python -m cli.main task digest | --competitors | option | str | no | null |
-| python -m cli.main task digest | --hashtags | option | str | no | null |
-| python -m cli.main task digest | --influencers | option | str | no | null |
-| python -m cli.main task digest | --topics | option | str | no | null |
+| python -m cli.main task digest | name | argument | str | no | null |
 | python -m cli.main task digest-send | task_id | argument | int | yes | null |
 | python -m cli.main task digest-send | --job-id | option | int | yes | null |
 | python -m cli.main task digest-send | --tenant | option | str | yes | null |
 | python -m cli.main task digest-send | --confirm | option | boolean | no | false |
 | python -m cli.main task entitlements | --tenant | option | str | yes | null |
-| python -m cli.main task learn | --task, -t | option | str | no | null |
-| python -m cli.main task learn | --sources, -s | option | str | no | null |
-| python -m cli.main task learn | --tracked | option | str | no | null |
-| python -m cli.main task learn | --keywords | option | str | no | null |
-| python -m cli.main task learn | --scenario | option | int | no | null |
-| python -m cli.main task learn | --period | option | str | no | null |
 | python -m cli.main task learn | --tenant | option | str | yes | null |
-| python -m cli.main task learn | --force-refresh | option | boolean | no | false |
-| python -m cli.main task learn | --start-date | option | str | no | null |
-| python -m cli.main task learn | --end-date | option | str | no | null |
-| python -m cli.main task learn | --brands | option | str | no | null |
-| python -m cli.main task learn | --competitors | option | str | no | null |
-| python -m cli.main task learn | --hashtags | option | str | no | null |
-| python -m cli.main task learn | --influencers | option | str | no | null |
-| python -m cli.main task learn | --topics | option | str | no | null |
-| python -m cli.main task pause | name | argument | str | yes | null |
+| python -m cli.main task learn | name | argument | str | no | null |
 | python -m cli.main task pause | --tenant | option | str | yes | null |
-| python -m cli.main task pause | --resume | option | boolean | no | false |
+| python -m cli.main task pause | name | argument | str | no | null |
 | python -m cli.main task plan | plan_json | argument | str | yes | null |
 | python -m cli.main task plan | --job-type | option | str | no | "analyze" |
 | python -m cli.main task plan | --tenant | option | str | no | null |
 | python -m cli.main task plan | --user | option | int | no | null |
-| python -m cli.main task prune | --task, -t | option | str | no | null |
-| python -m cli.main task prune | --sources, -s | option | str | no | null |
-| python -m cli.main task prune | --tracked | option | str | no | null |
-| python -m cli.main task prune | --keywords | option | str | no | null |
-| python -m cli.main task prune | --scenario | option | int | no | null |
-| python -m cli.main task prune | --period | option | str | no | null |
 | python -m cli.main task prune | --tenant | option | str | yes | null |
-| python -m cli.main task prune | --force-refresh | option | boolean | no | false |
-| python -m cli.main task prune | --start-date | option | str | no | null |
-| python -m cli.main task prune | --end-date | option | str | no | null |
-| python -m cli.main task prune | --brands | option | str | no | null |
-| python -m cli.main task prune | --competitors | option | str | no | null |
-| python -m cli.main task prune | --hashtags | option | str | no | null |
-| python -m cli.main task prune | --influencers | option | str | no | null |
-| python -m cli.main task prune | --topics | option | str | no | null |
-| python -m cli.main task reflect | --task, -t | option | str | no | null |
-| python -m cli.main task reflect | --sources, -s | option | str | no | null |
-| python -m cli.main task reflect | --tracked | option | str | no | null |
-| python -m cli.main task reflect | --keywords | option | str | no | null |
-| python -m cli.main task reflect | --scenario | option | int | no | null |
-| python -m cli.main task reflect | --period | option | str | no | null |
+| python -m cli.main task prune | name | argument | str | no | null |
 | python -m cli.main task reflect | --tenant | option | str | yes | null |
-| python -m cli.main task reflect | --force-refresh | option | boolean | no | false |
-| python -m cli.main task reflect | --start-date | option | str | no | null |
-| python -m cli.main task reflect | --end-date | option | str | no | null |
-| python -m cli.main task reflect | --brands | option | str | no | null |
-| python -m cli.main task reflect | --competitors | option | str | no | null |
-| python -m cli.main task reflect | --hashtags | option | str | no | null |
-| python -m cli.main task reflect | --influencers | option | str | no | null |
-| python -m cli.main task reflect | --topics | option | str | no | null |
-| python -m cli.main task remove | name | argument | str | yes | null |
+| python -m cli.main task reflect | name | argument | str | no | null |
 | python -m cli.main task remove | --tenant | option | str | yes | null |
+| python -m cli.main task remove | name | argument | str | no | null |
 | python -m cli.main task result | task_id | argument | int | yes | null |
 | python -m cli.main task result | --job-id | option | int | no | null |
 | python -m cli.main task result | --limit | option | int range | no | 5 |
 | python -m cli.main task result | --tenant | option | str | yes | null |
-| python -m cli.main task update | name | argument | str | yes | null |
-| python -m cli.main task update | --job-type | option | str | no | null |
-| python -m cli.main task update | --cron | option | str | no | null |
-| python -m cli.main task update | --sources, -s | option | str | no | null |
-| python -m cli.main task update | --tracked | option | str | no | null |
-| python -m cli.main task update | --scenario | option | int | no | null |
-| python -m cli.main task update | --period | option | str | no | null |
-| python -m cli.main task update | --start-date | option | str | no | null |
-| python -m cli.main task update | --end-date | option | str | no | null |
-| python -m cli.main task update | --force-refresh | option | boolean | no | null |
-| python -m cli.main task update | --force-reanalyze | option | boolean | no | null |
-| python -m cli.main task update | --payload, -p | option | str | no | null |
-| python -m cli.main task update | --task-plan | option | str | no | null |
-| python -m cli.main task update | --brands | option | str | no | null |
-| python -m cli.main task update | --competitors | option | str | no | null |
-| python -m cli.main task update | --hashtags | option | str | no | null |
-| python -m cli.main task update | --influencers | option | str | no | null |
-| python -m cli.main task update | --keywords | option | str | no | null |
-| python -m cli.main task update | --topics | option | str | no | null |
 | python -m cli.main task update | --tenant | option | str | yes | null |
+| python -m cli.main task update | name | argument | str | no | null |
 | python -m cli.main task vk-connections | --tenant | option | str | yes | null |
 | python -m cli.main task vk-connections | --user | option | int | yes | null |
 | python -m cli.main worktasks | --tenant | option | str | yes | null |
@@ -423,9 +335,24 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks edit | --due-at | option | str | no | null |
 | python -m cli.main worktasks edit | --timezone | option | str | no | null |
 | python -m cli.main worktasks edit | --recurrence | option | str | no | null |
+| python -m cli.main worktasks instruction-template-apply | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks instruction-template-apply | --version | option | int range | yes | null |
+| python -m cli.main worktasks instruction-template-apply | --scenario-id | option | int range | no | null |
+| python -m cli.main worktasks instruction-template-apply | --collection-only | option | boolean | no | false |
+| python -m cli.main worktasks instruction-template-apply | --template-signature | option | str | no | null |
+| python -m cli.main worktasks instruction-template-preview | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks instruction-template-preview | --scenario-id | option | int range | no | null |
+| python -m cli.main worktasks instruction-template-preview | --collection-only | option | boolean | no | false |
 | python -m cli.main worktasks list | --limit | option | int range | no | 50 |
 | python -m cli.main worktasks list | --before-id | option | int range | no | null |
 | python -m cli.main worktasks list | --view | option | str | no | null |
+| python -m cli.main worktasks participant | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks participant | --version | option | int range | yes | null |
+| python -m cli.main worktasks participant | --user-id | option | int range | yes | null |
+| python -m cli.main worktasks participant | --role | option | str | yes | null |
+| python -m cli.main worktasks participant | --enable, --disable | option | boolean | yes | null |
+| python -m cli.main worktasks participant | --can-run | option | boolean | no | false |
+| python -m cli.main worktasks participant | --can-edit-queries | option | boolean | no | false |
 | python -m cli.main worktasks pause | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks pause | --version | option | int range | yes | null |
 | python -m cli.main worktasks pause | --comment | option | str | yes | null |
@@ -437,12 +364,22 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks publish | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks publish | --plan | option | str | yes | null |
 | python -m cli.main worktasks publish | --version | option | int range | yes | null |
+| python -m cli.main worktasks publish | --launch-request-key | option | str | no | null |
+| python -m cli.main worktasks queries | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks queries | --version | option | int range | yes | null |
+| python -m cli.main worktasks queries | --step | option | str | yes | null |
+| python -m cli.main worktasks queries | --query | option | str | yes | null |
 | python -m cli.main worktasks reopen | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks reopen | --reactivate-schedule | option | boolean | no | false |
 | python -m cli.main worktasks reopen | --confirm | option | str | no | null |
 | python -m cli.main worktasks resolve | namespace | argument | str | yes | null |
 | python -m cli.main worktasks resolve | legacy_id | argument | int range | yes | null |
 | python -m cli.main worktasks results | run_id | argument | int range | yes | null |
+| python -m cli.main worktasks revisions | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks revisions | --limit | option | int range | no | 20 |
+| python -m cli.main worktasks rollback-revision | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks rollback-revision | --target-revision | option | int range | yes | null |
+| python -m cli.main worktasks rollback-revision | --version | option | int range | yes | null |
 | python -m cli.main worktasks run | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks run | --request-key | option | str | no | null |
 | python -m cli.main worktasks run | --expected-revision | option | int range | no | null |
@@ -458,6 +395,9 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks schedule | --on, --off | option | boolean | yes | null |
 | python -m cli.main worktasks schedule | --version | option | int range | yes | null |
 | python -m cli.main worktasks show | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks sources | --task-kind | option | str | yes | null |
+| python -m cli.main worktasks sync-scenario | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks sync-scenario | --version | option | int range | yes | null |
 | python -m cli.main worktasks task-results | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks task-results | --run-id | option | int range | no | null |
 | python -m cli.main worktasks task-results | --limit | option | int range | no | 20 |

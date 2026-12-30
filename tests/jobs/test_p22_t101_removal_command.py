@@ -136,10 +136,14 @@ async def test_late_ddl_failure_rolls_back_seals_and_never_reports_success(drill
 
     # A preexisting function collides only after the five FK replacements.
     async with async_session_maker() as db, db.begin():
-        await db.execute(text("""
+        await db.execute(
+            text(
+                """
             CREATE FUNCTION t12_drill.t101_refuse_legacy() RETURNS trigger LANGUAGE plpgsql
             AS $$ BEGIN RETURN NEW; END $$
-        """))
+        """
+            )
+        )
     try:
         before = await storage_review()
         assert before["catalog_matches"]

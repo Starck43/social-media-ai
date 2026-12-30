@@ -995,7 +995,8 @@ def test_full_chat_switch_clears_new_task_page_context():
 
         page.route("**/*", serve)
         page.goto("https://chat.invalid/web/chat?page_context=new_task")
-        cleared = page.evaluate("""async () => {
+        cleared = page.evaluate(
+            """async () => {
                 const app = chatApp();
                 app.$nextTick = (cb) => cb && cb();
                 app.visibleMessages = (items) => items;
@@ -1005,7 +1006,8 @@ def test_full_chat_switch_clears_new_task_page_context():
                 app.onScroll = () => {};
                 await app.selectConversation('task:5');
                 return [window.__chatPageContext, document.querySelector('[data-chat-page-context]').value, app.conversation.value];
-            }""")
+            }"""
+        )
         assert cleared == ["", "", "task:5"]
         browser.close()
 

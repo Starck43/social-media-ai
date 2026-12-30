@@ -19,9 +19,7 @@ RESOURCE_LABELS = {"mail_folder": "Почта", "disk_folder": "Облачный
 def source_service_specs() -> tuple[ConnectionSpec, ...]:
     """List task-source connectors for which this web surface has an interactive flow."""
     providers = {
-        capability.provider
-        for kind in TaskKind
-        for _, capability, _ in task_source_ports(kind, Direction.READ)
+        capability.provider for kind in TaskKind for _, capability, _ in task_source_ports(kind, Direction.READ)
     }
     platforms = {PROVIDERS[provider].platform for provider in providers if provider in PROVIDERS}
     return tuple(spec for spec in CONNECTIONS if spec.platform in platforms & INTERACTIVE_PLATFORMS)

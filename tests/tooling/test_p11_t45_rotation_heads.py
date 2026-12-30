@@ -51,13 +51,13 @@ class RotationHeadTests(unittest.TestCase):
         self.assertTrue(heads)
         generations, versioned = rotation_layouts()
         self.assertFalse(heads - generations.keys(), "Review new encrypted stores before enabling rotation")
-        # All current heads descend from credential-version introduction.
+        # Current Initial includes credential-version introduction; historical graph used 0153.
         for head in heads:
             current = head
-            while current != "0153" and current is not None:
+            while current is not None and current not in ("0153", "baseline_0191"):
                 current = revisions[current]
                 self.assertNotIsInstance(current, (tuple, list), "Review merged schema generations explicitly")
-            if current == "0153":
+            if current in {"0153", "baseline_0191"}:
                 self.assertIn(head, versioned)
 
     def test_reviewed_successors_keep_versioned_encrypted_stores(self):
@@ -72,6 +72,10 @@ class RotationHeadTests(unittest.TestCase):
             "0157",
             "p12t15_policy_audit",
         ):
+            with self.subTest(revision=revision):
+                self.assertEqual(generations[revision], (True, True, True))
+                self.assertIn(revision, versioned)
+        for revision in ("baseline_0191", *(f"{i:04d}" for i in range(1, 15))):
             with self.subTest(revision=revision):
                 self.assertEqual(generations[revision], (True, True, True))
                 self.assertIn(revision, versioned)

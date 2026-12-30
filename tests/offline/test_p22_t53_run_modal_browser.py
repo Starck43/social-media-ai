@@ -81,7 +81,8 @@ def page(browser):
     page.goto("http://task.test/")
     page.clock.install()
     page.add_style_tag(path=str(ROOT / "app/static/css/task-run-modal.css"))
-    page.evaluate(r"""() => {
+    page.evaluate(
+        r"""() => {
         window.calls = [];
         window.runStates = {};
         window.pendingPosts = {};
@@ -128,7 +129,8 @@ def page(browser):
                 html: `<p>run ${runId} ${status}</p>` + (status === 'failed'
                     ? '<a href="/connections/vk/authorize" target="_blank" rel="noopener noreferrer">Обновить подключение</a>' : '')}));
         };
-    }""")
+    }"""
+    )
     page.add_script_tag(path=str(ROOT / "app/static/js/task-run-modal.js"))
     yield page
     assert errors == []
@@ -190,7 +192,8 @@ def test_admitted_queued_run_offers_minimize_even_if_first_poll_fails(page):
 
 
 def test_unconfirmed_run_status_does_not_offer_minimize(page):
-    page.evaluate("""() => {
+    page.evaluate(
+        """() => {
         failPoll = true;
         const button = document.createElement('button');
         button.dataset.taskRunOpen = '';
@@ -198,7 +201,8 @@ def test_unconfirmed_run_status_does_not_offer_minimize(page):
         button.dataset.taskRunTaskUrl = '/web/tasks/1';
         document.body.append(button);
         button.click();
-    }""")
+    }"""
+    )
     page.wait_for_function("document.querySelector('.task-run-modal-network') !== null")
     footer = page.locator(".task-run-modal-foot")
     assert footer.get_by_role("button", name="Закрыть").is_visible()
@@ -234,7 +238,8 @@ def test_close_button_and_note_follow_run_lifecycle(page):
 
 
 def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_body(page):
-    page.evaluate("""() => {
+    page.evaluate(
+        """() => {
             admissionError = {
                 ok: false, code: 'reauth_required',
                 title: 'Нужно заново подключить доступ к источнику',
@@ -243,7 +248,8 @@ def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_bod
                 auth_url: '/connections/vk/authorize', auth_label: 'Обновить подключение',
                 task_url: '/web/tasks/1',
             };
-        }""")
+        }"""
+    )
     submit(page, 1)
     page.wait_for_function("document.querySelector('.task-run-modal-error') !== null")
     body = page.locator("[data-task-run-modal-body]")
@@ -462,7 +468,8 @@ def test_embedded_drawer_uses_minimalist_footer_instead_of_nested_modal(browser)
     p.set_default_timeout(3000)
     p.goto("http://task.test/")
     p.add_style_tag(path=str(ROOT / "app/static/css/task-run-modal.css"))
-    p.evaluate(r"""() => {
+    p.evaluate(
+        r"""() => {
         window.cancelled = false;
         window.runStatus = 'running';
         window.fetch = async (url, options = {}) => {
@@ -496,7 +503,8 @@ def test_embedded_drawer_uses_minimalist_footer_instead_of_nested_modal(browser)
                 html: ''
             }));
         };
-    }""")
+    }"""
+    )
     p.add_script_tag(path=str(ROOT / "app/static/js/task-run-modal.js"))
     p.get_by_role("button", name="Выполнить сейчас").click()
     p.wait_for_function("document.querySelector('[data-task-run-ef-title]').textContent.includes('Этап 2/2')")

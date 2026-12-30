@@ -81,7 +81,8 @@ async def check_guards(db, *, allow_parked: bool = True) -> bool:
     # pg_trigger.tgtype encodes BEFORE/TRUNCATE (34) or BEFORE ROW
     # INSERT (7), INSERT/UPDATE (23), UPDATE/DELETE (27).
     guards = await db.scalar(
-        text("""
+        text(
+            """
         SELECT CASE WHEN count(*) = 6 AND
             to_regclass(format('%I.agent_task_sources', CAST(:schema AS text))) IS NULL
             THEN 0 ELSE count(*) END
@@ -102,7 +103,8 @@ async def check_guards(db, *, allow_parked: bool = True) -> bool:
           ('maintenance_consents_validate','maintenance_consents','check_maintenance_consent',7,''),
           ('maintenance_consents_immutable','maintenance_consents','reject_maintenance_consents_mutation',27,''),
           ('maintenance_consents_no_truncate','maintenance_consents','reject_maintenance_consents_mutation',34,''))
-    """),
+    """
+        ),
         {"schema": settings.DB_SCHEMA},
     )
     if guards == 6:
@@ -126,7 +128,8 @@ async def _contracted_storage(db) -> bool:
     before allowing readers to omit schedule, source and launch lookups.
     """
     return await db.scalar(
-        text("""
+        text(
+            """
         WITH local_tables AS (
             SELECT oid, relname, relnamespace FROM pg_class WHERE relnamespace = CAST(:schema AS regnamespace)
         )
@@ -169,7 +172,8 @@ async def _contracted_storage(db) -> bool:
                 ('personal_llm_dispatches','a_t101_retired','t101_refuse_legacy',7,'((new.agent_task_id IS NOT NULL))'),
                 ('personal_llm_dispatches','b_t101_receipt','t101_check_receipt',7,''))
           )
-        """),
+        """
+        ),
         {"schema": settings.DB_SCHEMA},
     )
 
@@ -181,7 +185,9 @@ async def _isolated_maintenance_only(db) -> bool:
     even direct job inserts with a stale schedule ID. Never infer a switch
     from a dropped table, a constraint name or an unvalidated check.
     """
-    return await db.scalar(text("""
+    return await db.scalar(
+        text(
+            """
         SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''
           AND to_regclass('t12_drill.agent_tasks') IS NULL
           AND to_regclass('t12_drill.agent_task_sources') IS NULL
@@ -192,7 +198,9 @@ async def _isolated_maintenance_only(db) -> bool:
               AND contype = 'c' AND convalidated
               AND pg_get_expr(conbin, conrelid) = '(agent_task_id IS NULL)'
           )
-        """))
+        """
+        )
+    )
 
 
 def awaiting_first_run(cursor):

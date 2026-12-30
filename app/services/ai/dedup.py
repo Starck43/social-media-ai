@@ -146,12 +146,16 @@ async def filter_by_context_receipts(
     except Exception as e:  # noqa: BLE001 — dedup degradation stays fail-open like the receipt lookup
         logger.warning(f"Tombstone lookup failed for source {source_id}: {e}")
     if scenario_id is not None and hashes - covered:
-        rows = await AnalyzedContentReceipt.objects.filter(
-            AnalyzedContentReceipt.content_hash.in_(hashes - covered),
-            tenant_id=tenant_id,
-            source_id=source_id,
-            scenario_id=scenario_id,
-        ).values(AnalyzedContentReceipt.content_hash).rows()
+        rows = (
+            await AnalyzedContentReceipt.objects.filter(
+                AnalyzedContentReceipt.content_hash.in_(hashes - covered),
+                tenant_id=tenant_id,
+                source_id=source_id,
+                scenario_id=scenario_id,
+            )
+            .values(AnalyzedContentReceipt.content_hash)
+            .rows()
+        )
         covered.update(row[0] for row in rows)
     return [item for item in content if item_hash(item) not in covered | tombstone_hashes], covered
 

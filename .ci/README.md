@@ -8,7 +8,8 @@
 - **Offline tooling:** clean virtual environment, then
   `python -m pip install --require-hashes -r .ci/requirements.txt`.
   The lock includes transitive dependencies and hashes; no editable/package
-  install, `.env`, deployment secret, database driver or application dependency.
+  install, `.env`, deployment secret, database driver or application runtime dependency. Jinja2 is installed solely for standalone
+  strict template rendering; the app and DB/async plugins remain excluded.
   Downloads are needed for installation; checks need no external service.
 - **Application/development:** existing `requirements.txt` and project `dev`
   extras remain separate. Canonical application/optional/dev profiles and generated exports are documented
@@ -36,7 +37,9 @@ This checks graph structure, not migration behavior/schema validity.
 The exact reviewed test files and isolation reasons are in
 `offline-tests.json`. CLI/web tests inspect AST/text; fingerprint/delivery tests
 execute only stdlib leaf modules by file; cookie-security uses extracted code
-with doubles. Tooling tests exercise guard failures in child pytest processes.
+with doubles. Tooling tests exercise guard failures in child pytest processes. The three real
+PostgreSQL dialect-quoting cases run in the installed-dev reference job with
+`--noconftest`, rather than importing SQLAlchemy into this guarded lane.
 The runner selects these exact files (not the whole suite), disables plugin
 autoload/environment addopts, uses a standalone pytest config and
 `--noconftest`. A plugin installed **before collection** rejects app/CLI,
@@ -74,12 +77,14 @@ behavior or DB state is modified. Keep Python metadata aligned with README.
 ## P8-T41 source-only journey lane
 
 The separate `vk-journey-source-only` workflow job runs
-`python -m scripts.check_p8_t41` on Python 3.12 with the standard library alone.
+`python -m scripts.check_p8_t41` on Python 3.14 with the standard library alone.
 It does not extend `offline-tests.json` or bypass the pytest isolation review.
-It file-loads actual plan/pipeline/policy/result source with explicit dependency
-bindings; ORM managers, provider collection/analysis and report aggregation/model
-calls are in-memory doubles. Normal runtime/DB/provider imports, DNS and socket
-connections fail closed. The runner reports HEAD/dirty state and rejects skips.
-The guard is a tripwire, not an OS sandbox. Cross-surface seam checks are AST-only,
-not executed HTTP/browser/CLI/admin contracts. See
-[the matrix and remaining DB/live gates](../docs/checks/p8-t41.md).
+Since T101 retired the old schedule executor, the source-only lane checks its
+fail-closed refusal even for an admitted historical snapshot, strict plan
+parsing, retained receipt projection, stage replay/unknown-outcome behavior,
+coverage and preview helpers. Successful canonical execution, authorization,
+payer and provider boundaries belong to the canonical T04/T97/T98/T101 tests;
+this lane is not a substitute for them. Normal runtime/DB/provider imports,
+DNS and socket connections fail closed. The runner reports HEAD/dirty state
+and rejects skips. The guard is a tripwire, not an OS sandbox. See
+[the historical matrix and remaining DB/live gates](../docs/checks/p8-t41.md).

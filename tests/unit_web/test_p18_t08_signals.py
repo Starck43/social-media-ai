@@ -153,14 +153,16 @@ def test_folder_excerpt_requires_the_same_chat_and_never_auto_sends():
         page.set_default_timeout(4000)
         page.goto(ORIGIN + "/web/chat")
         assert page.locator('[aria-label="Найти на локальном диске"]').count() == 1
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             window.chat = chatApp();
             chat.$refs = {input: document.getElementById('chat-message-input')};
             chat.$nextTick = fn => requestAnimationFrame(fn);
             chat.$refs.input.value = 'Сравни';
             await write('private.txt', 'согласованный фрагмент');
             chat.openBrowserFolder();
-        }""")
+        }"""
+        )
         page.locator("[data-bf=choose]").click()
         expect(page.locator("[data-bf=progress]")).to_contain_text("Индекс готов")
         draft = page.locator("#chat-message-input")

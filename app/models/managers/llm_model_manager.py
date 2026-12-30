@@ -203,6 +203,7 @@ class LLMModelManager(BaseManager):
         """
         from app.core.personal_catalog_context import current_catalog_owner_id
         from app.services.ai.personal_catalog import set_default_model
+
         await set_default_model(user_id=current_catalog_owner_id(), model_id=model_id)
         return await self.select_related("provider").get(id=model_id)
 
@@ -234,13 +235,23 @@ class LLMModelManager(BaseManager):
         """
         from app.core.personal_catalog_context import current_catalog_owner_id
         from app.services.ai.personal_catalog import save_provider_bundle
+
         fields = dict(
-            name=name, model_id=model_id, model_type=model_type, description=description,
-            custom_endpoint_path=custom_endpoint_path, input_cost_per_1k=input_cost_per_1k,
-            output_cost_per_1k=output_cost_per_1k, pricing_token_unit=pricing_token_unit,
-            cache_read_cost_per_1m=cache_read_cost_per_1m, cache_write_5m_cost_per_1m=cache_write_5m_cost_per_1m,
-            cache_write_1h_cost_per_1m=cache_write_1h_cost_per_1m, max_tokens=max_tokens,
-            default_temperature=default_temperature, is_active=is_active, is_default=is_default,
+            name=name,
+            model_id=model_id,
+            model_type=model_type,
+            description=description,
+            custom_endpoint_path=custom_endpoint_path,
+            input_cost_per_1k=input_cost_per_1k,
+            output_cost_per_1k=output_cost_per_1k,
+            pricing_token_unit=pricing_token_unit,
+            cache_read_cost_per_1m=cache_read_cost_per_1m,
+            cache_write_5m_cost_per_1m=cache_write_5m_cost_per_1m,
+            cache_write_1h_cost_per_1m=cache_write_1h_cost_per_1m,
+            max_tokens=max_tokens,
+            default_temperature=default_temperature,
+            is_active=is_active,
+            is_default=is_default,
         )
         for key in ("model_type", "input_cost_per_1k", "output_cost_per_1k"):
             if fields[key] is None:
@@ -262,6 +273,7 @@ class LLMModelManager(BaseManager):
         """
         from app.core.personal_catalog_context import current_catalog_owner_id
         from app.services.ai.personal_catalog import save_provider_bundle
+
         model = await self.get(id=model_id)
         if model is None:
             return None
@@ -294,10 +306,12 @@ class LLMModelManager(BaseManager):
         same type left in the catalog, or workspaces whose agent model was reset.
         """
         from sqlalchemy import func, or_, select
+        from sqlalchemy.orm import selectinload
+
         from app.core.personal_catalog_context import current_catalog_owner_id
         from app.services.ai.personal_catalog import lock_owner, require_actor, set_default_in_session
+
         from ..llm.llm_model import LLMModel
-        from sqlalchemy.orm import selectinload
 
         owner_id = current_catalog_owner_id()
         require_actor(owner_id)
@@ -326,13 +340,17 @@ class LLMModelManager(BaseManager):
             await session.delete(model)
             await session.flush()
             candidates = (
-                await session.execute(
-                    select(LLMModel)
-                    .where(LLMModel.owner_user_id == owner_id, LLMModel.is_active.is_(True))
-                    .options(selectinload(LLMModel.provider))
-                    .order_by(LLMModel.id)
+                (
+                    await session.execute(
+                        select(LLMModel)
+                        .where(LLMModel.owner_user_id == owner_id, LLMModel.is_active.is_(True))
+                        .options(selectinload(LLMModel.provider))
+                        .order_by(LLMModel.id)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             replacement = next((m for m in candidates if m.provider.is_active and caps <= set(m.capabilities)), None)
             if was_default and replacement is not None:
                 await set_default_in_session(session, replacement)
@@ -359,8 +377,9 @@ class LLMModelManager(BaseManager):
         2. Same type, active, name in distinct ai_analytics.llm_model
         3. Same type, active
         """
-        from ..analysis.ai_analytics import AIAnalytics
         from app.services.ai.llm_client import default_model_sort_key
+
+        from ..analysis.ai_analytics import AIAnalytics
 
         # Get all active models of this type with provider prefetched
         # Reassignment preserves the exact model type and active provider.

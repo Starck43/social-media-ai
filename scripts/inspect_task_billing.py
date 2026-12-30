@@ -53,11 +53,13 @@ async def billing_review(tenant_id):
         # PostgreSQL does not track all relations mentioned in PL/pgSQL function bodies.
         # This is a textual lead count, not proof that dynamic SQL is absent.
         routines = await db.scalar(
-            text("""
+            text(
+                """
             SELECT count(*) FROM pg_catalog.pg_proc
             WHERE pronamespace = CAST(:schema AS regnamespace)
               AND prosrc ~* 'agent_tasks|agent_task_sources'
-        """),
+        """
+            ),
             {"schema": settings.DB_SCHEMA},
         )
         return {"tenant_id": tenant_id, "references": counts, "schema_routine_matches": routines}

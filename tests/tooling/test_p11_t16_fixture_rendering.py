@@ -33,7 +33,12 @@ class FixtureNavigationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             self.layout["render"](Path(folder))
             files = {p.name for p in Path(folder).glob("*.html")}
-            assert len(files) == len(self.layout["MODES"]) + 3
+            expected = {f"settings-{mode}.html" for mode in self.layout["MODES"]}
+            expected |= {f"invites-{state}.html" for state in ("open", "empty", "issued")}
+            expected |= {
+                f"access-{name}.html" for name in ("owner", "guest", "owner-team", "guest-team", "guest-chat-denied")
+            }
+            self.assertEqual(files, expected)
             for mode in self.layout["MODES"]:
                 html = (Path(folder) / f"settings-{mode}.html").read_text()
                 self.assertIn('id="page-content"', html)

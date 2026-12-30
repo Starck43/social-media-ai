@@ -83,7 +83,8 @@ async def storage_dependencies(db):
     async def rows(sql):
         return (await db.execute(text(targets + sql), {"schema": settings.DB_SCHEMA})).all()
 
-    foreign_keys = await rows("""
+    foreign_keys = await rows(
+        """
         SELECT k.confrelid IN (SELECT oid FROM targets) AS inbound,
                c.relname, a.attname, k.conname, k.confdeltype::text, p.relname,
                c.relnamespace = p.relnamespace
@@ -97,8 +98,10 @@ async def storage_dependencies(db):
         LEFT JOIN pg_catalog.pg_attribute b ON b.attrelid = p.oid AND b.attnum = k.confkey[1]
         WHERE k.contype = 'f' AND (k.confrelid IN (SELECT oid FROM targets)
                                   OR k.conrelid IN (SELECT oid FROM targets))
-    """)
-    triggers = await rows("""
+    """
+    )
+    triggers = await rows(
+        """
         SELECT t.relname, g.tgname, p.proname, g.tgtype,
                array_to_string(ARRAY(SELECT a.attname FROM unnest(g.tgattr) WITH ORDINALITY AS u(num, pos)
                    JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = u.num ORDER BY u.pos), ','),
@@ -107,15 +110,19 @@ async def storage_dependencies(db):
         FROM targets t JOIN pg_catalog.pg_trigger g ON g.tgrelid = t.oid
         JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
         WHERE NOT g.tgisinternal
-    """)
-    routines = await rows("""
+    """
+    )
+    routines = await rows(
+        """
         SELECT proname, pronargs = 0 AND prorettype = 'trigger'::regtype
         FROM pg_catalog.pg_proc WHERE pronamespace = CAST(:schema AS regnamespace)
           AND prosrc ~* 'agent_tasks|agent_task_sources'
-    """)
+    """
+    )
     # The inbound keys and column-specific triggers above have their own normal
     # dependencies. Exclude only those objects, never an entire catalog class.
-    [(stores, other)] = await rows("""
+    [(stores, other)] = await rows(
+        """
         SELECT (SELECT count(*) FROM targets), count(*) FROM pg_catalog.pg_depend d
         JOIN targets t ON (d.refclassid = 'pg_class'::regclass AND d.refobjid = t.oid)
                        OR (d.refclassid = 'pg_type'::regclass AND d.refobjid = t.reltype)
@@ -126,7 +133,8 @@ async def storage_dependencies(db):
           AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger g
               WHERE d.classid = 'pg_trigger'::regclass AND g.oid = d.objid
                 AND g.tgrelid = t.oid AND NOT g.tgisinternal)
-    """)
+    """
+    )
     expected = {(table, *spec, "agent_tasks") for table, spec in SCHEDULE_FOREIGN_KEYS.items()}
 
     def matches(actual, reviewed):
@@ -151,7 +159,8 @@ async def _maintenance_cursor_storage(db):
     from app.core.config import settings
 
     return await db.scalar(
-        text("""
+        text(
+            """
         SELECT EXISTS (
             SELECT FROM pg_catalog.pg_class c
             WHERE c.relnamespace = CAST(:schema AS regnamespace) AND c.relname = 'maintenance_schedules'
@@ -186,7 +195,8 @@ async def _maintenance_cursor_storage(db):
                   AND k.confdeltype = 'c' AND k.confupdtype = 'a'
               )
         )
-        """),
+        """
+        ),
         {"schema": settings.DB_SCHEMA},
     )
 

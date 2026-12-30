@@ -175,7 +175,8 @@ def test_sources_header_unified_filters_and_responsive_sandbox_sidebar(page, wid
     expect(new_btn).to_be_visible()
     expect(new_btn).to_have_text("Новый")
     expect(new_btn).to_have_attribute("aria-label", "Создать источник")
-    header_metrics = page.evaluate("""() => {
+    header_metrics = page.evaluate(
+        """() => {
             const hdr = document.querySelector('header.shell-page-heading');
             const h1 = document.querySelector('#page-heading');
             const btn = document.querySelector('a.source-hub-new-btn');
@@ -189,7 +190,8 @@ def test_sources_header_unified_filters_and_responsive_sandbox_sidebar(page, wid
                     (btn.getBoundingClientRect().top + btn.getBoundingClientRect().height / 2)
                 ) <= 4,
             };
-        }""")
+        }"""
+    )
     assert header_metrics["hdrBg"] == "rgba(0, 0, 0, 0)"
     assert header_metrics["hdrBorderBottom"] == "0px"
     assert header_metrics["btnBg"] == "rgba(0, 0, 0, 0)"

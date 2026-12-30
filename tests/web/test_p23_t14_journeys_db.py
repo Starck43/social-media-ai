@@ -495,10 +495,12 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             launch = page.locator(f'[data-browser-task="{j.local.id}"][data-browser-folder=""]')
             await launch.click()
             choose = page.locator("[data-bf=choose]")
-            await page.evaluate("""() => {
+            await page.evaluate(
+                """() => {
                 window.picker = window.showDirectoryPicker;
                 window.showDirectoryPicker = () => {throw new DOMException("Cancel", "AbortError")};
-            }""")
+            }"""
+            )
             await choose.click()
             await page.keyboard.press("Escape")
             await expect(title).to_have_value("Несохранённая проверка")

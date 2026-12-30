@@ -23,6 +23,7 @@ class _CatalogPlatformType(Enum):
 
     VK = ("vk", "ВКонтакте", "🔵")
     TELEGRAM = ("telegram", "Telegram", "✈️")
+    MAX = ("max", "MAX", "💬")
 
     def __init__(self, db_value, display_name, emoji):
         self._db_value = db_value

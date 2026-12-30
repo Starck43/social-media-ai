@@ -576,7 +576,9 @@ async def brief_cursor(brief_world, monkeypatch):
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://brief.example.test")
     async with async_session_maker() as db, db.begin():
         await _check_target(db)
-        await db.execute(text("""
+        await db.execute(
+            text(
+                """
             CREATE TABLE t12_drill.brief_cursor (
                 tenant_id integer NOT NULL,
                 task_id integer PRIMARY KEY REFERENCES t12_drill.agent_tasks(id),
@@ -586,8 +588,12 @@ async def brief_cursor(brief_world, monkeypatch):
                 job_id integer UNIQUE REFERENCES t12_drill.jobs(id),
                 CHECK ((job_id IS NULL AND due = original_due) OR (job_id IS NOT NULL AND due > original_due))
             )
-        """))
-        await db.execute(text("""
+        """
+            )
+        )
+        await db.execute(
+            text(
+                """
             CREATE FUNCTION t12_drill.fence_brief() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF TG_TABLE_NAME='agent_tasks' THEN
@@ -598,15 +604,25 @@ async def brief_cursor(brief_world, monkeypatch):
                 THEN RAISE EXCEPTION 'brief admission fenced' USING ERRCODE='23514'; END IF;
                 RETURN NEW;
             END $$
-        """))
-        await db.execute(text("""
+        """
+            )
+        )
+        await db.execute(
+            text(
+                """
             CREATE TRIGGER brief_identity BEFORE UPDATE OF next_run_at, payload, cron_expr, job_type, is_active
             ON t12_drill.agent_tasks FOR EACH ROW EXECUTE FUNCTION t12_drill.fence_brief()
-        """))
-        await db.execute(text("""
+        """
+            )
+        )
+        await db.execute(
+            text(
+                """
             CREATE CONSTRAINT TRIGGER brief_admission AFTER INSERT ON t12_drill.jobs
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION t12_drill.fence_brief()
-        """))
+        """
+            )
+        )
     try:
         yield legacy_brief_handoff
     finally:

@@ -20,12 +20,14 @@ def _rename(old, new):
     # PostgreSQL follows the relation OID for FKs and attached triggers, but
     # does not rewrite the lookup or the TG_TABLE_NAME branch in PL/pgSQL.
     definition = bind.execute(
-        sa.text("""
+        sa.text(
+            """
             SELECT pg_get_functiondef(p.oid)
               FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
              WHERE n.nspname = :schema AND p.proname = 'guard_task_binding'
                AND p.pronargs = 0 AND p.prorettype = 'trigger'::regtype
-        """),
+        """
+        ),
         {"schema": schema},
     ).scalar_one()
     lookup = f".{old} WHERE id=NEW.source_id"
@@ -38,10 +40,14 @@ def _rename(old, new):
 
     # An absent catalog row must stay absent. Never adopt another resource's
     # registration or rebuild grants to change the name of a table.
-    registrations = bind.execute(sa.text(f"""
+    registrations = bind.execute(
+        sa.text(
+            f"""
             SELECT resource_key, table_name FROM {quoted}.model_types
             WHERE resource_key = 'collection.source' OR table_name IN ('sources', 'social_sources')
-        """)).all()
+        """
+        )
+    ).all()
     if registrations and registrations != [("collection.source", old)]:
         raise RuntimeError("Unexpected social source registration")
     op.rename_table(old, new, schema=schema)

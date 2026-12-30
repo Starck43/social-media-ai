@@ -160,10 +160,12 @@ async def enable_history(tenant_id, actor_id):
             raise VKHistoryUnavailable("vk_history_reauth")
         # A local instance may still be on the pre-VK schema.
         checks = await session.scalar(
-            text("""SELECT count(*) FROM pg_constraint c
+            text(
+                """SELECT count(*) FROM pg_constraint c
             JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace
             WHERE n.nspname=:schema AND t.relname IN ('message_threads','unified_messages','contact_channel_stats')
-            AND c.conname='ck_'||t.relname||'_channel' AND pg_get_constraintdef(c.oid) LIKE '%''vk''%'"""),
+            AND c.conname='ck_'||t.relname||'_channel' AND pg_get_constraintdef(c.oid) LIKE '%''vk''%'"""
+            ),
             {"schema": settings.DB_SCHEMA},
         )
         if checks != 3:

@@ -218,7 +218,11 @@ async def llm_model_test(model_id: int, prompt: str = "Привет! Расск�
             "provider_id": {"type": "integer", "description": "Provider ID"},
             "name": {"type": "string", "description": "Human name, e.g. GPT-4 Turbo"},
             "api_model_id": {"type": "string", "description": "API model identifier, e.g. gpt-4-turbo"},
-            "model_type": {"type": "string", "enum": ["text", "image", "embedding", "video", "audio", "decision"], "default": "text"},
+            "model_type": {
+                "type": "string",
+                "enum": ["text", "image", "embedding", "video", "audio", "decision"],
+                "default": "text",
+            },
             "description": {"type": "string"},
             "custom_endpoint_path": {"type": "string", "description": "Endpoint path for custom-format providers"},
             "pricing_token_unit": {

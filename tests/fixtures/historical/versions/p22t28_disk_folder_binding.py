@@ -46,11 +46,15 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     s = settings.DB_SCHEMA
-    op.execute(sa.text(f"""DO $$ BEGIN
+    op.execute(
+        sa.text(
+            f"""DO $$ BEGIN
             LOCK TABLE "{s}".task_bindings IN ACCESS EXCLUSIVE MODE;
             IF EXISTS (SELECT 1 FROM "{s}".task_bindings WHERE kind = 'disk_folder') THEN
                 RAISE EXCEPTION 'Cannot downgrade while disk_folder bindings exist';
             END IF;
-            END $$"""))
+            END $$"""
+        )
+    )
     op.drop_constraint("ck_task_binding_target_kind", "task_bindings", schema=s, type_="check")
     op.create_check_constraint("ck_task_binding_target_kind", "task_bindings", _OLD_CHECK, schema=s)

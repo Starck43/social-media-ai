@@ -40,20 +40,32 @@ async def _snapshot(db, tables):
     for name in tables:
         if not re.fullmatch("[a-z_][a-z0-9_]*", name):
             raise RuntimeError("Unexpected relation name")
-        result[name] = tuple((await db.execute(text(f"""
+        result[name] = tuple(
+            (
+                await db.execute(
+                    text(
+                        f"""
             SELECT count(*), sha256(convert_to(coalesce(string_agg(digest, '' ORDER BY digest), ''), 'UTF8'))
               FROM (SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')), 'hex') AS digest
                       FROM {settings.DB_SCHEMA}."{name}" t) AS receipts
-        """))).one())
+        """
+                    )
+                )
+            ).one()
+        )
     return result
 
 
 async def _exclusive(db):
     await db.execute(text("SELECT pg_stat_clear_snapshot()"))
-    if await db.scalar(text("""
+    if await db.scalar(
+        text(
+            """
         SELECT EXISTS (SELECT FROM pg_stat_activity
            WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend')
-    """)):
+    """
+        )
+    ):
         raise RuntimeError("Stop other database clients first")
 
 
@@ -62,10 +74,16 @@ async def retire(database: str, *, apply: str | None = None):
     if schema not in {"test_schema", "public"} or current_tenant_id() is not None or is_bypass():
         raise ValueError("Expected the offline public schema with no workspace scope")
     async with async_session_maker() as db, db.begin():
-        name, private, local = (await db.execute(text("""
+        name, private, local = (
+            await db.execute(
+                text(
+                    """
             SELECT current_database(), inet_server_addr() IS NULL AND current_setting('listen_addresses')='',
                    inet_server_addr() IN ('127.0.0.1','::1') AND inet_server_port()=5432
-        """))).one()
+        """
+                )
+            )
+        ).one()
         clone = private and re.fullmatch("t101clone[0-9]+", name)
         if database != name or not (clone or (local and schema == "public" and name == "social_manager" and apply)):
             raise ValueError("Expected a named offline clone or an explicitly pinned local apply")
@@ -73,10 +91,16 @@ async def retire(database: str, *, apply: str | None = None):
         await db.execute(text("SET LOCAL lock_timeout='2s'"))
         await db.execute(text("SET LOCAL TIME ZONE 'UTC'"))
         await db.execute(text("SET LOCAL DateStyle='ISO, MDY'"))
-        tables = (await db.scalars(text(f"""
+        tables = (
+            await db.scalars(
+                text(
+                    f"""
             SELECT relname FROM pg_class WHERE relnamespace='{schema}'::regnamespace
             AND relkind IN ('r','p') ORDER BY relname
-        """))).all()
+        """
+                )
+            )
+        ).all()
         if not tables or not all(re.fullmatch("[a-z_][a-z0-9_]*", name) for name in tables):
             raise RuntimeError("Unexpected schema inventory")
         relations = ", ".join(f'{schema}."{name}"' for name in tables)

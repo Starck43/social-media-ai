@@ -11,8 +11,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from types import MappingProxyType
 from typing import Any, Mapping
+
+from app.integrations.catalog.bitrix_read_operations import READ_OPERATIONS
+from app.integrations.catalog.bitrix_read_operations import ReadOperation as ReadOperation
 
 DEFAULT_PAGE_SIZE = 50  # Bitrix24 returns 50 rows per call
 DEFAULT_REQUEST_BUDGET = 100
@@ -49,40 +51,6 @@ def resolve_gate(environ: Mapping[str, str] | None = None) -> CrmReadGate:
         return CrmReadGate(released=flag("CRM_READ_RELEASED"), fixture_only=flag("CRM_READ_FIXTURE_ONLY"))
     except Exception:  # noqa: BLE001 - fail closed
         return CrmReadGate()
-
-
-@dataclass(frozen=True)
-class ReadOperation:
-    kind: str  # entity kind: contact | deal | external_task
-    method: str  # Bitrix24 REST method
-    one: bool  # get (single) vs list
-    select: tuple[str, ...] = ()
-    watermark_filter: str | None = None
-    watermark_field: str | None = None
-    search_filter: str | None = None
-
-
-_CONTACT = ("ID", "NAME", "SECOND_NAME", "LAST_NAME", "BIRTHDATE", "PHONE", "EMAIL", "DATE_MODIFY")
-_DEAL = ("ID", "TITLE", "STAGE_ID", "CONTACT_ID", "OPPORTUNITY", "CURRENCY_ID", "DATE_MODIFY")
-_TASK = ("ID", "TITLE", "STATUS", "RESPONSIBLE_ID", "DEADLINE", "CHANGED_DATE")
-
-READ_OPERATIONS = MappingProxyType(
-    {
-        "contacts.list": ReadOperation("contact", "crm.contact.list", False, _CONTACT, ">DATE_MODIFY", "DATE_MODIFY"),
-        "contacts.search": ReadOperation(
-            "contact", "crm.contact.list", False, _CONTACT, ">DATE_MODIFY", "DATE_MODIFY", "%LAST_NAME"
-        ),
-        "contacts.get": ReadOperation("contact", "crm.contact.get", True, _CONTACT, watermark_field="DATE_MODIFY"),
-        "deals.list": ReadOperation("deal", "crm.deal.list", False, _DEAL, ">DATE_MODIFY", "DATE_MODIFY"),
-        "deals.get": ReadOperation("deal", "crm.deal.get", True, _DEAL, watermark_field="DATE_MODIFY"),
-        "external_tasks.list": ReadOperation(
-            "external_task", "tasks.task.list", False, _TASK, ">CHANGED_DATE", "CHANGED_DATE"
-        ),
-        "external_tasks.get": ReadOperation(
-            "external_task", "tasks.task.get", True, _TASK, watermark_field="CHANGED_DATE"
-        ),
-    }
-)
 
 
 @dataclass

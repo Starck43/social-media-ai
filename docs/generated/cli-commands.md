@@ -19,6 +19,7 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main collection import | Preview VK communities and people from a pasted list as wall lanes. Identity resolution only: VK is read (groups.getById, users.get), content is never collected and nothing is written to VK. |
 | python -m cli.main collection lanes | Preview task-scoped search lanes without changing sources or schedules. |
 | python -m cli.main communications | Thread replies: preview and draft |
+| python -m cli.main communications contact-timeline | Read one authorized metadata page for a contact, without message text or replies. |
 | python -m cli.main communications reply-draft | Create one email reply draft; approval and scheduling stay in the outbox surface. |
 | python -m cli.main communications reply-preview | Show the verified source of a reply: contact, connection and sender identity. |
 | python -m cli.main credentials | Manage platform credentials (tenant vault) |
@@ -32,6 +33,10 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main digest send-now | Build and publish a digest right now (manual run, not idempotent). |
 | python -m cli.main documents | Document version history, diff and restore |
 | python -m cli.main documents diff | Show the plain-text diff between two revisions. |
+| python -m cli.main documents entries-run | Run a baseline operation on authorized document/knowledge/file inputs. |
+| python -m cli.main documents entries-sources | List authorized document versions, snippets, files and honest source-type status. |
+| python -m cli.main documents entries-task-result | Inspect a Documents/Files/Knowledge task result with live re-authorization. |
+| python -m cli.main documents entries-unlink | Detach task source links without deleting or modifying underlying resources. |
 | python -m cli.main documents history | List document revisions (id, version, hash, author, created, change). |
 | python -m cli.main documents restore | Restore a revision as a new current revision; history is never rewritten. |
 | python -m cli.main learn | Extract durable facts from recent chat into memory directly. |
@@ -72,25 +77,25 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main sources enable | Re-enable a previously disabled source. |
 | python -m cli.main sources list | List workspace sources visible to the member. |
 | python -m cli.main sources search | Search communities or people on a social platform. |
-| python -m cli.main task | Operator-only task management. Requires an authenticated active platform admin context. |
-| python -m cli.main task add | Add a task. |
-| python -m cli.main task analyze | Run a analyze task now. Use --task <name\|id> for an existing task, or pass direct parameters for a one-off run. |
-| python -m cli.main task collect | Run a collect task now. Use --task <name\|id> for an existing task, or pass direct parameters for a one-off run. |
-| python -m cli.main task digest | Run a digest task now. Use --task <name\|id> for an existing task, or pass direct parameters for a one-off run. |
+| python -m cli.main task | Operator task history and previews. Use worktasks for card changes and launches. |
+| python -m cli.main task add | Reject obsolete commands without interpreting their payload as a member intent. |
+| python -m cli.main task analyze | Reject obsolete commands without interpreting their payload as a member intent. |
+| python -m cli.main task collect | Reject obsolete commands without interpreting their payload as a member intent. |
+| python -m cli.main task digest | Reject obsolete commands without interpreting their payload as a member intent. |
 | python -m cli.main task digest-send | Send an existing report with per-part receipts; never regenerate it. |
 | python -m cli.main task entitlements | Inspect current product grants and availability; consume no usage. |
-| python -m cli.main task learn | Run a learn task now. Use --task <name\|id> for an existing task, or pass direct parameters for a one-off run. |
+| python -m cli.main task learn | Reject obsolete commands without interpreting their payload as a member intent. |
 | python -m cli.main task list | List all tasks. |
-| python -m cli.main task pause | Pause or resume one task in the required workspace. |
+| python -m cli.main task pause | Reject obsolete commands without interpreting their payload as a member intent. |
 | python -m cli.main task plan | Preview a plan; --tenant adds a read-only workspace entitlement decision. |
-| python -m cli.main task prune | Run a prune task now. Use --task <name\|id> for an existing task, or pass direct parameters for a one-off run. |
-| python -m cli.main task reflect | Run a reflect task now. Use --task <name\|id> for an existing task, or pass direct parameters for a one-off run. |
-| python -m cli.main task remove | Remove one task by name in the required workspace. |
+| python -m cli.main task prune | Reject obsolete commands without interpreting their payload as a member intent. |
+| python -m cli.main task reflect | Reject obsolete commands without interpreting their payload as a member intent. |
+| python -m cli.main task remove | Reject obsolete commands without interpreting their payload as a member intent. |
 | python -m cli.main task result | Read bounded task status and permitted analysis summaries. |
-| python -m cli.main task update | Update an existing task. Only provided fields are changed. |
+| python -m cli.main task update | Reject obsolete commands without interpreting their payload as a member intent. |
 | python -m cli.main task vk-connections | Read connection metadata and capabilities without resolving tokens. |
 | python -m cli.main task vk-search-categories | List declared VK search-result categories and their evidence status. |
-| python -m cli.main worktasks | Canonical work tasks: list, show, create, edit, draft, plan, preview, publish, run, cancel-run, pause, close, reopen, schedule, delete, task-results, delete-results, decide |
+| python -m cli.main worktasks | Canonical work tasks: list, show, create, edit, participant, queries, draft, plan, preview, publish, run, cancel-run, pause, close, reopen, schedule, delete, task-results, delete-results, decide |
 | python -m cli.main worktasks actions | Show available actions and pending decisions. |
 | python -m cli.main worktasks cancel-run | Cancel an active task run. |
 | python -m cli.main worktasks close | Preview the effects of closing the task version, or confirm with its token. |
@@ -101,17 +106,25 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks delete-results | Delete task-owned results while preserving shared workspace data. |
 | python -m cli.main worktasks draft | Save unfinished task-editor fields for the same task; never publishes or runs. |
 | python -m cli.main worktasks edit | Edit a task; a stale version is refused instead of overwritten. |
+| python -m cli.main worktasks instruction-template-apply | Save the reviewed template as a new task revision. |
+| python -m cli.main worktasks instruction-template-preview | Preview the instructions before switching templates. |
 | python -m cli.main worktasks list | List canonical tasks visible to the caller. |
+| python -m cli.main worktasks participant | Review a role replacement or removal. Omitted rights are off. |
 | python -m cli.main worktasks pause | Pause an open task with a comment and optionally disable its schedule. |
 | python -m cli.main worktasks plan | Read the published execution plan without exposing encrypted blobs or secrets. |
 | python -m cli.main worktasks preview | Validate a plan without publishing or running it. |
-| python -m cli.main worktasks publish | Publish a plan version without launching it. |
+| python -m cli.main worktasks publish | Publish a plan version, optionally saving and launching it in one step. |
+| python -m cli.main worktasks queries | Review replacement queries. Saving pauses the existing schedule. |
 | python -m cli.main worktasks reopen | Preview reopening this closed task, or confirm with its token. |
 | python -m cli.main worktasks resolve | Resolve an opaque legacy reference to its canonical task. |
 | python -m cli.main worktasks results | Read permitted run artifacts and source coverage. |
+| python -m cli.main worktasks revisions | Read plan revision summaries and scenario drift. |
+| python -m cli.main worktasks rollback-revision | Append a new revision from an earlier plan, keeping all existing revisions. |
 | python -m cli.main worktasks run | Run the reviewed revision manually, defaulting to the current plan. |
 | python -m cli.main worktasks run-window | List authorized task run results over a rolling window. |
 | python -m cli.main worktasks runs | Show run receipts, newest first. |
 | python -m cli.main worktasks schedule | Pause or arm the published schedule; a manual run stays a separate command. |
 | python -m cli.main worktasks show | Read one task by canonical id. |
+| python -m cli.main worktasks sources | List compatible bindings for a canonical task, without publishing it. |
+| python -m cli.main worktasks sync-scenario | Publish the current scenario in place of the reviewed task methodology. |
 | python -m cli.main worktasks task-results | Read conclusions, post evidence, collected posts, and digests for a task. |

@@ -190,8 +190,10 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 if check_loading:
                     progress = dialog.locator("[data-connect-progress]")
                     await expect(progress).to_be_visible()
-                    assert await dialog.evaluate("""el => el.getAnimations({subtree: true})
-                        .every(animation => Number(animation.effect.getComputedTiming().duration) <= 50)""")
+                    assert await dialog.evaluate(
+                        """el => el.getAnimations({subtree: true})
+                        .every(animation => Number(animation.effect.getComputedTiming().duration) <= 50)"""
+                    )
                     connect_release.set()
                     await expect(progress).to_be_hidden()
                 await expect(vk.locator('a[href^="/connections/vk/authorize?"]')).to_be_visible()
@@ -274,14 +276,16 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             sandbox_frame = page.frame_locator("[data-source-sandbox-frame]")
             await sandbox_frame.locator("[data-vk-sandbox]").wait_for()
             await sandbox_loader.wait_for(state="hidden")
-            sandbox_panel_style = await sandbox_frame.locator("[data-vk-sandbox]").evaluate("""el => {
+            sandbox_panel_style = await sandbox_frame.locator("[data-vk-sandbox]").evaluate(
+                """el => {
                     const style = getComputedStyle(el);
                     return {
                         border: [style.borderTopWidth, style.borderRightWidth,
                             style.borderBottomWidth, style.borderLeftWidth].join(" "),
                         background: style.backgroundColor,
                     };
-                }""")
+                }"""
+            )
             assert sandbox_panel_style["border"] == "0px 0px 0px 0px"
             assert sandbox_panel_style["background"] == "rgba(0, 0, 0, 0)"
             assert "embedded=1" in (await sandbox_panel.locator("iframe").get_attribute("src"))

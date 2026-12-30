@@ -66,11 +66,17 @@ async def _platform_access(db):
     An empty synthetic installation can have no assigned platform owner.
     """
     schema = _schema()
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         LOCK TABLE {schema}.users, {schema}.roles, {schema}.tenant_users,
                    {schema}.workspace_roles, {schema}.tenants, {schema}.user_credentials IN SHARE MODE NOWAIT
-    """))
-    rows = await db.execute(text(f"""
+    """
+        )
+    )
+    rows = await db.execute(
+        text(
+            f"""
         SELECT u.id, u.xmin::text, u.ctid::text, u.is_active, u.role_id,
                m.id, m.xmin::text, m.ctid::text, m.tenant_id, m.role_id, m.is_active,
                w.codename, t.is_active
@@ -80,16 +86,22 @@ async def _platform_access(db):
           LEFT JOIN {schema}.tenants t ON t.id = m.tenant_id
          WHERE r.codename = 'superuser'
          ORDER BY u.id, m.id
-    """))
+    """
+        )
+    )
     # Token rotation between inspection and handoff is expected. Pin the
     # credential identity and owner without selecting secrets or OAuth metadata.
-    credentials = await db.execute(text(f"""
+    credentials = await db.execute(
+        text(
+            f"""
         SELECT c.id, c.user_id, c.platform, c.kind, c.is_active
           FROM {schema}.user_credentials c JOIN {schema}.users u ON u.id = c.user_id
           JOIN {schema}.roles r ON r.id = u.role_id
          WHERE r.codename = 'superuser'
          ORDER BY c.id
-    """))
+    """
+        )
+    )
     return [tuple(row) for row in rows], [tuple(row) for row in credentials]
 
 
@@ -118,12 +130,14 @@ async def _retire_schedule_guards(db):
     }
     for name, body in bodies.items():
         current = await db.scalar(
-            text(f"""
+            text(
+                f"""
                 SELECT prosrc FROM pg_proc
                  WHERE pronamespace='{schema}'::regnamespace AND proname=:name
                    AND pronargs=0 AND prorettype='trigger'::regtype
                    AND NOT prosecdef AND prolang = (SELECT oid FROM pg_language WHERE lanname='plpgsql')
-            """),
+            """
+            ),
             {"name": name},
         )
         expected = GUARD_FUNCTIONS[name].replace("{s}", schema)
@@ -153,11 +167,15 @@ async def _drop_locked_storage(db):
 
     # BEFORE checks run before CHECK constraints. Reject stale requests before
     # the existing validators would dereference a missing table (42P01).
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         CREATE FUNCTION {schema}.t101_refuse_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';
-        END $$"""))
+        END $$"""
+        )
+    )
     for table, events, condition in _RETIRED_TRIGGERS:
         await db.execute(
             text(
@@ -165,7 +183,9 @@ async def _drop_locked_storage(db):
                 f"FOR EACH ROW {condition} EXECUTE FUNCTION {schema}.t101_refuse_legacy()"
             )
         )
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         CREATE FUNCTION {schema}.t101_check_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF EXISTS (SELECT FROM {schema}.llm_dispatch_receipts
@@ -174,10 +194,16 @@ async def _drop_locked_storage(db):
                 RAISE EXCEPTION 'Retired schedule receipt' USING ERRCODE='23514';
             END IF;
             RETURN NEW;
-        END $$"""))
-    await db.execute(text(f"""
+        END $$"""
+        )
+    )
+    await db.execute(
+        text(
+            f"""
         CREATE TRIGGER b_t101_receipt BEFORE INSERT ON {schema}.personal_llm_dispatches
-        FOR EACH ROW EXECUTE FUNCTION {schema}.t101_check_receipt()"""))
+        FOR EACH ROW EXECUTE FUNCTION {schema}.t101_check_receipt()"""
+        )
+    )
     await _retire_schedule_guards(db)
     await db.execute(text(f"DROP TABLE {schema}.agent_task_sources RESTRICT"))
     await db.execute(text(f"DROP TABLE {schema}.agent_tasks RESTRICT"))
@@ -221,12 +247,16 @@ async def _require_disposition(db, *, retain_native_history=False):
     schema = _schema()
     # The operator has a disposition only for empty stores or the one reviewed
     # planner alias. History drills separately exercise retained references.
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         LOCK TABLE {schema}.jobs, {schema}.task_runs, {schema}.legacy_task_ids, {schema}.task_links,
                    {schema}.morning_brief_writers, {schema}.digest_subscription_occurrences,
                    {schema}.task_billing_payers, {schema}.llm_attempts, {schema}.llm_dispatch_receipts,
                    {schema}.personal_llm_dispatches IN SHARE MODE NOWAIT
-    """))
+    """
+        )
+    )
     # A detached job can still be provisioning sources or consuming a
     # replay snapshot. Keep the drain stable until the DDL is rolled back.
     holds = (await db.execute(execution_hold_counts(None))).one()
@@ -238,7 +268,9 @@ async def _require_disposition(db, *, retain_native_history=False):
         not retain_native_history or await _retained_native_holds(db) != (holds.unconfirmed_jobs, holds.unknown_runs)
     ):
         raise RuntimeError("undrained execution")
-    if await db.scalar(text(f"""
+    if await db.scalar(
+        text(
+            f"""
         SELECT EXISTS (SELECT FROM {schema}.legacy_task_ids WHERE legacy_namespace = 'agent')
             OR EXISTS (SELECT FROM {schema}.task_links WHERE legacy_namespace = 'agent')
             OR EXISTS (SELECT FROM {schema}.morning_brief_writers)
@@ -247,7 +279,9 @@ async def _require_disposition(db, *, retain_native_history=False):
             OR EXISTS (SELECT FROM {schema}.llm_attempts WHERE agent_task_id IS NOT NULL)
             OR EXISTS (SELECT FROM {schema}.llm_dispatch_receipts WHERE agent_task_id IS NOT NULL)
             OR EXISTS (SELECT FROM {schema}.personal_llm_dispatches WHERE agent_task_id IS NOT NULL)
-    """)):
+    """
+        )
+    ):
         raise RuntimeError("unreviewed schedule references")
     for table in _SEALS:
         column, _, _ = SCHEDULE_FOREIGN_KEYS[table]

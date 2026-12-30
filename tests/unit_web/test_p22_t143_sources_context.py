@@ -12,8 +12,8 @@ from playwright.sync_api import expect, sync_playwright
 from app.types import SourceType
 from app.web import sources as sources_view
 from app.web.section_services import services_for_section
-from tests.unit_web.test_p22_t103_source_detail import render
 from tests.unit_web.test_p22_t48_source_management import ROOT, Perms, _connection, _table_context
+from tests.unit_web.test_p22_t103_source_detail import render
 from tests.unit_web.test_q_33_menu_and_connect import _editor_markup
 
 __source_only__ = True

@@ -39,7 +39,8 @@ EXPECTED_IMPORTS = {
     # those names the DatabaseEnum mixin. No app.models/ORM shell is reached.
     "app.integrations": set(),
     "app.integrations.catalog": set(),
-    "app.integrations.catalog.task_capabilities": {"app.types"},
+    "app.integrations.catalog.task_capabilities": {"app.types", "app.integrations.catalog.bitrix_read_operations"},
+    "app.integrations.catalog.bitrix_read_operations": set(),
     "app.types": {"app.types.enums", "app.types.enums.user_types"},
     "app.types.enums": {
         "app.types.enums.analysis_types",

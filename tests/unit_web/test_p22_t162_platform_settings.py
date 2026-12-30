@@ -89,7 +89,8 @@ def test_provider_matrix(wizard, width, theme):
         if not wizard:
             page.click("[data-type-toggle]")
         assert not errors
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             const form = document.querySelector('#task-edit');
             window.submitted = 0;
             form.addEventListener('submit', e => { if (!e.defaultPrevented) submitted++; e.preventDefault(); });
@@ -98,7 +99,8 @@ def test_provider_matrix(wizard, width, theme):
                 const el = document.querySelector('[name="'+key+'"]');
                 el.value=val; el.dispatchEvent(new Event('change',{bubbles:true}));
             };
-        }""")
+        }"""
+        )
         assert page.locator("[data-platform-required]").is_visible()
         page.locator("[name=platforms][value=vk]").press("Space")
         if wizard:
@@ -112,7 +114,8 @@ def test_provider_matrix(wizard, width, theme):
         page.fill("[name=queries]", "один\nдва")
         assert page.evaluate("values('queries_match')") == ["all"]
         page.locator('[name=source_ids][value="1"]').press("Space")
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             const check = (ok, msg) => {if (!ok) throw new Error(msg)};
             const by = sel => document.querySelector(sel);
             const select = (el, state) => {el.checked=state;el.dispatchEvent(new Event('change',{bubbles:true}))};
@@ -142,7 +145,8 @@ def test_provider_matrix(wizard, width, theme):
                     }
                 }
             }
-        }""")
+        }"""
+        )
         page.locator("[data-source-address-toggle]").press("Space")
         page.fill("[name=usernames]", "https://example.com/no")
         assert page.locator("[data-social-search]").get_attribute("data-scope-error")
@@ -150,13 +154,15 @@ def test_provider_matrix(wizard, width, theme):
         assert page.evaluate("submitted") == 0
         page.fill("[name=usernames]", "vk.com/club123, @channel")
         assert not page.locator("[data-social-search]").get_attribute("data-scope-error")
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             const el = document.querySelector('[name=platforms][value=vk]');
             el.click();
             if(values('usernames')[0]!=='@channel')throw new Error('deselected address');
             el.click();
             if(!values('usernames')[0].includes('club123'))throw new Error('draft address');
-        }""")
+        }"""
+        )
         if wizard:
             page.click('[data-task-go="period"]')
         page.evaluate("setField('window_type','fixed')")

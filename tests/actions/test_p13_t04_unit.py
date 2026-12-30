@@ -487,7 +487,9 @@ async def test_execute_success_adapter_failure_reject_list_and_tenant_isolation(
 
 
 def test_migration_0134_ast_and_orm_metadata_parity() -> None:
-    migration_file = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions" / "0134_business_commands.py"
+    migration_file = (
+        Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions" / "0134_business_commands.py"
+    )
     assert migration_file.exists(), "0134_business_commands.py must exist"
     source = migration_file.read_text(encoding="utf-8")
     assert 'revision = "0134"' in source

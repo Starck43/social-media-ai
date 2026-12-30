@@ -8,7 +8,8 @@ from unittest.mock import Mock
 import pytest
 
 spec = importlib.util.spec_from_file_location(
-    "p19_migration", Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0142_document_management.py"
+    "p19_migration",
+    Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0142_document_management.py",
 )
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)

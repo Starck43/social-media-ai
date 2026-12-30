@@ -153,13 +153,15 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         topic_toggle.press("Space")
         expect(topic_field).to_be_visible()
         # Text input drops down inside the subblock beneath the checkbox pill, not inside the pill.
-        assert topics.evaluate("""row => {
+        assert topics.evaluate(
+            """row => {
             const pill = row.querySelector('.ui-choice-control');
             const sub = row.querySelector('[data-scope-block="topics"]');
             return sub.contains(row.querySelector('[name=scope_custom_topics]')) &&
                 !pill.contains(row.querySelector('[name=scope_custom_topics]')) &&
                 sub.getBoundingClientRect().top >= pill.getBoundingClientRect().bottom - 1;
-        }""")
+        }"""
+        )
         topic_toggle.press("Space")
         expect(topic_field).to_be_hidden()
         topic_toggle.press("Space")
@@ -168,17 +170,24 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         expect(topic_field).to_have_value("  ")
         toggle.press("Space")
         expect(topics).to_be_hidden()
-        assert panel.locator("form[data-methodology-form]").evaluate("""form => {
+        assert (
+            panel.locator("form[data-methodology-form]").evaluate(
+                """form => {
               const fields = new FormData(form);
               return [fields.getAll('analysis_types'), fields.get('scope_custom_topics'),
                       fields.getAll('scope_sentiment_categories')];
-            }""") == [["sentiment", "topics"], "  ", ["positive"]]
+            }"""
+            )
+            == [["sentiment", "topics"], "  ", ["positive"]]
+        )
         toggle.press("Enter")
         topic_toggle.press("Space")
         entered_topics = "Рынок, предметы интерьера, методы анализа"
         topic_field.fill(entered_topics)
         # Focus uses border color only, without a double outer outline ring.
-        assert topics.evaluate("""row => {
+        assert (
+            topics.evaluate(
+                """row => {
             const pill = row.querySelector('.ui-choice-control');
             const field = row.querySelector('[name=scope_custom_topics]');
             return {
@@ -186,7 +195,10 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
                 fieldOutline: getComputedStyle(field).outlineStyle,
                 scroll: row.scrollWidth, client: row.clientWidth,
             };
-        }""")["fieldOutline"] == "none"
+        }"""
+            )["fieldOutline"]
+            == "none"
+        )
         dirty = panel.locator("[data-methodology-dirty-only]").first
         expect(dirty).to_be_visible()
         topic_field.press("Escape")

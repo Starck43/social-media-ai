@@ -22,6 +22,7 @@ class ApplicationDouble:
         self.middleware_stack = []
         self.http_middleware = []
         self.exception_handlers = {}
+        self.mounts = []
 
     def add_exception_handler(self, exception, handler):
         self.exception_handlers[exception] = handler
@@ -31,6 +32,9 @@ class ApplicationDouble:
 
     def add_api_route(self, path, endpoint, **options):
         self.routers.append((endpoint, options))
+
+    def mount(self, path, app, **options):
+        self.mounts.append((path, app, options))
 
     def add_middleware(self, middleware, **options):
         self.middleware_stack.append((middleware, options))
@@ -69,6 +73,7 @@ def application_for(environment, *, debug=False, cors=False):
             "RequestContextMiddleware",
             "CORSMiddleware",
             "health_router",
+            "promo_router",
             "web_router",
             "chat_root_router",
             "lifespan",
@@ -78,6 +83,8 @@ def application_for(environment, *, debug=False, cors=False):
         **tokens,
         "__version__": "test-version",
         "FastAPI": ApplicationDouble,
+        "StaticFiles": SimpleNamespace,
+        "_PROJECT_ROOT": ROOT,
         "settings": settings,
         "entry": SimpleNamespace(router=object()),
         "work_tasks": SimpleNamespace(router=object()),

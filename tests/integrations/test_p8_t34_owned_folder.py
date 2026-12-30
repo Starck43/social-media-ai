@@ -51,8 +51,13 @@ async def workspace_data(monkeypatch):
             )
             for i in range(2)
         ]
-        tenants = [Tenant(name=f"P8-T34 mock {i}", slug=f"p8t34-{suffix}-{i}") for i in range(2)]
-        session.add_all(users + tenants)
+        session.add_all(users)
+        await session.flush()
+        tenants = [
+            Tenant(name=f"P8-T34 mock {i}", slug=f"p8t34-{suffix}-{i}", plan_holder_user_id=user.id)
+            for i, user in enumerate(users)
+        ]
+        session.add_all(tenants)
         await session.flush()
         session.add_all(
             [

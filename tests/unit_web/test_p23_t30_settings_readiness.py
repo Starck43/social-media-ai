@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
+from app.web import settings as web
 from tests.shared.settings_layout_fixtures import context, environment
 
 __source_only__ = True
@@ -26,7 +27,6 @@ def settings_request(monkeypatch):
     from app.services.connections import provider_oauth
     from app.services.file_workspace import yandex_oauth
     from app.services.social import connections
-    from app.web import settings as web
     from app.web import settings_connections, source_connect
 
     rows = AsyncMock()
@@ -165,7 +165,8 @@ def test_connector_visibility_in_browser(settings_request):
 
     from playwright.sync_api import expect, sync_playwright
 
-    from tests.shared.settings_layout_fixtures import ROOT
+    from app.web import settings as web
+from tests.shared.settings_layout_fixtures import ROOT
 
     pages = {str(admin): str(settings_request(superuser=admin)) for admin in (True, False)}
 

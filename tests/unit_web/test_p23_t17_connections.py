@@ -55,6 +55,11 @@ def test_choose_without_opening():
     doc = BeautifulSoup(html, "html.parser")
     assert "Весь Яндекс Диск подключить нельзя" in doc.text
     assert len(doc.select('button[value="confirm"]')) == 1
+    lookup = doc.select_one('details form')
+    assert lookup.select_one('input[name="folder"][type="text"][required]')
+    assert lookup.select_one('button[name="action"]')["value"] == "list"
+    assert lookup["method"] == "post" and lookup.select_one('[name="_csrf"]')["value"] == "token"
+    doc = doc.select_one(".row")
     for action in ("confirm", "list"):
         form = doc.select_one(f'button[value="{action}"]').find_parent("form")
         assert form["action"] == "/web/settings/cloud-folders/pick?from_sources=1"

@@ -3,7 +3,12 @@
 <form method="post" action="/web/settings/cloud-folders/pick{% if from_sources|default(false) %}?from_sources=1{% endif %}">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="handle" value="{{ handle }}">
+    {% if kind == 'lookup' %}
+    <input type="text" name="folder" aria-label="Путь к папке" placeholder="/Документы" required
+           pattern="/.+" maxlength="1024" autocomplete="off" spellcheck="false">
+    {% else %}
     <input type="hidden" name="folder" value="{{ path }}">
+    {% endif %}
     <input type="hidden" name="offset" value="{{ offset }}">
     <button type="submit" class="{{ kind }}" name="action" value="{{ action }}"{% if name %} aria-label="Выбрать папку {{ name }}"{% endif %}>
         {% if glyph %}{{ icon(glyph) }}{% endif %}<bdi>{{ label }}</bdi>
@@ -55,7 +60,12 @@ button { background: transparent; border: 1px solid transparent; border-radius: 
     padding: .55rem .8rem; color: var(--muted); font: 550 .875rem/1.4 system-ui, sans-serif;
     cursor: pointer; min-height: 44px; justify-content: center; }
 button:hover { background: var(--bg); color: var(--text); }
-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+details { padding: 0 1.25rem 1rem; color: var(--muted); font-size: .875rem; }
+summary { cursor: pointer; color: var(--accent); }
+details form { display: flex; align-items: center; gap: .5rem; margin-top: .65rem; }
+details input { flex: 1; min-width: 0; padding: .5rem; min-height: 44px; border: 1px solid var(--border); border-radius: .5rem; background: var(--bg); color: var(--text); font: inherit; }
+.lookup { background: var(--soft); color: var(--accent); }
+input:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .open { width: 100%; color: var(--text); justify-content: flex-start; text-align: left; padding: .4rem 0; font-size: .95rem; }
 .open .ui-icon:first-child { color: var(--accent); background: var(--soft); padding: .45rem; width: 2.25rem; height: 2.25rem; border-radius: .6rem; }
 .next { margin-left: auto; color: var(--muted); transform: rotate(-90deg); width: 1rem; }
@@ -89,6 +99,13 @@ button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
         <div><small>Текущая папка</small><strong><bdi>{{ folder if folder != '/' else 'Корень диска' }}</bdi></strong></div>
         {% if can_confirm %}{{ control('Использовать эту папку', folder, 'confirm', kind='primary', glyph='check') }}{% endif %}
     </div>
+    {% if not can_confirm and folder == '/' %}
+    <details>
+        <summary>Открыть по пути</summary>
+        {{ control('Открыть', '', kind='lookup') }}
+        <small>Укажите путь от корня Диска. Папка должна уже существовать в облаке.</small>
+    </details>
+    {% endif %}
     {% for item in items %}
     <div class="row">
         {{ control(item.name, item.path, kind='open', glyph='folder') }}

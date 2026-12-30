@@ -1,13 +1,14 @@
 {% from "web/_icons.html" import icon %}
 {% from "web/_source_service.html" import indicator %}
 {% set connected = service_state|default('') == 'connected' %}
+{% set disk_settings = source_connect == 'yandex_disk' and settings_dialog|default(false) %}
 {% set management = connected and (source_connect != 'vk' or settings_dialog|default(false)) and (source_connect != 'telegram' or can_attach|default(false)) %}
 <section class="settings-page" data-connector-platform="{{ source_connect }}" data-service-state="{{ service_state|default('', true) }}">
     {% block projection %}{% endblock %}
     {% for f in flashes if not connected or f.kind != 'success' %}
     <p role="status" class="sources-dialog-flash sources-dialog-flash--{{ f.kind }}">{{ f.text }}</p>
     {% endfor %}
-    {% if connected %}
+    {% if connected and not disk_settings %}
     <div class="source-connect-success" role="status">
         {{ icon('check') }}
         <strong>Сервис подключён</strong>
@@ -33,7 +34,7 @@
     <a class="ui-button ui-button-quiet" href="/web/sources/{{ max_source.id }}" target="_blank" rel="noopener">Открыть источник</a>
     {% endif %}
     {% block primary %}{% endblock %}
-    {% if management %}
+    {% if management and not disk_settings %}
         <details{% if settings_dialog|default(false) and source_connect != 'telegram' %} open{% endif %}>
             <summary class="settings-connector-summary">{{ 'Добавить аккаунт' if source_connect == 'telegram' else 'Управление подключениями' }}</summary>
     {% endif %}
@@ -41,5 +42,5 @@
         {% block content %}{% endblock %}
     {% endif %}
     {% block settings_actions %}{% endblock %}
-    {% if management %}</details>{% endif %}
+    {% if management and not disk_settings %}</details>{% endif %}
 </section>

@@ -167,7 +167,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         assert not submissions
         button.click()
         page.locator("[data-confirm-accept]").click()
-        expect(first.get_by_text("Отключено", exact=True)).to_be_visible()
+        expect(first).to_have_count(0)
         expect(first.get_by_text("disk:/Projects/<Annual>")).to_have_count(0)
         expect(second.get_by_text("disk:/Other")).to_be_visible()
         expect(button).to_have_count(0)
@@ -177,7 +177,8 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         second.get_by_role("button", name="Отключить", exact=True).click()
         expect(page.locator("#ui-confirm-message")).to_contain_text("disk:/Other")
         page.locator("[data-confirm-accept]").click()
-        expect(second.get_by_text("Отключено", exact=True)).to_be_visible()
+        expect(second).to_have_count(0)
+        expect(dialog.get_by_text("Подключить через Яндекс ID", exact=True)).to_be_visible()
         dialog.locator("[data-dialog-close]").click()
         expect(tile.locator(".settings-connector-pill")).to_have_text("Не подключён")
         assert submissions == [
@@ -217,3 +218,16 @@ def test_telegram_disconnect_opens_workspace_grants_without_opening_login():
     link = BeautifulSoup(html, "html.parser").select_one('a[href="/web/settings/telegram-accounts/workspace"]')
     assert "Отключить" in link.text and not link.find_parent("details")
     assert "<form" not in html
+
+
+def test_disk_management_shows_only_current_folders():
+    env, ctx = environment(), disk_context()
+    ctx["workspace_connection_rows"].insert(
+        0, dict(id=16, label="Old", provider_id="yandex_disk", is_active=False, state="disabled")
+    )
+    doc = BeautifulSoup(fragment(env, ctx), "html.parser")
+    assert [node["data-yandex-connection"] for node in doc.select("[data-yandex-connection]")] == ["17"]
+    assert "Old" not in doc.text and "№" not in doc.text and "Отключено" not in doc.text
+    assert "Управление подключениями" not in doc.text
+    assert "disk:/Projects/<Annual>" in doc.text
+    assert doc.select_one('form[action$="/17/disable"]')

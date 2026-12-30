@@ -1,11 +1,13 @@
+{% if not (settings_dialog|default(false) and service_state|default('') == 'connected') %}
 <p class="settings-connector-hint mt-3">Задача может собрать названия и типы файлов из выбранной папки без сценария. Только чтение. Запись и удаление недоступны. Открытие и анализ файлов ещё в разработке.</p>
+{% endif %}
 {% include 'web/_cloud_connection_rows.html' %}
 {% if workspace_connection_write|default(false) %}
 <div class="settings-connector-quickbar mt-3">
     {% if yandex_oauth_configured|default(false) %}
     {% set active_folders = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_disk')|selectattr('is_active')|list if settings_dialog|default(false) else [] %}
     {% set reauth = active_folders|selectattr('state', 'equalto', 'reauth')|list %}
-    <p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. После входа выберите одну папку. Приложение ограничит сбор этой папкой.{% if active_folders %} Для повторного входа выберите ту же папку. Повторный вход создаст новое подключение. Затем выберите новое подключение в задачах и отключите старое.{% endif %}</p>
+    <p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. После входа выберите одну папку. Приложение ограничит сбор этой папкой.{% if reauth %} Для повторного входа выберите ту же папку. Повторный вход создаст новое подключение. Затем выберите новое подключение в задачах и отключите старое.{% endif %}</p>
     <form method="post" action="/web/settings/yandex-connections/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"{% if settings_dialog|default(false) %} data-connect-navigate{% elif source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %} class="inline">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
         <button aria-describedby="yandex-read-scope" class="settings-connector-btn settings-connector-btn--primary">{{ 'Войти заново или добавить папку' if reauth else 'Подключить ещё папку' if active_folders else 'Подключить через Яндекс ID' }}</button>

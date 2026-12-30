@@ -1,11 +1,10 @@
 {% set yandex = card.platform == 'yandex_disk' %}
 {% set route = 'yandex-connections' if yandex else 'mailru-cloud-connections' %}
-{% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform %}
+{% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and (not yandex or row.is_active) %}
 <article class="settings-connector-subcard mt-3"{% if yandex %} data-yandex-connection="{{ row.id }}"{% endif %}>
     {% set working_folder = row.working_folder|default('') if yandex and row.is_active and settings_dialog|default(false) else '' %}
-    <h3 class="text-xs font-semibold break-words">{{ row.label }}{% if settings_dialog|default(false) %} · №{{ row.id }}{% endif %}</h3>
-    {% if working_folder %}<p class="mt-1.5 text-xs break-words">Рабочая папка: <bdi>{{ working_folder }}</bdi></p>{% endif %}
-    <p class="mt-1.5 text-xs" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Доступ к папке проверен при подключении · Только чтение{% elif yandex and row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</p>
+    <h3 class="text-sm font-semibold break-words"><bdi>{{ working_folder or row.label }}</bdi>{% if not yandex and settings_dialog|default(false) %} · №{{ row.id }}{% endif %}</h3>
+    <p class="mt-1.5 text-xs ui-muted" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Только чтение{% elif yandex and row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</p>
     {% if yandex and row.is_active and row.state|default('') == 'unverified' and workspace_connection_write|default(false) %}
     <form class="settings-connector-actions mt-2.5" method="post" action="/web/settings/yandex-connections/{{ row.id }}/verify">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">

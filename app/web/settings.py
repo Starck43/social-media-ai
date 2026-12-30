@@ -199,6 +199,105 @@ async def account_delete(request: Request, confirmation: str = Form(""), token: 
     return RedirectResponse("/web/settings?tab=account#account-delete", status_code=303)
 
 
+@router.get("/account/avatar")
+async def account_avatar_get(request: Request):
+    """Serve the authenticated caller's sanitized portrait/logo bytes."""
+    from fastapi.responses import Response
+
+    from app.services.account.avatar import avatar_response_headers
+
+    if not _personal_access(request):
+        return Response(status_code=403, headers={"Cache-Control": "private, no-store"})
+    user = request.state.web_user
+    data = getattr(user, "avatar_data", None)
+    ctype = getattr(user, "avatar_content_type", None)
+    etag = getattr(user, "avatar_etag", None)
+    if not data or not ctype or not etag:
+        return Response(status_code=404, headers={"Cache-Control": "private, no-store"})
+    headers = avatar_response_headers(ctype, etag)
+    if request.headers.get("if-none-match") == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    return Response(content=data, media_type=ctype, headers=headers)
+
+
+@router.post("/account/avatar")
+async def account_avatar_upload(request: Request):
+    """Validate and save a personal portrait/logo (raster image or sanitized SVG)."""
+    from sqlalchemy import update
+
+    from app.core.database import async_session_maker
+    from app.models import User
+    from app.services.account.avatar import MAX_AVATAR_BYTES, AvatarValidationError, validate_and_sanitize_avatar
+
+    if not _personal_access(request):
+        return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+    form = await request.form()
+    token = form.get("_csrf", "")
+    if not isinstance(token, str) or not ensure_csrf(request, token):
+        return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+    upload = form.get("avatar")
+    if upload is None or not hasattr(upload, "read"):
+        add_flash(request, "error", "Выберите файл изображения или SVG.")
+        return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
+    try:
+        raw = await upload.read(MAX_AVATAR_BYTES + 1)
+    finally:
+        close = getattr(upload, "close", None)
+        if callable(close):
+            await close()
+    try:
+        validated = validate_and_sanitize_avatar(raw)
+    except AvatarValidationError as exc:
+        messages = {
+            "empty_file": "Файл пустой. Выберите изображение или SVG.",
+            "file_too_large": "Файл слишком большой. Максимальный размер — 512 КБ.",
+            "unsafe_svg": "SVG содержит небезопасные конструкции (скрипты или внешние сущности).",
+            "invalid_svg": "Не удалось прочитать SVG. Проверьте корректность файла.",
+            "svg_too_complex": "SVG слишком сложный для аватара. Упростите векторное изображение.",
+        }
+        add_flash(
+            request,
+            "error",
+            messages.get(exc.code, "Неподдерживаемый формат. Поддерживаются PNG, JPEG, WebP, GIF, AVIF, BMP, ICO и SVG."),
+        )
+        return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
+
+    user = request.state.web_user
+    async with async_session_maker() as session, session.begin():
+        await session.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(
+                avatar_data=validated.data,
+                avatar_content_type=validated.content_type,
+                avatar_etag=validated.etag,
+            )
+        )
+    add_flash(request, "success", "Портрет аккаунта обновлён.")
+    return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
+
+
+@router.post("/account/avatar/delete")
+async def account_avatar_delete(request: Request, token: str = Form("", alias="_csrf")):
+    """Reset the caller's portrait back to two-letter initials."""
+    from sqlalchemy import update
+
+    from app.core.database import async_session_maker
+    from app.models import User
+
+    if not _personal_access(request) or not ensure_csrf(request, token):
+        return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+    user = request.state.web_user
+    async with async_session_maker() as session, session.begin():
+        await session.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(avatar_data=None, avatar_content_type=None, avatar_etag=None)
+        )
+    add_flash(request, "success", "Портрет удалён. В меню снова отображаются инициалы.")
+    return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
+
+
 @router.get("/account/limits")
 async def account_limits_summary(request: Request):
     """Authenticated, read-only compact account limits projection."""

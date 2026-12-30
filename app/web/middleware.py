@@ -48,18 +48,42 @@ SKIP_PREFIXES = ("/static/", "/api/", "/health", "/docs", "/redoc", "/openapi", 
 # `/runtimez` and any future operator diagnostics stay behind the session.
 PROBE_PATHS = frozenset({"/livez", "/readyz"})
 # Pages reachable without an authenticated session.
-PUBLIC_PATHS = frozenset({"/login", "/register", "/web/login", "/web/register"})
+PUBLIC_PATHS = frozenset(
+    {
+        "/login",
+        "/register",
+        "/web/login",
+        "/web/register",
+        "/auth/oauth/google/start",
+        "/auth/oauth/google/callback",
+        "/auth/oauth/yandex/start",
+        "/auth/oauth/yandex/callback",
+        "/web/auth/oauth/google/start",
+        "/web/auth/oauth/google/callback",
+        "/web/auth/oauth/yandex/start",
+        "/web/auth/oauth/yandex/callback",
+    }
+)
 # Pages reachable while logged in but without any workspace membership.
 NO_WORKSPACE_PATHS = frozenset(
     {"/invite", "/workspaces/new", "/logout", "/web/invite", "/web/workspaces/new", "/web/logout"}
 )
-ACCOUNT_SUMMARY_PATHS = frozenset({"/web/settings/account/limits", "/settings/account/limits"})
+ACCOUNT_SUMMARY_PATHS = frozenset(
+    {
+        "/web/settings/account/limits",
+        "/settings/account/limits",
+        "/web/settings/account/avatar",
+        "/settings/account/avatar",
+    }
+)
 PERSONAL_ACCOUNT_PATHS = frozenset(
     {
         "/settings/account/password",
         "/settings/account/delete",
         "/web/settings/account/password",
         "/web/settings/account/delete",
+        "/settings/account/avatar/delete",
+        "/web/settings/account/avatar/delete",
         "/settings/models/save",
         "/settings/models/default",
         "/notifications/preferences",

@@ -55,7 +55,7 @@
 <div class="shell-account-row">
     <div class="shell-popover shell-account" data-shell-popover>
         <button type="button" class="shell-account-trigger" data-popover-trigger aria-expanded="false" aria-controls="account-{{ menu_id }}" aria-label="Меню пользователя: {{ user.username }}">
-            <span class="shell-avatar" aria-hidden="true">{{ (user.username or '?')[:2]|upper }}</span>
+            <span class="shell-avatar{% if user.avatar_etag|default('') %} shell-avatar--img{% endif %}" aria-hidden="true">{%- if user.avatar_etag|default('') -%}<img src="/web/settings/account/avatar?v={{ user.avatar_etag }}" alt="" class="shell-avatar-img">{%- else -%}{{ (user.username or '?')[:2]|upper }}{%- endif -%}</span>
             <span class="shell-nav-label">{{ user.username }}</span>
             {{ icon('chevron-down', 'shell-account-arrow') }}
         </button>

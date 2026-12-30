@@ -1,6 +1,32 @@
 <section class="ui-card settings-group" aria-labelledby="account-profile">
     <h3 id="account-profile">Профиль</h3>
-    <dl class="settings-facts">
+    <div class="flex flex-wrap items-center gap-4">
+        <span class="shell-avatar shell-avatar--lg{% if user.avatar_etag|default('') %} shell-avatar--img{% endif %}" aria-hidden="true">
+            {%- if user.avatar_etag|default('') -%}
+                <img src="/web/settings/account/avatar?v={{ user.avatar_etag }}" alt="" class="shell-avatar-img">
+            {%- else -%}
+                {{ (user.username or '?')[:2]|upper }}
+            {%- endif -%}
+        </span>
+        <div class="min-w-0 flex-1 space-y-2">
+            <form method="post" action="/web/settings/account/avatar" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <label class="sr-only" for="account-avatar-file">Портрет или логотип аккаунта</label>
+                <input id="account-avatar-file" class="ui-control text-xs" type="file" name="avatar" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp,image/x-icon,image/svg+xml,.svg" required>
+                <button type="submit" class="ui-button ui-button-primary">Загрузить портрет</button>
+            </form>
+            <div class="flex flex-wrap items-center gap-3">
+                <p class="text-xs ui-muted">PNG, JPEG, WebP, GIF, AVIF, BMP, ICO или SVG до 512 КБ. Показывается в меню вместо инициалов.</p>
+                {% if user.avatar_etag|default('') %}
+                <form method="post" action="/web/settings/account/avatar/delete">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button type="submit" class="ui-button ui-button-quiet">Удалить портрет</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    <dl class="settings-facts mt-4">
         <div><dt>Имя</dt><dd>{{ user.username }}</dd></div>
         <div><dt>Электронная почта</dt><dd>{{ user.email|default('—', true) }}</dd></div>
     </dl>

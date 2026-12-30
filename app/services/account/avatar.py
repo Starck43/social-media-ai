@@ -1,0 +1,341 @@
+"""Validate raster images and strictly sanitize SVG uploads for user account portraits.
+
+Security invariants:
+- Never trust client-supplied MIME types or filenames; inspect magic bytes or parse XML strictly.
+- Bound payload size before parsing (`MAX_AVATAR_BYTES = 512 KiB`).
+- For SVG: reject DOCTYPE/ENTITY/XML-stylesheet, strip all scripting/foreignObject/external
+  references/event handlers, keep only an explicit allowlist of static vector elements and
+  attributes, and re-serialize clean UTF-8 XML.
+- Always serve with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from xml.etree import ElementTree as ET
+
+MAX_AVATAR_BYTES = 512 * 1024  # 512 KiB
+MAX_SVG_ELEMENTS = 1000
+MAX_SVG_DEPTH = 32
+MAX_SVG_USE_ELEMENTS = 20
+
+SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
+
+_ALLOWED_SVG_TAGS = frozenset(
+    {
+        "svg",
+        "g",
+        "defs",
+        "title",
+        "desc",
+        "path",
+        "circle",
+        "ellipse",
+        "rect",
+        "line",
+        "polyline",
+        "polygon",
+        "lineargradient",
+        "radialgradient",
+        "stop",
+        "clippath",
+        "mask",
+        "pattern",
+        "symbol",
+        "use",
+        "text",
+        "tspan",
+    }
+)
+
+_CANONICAL_TAG_CASE = {
+    "lineargradient": "linearGradient",
+    "radialgradient": "radialGradient",
+    "clippath": "clipPath",
+}
+
+_ALLOWED_SVG_ATTRS = frozenset(
+    {
+        "id",
+        "viewbox",
+        "width",
+        "height",
+        "x",
+        "y",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "cx",
+        "cy",
+        "r",
+        "rx",
+        "ry",
+        "d",
+        "points",
+        "fill",
+        "fill-opacity",
+        "fill-rule",
+        "stroke",
+        "stroke-width",
+        "stroke-opacity",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-dasharray",
+        "stroke-dashoffset",
+        "stroke-miterlimit",
+        "opacity",
+        "transform",
+        "preserveaspectratio",
+        "offset",
+        "stop-color",
+        "stop-opacity",
+        "gradientunits",
+        "gradienttransform",
+        "spreadmethod",
+        "clip-path",
+        "clip-rule",
+        "mask",
+        "font-family",
+        "font-size",
+        "font-weight",
+        "font-style",
+        "text-anchor",
+        "dominant-baseline",
+        "letter-spacing",
+        "dx",
+        "dy",
+        "rotate",
+        "version",
+        "style",
+        "href",
+    }
+)
+
+_CANONICAL_ATTR_CASE = {
+    "viewbox": "viewBox",
+    "preserveaspectratio": "preserveAspectRatio",
+    "gradientunits": "gradientUnits",
+    "gradienttransform": "gradientTransform",
+    "spreadmethod": "spreadMethod",
+}
+
+_ALLOWED_STYLE_PROPS = frozenset(
+    {
+        "fill",
+        "fill-opacity",
+        "fill-rule",
+        "stroke",
+        "stroke-width",
+        "stroke-opacity",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "opacity",
+        "stop-color",
+        "stop-opacity",
+        "font-size",
+        "font-weight",
+        "font-family",
+        "text-anchor",
+        "display",
+    }
+)
+
+_LOCAL_FRAGMENT_RE = re.compile(r"^#[A-Za-z_][A-Za-z0-9_.:-]{0,63}$")
+_SAFE_URL_REF_RE = re.compile(r"^url\(#([A-Za-z_][A-Za-z0-9_.:-]{0,63})\)$")
+_FORBIDDEN_VALUE_RE = re.compile(r"(javascript:|vbscript:|data:|expression\s*\(|@import|https?://|//|\\)", re.IGNORECASE)
+_FORBIDDEN_RAW_SVG_RE = re.compile(rb"<!\s*(doctype|entity)|<\?\s*xml-stylesheet", re.IGNORECASE)
+
+
+class AvatarValidationError(ValueError):
+    """Value-safe error code raised on invalid or unsafe avatar uploads."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class ValidatedAvatar:
+    data: bytes
+    content_type: str
+    etag: str
+
+
+def _detect_raster_mime(raw: bytes) -> str | None:
+    if len(raw) >= 8 and raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if len(raw) >= 3 and raw[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if len(raw) >= 6 and raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    if len(raw) >= 12 and raw[4:8] == b"ftyp" and raw[8:12] in (b"avif", b"avis", b"mif1"):
+        return "image/avif"
+    if len(raw) >= 2 and raw[:2] == b"BM":
+        return "image/bmp"
+    if len(raw) >= 4 and raw[:4] == b"\x00\x00\x01\x00":
+        return "image/x-icon"
+    return None
+
+
+def _local_name(tag: str) -> tuple[str | None, str]:
+    if tag.startswith("{") and "}" in tag:
+        ns, _, local = tag[1:].partition("}")
+        return ns, local
+    return None, tag
+
+
+def _sanitize_style(value: str) -> str:
+    if _FORBIDDEN_VALUE_RE.search(value):
+        return ""
+    safe_parts: list[str] = []
+    for chunk in value.split(";"):
+        if ":" not in chunk:
+            continue
+        prop, _, val = chunk.partition(":")
+        prop_clean = prop.strip().lower()
+        val_clean = val.strip()
+        if prop_clean not in _ALLOWED_STYLE_PROPS or not val_clean or len(val_clean) > 128:
+            continue
+        if "url(" in val_clean.lower():
+            if not _SAFE_URL_REF_RE.fullmatch(val_clean):
+                continue
+        if _FORBIDDEN_VALUE_RE.search(val_clean):
+            continue
+        safe_parts.append(f"{prop_clean}:{val_clean}")
+    return ";".join(safe_parts)
+
+
+def _sanitize_attr_value(attr_lower: str, value: str) -> str | None:
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 16384:
+        return None
+    if attr_lower == "href":
+        return cleaned if _LOCAL_FRAGMENT_RE.fullmatch(cleaned) else None
+    if attr_lower == "style":
+        styled = _sanitize_style(cleaned)
+        return styled or None
+    if "url(" in cleaned.lower():
+        if not _SAFE_URL_REF_RE.fullmatch(cleaned):
+            return None
+        return cleaned
+    if _FORBIDDEN_VALUE_RE.search(cleaned):
+        return None
+    return cleaned
+
+
+def sanitize_svg(raw: bytes) -> bytes:
+    """Parse and rebuild an SVG document using a strict static-vector allowlist."""
+    if not raw or len(raw) > MAX_AVATAR_BYTES:
+        raise AvatarValidationError("file_too_large")
+    if b"\x00" in raw or _FORBIDDEN_RAW_SVG_RE.search(raw):
+        raise AvatarValidationError("unsafe_svg")
+    try:
+        text = raw.decode("utf-8").lstrip("\ufeff").strip()
+    except UnicodeDecodeError as exc:
+        raise AvatarValidationError("invalid_svg") from exc
+    if not text.startswith("<"):
+        raise AvatarValidationError("invalid_svg")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise AvatarValidationError("invalid_svg") from exc
+
+    root_ns, root_local = _local_name(root.tag)
+    if root_local.lower() != "svg" or root_ns not in (None, SVG_NS):
+        raise AvatarValidationError("invalid_svg")
+
+    count = 0
+    use_count = 0
+
+    def _clone(node: ET.Element, depth: int) -> ET.Element | None:
+        nonlocal count, use_count
+        if depth > MAX_SVG_DEPTH:
+            raise AvatarValidationError("svg_too_complex")
+        ns, local = _local_name(node.tag)
+        local_lower = local.lower()
+        if local_lower not in _ALLOWED_SVG_TAGS or ns not in (None, SVG_NS):
+            return None
+        count += 1
+        if count > MAX_SVG_ELEMENTS:
+            raise AvatarValidationError("svg_too_complex")
+        if local_lower == "use":
+            use_count += 1
+            if use_count > MAX_SVG_USE_ELEMENTS:
+                raise AvatarValidationError("svg_too_complex")
+        out_tag = _CANONICAL_TAG_CASE.get(local_lower, local_lower)
+        out = ET.Element(out_tag)
+        for raw_key, raw_val in node.attrib.items():
+            attr_ns, attr_local = _local_name(raw_key)
+            attr_lower = attr_local.lower()
+            if attr_lower.startswith("on"):
+                continue
+            if attr_ns not in (None, SVG_NS, XLINK_NS):
+                continue
+            if attr_ns == XLINK_NS and attr_lower != "href":
+                continue
+            if attr_lower not in _ALLOWED_SVG_ATTRS:
+                continue
+            safe_val = _sanitize_attr_value(attr_lower, raw_val)
+            if safe_val is None:
+                continue
+            out_attr = _CANONICAL_ATTR_CASE.get(attr_lower, attr_lower)
+            out.set(out_attr, safe_val)
+        if local_lower in {"text", "tspan", "title", "desc"} and node.text:
+            out.text = node.text[:500]
+        for child in node:
+            cloned_child = _clone(child, depth + 1)
+            if cloned_child is not None:
+                out.append(cloned_child)
+        return out
+
+    clean_root = _clone(root, 0)
+    if clean_root is None:
+        raise AvatarValidationError("invalid_svg")
+    clean_root.set("xmlns", SVG_NS)
+    if "viewBox" not in clean_root.attrib and not ("width" in clean_root.attrib and "height" in clean_root.attrib):
+        clean_root.set("viewBox", "0 0 128 128")
+    serialized = ET.tostring(clean_root, encoding="utf-8", xml_declaration=False)
+    if len(serialized) > MAX_AVATAR_BYTES:
+        raise AvatarValidationError("file_too_large")
+    return serialized
+
+
+def validate_and_sanitize_avatar(raw: bytes) -> ValidatedAvatar:
+    """Validate uploaded avatar bytes (any supported raster image or SVG)."""
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise AvatarValidationError("empty_file")
+    payload = bytes(raw)
+    if len(payload) > MAX_AVATAR_BYTES:
+        raise AvatarValidationError("file_too_large")
+
+    mime = _detect_raster_mime(payload)
+    if mime is not None:
+        etag = hashlib.sha256(payload).hexdigest()[:16]
+        return ValidatedAvatar(data=payload, content_type=mime, etag=etag)
+
+    # Check if SVG (starts with optional BOM/whitespace + <svg or <?xml)
+    head = payload[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if head.startswith(b"<svg") or (head.startswith((b"<?xml", b"<!--", b"<!doctype")) and b"<svg" in payload[:2048].lower()):
+        clean_svg = sanitize_svg(payload)
+        etag = hashlib.sha256(clean_svg).hexdigest()[:16]
+        return ValidatedAvatar(data=clean_svg, content_type="image/svg+xml", etag=etag)
+
+    raise AvatarValidationError("unsupported_format")
+
+
+def avatar_response_headers(content_type: str, etag: str) -> dict[str, str]:
+    """Security headers preventing script execution or MIME sniffing on served avatars."""
+    csp = "default-src 'none'; style-src 'unsafe-inline'; sandbox" if content_type == "image/svg+xml" else "default-src 'none'"
+    return {
+        "Content-Type": content_type,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": csp,
+        "Cache-Control": "private, max-age=300",
+        "ETag": f'"{etag}"',
+    }

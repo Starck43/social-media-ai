@@ -1211,6 +1211,25 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
     font-family: var(--cn-mono);
 }
 
+.shell-avatar--img {
+    padding: 0;
+    overflow: hidden;
+    background: transparent;
+}
+
+.shell-avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.shell-avatar--lg {
+    width: 56px;
+    height: 56px;
+    font-size: 1.125rem;
+}
+
 /* Page heading inside the scrollable content (unified across all /web sections). */
 
 .shell-page-title h1 {

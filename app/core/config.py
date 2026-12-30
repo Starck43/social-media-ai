@@ -125,6 +125,10 @@ class Settings(BaseSettings):
     MAILRU_OAUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     SLACK_OAUTH_CLIENT_ID: str = ""
     SLACK_OAUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    GOOGLE_AUTH_CLIENT_ID: str = ""
+    GOOGLE_AUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    YANDEX_AUTH_CLIENT_ID: str = ""
+    YANDEX_AUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     UNSUBSCRIBE_TOKEN_TTL_SECONDS: int = Field(default=90 * 86400, ge=60)
 
     # JWT настройки: only HMAC with SECRET_KEY; asymmetric algorithms are refused

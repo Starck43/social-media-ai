@@ -351,3 +351,88 @@ async def test_membership_restoration_does_not_restore_grant(personal_world):
             expected_workspace_id=seed.tenant,
             expected_principal_id=world.users[0].id,
         )
+
+
+async def test_stale_applied_slot_can_be_reapproved_and_removed_grantor_cannot_block_merge(personal_world):
+    from app.models import TenantUser
+    from app.services.contacts.decisions import search_local_merge_choices
+
+    world = personal_world
+    seed = await _seed(world)
+    old = await _grant(world, seed)
+    assert await _confirm(world, seed, old) == "applied"
+
+    async def set_membership(active):
+        async with async_session_maker.begin() as session:
+            row = await session.scalar(
+                select(TenantUser).where(TenantUser.tenant_id == seed.tenant, TenantUser.user_id == world.users[0].id)
+            )
+            row.is_active = active
+
+    await set_membership(False)
+    try:
+        choices = await _call(world, search_local_merge_choices, query=str(seed.target), actor=1)
+        assert [item["id"] for item in choices["items"]] == [seed.target]
+        assert await _call(world, projected_shared_profiles, seed.target, actor=1) == []
+    finally:
+        await set_membership(True)
+    fresh = await _grant(world, seed)
+    assert fresh != old
+    assert await _confirm(world, seed, fresh) == "applied"
+    with pytest.raises(ShareUnavailable):
+        await _confirm(world, seed, old)
+    await set_membership(False)
+    try:
+        with tenant_scope(seed.tenant), permission_scope(world.users[1], member_grants=workspace_grants("owner")):
+            other = await create_manual_contact(workspace_id=seed.tenant, name="Other")
+        world.merge_targets.add(other)
+        review = await _call(world, propose_local_merge, seed.target, other, actor=1)
+        assert await _call(world, decide_local_merge, review, approve=True, actor=1) == "approved"
+    finally:
+        await set_membership(True)
+
+
+@pytest.mark.parametrize("operation", ["confirm", "revoke"])
+async def test_grant_mutation_does_not_deadlock_parent_cascade(personal_world, monkeypatch, operation):
+    world = personal_world
+    seed = await _seed(world)
+    ref = await _grant(world, seed)
+    entered = asyncio.Event()
+    original_target = shares._target
+    original_grant = shares._grant
+
+    async def target(*args, **kwargs):
+        entered.set()
+        return await original_target(*args, **kwargs)
+
+    async def grant(*args, **kwargs):
+        entered.set()
+        return await original_grant(*args, **kwargs)
+
+    if operation == "confirm":
+        monkeypatch.setattr(shares, "_target", target)
+        action = _confirm(world, seed, ref)
+    else:
+        monkeypatch.setattr(shares, "_grant", grant)
+        action = _call(world, revoke_shared_profile, workspace_id=seed.tenant, grant_id=ref)
+
+    async def erase():
+        async with async_session_maker.begin() as session:
+            await session.scalar(select(Contact.id).where(Contact.id == seed.target).with_for_update())
+            mutation = asyncio.create_task(action)
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=10)
+                await session.execute(delete(Contact).where(Contact.id == seed.target))
+            except BaseException:
+                mutation.cancel()
+                await asyncio.gather(mutation, return_exceptions=True)
+                raise
+        return await asyncio.gather(mutation, return_exceptions=True)
+
+    (result,) = await asyncio.wait_for(erase(), timeout=15)
+    if operation == "confirm":
+        assert isinstance(result, ShareUnavailable), repr(result)
+    else:
+        assert result is None or isinstance(result, ShareUnavailable), repr(result)
+    async with async_session_maker() as session:
+        assert await session.scalar(select(SharedContactProfile.id).where(SharedContactProfile.ref == ref)) is None

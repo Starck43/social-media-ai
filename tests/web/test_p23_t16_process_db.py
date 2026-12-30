@@ -138,6 +138,20 @@ async def test_over_limit_shows_no_partial_graph(workspace):
         result = await client.get(f"/web/tasks/{root.id}/process")
         assert result.status_code == 200 and "Слишком много" in result.text
         assert "data-process-node" not in result.text and "Ветка" not in result.text
+        # A leaf still needs to be able to detach from this oversized component.
+        leaf = branches[0]
+        url = f"/web/tasks/{leaf.id}/process"
+        summary = await client.get(url)
+        assert summary.status_code == 200 and "Слишком много" in summary.text
+        assert "data-process-edit" in summary.text and "data-process-node" not in summary.text
+        editor = await client.get(url + "?edit=1")
+        assert editor.status_code == 200 and f"Связь с задачей №{root.id}" in editor.text
+        assert "data-process-node" not in editor.text and 'value="remove"' in editor.text
+        with workspace.scope():
+            leaf = await task_service.get(leaf.id)
+        payload = await process_form(client, root, leaf, operation="remove")
+        assert (await client.post(url, data=payload)).status_code == 200
+        assert "нет доступных связей" in (await client.get(url)).text
 
 
 @asynccontextmanager
@@ -273,7 +287,9 @@ async def test_mutation_rechecks_roles_versions_input_and_cycles(workspace):
         cycle = await client.post(url, data=payload)
         assert cycle.status_code == 409 and "цикла" in cycle.text
         with workspace.scope():
-            await task_service.update(end.id, UpdateTask(expected_version=end.version, title="Изменилось"))
+            await task_service.update(
+                end.id, UpdateTask(scope="occurrence", expected_version=end.version, title="Изменилось")
+            )
         stale = await client.post(url, data=payload)
         assert stale.status_code == 409 and "изменилась" in stale.text
     with workspace.scope():
@@ -321,7 +337,9 @@ async def test_edit_preserves_review_and_cannot_probe_redacted_links(workspace):
             async with async_session_maker() as db:
                 edge = await db.scalar(select(TaskDependency).where(TaskDependency.successor_id == child.id))
                 assert edge.decision_id == decision_id and edge.requires == "rejected"
-            await task_service.update(parent.id, UpdateTask(expected_version=parent.version, title="Скрытая связь"))
+            await task_service.update(
+                parent.id, UpdateTask(scope="occurrence", expected_version=parent.version, title="Скрытая связь")
+            )
             parent, child = await task_service.get(parent.id), await task_service.get(child.id)
         hidden = await client.get(url + "?edit=1")
         assert parent.title not in hidden.text and "data-process-change" not in hidden.text

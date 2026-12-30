@@ -96,7 +96,10 @@ async def _editor(session, identity, task, parents, editing, before, masked):
     query = query.where(Task.id.not_in(parents | {task.id}))
     if before is not None:
         query = query.where(Task.id < before)
-    page = [] if masked else (await session.execute(query.order_by(Task.id.desc()).limit(CHOICE_PAGE + 1))).all()
+    full = len(parents) >= MAX_REQUIREMENTS
+    page = (
+        [] if masked or full else (await session.execute(query.order_by(Task.id.desc()).limit(CHOICE_PAGE + 1))).all()
+    )
     choices = [
         (f"{row.id}:{row.version}", f"№{row.id} · {row.title}", "")
         for row in page[:CHOICE_PAGE]
@@ -108,9 +111,45 @@ async def _editor(session, identity, task, parents, editing, before, masked):
         "editable_edges": existing,
         "choices": choices,
         "masked": masked,
+        "full": full,
         "before": before,
         "next_page": page[CHOICE_PAGE - 1].id if len(page) > CHOICE_PAGE else None,
     }
+
+
+async def _component(session, identity, task_id, inspect, parents):
+    tenant, actor, role = identity
+    component = set()
+    frontier = {task_id}
+    while frontier:
+        component.update(frontier)
+        neighbors = set()
+        for node_id in sorted(frontier):
+            neighbors.update(await inspect(node_id))
+        candidates = await session.scalars(
+            select(TaskDependency.successor_id)
+            .join(Task, Task.id == TaskDependency.successor_id)
+            .where(
+                TaskDependency.tenant_id == tenant,
+                TaskDependency.predecessor_id.in_(frontier),
+                Task.tenant_id == tenant,
+                task_service.visibility(actor, role),
+            )
+            .limit(MAX_REQUIREMENTS + 1)
+        )
+        successors = candidates.all()
+        if len(successors) > MAX_REQUIREMENTS:
+            raise ProcessUnavailable
+        for candidate in sorted(set(successors) - component):
+            if frontier.intersection(await inspect(candidate)):
+                neighbors.add(candidate)
+                if len(component | neighbors) > MAX_TASKS:
+                    raise ProcessTooLarge
+        frontier = neighbors - component
+        if len(component) + len(frontier) > MAX_TASKS or sum(len(parents[n]) for n in component) > MAX_EDGES:
+            raise ProcessTooLarge
+
+    return component
 
 
 async def process_layout(task_id: int, *, editing=False, before=None) -> dict:
@@ -137,38 +176,20 @@ async def process_layout(task_id: int, *, editing=False, before=None) -> dict:
                 parents[node_id] = {r.predecessor_id for r in report.requirements if r.predecessor_id is not None}
             return parents[node_id]
 
-        component = set()
-        frontier = {task_id}
-        while frontier:
-            component.update(frontier)
-            neighbors = set()
-            for node_id in sorted(frontier):
-                neighbors.update(await inspect(node_id))
-            candidates = await session.scalars(
-                select(TaskDependency.successor_id)
-                .join(Task, Task.id == TaskDependency.successor_id)
-                .where(
-                    TaskDependency.tenant_id == tenant,
-                    TaskDependency.predecessor_id.in_(frontier),
-                    Task.tenant_id == tenant,
-                    task_service.visibility(actor, role),
-                )
-                .limit(MAX_REQUIREMENTS + 1)
-            )
-            successors = candidates.all()
-            if len(successors) > MAX_REQUIREMENTS:
-                raise ProcessUnavailable
-            for candidate in sorted(set(successors) - component):
-                if frontier.intersection(await inspect(candidate)):
-                    neighbors.add(candidate)
-                    if len(component | neighbors) > MAX_TASKS:
-                        raise ProcessTooLarge
-            frontier = neighbors - component
-            if len(component) + len(frontier) > MAX_TASKS or sum(len(parents[n]) for n in component) > MAX_EDGES:
-                raise ProcessTooLarge
-
+        # The card can still repair its own incoming links when downstream
+        # branches exceed the display or traversal budgets.
+        await inspect(task_id)
         masked = any(item.predecessor_id is None for item in reports[task_id].requirements)
         editor = await _editor(session, identity, task, parents[task_id], editing, before, masked)
+        if editor.get("editing"):
+            component = {task_id} | parents[task_id]
+        else:
+            try:
+                component = await _component(session, identity, task_id, inspect, parents)
+            except ProcessTooLarge:
+                return {"too_large": True, **editor}
+            except ProcessUnavailable:
+                return {"unavailable": True, **editor}
         tasks = {
             row.id: row
             for row in await session.execute(
@@ -178,18 +199,19 @@ async def process_layout(task_id: int, *, editing=False, before=None) -> dict:
             )
         }
 
-    graph = TopologicalSorter({node_id: parents[node_id] for node_id in component})
-    graph.prepare()
     stages = []
-    while graph.is_active():
-        ready = sorted(graph.get_ready())
-        stages.append(ready)
-        graph.done(*ready)
+    if not editor.get("editing"):
+        graph = TopologicalSorter({node_id: parents[node_id] for node_id in component})
+        graph.prepare()
+        while graph.is_active():
+            ready = sorted(graph.get_ready())
+            stages.append(ready)
+            graph.done(*ready)
     return {
         "task_id": task_id,
         "stages": stages,
         "tasks": tasks,
-        "reports": {node_id: reports[node_id] for node_id in component},
+        "reports": {node_id: reports[node_id] for node_id in component if node_id in reports},
         "conditions": CONDITIONS,
         **editor,
     }
@@ -218,7 +240,9 @@ async def save_process_edge(task_id, form):
         await _incoming(session, identity[0], task_id, MAX_REQUIREMENTS)
         report = await dependency_service.inspect(task_id, session=session)
         if operation == "add":
-            if any(item.predecessor_id is None for item in report.requirements):
+            if len(report.requirements) >= MAX_REQUIREMENTS or any(
+                item.predecessor_id is None for item in report.requirements
+            ):
                 raise PlannerUnavailable("dependency_unavailable")
         else:
             if not any(item.predecessor_id == predecessor_id for item in report.requirements):

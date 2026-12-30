@@ -2557,12 +2557,10 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
 async def task_process(
     request: Request, task_id: int = Path(gt=0, le=2**31 - 1), before: int | None = Query(None, gt=0, le=2**31 - 1)
 ):
-    from app.web.task_process import ProcessTooLarge, ProcessUnavailable, process_layout
+    from app.web.task_process import ProcessUnavailable, process_layout
 
     try:
         layout = await process_layout(task_id, editing=request.query_params.get("edit") == "1", before=before)
-    except ProcessTooLarge:
-        layout = {"too_large": True}
     except ProcessUnavailable:
         layout = {"unavailable": True}
     except PermissionError:

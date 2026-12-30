@@ -1,4 +1,5 @@
 {% from "web/_ui_components.html" import status_chip %}
+{% if not editing|default(false) %}
 {% if unavailable|default(false) %}
 <p class="task-editor-meta">Связанные задачи недоступны.</p>
 {% elif too_large|default(false) %}
@@ -33,6 +34,7 @@
     </li>
     {% endfor %}
 </ol>
+{% endif %}
 {% endif %}
 {% if can_edit_process|default(false) %}
 <div class="task-process-controls">
@@ -73,6 +75,8 @@
     {% endfor %}
     {% if masked %}
     <p class="task-editor-meta">Добавление связей недоступно, пока часть условий скрыта.</p>
+    {% elif full %}
+    <p class="task-editor-meta">Достигнут лимит условий. Сначала удалите ненужную связь.</p>
     {% elif choices %}
     <form method="post" action="/web/tasks/{{ task_id }}/process" data-process-change aria-label="Новая связь">
         {{ base_fields() }}

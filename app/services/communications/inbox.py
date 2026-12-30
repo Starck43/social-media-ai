@@ -145,7 +145,7 @@ def _visible_connection(model, tenant_id, *, lock=False):
         or_(model.channel != "vk", sql_and(*vk_history_row_scope(record_key, prefix))),
     )
     if lock:
-        accounts = accounts.with_for_update(read=True)
+        accounts = accounts.where(WorkspaceConnection.id == model.connection_id).with_for_update(read=True)
     return or_(
         sql_and(model.connection_id.is_(None), model.channel != "vk"),
         model.connection_id.in_(accounts.correlate(model)),

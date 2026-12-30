@@ -128,6 +128,7 @@ class CrmContactCardService:
                         select(Contact).where(
                             Contact.tenant_id == tenant_id,
                             Contact.id.in_(contact_ids),
+                            Contact.merged_into_id.is_(None),
                             workspace_contact_predicate(),
                         )
                     )
@@ -172,7 +173,7 @@ class CrmContactCardService:
                     "connection_id": ent.connection_id,
                     "entity_kind": ent.entity_kind,
                     "external_id": ent.external_id,
-                    "contact_id": ent.contact_id,
+                    "contact_id": linked_contact.id if linked_contact is not None else None,
                     "title": ent.title_encrypted,
                     "birthday": bday,
                     "birthday_has_year": bday_has_year,
@@ -240,7 +241,7 @@ class CrmContactCardService:
 
             key = (other.contact_id, other.id)
             candidates_by_key[key] = {
-                "candidate_contact_id": other.contact_id,
+                "candidate_contact_id": other.contact_id if other.contact_id in contacts_by_id else None,
                 "candidate_crm_entity_id": other.id,
                 "connection_id": other.connection_id,
                 "entity_kind": other.entity_kind,
@@ -324,7 +325,11 @@ class CrmContactCardService:
         contact_rows = list(
             (
                 await session.execute(
-                    select(Contact).where(Contact.tenant_id == tenant_id, workspace_contact_predicate())
+                    select(Contact).where(
+                        Contact.tenant_id == tenant_id,
+                        Contact.merged_into_id.is_(None),
+                        workspace_contact_predicate(),
+                    )
                 )
             )
             .scalars()
@@ -443,7 +448,7 @@ class CrmContactCardService:
             "portal_domain": portal_domain,
             "entity_kind": target.entity_kind,
             "external_id": target.external_id,
-            "contact_id": target.contact_id,
+            "contact_id": linked_contact.id if linked_contact is not None else None,
             "title": target.title_encrypted,
             "stage_code": target.stage_code,
             "status_code": target.status_code,

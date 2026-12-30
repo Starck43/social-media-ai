@@ -19,7 +19,7 @@ from app.services.auth import social_login, yandex_profile
 from app.web import auth
 from tests.web.test_p23_t18_social_auth_db import _client, _form_csrf
 from tests.web.test_p23_t26_yandex_profile_db import _png
-from tests.web.test_web_settings import PASSWORD, _cleanup, _register
+from tests.web.test_web_settings import PASSWORD, _cleanup, _csrf, _register
 
 pytestmark = pytest.mark.tenancy
 _ACCOUNT = "/web/settings?tab=account"
@@ -114,7 +114,8 @@ async def _providers(user_id):
         )
 
 
-async def test_stale_password_link_enforces_csrf_credentials_and_replay(external, monkeypatch):
+@pytest.mark.parametrize("email_style", [False, True], ids=["username", "email-style"])
+async def test_stale_password_link_enforces_csrf_credentials_and_replay(external, monkeypatch, email_style):
     # A unique test address keeps the shared throttle independent and removable.
     address = "2001:db8::" + secrets.token_hex(2) + ":" + secrets.token_hex(2)
     transport = httpx.ASGITransport(app=create_application(), client=(address, 1234))
@@ -123,7 +124,24 @@ async def test_stale_password_link_enforces_csrf_credentials_and_replay(external
         async with httpx.AsyncClient(
             transport=transport, base_url="https://testserver", follow_redirects=True
         ) as client:
-            owner, _ = await _register(client, "T28Owner")
+            if email_style:
+                suffix = secrets.token_hex(6)
+                username = f"display-{suffix}@example.com"
+                email = f"owner-{suffix}@example.com"
+                registered = await client.post(
+                    "/web/register",
+                    data={
+                        "_csrf": await _csrf(client, "/web/register"),
+                        "username": username,
+                        "email": email,
+                        "password": PASSWORD,
+                    },
+                    follow_redirects=False,
+                )
+                owner = await User.objects.get(email=email)
+                assert registered.status_code == 302 and owner.username == username
+            else:
+                owner, _ = await _register(client, "T28Owner")
             monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
             page = await client.get(_ACCOUNT)
             assert "Войдите заново для подключения" not in page.text and "import_profile" not in page.text
@@ -144,7 +162,7 @@ async def test_stale_password_link_enforces_csrf_credentials_and_replay(external
             assert replay.headers["location"] == _SECURITY
             valid = {**retry, "password": PASSWORD}
             redirect = await client.post(_GOOGLE + "/reauth", data=valid, follow_redirects=False)
-            assert not await _providers(owner.id)
+            assert redirect.status_code == 303 and not await _providers(owner.id)
             replay = await client.post(_GOOGLE + "/reauth", data=valid, follow_redirects=False)
             assert replay.headers["location"] == _SECURITY
             linked = await _complete(client, _GOOGLE, redirect)

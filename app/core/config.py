@@ -117,6 +117,14 @@ class Settings(BaseSettings):
     GOOGLE_CALENDAR_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     YANDEX_DISK_CLIENT_ID: str = ""
     YANDEX_DISK_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    YANDEX_MAIL_CLIENT_ID: str = ""
+    YANDEX_MAIL_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    YANDEX_CALENDAR_CLIENT_ID: str = ""
+    YANDEX_CALENDAR_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    MAILRU_OAUTH_CLIENT_ID: str = ""
+    MAILRU_OAUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    SLACK_OAUTH_CLIENT_ID: str = ""
+    SLACK_OAUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     UNSUBSCRIBE_TOKEN_TTL_SECONDS: int = Field(default=90 * 86400, ge=60)
 
     # JWT настройки: only HMAC with SECRET_KEY; asymmetric algorithms are refused

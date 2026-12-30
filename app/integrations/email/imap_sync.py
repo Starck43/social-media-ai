@@ -37,7 +37,7 @@ from sqlalchemy import select
 from app.core.outbound import OutboundRefusal, StaticPolicy, acquire_outbound_target
 from app.core.tenant_context import TenantContextError, current_tenant_id
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, WORKSPACE_PROVIDER_IDS
-from app.integrations.mail_check import _PinnedIMAP
+from app.integrations.mail_check import _PinnedIMAP, build_xoauth2_string
 from app.models.communications.message import UnifiedMessage
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.services.communications.ingest import (
@@ -119,6 +119,7 @@ def _open_pinned_imap_client(
     login: str,
     password: str,
     config: Mapping[str, object] | None = None,
+    auth_method: str = "app_password",
 ) -> _PinnedIMAP:
     """Open an authenticated, IP-pinned TLS IMAP client using P12-T08 rules."""
     # Only the custom profile accepts account-specific routing options.
@@ -134,10 +135,16 @@ def _open_pinned_imap_client(
     client: _PinnedIMAP | None = None
     try:
         client = _PinnedIMAP(host, address) if port == 993 else _PinnedIMAP(host, address, port)
-        auth_login = (
-            login.split("@", 1)[0] if provider_id == "yandex_mail" and login.lower().endswith("@yandex.ru") else login
-        )
-        client.login(auth_login, password)
+        if auth_method == "oauth2":
+            xoauth2 = build_xoauth2_string(login, password)
+            client.authenticate("XOAUTH2", lambda _challenge: xoauth2)
+        else:
+            auth_login = (
+                login.split("@", 1)[0]
+                if provider_id == "yandex_mail" and login.lower().endswith("@yandex.ru")
+                else login
+            )
+            client.login(auth_login, password)
         return client
     except ssl.SSLError as exc:
         if client is not None:
@@ -534,15 +541,26 @@ class ImapSyncService:
                 )
             )
         ).scalar_one_or_none()
-        try:
-            password = decrypt_secret(secret_row.secret_encrypted) if secret_row else ""
-        except (ValueError, RuntimeError):
-            password = ""
-        if not password:
-            conn.state = "reauth"
-            conn.check_code = "secret_unavailable"
-            await session.flush()
-            raise ImapSyncError("secret_unavailable")
+        if conn.auth_method == "oauth2":
+            from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
+
+            try:
+                password = await resolve_oauth_access_token(session, conn)
+            except ProviderOAuthError:
+                conn.state = "reauth"
+                conn.check_code = "secret_unavailable"
+                await session.flush()
+                raise ImapSyncError("secret_unavailable") from None
+        else:
+            try:
+                password = decrypt_secret(secret_row.secret_encrypted) if secret_row else ""
+            except (ValueError, RuntimeError):
+                password = ""
+            if not password:
+                conn.state = "reauth"
+                conn.check_code = "secret_unavailable"
+                await session.flush()
+                raise ImapSyncError("secret_unavailable")
 
         config = dict(conn.config) if isinstance(conn.config, dict) else {}
         account_login = str(config.get("account_login") or conn.account_key)
@@ -551,7 +569,7 @@ class ImapSyncService:
 
         def _poll_all_folders() -> dict[str, tuple[int, bool, list[tuple[list[ImapEnvelope], int]], set[int], bool]]:
             if getattr(self._client_factory, "__name__", "") == "_open_pinned_imap_client":
-                client = self._client_factory(conn.provider_id, account_login, password, config)
+                client = self._client_factory(conn.provider_id, account_login, password, config, conn.auth_method)
             else:
                 # Keep the small three-argument test seam compatible with callers
                 # that provide an in-memory IMAP fake.

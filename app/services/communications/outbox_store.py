@@ -856,14 +856,21 @@ class OutboxDispatcher:
                     raise OutboxConflict("outbox_attachment_set_changed")
                 attachment_payload = _load_attachment_payload(tenant, message, attachment_refs)
                 connection, secret = await verify_snapshot(session, message, target, now, reply_evidence=reply_evidence)
+                if connection.auth_method == "oauth2":
+                    from app.services.connections.provider_oauth import resolve_oauth_access_token
+
+                    mail_secret = await resolve_oauth_access_token(session, connection)
+                else:
+                    mail_secret = decrypt_secret(secret.secret_encrypted)
                 account = MailAccount(
                     SendBinding(
                         tenant, connection.id, connection.owner_user_id, message.author_id, active=True, verified=True
                     ),
                     connection.provider_id,
                     connection.config.get("account_login", ""),
-                    decrypt_secret(secret.secret_encrypted),
+                    mail_secret,
                     send_enabled=connection.config.get("send_enabled") is True,
+                    auth_method=connection.auth_method,
                 )
             except OutboxConflict as exc:
                 code = (

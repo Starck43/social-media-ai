@@ -266,6 +266,16 @@ class ConnectorSetupAdmin(BaseView):
                         grants = await connector_authorizations.list_grants(tenant_id=tenant_id, actor_id=actor.id)
                 except ConnectionDenied:
                     grants = []
+        from app.services.connections.provider_oauth import (
+            MAILRU_MAIL_CALLBACK_PATH,
+            SLACK_CALLBACK_PATH,
+            YANDEX_CALENDAR_CALLBACK_PATH,
+            YANDEX_MAIL_CALLBACK_PATH,
+            mailru_mail_oauth_configured,
+            slack_oauth_configured,
+            yandex_calendar_oauth_configured,
+            yandex_mail_oauth_configured,
+        )
         from app.services.file_workspace.yandex_oauth import CALLBACK_PATH, oauth_configured
         from app.web.source_connect import google_calendar_oauth_configured
 
@@ -278,12 +288,21 @@ class ConnectorSetupAdmin(BaseView):
                 "model_view": self,
                 "quick_login": [
                     ("Яндекс Диск", "yandex_disk", oauth_configured(), CALLBACK_PATH),
+                    ("Яндекс Почта", "yandex_mail", yandex_mail_oauth_configured(), YANDEX_MAIL_CALLBACK_PATH),
+                    ("Почта Mail.ru", "mailru_mail", mailru_mail_oauth_configured(), MAILRU_MAIL_CALLBACK_PATH),
                     (
                         "Google Календарь",
                         "google_calendar",
                         google_calendar_oauth_configured(),
                         "/settings/oauth/google_calendar/callback",
                     ),
+                    (
+                        "Яндекс Календарь",
+                        "yandex_calendar",
+                        yandex_calendar_oauth_configured(),
+                        YANDEX_CALENDAR_CALLBACK_PATH,
+                    ),
+                    ("Slack", "slack", slack_oauth_configured(), SLACK_CALLBACK_PATH),
                 ],
                 "services": installed_services(settings, platforms),
                 "diagnostics": account_diagnostics(

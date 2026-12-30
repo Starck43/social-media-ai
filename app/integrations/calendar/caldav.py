@@ -83,11 +83,16 @@ def validate_ical(raw):
 
 
 class YandexCalendar:
-    def __init__(self, login, password, calendar_id, *, transport=None):
-        if any(ord(c) < 32 for c in login + password) or ":" in login:
-            raise CalendarError("invalid_calendar_credentials")
+    def __init__(self, login, password, calendar_id, *, transport=None, oauth_token=None):
         self.transport = transport or CalendarTransport()
-        self.headers = {"Authorization": "Basic " + base64.b64encode((login + ":" + password).encode()).decode()}
+        if oauth_token is not None:
+            if not isinstance(oauth_token, str) or not oauth_token.strip() or any(ord(c) < 32 for c in oauth_token):
+                raise CalendarError("invalid_calendar_credentials")
+            self.headers = {"Authorization": "OAuth " + oauth_token.strip()}
+        else:
+            if any(ord(c) < 32 for c in login + password) or ":" in login:
+                raise CalendarError("invalid_calendar_credentials")
+            self.headers = {"Authorization": "Basic " + base64.b64encode((login + ":" + password).encode()).decode()}
         self.path = resource_path(calendar_id)
         if not self.path.endswith("/"):
             raise CalendarError("invalid_calendar_url")

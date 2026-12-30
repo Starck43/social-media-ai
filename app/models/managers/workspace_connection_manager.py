@@ -245,21 +245,38 @@ class WorkspaceConnectionManager:
             if (
                 row.provider_id not in WORKSPACE_PROVIDER_IDS
                 or row.schema_version != CATALOG_VERSION
-                or row.auth_method != "app_password"
+                or row.auth_method not in {"app_password", "oauth2"}
             ):
                 result = CheckResult("error", "unsupported_provider")
             else:
-                secret_row = await session.get(WorkspaceConnectionSecret, row.id)
-                try:
-                    password = decrypt_secret(secret_row.secret_encrypted) if secret_row else ""
-                except (ValueError, RuntimeError):
-                    password = ""
+                if row.auth_method == "oauth2":
+                    from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
+
+                    try:
+                        password = await resolve_oauth_access_token(session, row)
+                    except ProviderOAuthError:
+                        password = ""
+                else:
+                    secret_row = await session.get(WorkspaceConnectionSecret, row.id)
+                    try:
+                        password = decrypt_secret(secret_row.secret_encrypted) if secret_row else ""
+                    except (ValueError, RuntimeError):
+                        password = ""
                 if not password:
                     result = CheckResult("reauth", "secret_unavailable")
                 else:
                     # Never use stored endpoints: the code-owned provider preset controls networking.
                     worker = asyncio.create_task(
-                        asyncio.to_thread(check_mail, row.provider_id, row.config["account_login"], password)
+                        asyncio.to_thread(
+                            check_mail,
+                            row.provider_id,
+                            row.config["account_login"],
+                            password,
+                            None,
+                            row.auth_method,
+                        )
+                        if row.auth_method == "oauth2"
+                        else asyncio.to_thread(check_mail, row.provider_id, row.config["account_login"], password)
                     )
                     try:
                         result = await asyncio.shield(worker)

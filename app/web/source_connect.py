@@ -126,7 +126,14 @@ async def panel_states(request):
         and getattr(request.app.state, "task_provider_transport", None) is not None
     )
     slack_rows = await load_slack_connections_view(tenant_id, actor, rows, transport_enabled=slack_transport_enabled)
-    states["slack"] = slack_state(slack_rows, write, transport_enabled=slack_transport_enabled, oauth_configured=False)
+    from app.services.connections.provider_oauth import slack_oauth_configured
+
+    states["slack"] = slack_state(
+        slack_rows,
+        write,
+        transport_enabled=slack_transport_enabled,
+        oauth_configured=slack_oauth_configured(),
+    )
     try:
         accounts, attach = await connector_authorizations.list_reusable(**scope)
         states["telegram"] = await telegram_state(accounts, attach, **scope)

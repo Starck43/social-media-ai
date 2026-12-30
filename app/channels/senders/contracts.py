@@ -38,6 +38,7 @@ class MailAccount:
     account_login: str = field(repr=False)
     app_password: str = field(repr=False)
     send_enabled: bool = False
+    auth_method: str = "app_password"
 
 
 @dataclass(frozen=True)

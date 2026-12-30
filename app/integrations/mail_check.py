@@ -47,11 +47,19 @@ class _PinnedIMAP(imaplib.IMAP4_SSL):
             raise
 
 
+def build_xoauth2_string(login: str, access_token: str) -> bytes:
+    """Build RFC 7628 / Google-Yandex-Mail.ru SASL XOAUTH2 initial client response."""
+    if not login or not access_token or any(ord(c) < 32 for c in login + access_token):
+        raise ValueError("invalid_xoauth2_credentials")
+    return f"user={login}\x01auth=Bearer {access_token}\x01\x01".encode("utf-8")
+
+
 def check_mail(
     provider_id: str,
     login: str,
     password: str,
     config: Mapping[str, object] | None = None,
+    auth_method: str = "app_password",
 ) -> CheckResult:
     """Authenticate without reading mail; custom hosts stay behind outbound policy."""
     if provider_id not in WORKSPACE_PROVIDER_IDS:
@@ -81,11 +89,17 @@ def check_mail(
             if port == 993
             else _PinnedIMAP(target.host, target.addresses[0], port)
         )
-        # Yandex documents the local part as the login for @yandex.ru.
-        auth_login = (
-            login.split("@", 1)[0] if provider_id == "yandex_mail" and login.lower().endswith("@yandex.ru") else login
-        )
-        client.login(auth_login, password)
+        if auth_method == "oauth2":
+            xoauth2 = build_xoauth2_string(login, password)
+            client.authenticate("XOAUTH2", lambda _challenge: xoauth2)
+        else:
+            # Yandex documents the local part as the login for @yandex.ru.
+            auth_login = (
+                login.split("@", 1)[0]
+                if provider_id == "yandex_mail" and login.lower().endswith("@yandex.ru")
+                else login
+            )
+            client.login(auth_login, password)
         return CheckResult("verified", "imap_authenticated")
     except ssl.SSLError:
         return CheckResult("error", "tls_failed")

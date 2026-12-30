@@ -104,6 +104,15 @@ class CalendarService:
         if conn.provider_id == "google_calendar":
             bundle = decode_secret_bundle(secret.secret_encrypted)
             return GoogleCalendar(bundle["access_token"], conn.config["calendar_id"])
+        if conn.provider_id == "yandex_calendar" and conn.auth_method == "oauth2":
+            from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
+
+            try:
+                access_token = await resolve_oauth_access_token(session, conn)
+            except ProviderOAuthError:
+                conn.state = "reauth"
+                raise ReauthRequired() from None
+            return YandexCalendar("", "", conn.config["calendar_id"], oauth_token=access_token)
         bundle = json.loads(decrypt_secret(secret.secret_encrypted))
         return YandexCalendar(bundle["login"], bundle["password"], conn.config["calendar_id"])
 

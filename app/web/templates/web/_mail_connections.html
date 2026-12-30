@@ -29,6 +29,9 @@
         {% endif %}
         {% endif %}
     </div>
+    {% if row.auth_method == 'oauth2' %}
+    <p class="mt-1.5 text-xs ui-muted">Подключено через OAuth 2.0 (IMAP XOAUTH2).</p>
+    {% else %}
     <details class="settings-connector-drawer settings-connector-drawer--dashed mt-2.5"{% if source_connect|default(false) and row.state == "reauth" %} open{% endif %}>
         <summary class="settings-connector-summary">Изменить подключение</summary>
         <form method="post" action="/web/settings/workspace-connections" class="mt-3 space-y-3">
@@ -46,6 +49,7 @@
         </form>
     </details>
     {% endif %}
+    {% endif %}
 </article>
 {% endfor %}
 {% if workspace_connection_write|default(false) %}
@@ -55,6 +59,19 @@
     {% for provider in card.provider_forms %}
     {% if not scoped %}<details class="settings-mail-provider rounded-xl border border-slate-200 dark:border-slate-700 p-3" data-provider="{{ provider.id }}">
         <summary class="settings-connector-summary"><span class="inline-flex items-center gap-2">{{ provider_icon(provider) }}<span>Добавить {{ provider.label }}</span></span></summary>
+        {% endif %}
+        {% set _mail_oauth_ready = (provider.id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (provider.id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
+        {% if _mail_oauth_ready %}
+        <div class="settings-connector-quickbar mt-2.5">
+            <p class="text-xs ui-muted">Подключение в один клик без пароля приложения (OAuth 2.0 · IMAP XOAUTH2).</p>
+            <form method="post"
+                  action="/web/settings/mail-connections/{{ provider.id }}/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
+                  {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
+                  class="mt-2 inline">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button type="submit" class="settings-connector-btn settings-connector-btn--primary">{{ 'Войти через Яндекс ID' if provider.id == 'yandex_mail' else 'Войти через Mail.ru' }}</button>
+            </form>
+        </div>
         {% endif %}
         {% for method in provider.methods %}
         {% if method.hint and not settings_dialog|default(false) %}<p class="mt-2 text-xs ui-muted">{{ method.hint }}</p>{% endif %}

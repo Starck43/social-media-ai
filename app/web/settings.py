@@ -336,6 +336,12 @@ async def settings_page(request: Request):
         from app.web.settings_connections import load_slack_connections_view as _load_slack_view
         from app.web.settings_connections import read_yandex_calendar_discovery as _read_ycal_discovery
         from app.web.source_connect import google_calendar_oauth_configured
+        from app.services.connections.provider_oauth import (
+            mailru_mail_oauth_configured,
+            slack_oauth_configured,
+            yandex_calendar_oauth_configured,
+            yandex_mail_oauth_configured,
+        )
 
         can_use_yandex_oauth = can_configure and oauth_configured()
         calendar_can_create = _perms_can(request, "plannertask", "create")
@@ -350,6 +356,10 @@ async def settings_page(request: Request):
             tenant_id, user.id, workspace_rows, transport_enabled=slack_transport_enabled
         )
         gcal_oauth_ready = google_calendar_oauth_configured()
+        slack_oauth_ready = slack_oauth_configured()
+        yandex_mail_oauth_ready = can_configure and yandex_mail_oauth_configured()
+        mailru_mail_oauth_ready = can_configure and mailru_mail_oauth_configured()
+        yandex_calendar_oauth_ready = yandex_calendar_oauth_configured()
         context.update(
             workspace_connection_rows=workspace_rows,
             vk_history_workspace=tenant_id,
@@ -370,7 +380,10 @@ async def settings_page(request: Request):
             yandex_calendar_discovery=_read_ycal_discovery(tenant_id, user.id),
             slack_connections=slack_rows,
             slack_transport_enabled=slack_transport_enabled,
-            slack_oauth_configured=False,
+            slack_oauth_configured=slack_oauth_ready,
+            yandex_mail_oauth_configured=yandex_mail_oauth_ready,
+            mailru_mail_oauth_configured=mailru_mail_oauth_ready,
+            yandex_calendar_oauth_configured=yandex_calendar_oauth_ready,
             workspace_providers=WORKSPACE_PROVIDERS,
             yandex_browse_csrf=(
                 _yandex_browse_csrf(request)
@@ -534,7 +547,7 @@ async def settings_page(request: Request):
                         slack_rows,
                         can_configure,
                         transport_enabled=slack_transport_enabled,
-                        oauth_configured=False,
+                        oauth_configured=slack_oauth_ready,
                     )
                 elif not settings_dialog or card["platform"] in {"email", "yandex_disk", "mailru_cloud", "max"}:
                     service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
@@ -2475,3 +2488,320 @@ async def slack_connection_disconnect(request: Request, connection_id: int):
         return HTMLResponse("Недостаточно прав", status_code=403)
     add_flash(request, "success", "Подключение Slack отключено, секреты удалены.")
     return _private_redirect(_SLACK_SETTINGS)
+
+
+
+def _mail_oauth_back(provider_id: str, *, from_sources: bool = False) -> str:
+    if from_sources:
+        from app.integrations.oauth.source_return import SOURCES
+
+        return SOURCES + "email"
+    return f"{BACK}?tab=connections#conn-ws-{provider_id}"
+
+
+@router.post("/mail-connections/{provider_id}/oauth/start")
+async def mail_oauth_start(request: Request, provider_id: str):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import remember_source_return
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.connections.provider_oauth import (
+        MAIL_OAUTH_PROVIDERS,
+        ProviderOAuthError,
+        start_provider_oauth,
+    )
+
+    if provider_id not in MAIL_OAUTH_PROVIDERS:
+        return HTMLResponse("Неподдерживаемый провайдер почты", status_code=404)
+    try:
+        form = await _cloud_form(request, max_fields=2)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")) or not _personal_access(request):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    session_id = request.session.get(SESSION_ID_KEY)
+    if not isinstance(session_id, str) or not session_id:
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    from_sources = request.query_params.get("from_sources") == "1"
+    fallback = _mail_oauth_back(provider_id, from_sources=from_sources)
+    set_current_user(request.state.web_user)
+    try:
+        with tenant_scope(request.state.tenant_id):
+            url = await start_provider_oauth(
+                provider_id=provider_id,
+                tenant_id=request.state.tenant_id,
+                actor_id=request.state.web_user.id,
+                session_id=session_id,
+            )
+    except ConnectionDenied:
+        return HTMLResponse("Подключение недоступно", status_code=403)
+    except ProviderOAuthError:
+        label = "Яндекс ID" if provider_id == "yandex_mail" else "Mail.ru"
+        add_flash(request, "error", f"Вход через {label} для почты пока не настроен на сервере.")
+        return _private_redirect(fallback)
+    if from_sources:
+        remember_source_return(request, provider_id, url)
+    return _private_redirect(url)
+
+
+@router.get("/mail-connections/{provider_id}/oauth/callback")
+async def mail_oauth_callback(request: Request, provider_id: str):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import consume_source_return
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.connections.provider_oauth import (
+        MAIL_OAUTH_PROVIDERS,
+        ProviderOAuthError,
+        complete_mail_oauth,
+    )
+
+    if provider_id not in MAIL_OAUTH_PROVIDERS:
+        return _private_redirect(f"{BACK}?tab=connections")
+    session_id = request.session.get(SESSION_ID_KEY)
+    states = request.query_params.getlist("state")
+    codes = request.query_params.getlist("code")
+    errors = request.query_params.getlist("error")
+    if (
+        not _personal_access(request)
+        or not isinstance(session_id, str)
+        or len(states) != 1
+        or len(states[0]) > 256
+        or (len(codes), len(errors)) not in {(1, 0), (0, 1)}
+    ):
+        add_flash(request, "error", "Сеанс подключения почты истёк. Повторите вход.")
+        return _private_redirect(_mail_oauth_back(provider_id))
+    from_sources = consume_source_return(request, provider_id, states[0])
+    target = _mail_oauth_back(provider_id, from_sources=from_sources)
+    set_current_user(request.state.web_user)
+    try:
+        with tenant_scope(request.state.tenant_id):
+            result = await complete_mail_oauth(
+                provider_id=provider_id,
+                tenant_id=request.state.tenant_id,
+                actor_id=request.state.web_user.id,
+                session_id=session_id,
+                state=states[0],
+                code=codes[0] if codes else "",
+                cancelled=errors == ["access_denied"],
+            )
+    except ProviderOAuthError as exc:
+        if exc.code == "cancelled":
+            add_flash(request, "info", "Вход в почтовый аккаунт отменён.")
+        elif exc.code == "invalid_state":
+            add_flash(request, "error", "Сеанс подключения почты истёк. Начните заново.")
+        else:
+            add_flash(request, "error", "Не удалось подтвердить OAuth-подключение почты. Попробуйте ещё раз.")
+    except ConnectionDenied:
+        add_flash(request, "error", "Подключение почты недоступно в этом пространстве.")
+    else:
+        if result["state"] == "verified":
+            add_flash(request, "success", f"Почта {result['email']} подключена через OAuth 2.0 и проверена.")
+        else:
+            add_flash(
+                request,
+                "info",
+                f"Аккаунт {result['email']} сохранён через OAuth 2.0. Проверьте доступ IMAP в настройках почтового ящика.",
+            )
+    return _private_redirect(target)
+
+
+@router.post("/calendar-connections/yandex/oauth/start")
+async def yandex_calendar_oauth_start(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import SOURCES, remember_source_return
+    from app.services.connections.provider_oauth import ProviderOAuthError, start_provider_oauth
+    from app.services.planner.tasks import PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=6)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not perms_can(request, "plannertask", "create"):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    session_id = request.session.get(SESSION_ID_KEY)
+    if not isinstance(session_id, str) or not session_id:
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    tenant_id, user = scope
+    from_sources = request.query_params.get("from_sources") == "1"
+    fallback = SOURCES + "yandex_calendar" if from_sources else _YCAL_SETTINGS
+    access_mode = (form.get("access_mode") or "read_only").strip()
+    if access_mode not in {"read_only", "read_write"}:
+        add_flash(request, "error", "Выберите корректный режим доступа к календарю.")
+        return _private_redirect(fallback)
+    write_consent = "on" if form.get("write_consent") == "on" else ""
+    if access_mode == "read_write" and not write_consent:
+        add_flash(request, "error", "Для записи событий подтвердите согласие.")
+        return _private_redirect(fallback)
+    raw_conn_id = (form.get("connection_id") or "").strip()
+    connection_id = None
+    if raw_conn_id:
+        if not raw_conn_id.isdigit() or int(raw_conn_id) <= 0:
+            add_flash(request, "error", "Некорректный идентификатор подключения календаря.")
+            return _private_redirect(fallback)
+        connection_id = int(raw_conn_id)
+    set_current_user(user)
+    try:
+        with tenant_scope(tenant_id):
+            url = await start_provider_oauth(
+                provider_id="yandex_calendar",
+                tenant_id=tenant_id,
+                actor_id=user.id,
+                session_id=session_id,
+                connection_id=connection_id,
+                setup=(access_mode, write_consent),
+            )
+    except (ProviderOAuthError, PlannerUnavailable, PermissionError):
+        add_flash(request, "error", "Вход через Яндекс ID для Календаря пока не настроен на сервере.")
+        return _private_redirect(fallback)
+    if from_sources:
+        remember_source_return(request, "yandex_calendar", url)
+    return _private_redirect(url)
+
+
+@router.get("/calendar-connections/yandex/oauth/callback")
+async def yandex_calendar_oauth_callback(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import SOURCES, consume_source_return
+    from app.services.connections.provider_oauth import ProviderOAuthError, complete_yandex_calendar_oauth
+    from app.services.planner.tasks import PlannerUnavailable
+
+    scope = _calendar_actor_scope(request)
+    session_id = request.session.get(SESSION_ID_KEY)
+    states = request.query_params.getlist("state")
+    codes = request.query_params.getlist("code")
+    errors = request.query_params.getlist("error")
+    if (
+        scope is None
+        or not perms_can(request, "plannertask", "create")
+        or not isinstance(session_id, str)
+        or len(states) != 1
+        or len(states[0]) > 256
+        or (len(codes), len(errors)) not in {(1, 0), (0, 1)}
+    ):
+        add_flash(request, "error", "Сеанс подключения Яндекс Календаря истёк. Повторите вход.")
+        return _private_redirect(_YCAL_SETTINGS)
+    tenant_id, user = scope
+    from_sources = consume_source_return(request, "yandex_calendar", states[0])
+    target = SOURCES + "yandex_calendar" if from_sources else _YCAL_SETTINGS
+    set_current_user(user)
+    try:
+        with tenant_scope(tenant_id):
+            await complete_yandex_calendar_oauth(
+                tenant_id=tenant_id,
+                actor_id=user.id,
+                session_id=session_id,
+                state=states[0],
+                code=codes[0] if codes else "",
+                cancelled=errors == ["access_denied"],
+            )
+    except ProviderOAuthError as exc:
+        if exc.code == "cancelled":
+            add_flash(request, "info", "Вход через Яндекс ID отменён.")
+        elif exc.code == "calendar_not_found":
+            add_flash(request, "error", "В аккаунте Яндекса не найдены доступные календари.")
+        else:
+            add_flash(request, "error", "Не удалось подтвердить подключение Яндекс Календаря через Яндекс ID.")
+    except (PlannerUnavailable, PermissionError):
+        add_flash(request, "error", "Подключение Яндекс Календаря недоступно.")
+    else:
+        _clear_yandex_calendar_discovery(tenant_id, user.id)
+        add_flash(request, "success", "Яндекс Календарь успешно подключён через Яндекс ID.")
+    return _private_redirect(target)
+
+
+@router.post("/slack-connections/oauth/start")
+async def slack_oauth_start(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import SOURCES, remember_source_return
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.connections.provider_oauth import ProviderOAuthError, start_provider_oauth
+
+    try:
+        form = await _cloud_form(request, max_fields=2)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")) or not _personal_access(request):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    session_id = request.session.get(SESSION_ID_KEY)
+    if not isinstance(session_id, str) or not session_id:
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    from_sources = request.query_params.get("from_sources") == "1"
+    fallback = SOURCES + "slack" if from_sources else _SLACK_SETTINGS
+    set_current_user(request.state.web_user)
+    try:
+        with tenant_scope(request.state.tenant_id):
+            url = await start_provider_oauth(
+                provider_id="slack",
+                tenant_id=request.state.tenant_id,
+                actor_id=request.state.web_user.id,
+                session_id=session_id,
+            )
+    except ConnectionDenied:
+        return HTMLResponse("Подключение недоступно", status_code=403)
+    except ProviderOAuthError:
+        add_flash(request, "error", "Подключение Slack через OAuth 2.0 пока не настроено на сервере.")
+        return _private_redirect(fallback)
+    if from_sources:
+        remember_source_return(request, "slack", url)
+    return _private_redirect(url)
+
+
+@router.get("/slack-connections/oauth/callback")
+async def slack_oauth_callback(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import SOURCES, consume_source_return
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.connections.provider_oauth import ProviderOAuthError, complete_slack_oauth
+
+    session_id = request.session.get(SESSION_ID_KEY)
+    states = request.query_params.getlist("state")
+    codes = request.query_params.getlist("code")
+    errors = request.query_params.getlist("error")
+    if (
+        not _personal_access(request)
+        or not isinstance(session_id, str)
+        or len(states) != 1
+        or len(states[0]) > 256
+        or (len(codes), len(errors)) not in {(1, 0), (0, 1)}
+    ):
+        add_flash(request, "error", "Сеанс подключения Slack истёк. Начните подключение заново.")
+        return _private_redirect(_SLACK_SETTINGS)
+    from_sources = consume_source_return(request, "slack", states[0])
+    target = SOURCES + "slack" if from_sources else _SLACK_SETTINGS
+    set_current_user(request.state.web_user)
+    try:
+        with tenant_scope(request.state.tenant_id):
+            result = await complete_slack_oauth(
+                tenant_id=request.state.tenant_id,
+                actor_id=request.state.web_user.id,
+                session_id=session_id,
+                state=states[0],
+                code=codes[0] if codes else "",
+                cancelled=errors == ["access_denied"],
+            )
+    except ProviderOAuthError as exc:
+        if exc.code == "cancelled":
+            add_flash(request, "info", "Подключение Slack отменено.")
+        elif exc.code == "invalid_state":
+            add_flash(request, "error", "Сеанс подключения Slack истёк. Повторите попытку.")
+        else:
+            add_flash(request, "error", "Не удалось подтвердить OAuth-подключение Slack.")
+    except ConnectionDenied:
+        add_flash(request, "error", "Подключение Slack недоступно в этом пространстве.")
+    else:
+        add_flash(request, "success", f"Рабочее пространство Slack ({result['hostname']}) подключено.")
+    return _private_redirect(target)

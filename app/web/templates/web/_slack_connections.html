@@ -46,7 +46,24 @@
     {% endif %}
 </article>
 {% endfor %}
-{% if not slack_oauth_configured|default(false) %}
+{% if slack_oauth_configured|default(false) %}
+    {% if workspace_connection_write|default(false) %}
+    <div class="settings-connector-quickbar mt-3">
+        <p class="text-xs ui-muted">Подключите рабочее пространство Slack в один клик через OAuth 2.0 (только чтение выбранных каналов, без отправки сообщений).</p>
+        <form method="post"
+              action="/web/settings/slack-connections/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
+              {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
+              class="mt-2 inline">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button type="submit" class="settings-connector-btn settings-connector-btn--primary">Подключить через Slack</button>
+        </form>
+    </div>
+    {% else %}
+    <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
+        <p class="text-xs ui-muted">Подключать и настраивать рабочие пространства Slack могут владелец, соадминистратор и менеджер активного пространства.</p>
+    </div>
+    {% endif %}
+{% else %}
 <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
     <p class="text-xs ui-muted">
         {% if slack_transport_enabled|default(false) %}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import re
 import smtplib
 import ssl
@@ -158,7 +159,13 @@ def _send_email(account: MailAccount, request: EmailRequest) -> SendResult:
         client = _PinnedSMTP(target, account.binding)
         if client.ehlo()[0] != 250:
             return SendResult("rejected", "smtp_greeting_failed", message_id=message_id)
-        client.login(account.account_login, account.app_password)
+        if account.auth_method == "oauth2":
+            raw_xoauth2 = f"user={account.account_login}\x01auth=Bearer {account.app_password}\x01\x01".encode("utf-8")
+            auth_code, auth_msg = client.docmd("AUTH", "XOAUTH2 " + base64.b64encode(raw_xoauth2).decode("ascii"))
+            if auth_code != 235:
+                raise smtplib.SMTPAuthenticationError(auth_code, auth_msg)
+        else:
+            client.login(account.account_login, account.app_password)
         # Auth can take time: a kill/removal must stop DATA, not only connection.
         code = admission_code(EMAIL, account.binding)
         if code:

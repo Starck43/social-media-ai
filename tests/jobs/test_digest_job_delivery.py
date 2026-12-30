@@ -38,6 +38,7 @@ async def workspace():
 @pytest.fixture
 def fake_build(monkeypatch):
     from app.services.digest import render
+
     aggregate = AsyncMock(return_value=({"brief": "frozen", "llm": {}}, DAY, DAY))
     summarize = AsyncMock(return_value=("summary", {"model": "mock", "cost": 0.12}))
     monkeypatch.setattr(builder, "period_bounds", lambda period: (DAY, DAY))
@@ -53,8 +54,11 @@ async def target(tenant, destination="one"):
     chat_id = f"delivery-{tenant.id}-{destination}-{uuid4().hex}"
     with tenant_scope(tenant.id):
         return await TenantChannel.objects.create(
-            tenant_id=tenant.id, channel="telegram", chat_id=chat_id,
-            is_active=True, is_digest_target=True,
+            tenant_id=tenant.id,
+            channel="telegram",
+            chat_id=chat_id,
+            is_active=True,
+            is_digest_target=True,
         )
 
 
@@ -70,7 +74,9 @@ async def requeue(job):
 
 
 async def execute(job):
-    return await module.execute_digest_job(job, dict(job.payload or {}), AsyncMock(side_effect=AssertionError("legacy sender called")))
+    return await module.execute_digest_job(
+        job, dict(job.payload or {}), AsyncMock(side_effect=AssertionError("legacy sender called"))
+    )
 
 
 async def bound(job):
@@ -80,6 +86,7 @@ async def bound(job):
 
 def transport(monkeypatch, callback):
     from app.channels import registry
+
     channel = SimpleNamespace(send_part=AsyncMock(side_effect=callback))
     monkeypatch.setattr(registry, "get_channel", lambda name: channel)
     return channel
@@ -118,8 +125,11 @@ async def test_job_binding_and_in_flight_intent_visible_before_http(workspace, f
         channel.send_part.assert_awaited_once()
 
 
-async def test_two_targets_partial_restart_after_midnight_has_no_rebuild_or_duplicate(workspace, fake_build, monkeypatch):
+async def test_two_targets_partial_restart_after_midnight_has_no_rebuild_or_duplicate(
+    workspace, fake_build, monkeypatch
+):
     from app.services.digest import render
+
     monkeypatch.setattr(render, "render_digest", lambda data, summary=None: "<b>" + "word " * 1000 + "</b>")
     first_target = await target(workspace, "one")
     second_target = await target(workspace, "two")
@@ -129,7 +139,11 @@ async def test_two_targets_partial_restart_after_midnight_has_no_rebuild_or_dupl
     async def send(destination, text, **kwargs):
         nonlocal rejected
         calls.append((destination, text))
-        if destination == first_target.chat_id and sum(d == first_target.chat_id for d, _ in calls) == 2 and not rejected:
+        if (
+            destination == first_target.chat_id
+            and sum(d == first_target.chat_id for d, _ in calls) == 2
+            and not rejected
+        ):
             rejected = True
             return {"success": False, "outcome": "rejected", "error_code": "http_400"}
         return {"success": True, "outcome": "sent", "message_id": str(len(calls))}
@@ -158,8 +172,10 @@ async def test_two_targets_partial_restart_after_midnight_has_no_rebuild_or_dupl
 
 async def test_uncertain_outcome_and_cancelled_in_flight_never_replay(workspace, fake_build, monkeypatch):
     await target(workspace)
+
     async def send(*args, **kwargs):
         raise asyncio.CancelledError()
+
     channel = transport(monkeypatch, send)
     with tenant_scope(workspace.id):
         job = await claim()
@@ -178,9 +194,11 @@ async def test_uncertain_outcome_and_cancelled_in_flight_never_replay(workspace,
 async def test_revoked_target_blocks_without_http_or_success(workspace, fake_build, monkeypatch):
     binding = await target(workspace)
     original = module._validate_bound
+
     async def revoke(job, ref):
         await original(job, ref)
         await TenantChannel.objects.update_by_id(binding.id, is_active=False)
+
     monkeypatch.setattr(module, "_validate_bound", revoke)
     channel = transport(monkeypatch, AsyncMock())
     with tenant_scope(workspace.id):
@@ -195,9 +213,12 @@ async def test_revoked_target_blocks_without_http_or_success(workspace, fake_bui
 
 async def test_snapshot_and_reference_rollback_together_and_summary_is_not_rebilled(workspace, fake_build, monkeypatch):
     from app.services.digest import snapshot_factory
+
     await target(workspace)
+
     def fail(**kwargs):
         raise RuntimeError("mock checkpoint construction failure")
+
     monkeypatch.setattr(snapshot_factory, "new_checkpoint", fail)
     with tenant_scope(workspace.id):
         job = await claim()
@@ -220,7 +241,11 @@ async def test_transaction_helper_does_not_commit_an_unbound_snapshot(workspace)
             with pytest.raises(RuntimeError):
                 async with session.begin():
                     ref = await create_snapshot_in_session(
-                        session, content="<b>Atomic</b>", period="day", period_start=DAY, period_end=DAY,
+                        session,
+                        content="<b>Atomic</b>",
+                        period="day",
+                        period_start=DAY,
+                        period_end=DAY,
                     )
                     assert await DigestRun.objects.get(id=ref.run_id) is None
                     raise RuntimeError("caller binding failed")
@@ -308,7 +333,11 @@ async def test_foreign_run_reference_cannot_authorize_http(workspace, fake_build
             job = await claim()
             await execute(job)
             row = await Job.objects.get(id=job.id)
-            forged = {**row.result[module.REFERENCE_KEY], "run_id": foreign_ref["run_id"], "generation": foreign_ref["generation"]}
+            forged = {
+                **row.result[module.REFERENCE_KEY],
+                "run_id": foreign_ref["run_id"],
+                "generation": foreign_ref["generation"],
+            }
             await Job.objects.update_by_id(job.id, result={**row.result, module.REFERENCE_KEY: forged})
             channel.send_part.reset_mock()
             retry = await requeue(job)
@@ -357,7 +386,8 @@ async def test_unknown_summary_cost_is_not_reported_as_free(workspace, fake_buil
 
 def test_tenant_channel_constraint_keeps_global_chat_ownership():
     constraint = next(
-        item for item in TenantChannel.__table__.constraints
+        item
+        for item in TenantChannel.__table__.constraints
         if isinstance(item, UniqueConstraint) and item.name == "uq_tenant_channel_chat"
     )
     assert tuple(column.name for column in constraint.columns) == ("channel", "chat_id")
@@ -375,10 +405,15 @@ async def test_database_rejects_same_chat_bound_to_two_workspaces(workspace):
         with pytest.raises(IntegrityError) as failure:
             async with async_session_maker() as session:
                 async with session.begin():
-                    session.add(TenantChannel(
-                        tenant_id=other.id, channel=original.channel, chat_id=original.chat_id,
-                        is_active=True, is_digest_target=True,
-                    ))
+                    session.add(
+                        TenantChannel(
+                            tenant_id=other.id,
+                            channel=original.channel,
+                            chat_id=original.chat_id,
+                            is_active=True,
+                            is_digest_target=True,
+                        )
+                    )
                     await session.flush()
         assert "uq_tenant_channel_chat" in str(failure.value.orig)
         with tenant_scope(workspace.id):

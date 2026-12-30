@@ -20,7 +20,8 @@ pytestmark = pytest.mark.tenancy
 def test_login_ddl_constraints_and_rollback_leave_authorizations_untouched():
     schema = "test_p12t14_login_" + secrets.token_hex(6)
     spec = importlib.util.spec_from_file_location(
-        "_login_revision", Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/p12t14_telegram_login.py"
+        "_login_revision",
+        Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/p12t14_telegram_login.py",
     )
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)

@@ -232,19 +232,13 @@ class TestProviderCostUsageProjection:
         )
 
     def test_known_cache_read_uses_provider_usage_and_cache_rate(self):
-        client = _openai_client(
-            input_cost_per_1k=0.12, output_cost_per_1k=0.4, pricing_token_unit=1_000_000
-        )
+        client = _openai_client(input_cost_per_1k=0.12, output_cost_per_1k=0.4, pricing_token_unit=1_000_000)
         client.provider.api_format = "openai"
         client.model.cache_read_cost_per_1m = 0.024
         result = client._usage_block_for_response(
             1000,
             0,
-            {
-                "usage": {
-                    "prompt_tokens_details": {"cached_tokens": 800, "cache_write_tokens": 0}
-                }
-            },
+            {"usage": {"prompt_tokens_details": {"cached_tokens": 800, "cache_write_tokens": 0}}},
         )
         assert result["cost"] == 0.0000432
         assert result["cost_source"] == "cache_tariff"

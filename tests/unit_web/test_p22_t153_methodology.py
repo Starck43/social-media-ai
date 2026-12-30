@@ -222,10 +222,15 @@ def test_social_directions_keep_selected_sentiment_and_form_values_when_collapse
         toggle.press("Space")
         expect(toggle).to_have_attribute("aria-expanded", "false")
         expect(topics).to_be_visible()
-        assert panel.locator("form[data-methodology-form]").evaluate("""form => {
+        assert (
+            panel.locator("form[data-methodology-form]").evaluate(
+                """form => {
               const fields = new FormData(form);
               return [fields.getAll('analysis_types'), fields.getAll('scope_sentiment_categories')];
-            }""") == [["sentiment", "topics"], ["positive"]]
+            }"""
+            )
+            == [["sentiment", "topics"], ["positive"]]
+        )
         selected_input = sentiment.locator("[data-analysis-checkbox]")
         selected_input.focus()
         selected_input.press("Space")

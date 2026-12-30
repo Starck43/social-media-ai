@@ -296,7 +296,8 @@ def test_task_methodology_sidebar_interactions_in_chromium():
         expect(topics_block).to_be_visible()
 
         # 5. Revision popover opens and rollback triggers #ui-confirm modal (cancel vs accept)
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
                 window.__rollbackSubmitted = false;
                 const form = document.querySelector('[data-rollback-btn="1"]')?.closest('form');
                 if (form) {
@@ -305,7 +306,8 @@ def test_task_methodology_sidebar_interactions_in_chromium():
                         window.__rollbackSubmitted = true;
                     });
                 }
-            }""")
+            }"""
+        )
         page.locator("[data-revision-trigger]").click()
         rev_menu = page.locator(".task-rev-menu")
         expect(rev_menu).to_be_visible()

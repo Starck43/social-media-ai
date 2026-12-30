@@ -16,8 +16,18 @@ from types import SimpleNamespace
 from app.services.ai import llm_client
 
 
-def _model(model_id, *, provider="River", use=0, fail=0, default=False, last=None,
-           input_cost=0.12, output_cost=0.4, caps=("text", "image")):
+def _model(
+    model_id,
+    *,
+    provider="River",
+    use=0,
+    fail=0,
+    default=False,
+    last=None,
+    input_cost=0.12,
+    output_cost=0.4,
+    caps=("text", "image"),
+):
     return SimpleNamespace(
         id=model_id,
         model_id=model_id,

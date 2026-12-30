@@ -293,9 +293,9 @@ def test_revoking_or_reassigning_a_journal_never_restores_legacy_access(mail):
 
 
 def test_mail_picker_only_renders_eligible_accounts_and_keeps_multiselect():
-    from app.web.deps import templates
-
     from bs4 import BeautifulSoup
+
+    from app.web.deps import templates
 
     html = templates.env.get_template("web/_task_editor_automation.html").render(
         task_type="mail",

@@ -376,6 +376,7 @@ def _automation_context(platform: str, can_connect: bool) -> dict:
         embedded_editor=False,
         human_fields=True,
         can_connect=can_connect,
+        perms=Perms(can_connect),
         configured_sources_preview=[],
     )
 
@@ -411,16 +412,38 @@ def test_source_sidebar_links_canonical_task_once(env: Environment, dialog_view:
     assert '<span class="ui-count">1</span>' in detail
 
 
-@pytest.mark.asyncio
-async def test_source_readiness_canonical_only(monkeypatch):
+def test_source_readiness_canonical_only():
+    import ast
+    import asyncio
+    import builtins
     from unittest.mock import AsyncMock
 
-    from app.web import sources
+    path = ROOT / "app/web/sources.py"
+    tree = ast.parse(path.read_text())
+    selected = [node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "_readiness"]
+    assert len(selected) == 1
+    bindings = {
+        "app.services.social.connections": NS(_platform_key=lambda source: source.platform.platform_type.db_value),
+        "app.services.social.telegram_modes": NS(is_bot_push=lambda params: False),
+    }
 
-    monkeypatch.setattr(sources, "source_connection_status", AsyncMock(return_value=None))
+    def isolated_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name in bindings and level == 0:
+            return bindings[name]
+        return builtins.__import__(name, globals, locals, fromlist, level)
+
+    status = AsyncMock(return_value=None)
+    namespace = {
+        "__builtins__": dict(vars(builtins), __import__=isolated_import),
+        "source_connection_status": status,
+    }
+    exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), "exec"), namespace)
+    readiness = namespace["_readiness"]
     source = _source(2939, "Стена")
     task = {"effective_active": True}
-    assert await sources._readiness(source, [], canonical_tasks=[task]) == (True, "")
+    assert asyncio.run(readiness(source, [], canonical_tasks=[task])) == (True, "")
+    status.assert_awaited_once_with(source)
     task["effective_active"] = False
-    ready, hint = await sources._readiness(source, [], canonical_tasks=[task])
+    ready, hint = asyncio.run(readiness(source, [], canonical_tasks=[task]))
     assert not ready and "нет активного расписания" in hint
+    assert status.await_count == 1

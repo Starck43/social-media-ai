@@ -71,7 +71,8 @@ class AIAnalyticsManager(BaseManager):
 
         if type(topics) is not list or not topics:
             return None
-        statement = text(f"""
+        statement = text(
+            f"""
             WITH topics AS (
                 SELECT b.id,
                        COALESCE((SELECT array_agg(x) FROM json_array_elements_text(
@@ -91,7 +92,8 @@ class AIAnalyticsManager(BaseManager):
             WHERE similarity >= :threshold
             ORDER BY similarity DESC
             LIMIT 1
-        """)
+        """
+        )
         async with self._get_owned_session() as session:
             row = (
                 await session.execute(

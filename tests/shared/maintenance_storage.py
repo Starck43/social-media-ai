@@ -188,12 +188,18 @@ async def observe_private_restart():
             await _check_target(db)
             assert await check_guards(db) is False
             assert (await storage_dependencies(db))["stores"] == 0
-            return (await db.execute(text("""
+            return (
+                await db.execute(
+                    text(
+                        """
                 SELECT current_database(), oid, (pg_control_system()).system_identifier,
                        current_setting('unix_socket_directories'), current_setting('port'),
                        pg_postmaster_start_time()
                 FROM pg_database WHERE datname = current_database()
-            """))).one()
+            """
+                    )
+                )
+            ).one()
 
     before = await identity()
     if expected != before[0] or expected != os.environ.get("T101_COMMIT_REHEARSAL"):
@@ -218,10 +224,16 @@ async def committed_contraction(*, reviewed=None):
     await async_engine.dispose()
     async with async_session_maker() as db, db.begin():
         await _check_target(db)
-        name, host, port, user = (await db.execute(text("""
+        name, host, port, user = (
+            await db.execute(
+                text(
+                    """
             SELECT current_database(), current_setting('unix_socket_directories'),
                    current_setting('port'), current_user
-        """))).one()
+        """
+                )
+            )
+        ).one()
         if (
             os.environ.get("T101_COMMIT_REHEARSAL") != name
             or not re.fullmatch(r"t101ca_ca[0-9]+", name)
@@ -240,12 +252,18 @@ async def committed_contraction(*, reviewed=None):
             await _lock_store(db, reviewed, for_dump=True)
             # Preserve owned sequences, indexes and triggers. Jobs, audit and
             # maintenance cursors stay live and must never be overwritten.
-            guards = (await db.scalars(text("""
+            guards = (
+                await db.scalars(
+                    text(
+                        """
                 SELECT pg_get_functiondef(oid) FROM pg_proc
                 WHERE pronamespace='t12_drill'::regnamespace
                   AND pronargs=0 AND prorettype='trigger'::regtype
                   AND prosrc ~* 'agent_tasks|agent_task_sources'
-            """))).all()
+            """
+                    )
+                )
+            ).all()
             assert len(guards) == 4
             dump = subprocess.run(
                 ["pg_dump", "-w", "-Fc", "-t", "t12_drill.agent_tasks", "-t", "t12_drill.agent_task_sources"],

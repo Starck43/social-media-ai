@@ -35,12 +35,16 @@ async def _isolated_history_target():
     assert url.host is None and url.database == "t105_history" and url.query.get("host") == socket
     assert settings.DB_SCHEMA == "test_schema"
     async with async_session_maker() as db:
-        assert await db.scalar(text("""
+        assert await db.scalar(
+            text(
+                """
             SELECT current_database() = 't105_history' AND inet_server_addr() IS NULL
               AND current_setting('listen_addresses') = ''
               AND current_setting('cluster_name') = 't105_private_history'
               AND (SELECT version_num FROM test_schema.alembic_version) = '0005'
-        """))
+        """
+            )
+        )
 
 
 async def _history(db, key, actor, *, status):

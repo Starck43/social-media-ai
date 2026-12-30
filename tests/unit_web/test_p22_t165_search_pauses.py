@@ -120,23 +120,27 @@ def test_pause_recovery_in_place(width, height, theme):
         page.context.route("**/*", serve)
         page.goto("https://today.invalid/web/?filter=keep")
         # Exercise the actual controller without loading Alpine or other CDN scripts.
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             window.bell = notificationsBell('fixture', 7, 101);
             await bell.load();
-        }""")
+        }"""
+        )
         assert page.evaluate("document.documentElement.classList.contains('dark')") == (theme == "dark")
         banner = page.locator("main [data-search-pauses]")
         expect(banner).to_be_visible(timeout=1500)
         expect(banner).to_contain_text("Поиск по расписанию приостановлен")
         launcher = page.locator("button[data-search-pauses]:visible")
         expect(launcher).to_have_count(1)
-        assert launcher.evaluate("""el => {
+        assert launcher.evaluate(
+            """el => {
             const box = el.getBoundingClientRect();
             const nav = document.querySelector('.work-mobile-nav').getBoundingClientRect();
             return box.top >= 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
                 (!nav.width || box.right <= nav.left || box.bottom <= nav.top) &&
                 el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-        }""")
+        }"""
+        )
         if width > 1024:
             page.locator("[data-sidebar-collapse]").click()
             expect(page.locator(".shell-sidebar button[data-search-pauses]")).to_be_visible()

@@ -200,7 +200,8 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
         expect(more_btn).to_have_count(0)
 
         # Layout verification: author stays at top of post header, body has 2px left border, no horizontal overflow
-        layout = page.evaluate("""() => {
+        layout = page.evaluate(
+            """() => {
             const modalBody = document.querySelector('[data-task-results-modal-body]');
             const post = document.querySelector('.task-result-post');
             const author = post.querySelector('.task-result-post-author');
@@ -215,7 +216,8 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
                 bodyFullWidthRatio: bodyRect.width / postRect.width,
                 borderLeft: getComputedStyle(body).borderLeftWidth,
             };
-        }""")
+        }"""
+        )
         assert not layout["overflow"], layout
         assert layout["authorTopOffset"] < 40, layout
         assert layout["bodyBelowAuthor"], layout

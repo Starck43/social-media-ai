@@ -36,7 +36,9 @@ from app.services.billing.personal_ledger import observe_personal_outcome, reser
 
 @pytest.mark.asyncio
 @pytest.mark.personal_billing_db
-@pytest.mark.parametrize("actual_cost,expected_incident", [("0.100000000", "bound_breach"), ("2.000000000", "bound_and_cap_overrun")])
+@pytest.mark.parametrize(
+    "actual_cost,expected_incident", [("0.100000000", "bound_breach"), ("2.000000000", "bound_and_cap_overrun")]
+)
 async def test_provider_actual_overshoot_is_settled_fully_and_freezes_account(
     monkeypatch, actual_cost: str, expected_incident: str
 ):
@@ -299,9 +301,7 @@ async def test_unknown_cost_terminal_conflict_freezes_day_and_replays_idempotent
     assert incident.incident_kind == "terminal_conflict"
     assert incident.actual_usd is None
     assert await PersonalLLMBillingIncident.objects.filter(event_id=conflict["event_id"]).count() == 1
-    day = await PersonalLLMBudgetDay.objects.get(
-        account_id=env["account_id"], utc_day=receipt["prepared_at"].date()
-    )
+    day = await PersonalLLMBudgetDay.objects.get(account_id=env["account_id"], utc_day=receipt["prepared_at"].date())
     assert day.frozen is True
 
 
@@ -423,8 +423,8 @@ async def test_unlimited_unknown_hold_blocks_later_finite_cap_admission(monkeypa
         PersonalLLMReservation,
         PersonalLLMReservationState,
     )
-    from app.services.ai.budget_admission import BudgetAdmissionDenied
     from app.models.managers import personal_llm_billing_manager
+    from app.services.ai.budget_admission import BudgetAdmissionDenied
 
     env = await _acceptance_environment(monkeypatch, uuid4().hex)
     original_builder = _inject_undefined_tariff(monkeypatch)

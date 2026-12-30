@@ -7,9 +7,7 @@ import pytest
 from scripts.migrations import p7_t10_catalog as catalog
 
 
-def fake_fixture(
-    monkeypatch, *, kind="legacy", marker=None, parked=False, tables=None, change_seal=None, **overrides
-):
+def fake_fixture(monkeypatch, *, kind="legacy", marker=None, parked=False, tables=None, change_seal=None, **overrides):
     calls = []
     target = {
         "name": "p7t10_legacy" if kind == "legacy" else "p7t10_initial",

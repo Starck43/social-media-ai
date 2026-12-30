@@ -12,12 +12,12 @@ import re
 from dataclasses import dataclass, field
 
 from scripts.migrations.p7_t10_catalog import (
-    INITIAL_REVISION,
-    LEGACY_REVISION,
     _CLUSTER,
     _FIXTURES,
-    _rows,
     _TARGET,
+    INITIAL_REVISION,
+    LEGACY_REVISION,
+    _rows,
     capture_fixture,
     differing_categories,
 )

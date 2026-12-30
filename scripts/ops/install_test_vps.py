@@ -62,7 +62,9 @@ def parsed(argv=None):
     parser.add_argument("--rootless-socket", type=Path, help="Override with an owner-only local rootless socket.")
     parser.add_argument("--build-ca", type=Path, help="Trusted, build-only PEM bundle outside the checkout.")
     parser.add_argument("--resume", action="store_true", help="Continue only the exact previously recorded install.")
-    parser.add_argument("--dry-run", action="store_true", help="Read prerequisites only, never write or start services.")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Read prerequisites only, never write or start services."
+    )
     args = parser.parse_args(argv)
     try:
         url = urlsplit(args.public_url)
@@ -137,12 +139,20 @@ class Commands:
     def run(self, argv, *, quiet=True, fd=None, timeout=None):
         try:
             return subprocess.run(
-                argv, check=True, cwd=ROOT, env=self.env, stdin=fd,
-                stdout=subprocess.PIPE if quiet else None, stderr=subprocess.PIPE if quiet else None,
-                text=True, timeout=timeout,
+                argv,
+                check=True,
+                cwd=ROOT,
+                env=self.env,
+                stdin=fd,
+                stdout=subprocess.PIPE if quiet else None,
+                stderr=subprocess.PIPE if quiet else None,
+                text=True,
+                timeout=timeout,
             ).stdout
         except subprocess.TimeoutExpired as exc:
-            raise Refusal("The bounded startup command timed out; inspect the private test stack before resuming.") from exc
+            raise Refusal(
+                "The bounded startup command timed out; inspect the private test stack before resuming."
+            ) from exc
         except (OSError, subprocess.CalledProcessError) as exc:
             raise Refusal(f"Command failed: {argv[0]} {argv[1]} (details not printed).") from exc
 
@@ -170,15 +180,31 @@ class Commands:
         with tempfile.TemporaryFile() as archive:
             try:
                 subprocess.run(
-                    ("git", "-c", "core.attributesFile=/dev/null", "archive", "--format=tar", tree), cwd=ROOT, env=self.env,
-                    stdout=archive, check=True,
+                    ("git", "-c", "core.attributesFile=/dev/null", "archive", "--format=tar", tree),
+                    cwd=ROOT,
+                    env=self.env,
+                    stdout=archive,
+                    check=True,
                 )
             except (OSError, subprocess.CalledProcessError) as exc:
                 raise Refusal("Could not archive the exact committed source.") from exc
             archive.seek(0)
             ca = ("--secret", f"id=test_vps_build_ca,src={build_ca}") if build_ca and not proxy else ()
-            self.docker("buildx", "build", "--builder", "default", "--load", "--tag", tag, *ca,
-                        "--file", dockerfile, "-", quiet=False, fd=archive)
+            self.docker(
+                "buildx",
+                "build",
+                "--builder",
+                "default",
+                "--load",
+                "--tag",
+                tag,
+                *ca,
+                "--file",
+                dockerfile,
+                "-",
+                quiet=False,
+                fd=archive,
+            )
         return self.image(tag)
 
     def image(self, tag):
@@ -215,32 +241,54 @@ def compose_spec(tag, proxy_tag, port, url):
         "services": {
             "db": {
                 "image": "postgres:16-alpine",
-                "environment": {"POSTGRES_USER": "test_install", "POSTGRES_DB": "test_install",
-                                "POSTGRES_PASSWORD": password},
+                "environment": {
+                    "POSTGRES_USER": "test_install",
+                    "POSTGRES_DB": "test_install",
+                    "POSTGRES_PASSWORD": password,
+                },
                 "volumes": ["pgdata:/var/lib/postgresql/data"],
-                "healthcheck": {"test": ["CMD", "pg_isready", "-U", "test_install", "-d", "postgres"],
-                                "interval": "2s", "timeout": "2s", "retries": 30},
+                "healthcheck": {
+                    "test": ["CMD", "pg_isready", "-U", "test_install", "-d", "postgres"],
+                    "interval": "2s",
+                    "timeout": "2s",
+                    "retries": 30,
+                },
             },
-            "redis": {"image": "redis:7-alpine", "command": ["redis-server", "--save", "", "--appendonly", "no"],
-                      "healthcheck": {"test": ["CMD", "redis-cli", "ping"], "interval": "2s", "timeout": "2s",
-                                      "retries": 30}},
+            "redis": {
+                "image": "redis:7-alpine",
+                "command": ["redis-server", "--save", "", "--appendonly", "no"],
+                "healthcheck": {"test": ["CMD", "redis-cli", "ping"], "interval": "2s", "timeout": "2s", "retries": 30},
+            },
             "api": {
                 "image": tag,
                 "pull_policy": "never",
                 "command": ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"],
                 "environment": {
-                    "ENVIRONMENT": "production", "DEBUG": "false", "SECRET_KEY": secrets.token_urlsafe(64),
-                    "CREDENTIALS_KEY": credentials_key, "PII_ENCRYPTION_KEYS": pii_encryption_key,
+                    "ENVIRONMENT": "production",
+                    "DEBUG": "false",
+                    "SECRET_KEY": secrets.token_urlsafe(64),
+                    "CREDENTIALS_KEY": credentials_key,
+                    "PII_ENCRYPTION_KEYS": pii_encryption_key,
                     "PII_INDEX_KEY": pii_index_key,
-                    "PUBLIC_BASE_URL": url, "BACKEND_CORS_ORIGINS": "[]", "DB_SCHEMA": "public",
+                    "PUBLIC_BASE_URL": url,
+                    "BACKEND_CORS_ORIGINS": "[]",
+                    "DB_SCHEMA": "public",
                     "POSTGRES_URL": f"postgresql+asyncpg://test_install:{password}@db:5432/test_install",
-                    "REDIS_URL": "redis://redis:6379/0", "SCHEDULER_ENABLED": "false", "DATA_RETENTION_MONTHS": "1",
+                    "REDIS_URL": "redis://redis:6379/0",
+                    "SCHEDULER_ENABLED": "false",
+                    "DATA_RETENTION_MONTHS": "1",
                 },
                 "healthcheck": {
-                    "test": ["CMD", "python", "-c",
-                             "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8000, timeout=3); "
-                             "c.request('GET', '/readyz'); raise SystemExit(c.getresponse().status != 200)"],
-                    "interval": "5s", "timeout": "4s", "retries": 24,
+                    "test": [
+                        "CMD",
+                        "python",
+                        "-c",
+                        "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8000, timeout=3); "
+                        "c.request('GET', '/readyz'); raise SystemExit(c.getresponse().status != 200)",
+                    ],
+                    "interval": "5s",
+                    "timeout": "4s",
+                    "retries": 24,
                 },
             },
             "proxy": {
@@ -253,9 +301,21 @@ def compose_spec(tag, proxy_tag, port, url):
                 "cap_drop": ["ALL"],
                 "security_opt": ["no-new-privileges:true"],
                 "healthcheck": {
-                    "test": ["CMD", "wget", "-Y", "off", "-T", "3", "-q", "-O", "/dev/null",
-                             "http://127.0.0.1:8080/readyz"],
-                    "interval": "5s", "timeout": "4s", "retries": 24,
+                    "test": [
+                        "CMD",
+                        "wget",
+                        "-Y",
+                        "off",
+                        "-T",
+                        "3",
+                        "-q",
+                        "-O",
+                        "/dev/null",
+                        "http://127.0.0.1:8080/readyz",
+                    ],
+                    "interval": "5s",
+                    "timeout": "4s",
+                    "retries": 24,
                 },
             },
         },
@@ -306,12 +366,25 @@ class Install:
             or self.cmd.image(state["proxy_tag"]) != state["proxy_image"]
         ):
             raise Refusal("Dedicated project identity or local image changed.")
-        return self.cmd.docker("compose", "-p", state["project"], "--env-file", "/dev/null",
-                               "-f", str(self.config), *args, **kw)
+        return self.cmd.docker(
+            "compose", "-p", state["project"], "--env-file", "/dev/null", "-f", str(self.config), *args, **kw
+        )
 
     def probe(self, db, query):
-        result = self.cmd.docker("exec", db, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
-                                 "-U", "test_install", "-d", "test_install", "-c", query)
+        result = self.cmd.docker(
+            "exec",
+            db,
+            "psql",
+            "-XqAt",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            "test_install",
+            "-d",
+            "test_install",
+            "-c",
+            query,
+        )
         return json.loads(result)
 
     def target(self, state):
@@ -328,8 +401,10 @@ class Install:
                 raise Refusal("Unexpected or unhealthy dedicated service.")
         volume = project + "_pgdata"
         mounts = json.loads(self.cmd.docker("container", "inspect", "--format", "{{json .Mounts}}", db))
-        if not any(m.get("Type") == "volume" and m.get("Name") == volume and
-                   m.get("Destination") == "/var/lib/postgresql/data" for m in mounts):
+        if not any(
+            m.get("Type") == "volume" and m.get("Name") == volume and m.get("Destination") == "/var/lib/postgresql/data"
+            for m in mounts
+        ):
             raise Refusal("The expected dedicated PostgreSQL volume is not mounted.")
         metadata = self.probe(db, SCHEMA_PROBE)
         if metadata["db"] != "test_install" or metadata["major"] != 16 or not metadata["system"].isdigit():
@@ -379,10 +454,22 @@ class Install:
         image = self.cmd.build(self.commit, tag, self.cli.build_ca)
         proxy_image = self.cmd.build(self.commit, proxy_tag, None, proxy=True)
         signature = put_json(self.config, compose_spec(tag, proxy_tag, self.cli.port, self.cli.public_url))
-        state = {"version": 2, "engine": self.engine, "endpoint": self.cmd.endpoint, "project": project,
-                 "tag": tag, "image": image, "proxy_tag": proxy_tag, "proxy_image": proxy_image,
-                 "config": signature, "commit": self.commit, "url": self.cli.public_url,
-                 "port": self.cli.port, "target": None, "complete": False}
+        state = {
+            "version": 2,
+            "engine": self.engine,
+            "endpoint": self.cmd.endpoint,
+            "project": project,
+            "tag": tag,
+            "image": image,
+            "proxy_tag": proxy_tag,
+            "proxy_image": proxy_image,
+            "config": signature,
+            "commit": self.commit,
+            "url": self.cli.public_url,
+            "port": self.cli.port,
+            "target": None,
+            "complete": False,
+        }
         put_json(self.journal, state)
         self.compose(state, "config", "--quiet")
         self.start_services(state, "db", "redis")
@@ -398,11 +485,16 @@ class Install:
         private(self.journal)
         state = json.loads(self.journal.read_text())
         if (
-            state["version"] != 2 or state["engine"] != self.engine or state["endpoint"] != self.cmd.endpoint
+            state["version"] != 2
+            or state["engine"] != self.engine
+            or state["endpoint"] != self.cmd.endpoint
             or state["commit"] != self.commit
-            or state["tag"] != state["project"] + ":local" or state["proxy_tag"] != state["project"] + ":proxy"
+            or state["tag"] != state["project"] + ":local"
+            or state["proxy_tag"] != state["project"] + ":proxy"
             or state["url"] != self.cli.public_url
-            or state["port"] != self.cli.port or state["complete"] or state["target"] is None
+            or state["port"] != self.cli.port
+            or state["complete"]
+            or state["target"] is None
             or state["config"] != hashlib.sha256(self.config.read_bytes()).hexdigest()
         ):
             raise Refusal("Cannot resume: incomplete proof, changed inputs, or installation already completed.")
@@ -410,8 +502,17 @@ class Install:
 
     def start_services(self, state, *services, isolated=False):
         options = ("--no-deps", "--no-recreate") if isolated else ()
-        self.compose(state, "up", "-d", *options, "--wait", "--wait-timeout", str(HEALTH_WAIT_SECONDS), *services,
-                     timeout=COMPOSE_PROCESS_TIMEOUT_SECONDS)
+        self.compose(
+            state,
+            "up",
+            "-d",
+            *options,
+            "--wait",
+            "--wait-timeout",
+            str(HEALTH_WAIT_SECONDS),
+            *services,
+            timeout=COMPOSE_PROCESS_TIMEOUT_SECONDS,
+        )
 
     def http_container(self, state, service):
         project = state["project"]
@@ -447,8 +548,13 @@ class Install:
         project = state["project"]
         if not PROJECT.fullmatch(project):
             raise Refusal("Unexpected dedicated project name.")
-        active = self.cmd.docker("ps", "--filter", f"label=com.docker.compose.project={project}",
-                                 "--format", '{{.Label "com.docker.compose.oneoff"}}')
+        active = self.cmd.docker(
+            "ps",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+            "--format",
+            '{{.Label "com.docker.compose.oneoff"}}',
+        )
         if any(value.strip().lower() == "true" for value in active.splitlines()):
             raise Refusal("A previous one-off install command is still running; refusing to race it.")
         pin, metadata = self.target(state)
@@ -460,8 +566,9 @@ class Install:
             if not metadata["marker"]:
                 raise Refusal("Initial did not create its marker.")
         if self.owner_state(pin) == "empty":
-            self.compose(state, "run", "--rm", "--no-deps", "api", "python", "-m", "scripts.setup.first_install",
-                         quiet=False)
+            self.compose(
+                state, "run", "--rm", "--no-deps", "api", "python", "-m", "scripts.setup.first_install", quiet=False
+            )
             pin, _ = self.target(state)
             if self.owner_state(pin) != "present":
                 raise Refusal("The first owner was not verified.")
@@ -507,7 +614,9 @@ def main(argv=None):
                 raise Refusal("Existing state; use --resume only for the same interrupted installation.")
             install.apply(install.resume() if args.resume else install.start())
     except KeyboardInterrupt:
-        print("Test install interrupted. Use --resume only with the same checkout and recorded target.", file=sys.stderr)
+        print(
+            "Test install interrupted. Use --resume only with the same checkout and recorded target.", file=sys.stderr
+        )
         return 130
     except (Refusal, OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as exc:
         print(f"Test install stopped: {exc if isinstance(exc, Refusal) else type(exc).__name__}.", file=sys.stderr)

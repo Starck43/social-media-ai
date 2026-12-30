@@ -385,7 +385,7 @@ def operation_ports(
             if target_op == "crm.read":
                 # Historical plans and direct connector calls may use get/search.
                 # The task worker supplies neither an entity_id nor a search query.
-                from app.integrations.bitrix24.crm_read import READ_OPERATIONS
+                from app.integrations.catalog.bitrix_read_operations import READ_OPERATIONS
 
                 read = READ_OPERATIONS.get(key.removeprefix("bitrix24.")) if key.startswith("bitrix24.") else None
                 if read is None or read.one or read.search_filter:

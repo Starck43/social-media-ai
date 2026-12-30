@@ -330,19 +330,27 @@ async def test_parked_scenario_seal_requires_the_original_schedule_table(drill, 
             async with async_session_maker() as db:
                 point = await db.begin_nested()
                 if replacement == "wrong_column":
-                    await db.execute(text("""
+                    await db.execute(
+                        text(
+                            """
                         ALTER TABLE t101_hold.agent_tasks
                         ADD CONSTRAINT t101_no_scenario CHECK (launch_job_id IS NULL)
-                    """))
+                    """
+                        )
+                    )
                 else:
                     await db.execute(text("ALTER TABLE t101_hold.agent_tasks RENAME TO hidden_schedules"))
                     if replacement == "decoy":
-                        await db.execute(text("""
+                        await db.execute(
+                            text(
+                                """
                             CREATE TABLE t101_hold.agent_tasks (
                                 agent_scenario_id integer REFERENCES t12_drill.agent_scenarios(id) ON DELETE SET NULL,
                                 CONSTRAINT t101_no_scenario CHECK (agent_scenario_id IS NULL)
                             )
-                        """))
+                        """
+                            )
+                        )
                 with pytest.raises(RuntimeError, match="scenario guard missing"):
                     await linked_source_scenario(vk_sources[0], tenant, session=db)
                 assert db.get_nested_transaction() is point and await db.scalar(select(1)) == 1

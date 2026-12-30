@@ -434,10 +434,12 @@ def test_playwright_edit_mode_sidebar_tabs_selectboxes_and_prompt_vars():
         page.goto("http://scenario67.test/web/scenarios/10")
 
         # Initialize editor controller and mount interactive UI cleanly
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
                 window.__ed = window.scenarioEditor();
                 window.__ed.init();
-            }""")
+            }"""
+        )
 
         assert errors == [], f"Unexpected page errors: {errors}"
 
@@ -496,10 +498,12 @@ def test_playwright_edit_mode_sidebar_tabs_selectboxes_and_prompt_vars():
         assert page.locator("#sc-effort-slider").count() == 1
 
         # AC3: Vertical-line prompt variables container has left border and typed Russian variables
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
                 document.querySelector('[data-advanced-settings]').setAttribute('open', '');
                 document.getElementById('sc-prompt-vars-tree').removeAttribute('x-cloak');
-            }""")
+            }"""
+        )
         var_groups = page.evaluate("window.__ed.currentPromptVarGroups()")
         all_labels = [item["label"] for grp in var_groups for item in grp["items"]]
         assert "Площадка (VK / Telegram / MAX)" in all_labels

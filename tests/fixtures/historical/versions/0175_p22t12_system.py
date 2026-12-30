@@ -27,7 +27,8 @@ def upgrade():
         sa.UniqueConstraint("tenant_id", "name", name="uq_maintenance_workspace_name"),
         schema=schema,
     )
-    op.execute(f"""
+    op.execute(
+        f"""
         CREATE OR REPLACE FUNCTION {s}.fence_maintenance_schedule()
         RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -45,15 +46,20 @@ def upgrade():
             RETURN NEW;
         END;
         $$
-    """)
-    op.execute(f"""
+    """
+    )
+    op.execute(
+        f"""
         CREATE TRIGGER maintenance_legacy_fence BEFORE UPDATE OR DELETE ON {s}.agent_tasks
         FOR EACH ROW EXECUTE FUNCTION {s}.fence_maintenance_schedule()
-    """)
-    op.execute(f"""
+    """
+    )
+    op.execute(
+        f"""
         CREATE TRIGGER maintenance_admission_fence BEFORE INSERT OR UPDATE OF agent_task_id, status ON {s}.jobs
         FOR EACH ROW EXECUTE FUNCTION {s}.fence_maintenance_schedule()
-    """)
+    """
+    )
 
 
 def downgrade():

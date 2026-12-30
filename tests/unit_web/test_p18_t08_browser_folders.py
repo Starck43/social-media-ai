@@ -12,20 +12,24 @@ def test_resume_refresh_reuse_and_reviewed_draft():
         page = context.new_page()
         page.goto(PAGE)
         open_folder(page)
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             await write('first.md', '<img src=x> Только секрет ' + 'я'.repeat(600));
             await write('last.txt', 'ещё один секрет');
             await write('oversize.txt', 'x'.repeat(524289));
             await write('.private.txt', 'секрет');
             await write('photo.png', 'секрет');
-        }""")
+        }"""
+        )
         # Park the second read, independent of filesystem enumeration order.
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             const dir = await navigator.storage.getDirectory();
             for await (const name of dir.keys()) {
                 if (['first.md','last.txt'].includes(name)) window.hold = name;
             }
-        }""")
+        }"""
+        )
         expect(page.locator("[data-bf=choose]")).to_be_enabled()
         page.keyboard.press("Tab")
         expect(page.locator("[data-bf=choose]")).to_be_focused()
@@ -40,10 +44,12 @@ def test_resume_refresh_reuse_and_reviewed_draft():
         page.locator("[data-bf=scan]").click()
         expect(page.locator("[data-bf=progress]")).to_contain_text("Индекс готов")
         assert page.evaluate("window.reads") == [held]
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             await write('new.txt', 'секрет');
             await (await navigator.storage.getDirectory()).removeEntry('last.txt');
-        }""")
+        }"""
+        )
         page.locator("[data-bf=scan]").click()
         expect(page.locator("[data-bf=notice]")).to_contain_text("Без изменений: 1")
         assert page.evaluate("window.reads") == [held, "new.txt"]
@@ -73,7 +79,8 @@ def test_resume_refresh_reuse_and_reviewed_draft():
         expect(page.locator("[data-bf=notice]")).to_contain_text("Папка удалена")
         expect(page.locator("[data-bf=folder]")).to_be_hidden()
         assert server.calls[-1] == "remove"
-        counts = page.evaluate("""async () => {
+        counts = page.evaluate(
+            """async () => {
             const info = (await indexedDB.databases())[0];
             const db = await new Promise(resolve => {
                 const req = indexedDB.open(info.name);
@@ -83,7 +90,8 @@ def test_resume_refresh_reuse_and_reviewed_draft():
                 const req = db.transaction(name).objectStore(name).count();
                 req.onsuccess = () => resolve(req.result);
             })));
-        }""")
+        }"""
+        )
         assert counts == [0, 0]
 
 

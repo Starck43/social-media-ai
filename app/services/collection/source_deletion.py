@@ -148,7 +148,9 @@ async def verified_source_contraction(session: AsyncSession):
     await session.execute(
         text("LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources IN ACCESS EXCLUSIVE MODE")
     )
-    if not await check_guards(session) or not await session.scalar(text("""
+    if not await check_guards(session) or not await session.scalar(
+        text(
+            """
         SELECT EXISTS (
             SELECT FROM pg_constraint
             WHERE conrelid = 't12_drill.agent_task_sources'::regclass
@@ -156,13 +158,21 @@ async def verified_source_contraction(session: AsyncSession):
               AND pg_get_expr(conbin, conrelid) = 'false'
         ) AND NOT EXISTS (SELECT FROM t12_drill.agent_task_sources)
           AND NOT EXISTS (SELECT FROM t12_drill.agent_tasks)
-    """)):
+    """
+        )
+    ):
         raise SourceDeleteScopeError()
     if verified_source_contraction in session.info:
         raise SourceDeleteScopeError()
-    tasks, links = (await session.execute(text("""
+    tasks, links = (
+        await session.execute(
+            text(
+                """
         SELECT 't12_drill.agent_tasks'::regclass::oid, 't12_drill.agent_task_sources'::regclass::oid
-    """))).one()
+    """
+            )
+        )
+    ).one()
     session.info[verified_source_contraction] = (savepoint, tasks, links)
     try:
         yield
@@ -183,11 +193,15 @@ async def _check_source_storage(session: AsyncSession, *, staged: bool = False):
     # The physical rehearsal must have witnessed the link seal before DROP.
     # The parked rehearsal instead holds the original relation through deletion.
     await session.execute(text("LOCK TABLE t12_drill.social_sources IN ACCESS SHARE MODE"))
-    if not await session.scalar(text("""
+    if not await session.scalar(
+        text(
+            """
         SELECT EXISTS (SELECT FROM pg_constraint
           WHERE conrelid = 't12_drill.social_sources'::regclass AND conname = 't101_no_owner'
             AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = '(owner_task_id IS NULL)')
-    """)):
+    """
+        )
+    ):
         raise SourceDeleteScopeError()
     proof = session.info.get(verified_source_contraction)
     if proof is not None:
@@ -204,11 +218,15 @@ async def _check_source_storage(session: AsyncSession, *, staged: bool = False):
     if not await session.scalar(text("SELECT to_regclass('t101_hold.agent_task_sources') IS NOT NULL")):
         raise SourceDeleteScopeError()
     await session.execute(text("LOCK TABLE t101_hold.agent_task_sources IN ACCESS SHARE MODE"))
-    if not await session.scalar(text("""
+    if not await session.scalar(
+        text(
+            """
         SELECT EXISTS (SELECT FROM pg_constraint
           WHERE conrelid = 't101_hold.agent_task_sources'::regclass AND conname = 't101_no_links'
             AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = 'false')
-    """)):
+    """
+        )
+    ):
         raise SourceDeleteScopeError()
     if staged:
         # An unlinked schedule can consume every active source. Keep the parked

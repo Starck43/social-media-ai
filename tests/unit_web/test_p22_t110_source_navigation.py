@@ -147,8 +147,10 @@ def test_source_prefill_wins_over_stale_wizard_and_close_keeps_filters(editor):
         page.set_default_timeout(5000)
         page.route("**/*", respond)
         page.goto(root + PARENT)
-        page.evaluate("""sessionStorage.setItem("task-wizard-draft:new",
-                JSON.stringify({task_type:"social", platforms:["telegram"], source_ids:["17"]}))""")
+        page.evaluate(
+            """sessionStorage.setItem("task-wizard-draft:new",
+                JSON.stringify({task_type:"social", platforms:["telegram"], source_ids:["17"]}))"""
+        )
         page.locator("[data-unified-task-editor]").click()
         frame = page.frame_locator("[data-unified-editor-dialog] iframe")
         expect(frame.locator("[data-task-summary]")).to_contain_text("Местные новости")

@@ -104,8 +104,10 @@ def test_login_replaces_page_before_modal(width, mode):
             if mode == "frame":
                 page.evaluate("""() => document.body.appendChild(document.createElement('iframe')).src='/web/login'""")
             elif mode == "htmx":
-                page.evaluate("""() => document.dispatchEvent(new CustomEvent('htmx:beforeOnLoad', {
-                    cancelable:true, detail:{xhr:{status:401,getResponseHeader:()=>'expired'}}}))""")
+                page.evaluate(
+                    """() => document.dispatchEvent(new CustomEvent('htmx:beforeOnLoad', {
+                    cancelable:true, detail:{xhr:{status:401,getResponseHeader:()=>'expired'}}}))"""
+                )
             else:
                 page.locator("button").click()
             page.wait_for_url(origin + "/login?next=%2Fsources", timeout=2500)

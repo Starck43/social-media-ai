@@ -205,9 +205,11 @@ async def test_migration_preserves_old_receipt_and_refuses_loss(drill, workspace
                 job_id=job.id,
             )
             await db.execute(
-                text("""INSERT INTO t12_drill.maintenance_schedules
+                text(
+                    """INSERT INTO t12_drill.maintenance_schedules
                 (tenant_id,legacy_id,name,definition_hash,enabled,next_run_at,last_run_at,last_job_id)
-                VALUES (:tenant,:task,'calendar-sync',:digest,true,:now,:now,:job)"""),
+                VALUES (:tenant,:task,'calendar-sync',:digest,true,:now,:now,:job)"""
+                ),
                 dict(tenant=tenant, task=task, digest=definition_hash("calendar-sync"), now=NOW, job=job.id),
             )
             for status, error in (("pending", None), ("running", None), ("failed", "Cancelled by operator")):

@@ -56,12 +56,14 @@ def test_drawer_centers_loader_hides_it_on_load_and_reopens(width, height, motio
         expect(skeleton).to_be_visible()
         expect(frame).to_have_attribute("aria-busy", "true")
         dialog.evaluate("el => Promise.all(el.getAnimations().map(a => a.finished))")
-        dx, dy = loader.evaluate("""el => {
+        dx, dy = loader.evaluate(
+            """el => {
                 const body = el.getBoundingClientRect();
                 const group = el.firstElementChild.getBoundingClientRect();
                 return [Math.abs(body.x + body.width / 2 - group.x - group.width / 2),
                         Math.abs(body.y + body.height / 2 - group.y - group.height / 2)];
-            }""")
+            }"""
+        )
         assert dx < 2 and dy < 2
         assert waiting
         waiting.pop(0).fulfill(content_type="text/html", body="<main id='page-content'>Task form</main>")

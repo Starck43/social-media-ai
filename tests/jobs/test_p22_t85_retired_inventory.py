@@ -49,9 +49,13 @@ async def test_retirement_report_requires_complete_guards_and_no_routine_leads()
         await db.execute(text("ALTER TABLE t12_drill.digest_runs DROP CONSTRAINT t101_no_run"))
         assert await _retired_storage_dependencies(db) == {**expected, "catalog_matches": False}
         await damage.rollback()
-        await db.execute(text("""
+        await db.execute(
+            text(
+                """
             CREATE FUNCTION t12_drill.stale_schedule_reader() RETURNS bigint LANGUAGE plpgsql AS $$
-            BEGIN RETURN (SELECT count(*) FROM t12_drill.agent_tasks); END $$"""))
+            BEGIN RETURN (SELECT count(*) FROM t12_drill.agent_tasks); END $$"""
+            )
+        )
         assert await _retired_storage_dependencies(db) == {**expected, "routine_leads": 1, "catalog_matches": False}
         await point.rollback()
     assert await storage_review() == before

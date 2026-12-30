@@ -28,7 +28,8 @@ def test_city_submission(wizard, width, theme):
         page.set_default_timeout(3000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.add_init_script("""window.fetch = async url => {
+        page.add_init_script(
+            """window.fetch = async url => {
             const q = new URL(url).searchParams.get("q");
             if (q === "ст") {
                 await new Promise(resolve => setTimeout(resolve, 500));
@@ -37,7 +38,8 @@ def test_city_submission(wizard, width, theme):
             const cities = q ? [{id:66,title:"Киров",region:"Кировская область"},
                 {id:67,title:"Киров",region:"Калужская область"}] : [{id:1,title:"Москва"}];
             return {ok:true,json:async()=>({cities})};
-        }""")
+        }"""
+        )
         page.route(
             "**/*",
             lambda r: r.fulfill(

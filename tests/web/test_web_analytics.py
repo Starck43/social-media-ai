@@ -1238,7 +1238,7 @@ async def test_summary_derived_title_is_shared_without_reanalysis_warning(client
                             }
                         }
                     }
-                }
+                },
             )
     for path in [
         f'/analytics/group?axis=sources&value={data["sources"][0]}&days=all',

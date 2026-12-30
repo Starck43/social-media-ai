@@ -13,7 +13,6 @@ from app.services.workspace.today import (
     build_today_dock_context,
     clear_today_state_for_tests,
 )
-
 from tests.unit_web.test_p20_t07_today_home import ALL_RIGHTS, FakePerms, FakeTodayRepository, _render_dashboard
 
 __source_only__ = True

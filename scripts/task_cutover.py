@@ -35,10 +35,12 @@ _INDIRECT = {
 async def _tables(db):
     tables = set(
         await db.scalars(
-            text("""
+            text(
+                """
         SELECT table_name FROM information_schema.columns
         WHERE table_schema=:schema AND column_name='tenant_id' AND table_name <> 'cutover_guard'
-    """),
+    """
+            ),
             {"schema": settings.DB_SCHEMA},
         )
     )
@@ -52,12 +54,14 @@ async def _tables(db):
 async def _verify_guards(db):
     expected = {(table, f"t12_{event}") for table in await _tables(db) for event in ("insert", "update", "delete")}
     actual = await db.execute(
-        text("""
+        text(
+            """
         SELECT c.relname, t.tgname FROM pg_trigger t
         JOIN pg_class c ON c.oid=t.tgrelid
         JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname=:schema AND t.tgenabled IN ('O','A')
-    """),
+    """
+        ),
         {"schema": settings.DB_SCHEMA},
     )
     if not expected.issubset(set(actual)):
@@ -69,7 +73,9 @@ async def install(db, tenant):
     if type(tenant) is not int or tenant <= 0:
         raise ValueError("invalid tenant")
     await db.execute(text("SET LOCAL lock_timeout = '2s'"))
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         CREATE TABLE {s}.cutover_guard (
             tenant_id integer PRIMARY KEY REFERENCES {s}.tenants(id),
             frozen boolean NOT NULL DEFAULT false,
@@ -78,10 +84,14 @@ async def install(db, tenant):
             frozen_xid xid8,
             epoch timestamptz NOT NULL DEFAULT clock_timestamp()
         )
-    """))
+    """
+        )
+    )
     await db.execute(text(f"INSERT INTO {s}.cutover_guard(tenant_id) VALUES (:tenant)"), {"tenant": tenant})
     # One current post-image, stored as ciphertext. No plaintext or historical bodies.
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         CREATE TABLE {s}.cutover_checkpoint (
             task_id integer PRIMARY KEY,
             initial_version integer NOT NULL,
@@ -90,16 +100,24 @@ async def install(db, tenant):
             description_encrypted text,
             digest bytea NOT NULL
         )
-    """))
+    """
+        )
+    )
     for name in ("cutover_guard", "cutover_checkpoint"):
         await db.execute(text(f"REVOKE ALL ON {s}.{name} FROM PUBLIC"))
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         CREATE FUNCTION {s}.cutover_hash(t {s}.tasks) RETURNS bytea
         LANGUAGE sql STABLE SET search_path = pg_catalog SET timezone = 'UTC' AS $$
             SELECT sha256(convert_to((to_jsonb(t) - 'pii_updated_at')::text, 'UTF8'))
         $$
-    """))
-    await db.execute(text(f"""
+    """
+        )
+    )
+    await db.execute(
+        text(
+            f"""
         CREATE FUNCTION {s}.lock_cutover() RETURNS boolean LANGUAGE plpgsql
         SECURITY DEFINER SET search_path = pg_catalog AS $$
         DECLARE
@@ -112,8 +130,12 @@ async def install(db, tenant):
             END IF;
             RETURN guard.pilot;
         END $$
-    """))
-    await db.execute(text(f"""
+    """
+        )
+    )
+    await db.execute(
+        text(
+            f"""
         CREATE FUNCTION {s}.check_cutover() RETURNS trigger LANGUAGE plpgsql
         SECURITY DEFINER SET search_path = pg_catalog AS $$
         BEGIN
@@ -134,7 +156,9 @@ async def install(db, tenant):
             END IF;
             RAISE EXCEPTION 'workspace fenced' USING ERRCODE = '55P03';
         END $$
-    """))
+    """
+        )
+    )
     # AFTER checks see final row images, including changes by BEFORE triggers.
     tables = await _tables(db)
     for table in sorted(tables):
@@ -149,7 +173,9 @@ async def install(db, tenant):
             )
             function = f"check_{table}"
             # PostgreSQL WHEN clauses cannot contain a subquery.
-            await db.execute(text(f"""
+            await db.execute(
+                text(
+                    f"""
                 CREATE FUNCTION {s}.{function}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
                 BEGIN
                     IF {affected} THEN
@@ -159,17 +185,23 @@ async def install(db, tenant):
                     END IF;
                     RETURN NULL;
                 END $$
-            """))
+            """
+                )
+            )
         for event, condition in (
             ("INSERT", f"NEW.{column} = {tenant}"),
             ("DELETE", f"OLD.{column} = {tenant}"),
             ("UPDATE", f"OLD.{column} = {tenant} OR NEW.{column} = {tenant}"),
         ):
             when = "" if table in _INDIRECT else f"WHEN ({condition})"
-            await db.execute(text(f"""
+            await db.execute(
+                text(
+                    f"""
                 CREATE TRIGGER t12_{event} AFTER {event} ON {s}."{table}"
                 FOR EACH ROW {when} EXECUTE FUNCTION {s}.{function}()
-            """))
+            """
+                )
+            )
     for function in ("lock_cutover", "check_cutover", *(f"check_{table}" for table in _INDIRECT)):
         await db.execute(text(f"REVOKE EXECUTE ON FUNCTION {s}.{function}() FROM PUBLIC"))
     return tables
@@ -198,11 +230,13 @@ async def transition(db, tenant, action):
     s = _schema()
     params = {"tenant": tenant}
     pilot = await db.scalar(
-        text(f"""
+        text(
+            f"""
         SELECT pilot FROM {s}.cutover_guard WHERE tenant_id=:tenant AND frozen
         AND frozen_xid <> pg_current_xact_id()
         FOR UPDATE NOWAIT
-    """),
+    """
+        ),
         params,
     )
     if pilot is None:
@@ -211,11 +245,13 @@ async def transition(db, tenant, action):
     if action not in ("pilot", "rollback", "repair", "resume"):
         raise ValueError("invalid action")
     if action != "rollback" and await db.scalar(
-        text(f"""
+        text(
+            f"""
         SELECT EXISTS (SELECT FROM {s}.jobs WHERE tenant_id=:tenant AND status NOT IN ('done','failed','cancelled'))
             OR EXISTS (SELECT FROM {s}.task_runs WHERE tenant_id=:tenant
                        AND status NOT IN ('done','failed','cancelled','skipped'))
-    """),
+    """
+        ),
         params,
     ):
         raise RuntimeError("drain jobs and task runs")
@@ -223,11 +259,13 @@ async def transition(db, tenant, action):
         if pilot:
             raise RuntimeError("already in pilot")
         await db.execute(
-            text(f"""
+            text(
+                f"""
             INSERT INTO {s}.cutover_checkpoint
             SELECT id, version, version, title_encrypted, description_encrypted, {s}.cutover_hash(t)
             FROM {s}.tasks t WHERE tenant_id=:tenant
-        """),
+        """
+            ),
             params,
         )
     elif action == "rollback":
@@ -245,33 +283,39 @@ async def transition(db, tenant, action):
             text(f"UPDATE {s}.cutover_guard SET operator_xid=pg_current_xact_id() WHERE tenant_id=:tenant"), params
         )
         await db.execute(
-            text(f"""
+            text(
+                f"""
             UPDATE {s}.tasks t SET title_encrypted=c.title_encrypted, description_encrypted=c.description_encrypted
             FROM {s}.cutover_checkpoint c WHERE t.tenant_id=:tenant AND t.id=c.task_id AND t.version=c.version
             AND (t.title_encrypted,t.description_encrypted) IS DISTINCT FROM (c.title_encrypted,c.description_encrypted)
-        """),
+        """
+            ),
             params,
         )
     if pilot or action == "pilot":
         if await db.scalar(
-            text(f"""
+            text(
+                f"""
             SELECT EXISTS (
                 SELECT FROM (SELECT id,version,title_encrypted,description_encrypted,{s}.cutover_hash(t) AS digest FROM {s}.tasks t
                     WHERE tenant_id=:tenant) t FULL JOIN {s}.cutover_checkpoint c ON c.task_id=t.id
                 WHERE (t.version,t.digest,t.title_encrypted,t.description_encrypted)
                     IS DISTINCT FROM (c.version,c.digest,c.title_encrypted,c.description_encrypted)
             )
-        """),
+        """
+            ),
             params,
         ):
             raise RuntimeError("checkpoint mismatch")
     if action == "rollback":
         await db.execute(text(f"DELETE FROM {s}.cutover_checkpoint"))
     await db.execute(
-        text(f"""
+        text(
+            f"""
         UPDATE {s}.cutover_guard SET frozen=:frozen, pilot=:pilot, operator_xid=NULL, epoch=clock_timestamp()
         WHERE tenant_id=:tenant
-    """),
+    """
+        ),
         {**params, "frozen": action == "repair", "pilot": action != "rollback"},
     )
 
@@ -298,11 +342,13 @@ async def main():
         result = (
             (
                 await db.execute(
-                    text(f"""
+                    text(
+                        f"""
             SELECT tenant_id,frozen,pilot,epoch,
                 (SELECT count(*) FROM {s}.cutover_checkpoint WHERE version<>initial_version) AS edited
             FROM {s}.cutover_guard WHERE tenant_id=:tenant
-        """),
+        """
+                    ),
                     {"tenant": tenant},
                 )
             )

@@ -18,6 +18,8 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet, InvalidToken
 
 # Reviewed encrypted-store layouts; unknown revisions must continue to fail closed.
+# Post-Initial 0001–0014 retain these credential stores. The 0005 search cursor
+# and 0006 note filename are PII envelopes, not CREDENTIALS_KEY ciphertext.
 GENERATIONS = {
     "0124": (False, False, False),
     "p12t14_accounts": (True, False, False),
@@ -78,6 +80,20 @@ GENERATIONS = {
             "0164",
             "0165",
             "baseline_0191",
+            "0001",
+            "0002",
+            "0003",
+            "0004",
+            "0005",
+            "0006",
+            "0007",
+            "0008",
+            "0009",
+            "0010",
+            "0011",
+            "0012",
+            "0013",
+            "0014",
         ),
         (True, True, True),
     ),
@@ -105,6 +121,20 @@ VERSIONED_GENERATIONS = frozenset(
         "0164",
         "0165",
         "baseline_0191",
+        "0001",
+        "0002",
+        "0003",
+        "0004",
+        "0005",
+        "0006",
+        "0007",
+        "0008",
+        "0009",
+        "0010",
+        "0011",
+        "0012",
+        "0013",
+        "0014",
     )
 )
 

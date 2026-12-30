@@ -332,14 +332,16 @@ def test_task_shared_controls_dirty_state_and_lazy_chat():
         expect(address).to_be_enabled()
         address.fill("vk.com/club123")
         expect(address).to_be_focused()
-        assert address.evaluate("""el => {
+        assert address.evaluate(
+            """el => {
             const probe = document.createElement('span');
             probe.style.color = 'var(--ui-accent)';
             el.parentNode.append(probe);
             const match = getComputedStyle(el).borderColor === getComputedStyle(probe).color;
             probe.remove();
             return match;
-        }""")
+        }"""
+        )
         page.locator("[data-source-address-row] label").click()
         expect(address).to_be_disabled()
         page.locator("[data-type-close]").first.click()

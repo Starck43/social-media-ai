@@ -59,7 +59,8 @@ class Progress:
         self.lose_start = False
         self.lease = ""
         self.conflict = False
-        self.template = environment().from_string("""
+        self.template = environment().from_string(
+            """
             <!doctype html>
             <html lang="ru"><head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -75,7 +76,8 @@ class Progress:
                 {% set confirm_css_external = true %}
                 {% include "web/_confirm.html" %}
             </body></html>
-        """)
+        """
+        )
 
     def route(self, route):
         request = route.request
@@ -163,7 +165,9 @@ def workspace():
 
 
 def open_folder(page):
-    page.evaluate("""() => {
+    page.evaluate(
+        """() => {
         window.received = [];
         BrowserFolders.open({task: 7, insert: value => { window.received.push(value); return true; }});
-    }""")
+    }"""
+    )

@@ -33,7 +33,8 @@ def historical_connection(monkeypatch):
         require_isolated_schema()
         # Use the historical column contract, independent of current application models.
         # Closing this connection rolls back all fixture rows, even on failure.
-        connection.exec_driver_sql("""
+        connection.exec_driver_sql(
+            """
             INSERT INTO historical_0160.roles (id, codename) VALUES (1, 'user');
             INSERT INTO historical_0160.users (id, username, email, hashed_password, is_active, role_id)
             VALUES (1, 'owner', 'owner@example.invalid', 'synthetic', true, 1);
@@ -45,7 +46,8 @@ def historical_connection(monkeypatch):
             ) VALUES (1, 1, 1, 'title', 'template', 'UTC', 'private', 'medium', 'todo', 'test', '[]', 'first', 0, 1);
             INSERT INTO historical_0160.task_plan_revisions (tenant_id, task_id, revision, definition_encrypted)
             VALUES (1, 1, 1, 'plan');
-            """)
+            """
+        )
         yield connection
 
 
@@ -61,14 +63,22 @@ def _snapshot(connection):
 def test_migration_refuses_populated_downgrade(historical_connection, populated):
     connection = historical_connection
     if populated == "trigger":
-        connection.execute(text("""INSERT INTO historical_0160.task_triggers (
+        connection.execute(
+            text(
+                """INSERT INTO historical_0160.task_triggers (
                        id, tenant_id, task_id, revision, principal_id, cron_expression, timezone_name, enabled, next_due_at
-                   ) VALUES (1, 1, 1, 1, 1, '* * * * *', 'UTC', true, now())"""))
+                   ) VALUES (1, 1, 1, 1, 1, '* * * * *', 'UTC', true, now())"""
+            )
+        )
     else:
-        connection.execute(text("""INSERT INTO historical_0160.task_runs (
+        connection.execute(
+            text(
+                """INSERT INTO historical_0160.task_runs (
                        id, tenant_id, task_id, revision, manual_actor_id, request_key, fingerprint, status,
                        effective_at, admitted_inputs_encrypted
-                   ) VALUES (1, 1, 1, 1, 1, 'manual', 'fingerprint', 'pending', now(), 'inputs')"""))
+                   ) VALUES (1, 1, 1, 1, 1, 'manual', 'fingerprint', 'pending', now(), 'inputs')"""
+            )
+        )
     before = _snapshot(connection)
     assert before[0] == "0160"
     assert (len(before[1]), len(before[2])) == ((1, 0) if populated == "trigger" else (0, 1))

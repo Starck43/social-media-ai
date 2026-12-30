@@ -221,7 +221,7 @@ def _input_bindings(plan, step, outputs):
         # Missing operation metadata must fail closed. None would request an
         # unrestricted connector-level lookup from resolve_task_resource.
         operation = getattr(producer, "operation", None) or ""
-        for name in (step.bindings if step.name == producer.name else producer.bindings):
+        for name in step.bindings if step.name == producer.name else producer.bindings:
             operations.setdefault(name, set()).add(operation)
         upstream.update(name for names in producer.inputs.values() for name in names if name in outputs)
     return operations

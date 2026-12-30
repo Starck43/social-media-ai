@@ -116,13 +116,15 @@ def test_device_grants_read_only_scope_revocation_and_pending_browser_prompts():
         assert other.evaluate("ref => grants.validate(ref)", b["ref"]) == b
 
         # Native picker completion after the UI/verifier scope changed cannot write a grant.
-        page.evaluate("""
+        page.evaluate(
+            """
         () => {
             window.which = 'c';
             window.holdPicker = true;
             window.pending = outcome(grants.choose());
         }
-        """)
+        """
+        )
         page.wait_for_function("() => typeof window.releasePicker === 'function'")
         assert page.evaluate("window.current = false; window.releasePicker(); window.pending") == "NotAllowedError"
         assert other.evaluate("grants.list()") == [restored, b]
@@ -141,7 +143,8 @@ def test_forget_revoked_device_grant_reclaims_capacity_without_replaying_old_ref
             tab.add_script_tag(path=LIBRARY)
             tab.evaluate(HARNESS)
         page.evaluate("makeFolders(33)")
-        rows = page.evaluate("""
+        rows = page.evaluate(
+            """
         async () => {
             const rows = [];
             for (let i = 0; i < 32; i++) {
@@ -149,7 +152,8 @@ def test_forget_revoked_device_grant_reclaims_capacity_without_replaying_old_ref
                 rows.push(await grants.choose());
             }
             return rows;
-        }""")
+        }"""
+        )
         revoked = page.evaluate("ref => grants.revoke(ref)", rows[0]["ref"])
         assert other.evaluate("grants.list()")[0] == revoked
         assert page.evaluate("window.which = '32'; outcome(grants.choose())") == "QuotaExceededError"

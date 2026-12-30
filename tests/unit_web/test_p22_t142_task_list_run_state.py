@@ -44,8 +44,10 @@ def _item(**changes) -> dict:
 
 
 def _render(item: dict) -> str:
-    return _env().get_template("web/_task_item_card.html").render(
-        item=item, csrf="csrf-token", can_assist=True, run_key="test-run"
+    return (
+        _env()
+        .get_template("web/_task_item_card.html")
+        .render(item=item, csrf="csrf-token", can_assist=True, run_key="test-run")
     )
 
 
@@ -72,9 +74,7 @@ def test_failed_last_run_marks_the_row_with_a_hover_hint():
 
 
 def test_failed_last_run_offers_a_restart_button_with_a_distinct_request_key():
-    item = _item(
-        latest_run={"run_id": 38, "status": "failed", "status_label": "Ошибка", "outcome_hint": "Причина"}
-    )
+    item = _item(latest_run={"run_id": 38, "status": "failed", "status_label": "Ошибка", "outcome_hint": "Причина"})
     html = _render(item)
     assert "data-task-restart" in html
     assert 'value="test-run-retry-1"' in html
@@ -256,12 +256,8 @@ def test_task_list_marks_overdue_open_task_and_skips_done(monkeypatch):
         values.update(changes)
         return CanonicalTaskOut(**values)
 
-    row_overdue = SimpleNamespace(
-        id=1, status="todo", due_date=date(2020, 1, 1), due_at=None, timezone="UTC"
-    )
-    row_done = SimpleNamespace(
-        id=2, status="done", due_date=date(2020, 1, 1), due_at=None, timezone="UTC"
-    )
+    row_overdue = SimpleNamespace(id=1, status="todo", due_date=date(2020, 1, 1), due_at=None, timezone="UTC")
+    row_done = SimpleNamespace(id=2, status="done", due_date=date(2020, 1, 1), due_at=None, timezone="UTC")
     session = _Session([row_overdue, row_done])
     monkeypatch.setattr(hub, "async_session_maker", lambda: session)
     monkeypatch.setattr(hub.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))

@@ -53,14 +53,22 @@ async def test_partial_admission_fence_holds_bootstrap_and_dispatch(drill, works
         task = await _seed(tenant)
         await _move(tenant, task)
         async with async_session_maker() as db, db.begin():
-            original = await db.scalar(text("""
+            original = await db.scalar(
+                text(
+                    """
                 SELECT pg_get_triggerdef(oid) FROM pg_trigger
                 WHERE tgrelid = 't12_drill.jobs'::regclass AND tgname = 'maintenance_admission_fence'
-            """))
-            await db.execute(text(f"""
+            """
+                )
+            )
+            await db.execute(
+                text(
+                    f"""
                 CREATE OR REPLACE TRIGGER maintenance_admission_fence BEFORE {event} ON t12_drill.jobs
                 FOR EACH ROW {condition} EXECUTE FUNCTION t12_drill.fence_maintenance_schedule()
-            """))
+            """
+                )
+            )
         try:
             with observed_schedule_imports() as imports:
                 stats = await tick_maintenance(tenant, NOW, ZONE)

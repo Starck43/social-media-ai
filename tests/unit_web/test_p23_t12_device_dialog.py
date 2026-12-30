@@ -44,11 +44,13 @@ def test_interrupted_read_reconnect_and_recover_scoped_bookmark(reason):
         page = context.new_page()
         page.goto(PAGE)
         page.get_by_text("Open", exact=True).click()
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             await write("a.txt","personal A");
             await write("b.txt","personal B");
             for await (const name of (await navigator.storage.getDirectory()).keys()) window.hold = name;
-        }""")
+        }"""
+        )
         page.locator("[data-bf=choose]").click()
         expect(page.locator("html")).to_have_attribute("data-held", "true")
         held = page.evaluate("window.hold")
@@ -114,12 +116,14 @@ def test_scoped_card_preserves_edits_cancel_and_grant_selection(width, theme, dr
         launcher.click()
         dialog = page.locator("#browser-folder-dialog")
         expect(dialog).to_be_visible()
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             await write('private.md', 'unique text');
             const grants = FolderDeviceGrants.forScope(1, 2);
             await grants.choose();
             window.showDirectoryPicker = () => {throw new DOMException('Cancel', 'AbortError');};
-        }""")
+        }"""
+        )
         dialog.locator("[data-bf=choose]").click()
         page.keyboard.press("Escape")
         expect(launcher).to_be_focused()
@@ -181,11 +185,13 @@ def test_offline_during_preparation_fences_late_authorization_and_lease(hold):
         )
         page.locator("[data-bf=choose]").click()
         page.wait_for_function("typeof window.proceed === 'function'")
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             window.dispatchEvent(new Event('offline'));
             window.dispatchEvent(new Event('online'));
             window.proceed();
-        }""")
+        }"""
+        )
         expect(page.locator("[data-bf=notice]")).to_contain_text("Нет связи")
         assert page.evaluate("[window.traversals, window.reads]") == [0, []]
         if hold == "permission":
@@ -204,7 +210,8 @@ def test_personal_cleanup_fences_restored_access_and_erases_only_the_local_orpha
         page = context.new_page()
         page.goto(PAGE)
         page.get_by_text("Open", exact=True).click()
-        page.evaluate("""async () => {
+        page.evaluate(
+            """async () => {
             const root = await navigator.storage.getDirectory();
             const privateRoot = await root.getDirectoryHandle("private-folder", {create:true});
             const handle = await privateRoot.getFileHandle('private.txt', {create:true});
@@ -212,7 +219,8 @@ def test_personal_cleanup_fences_restored_access_and_erases_only_the_local_orpha
             await writer.write("local document");
             await writer.close();
             window.showDirectoryPicker = async () => privateRoot;
-        }""")
+        }"""
+        )
         page.locator("[data-bf=choose]").click()
         expect(page.locator("[data-bf=progress]")).to_contain_text("Индекс готов")
         expect(page.locator("[data-bf=folder-name]")).to_have_text("private-folder")
@@ -228,7 +236,8 @@ def test_personal_cleanup_fences_restored_access_and_erases_only_the_local_orpha
             return route.fulfill(json={**viewer, "items": visible, "can_start": True})
 
         page.route("**/web/browser-folders/**", personal_status)
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             window.inspectIndex = async () => {
                 const db = await FolderDeviceGrants.open("browser-folders:11:22");
                 const count = store => new Promise(resolve => {
@@ -239,7 +248,8 @@ def test_personal_cleanup_fences_restored_access_and_erases_only_the_local_orpha
                 finally { db.close(); }
             };
             BrowserFolders.open();
-        }""")
+        }"""
+        )
         expect(page.locator("[data-bf=choose]")).to_be_enabled()
         expect(page.locator("[data-bf=folders] button")).to_have_count(0)
         assert page.evaluate("window.inspectIndex()") == [1, 1]

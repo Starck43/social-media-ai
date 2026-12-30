@@ -43,7 +43,9 @@ async def test_reply_audience_author_csrf_and_hard_delete_keep_child_ciphertext(
 
     team_path = f"{path}/{team['id']}"
     with actor(task_world, 1):
-        assert (await client.post(path, data={**csrf, "body": "foreign", "reply_to_id": private["id"]})).status_code == 404
+        assert (
+            await client.post(path, data={**csrf, "body": "foreign", "reply_to_id": private["id"]})
+        ).status_code == 404
         edit = await client.patch(team_path, data={**csrf, "body": "not the author", "edit_version": ""})
         assert edit.status_code == 404
         assert (await client.request("DELETE", team_path, data=csrf)).status_code == 404
@@ -116,14 +118,14 @@ async def test_downgraded_author_cannot_change_team_note_but_can_edit_personal(w
         personal = focused(await client.post(path, data={**csrf, "body": "personal note"}))
     async with async_session_maker() as session, session.begin():
         viewer = await session.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "viewer"))
-        await session.execute(update(TenantUser).where(TenantUser.user_id == task_world.users[1].id).values(role_id=viewer))
+        await session.execute(
+            update(TenantUser).where(TenantUser.user_id == task_world.users[1].id).values(role_id=viewer)
+        )
     with actor(task_world, 1, role="viewer"):
         team_path = f"{path}/{team['id']}"
         assert (await client.patch(team_path, data={**csrf, "body": "denied", "edit_version": ""})).status_code == 404
         assert (await client.request("DELETE", team_path, data=csrf)).status_code == 404
         current = focused(
-            await client.patch(
-                f"{path}/{personal['id']}", data={**csrf, "body": "own updated", "edit_version": ""}
-            )
+            await client.patch(f"{path}/{personal['id']}", data={**csrf, "body": "own updated", "edit_version": ""})
         )
         assert current["body"] == "own updated"

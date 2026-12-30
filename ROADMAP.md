@@ -49,8 +49,6 @@ No open items.
 
 ### Priority P2
 
-- [P23-T17](docs/tasks/p23-t17.md) Local Google OAuth and cloud folder selection — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C2`
-
 
 ### Priority P3
 

@@ -1,6 +1,6 @@
 {# Use the same pinned browser libraries on the app and signed-in invitation pages. #}
 {% macro tailwind() -%}
-<script src="https://cdn.tailwindcss.com/3.4.17"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K" crossorigin="anonymous"></script>
+<script src="{{ static_v('js/tailwindcss-3.4.17.js') }}"{% if shell_nonce|default(false) %} nonce="{{ shell_nonce }}"{% endif %} integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K"></script>
 {%- endmacro %}
 
 {% macro widgets() -%}

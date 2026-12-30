@@ -78,11 +78,16 @@ async def test_signed_in_invite_uses_the_pinned_shell_libraries(workspace):
         policy = page.headers["content-security-policy"]
         soup = BeautifulSoup(page.text, "html.parser")
         assert soup.select_one('form[action="/web/invite"]')
-        scripts = [tag for tag in soup.select("script") if page.url.join(tag.get("src", "")).host != page.url.host]
-        assert len(scripts) == 3
-        for tag in scripts:
+        external = [tag for tag in soup.select("script[src]") if page.url.join(tag["src"]).host != page.url.host]
+        assert len(external) == 2
+        for tag in external:
             assert tag["integrity"].startswith("sha384-") and tag["crossorigin"] == "anonymous"
             assert f"'nonce-{tag['nonce']}'" in policy
+        local_tailwind = [tag for tag in soup.select("script[src]") if "tailwindcss-3.4.17.js" in tag["src"]]
+        assert len(local_tailwind) == 1
+        assert page.url.join(local_tailwind[0]["src"]).host == page.url.host
+        assert local_tailwind[0]["integrity"].startswith("sha384-")
+        assert f"'nonce-{local_tailwind[0]['nonce']}'" in policy
         config = next(tag for tag in soup.select("script:not([src])") if "tailwind.config" in tag.text)
         assert f"'nonce-{config['nonce']}'" in policy
 

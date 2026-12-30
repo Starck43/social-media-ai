@@ -109,6 +109,8 @@ def test_get_never_exchanges_or_writes_and_valid_post_is_single_use(flow, capsys
     assert "303 See Other" in callback
     assert "Location: /confirm" in callback and "one-time-code" not in callback
     page = browser("/confirm", Cookie="p23_browser=browser-cookie")
+    assert "Referrer-Policy: no-referrer" in callback
+    assert "Referrer-Policy: same-origin" in page
     assert "200 OK" in page
     for text in ("по всему Диску", "/AI Assistant", "пустой папке", 'method="post"', "Разрешить запись"):
         assert text in page

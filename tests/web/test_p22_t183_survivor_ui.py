@@ -139,3 +139,19 @@ async def test_same_names_show_exact_roles_in_both_views(web, width, theme):
                 await page.locator("[data-confirm-cancel]").click()
         assert set(methods) <= {"GET", "POST"}
         await browser.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_reconciliation_navigation_without_proposals(web, monkeypatch, allowed):
+    monkeypatch.setattr(contacts, "review_context", AsyncMock(return_value={}))
+
+    def require(action):
+        if not allowed:
+            raise PermissionError
+
+    monkeypatch.setattr(contacts, "require_contact_permission", require)
+    async with AsyncClient(transport=ASGITransport(app=web), base_url="http://fixture.test") as client:
+        response = await client.get("/web/contacts")
+        assert response.status_code == 200
+        assert ('href="/web/contacts/merge"' in response.text) is allowed

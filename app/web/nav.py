@@ -203,8 +203,10 @@ def section_of(path: str) -> NavItem | None:
         return PLANNER_SECTION
     # The task list uses its pinned navigation entry below. Keep the existing
     # subpage gates separate from the list, including old edit bookmarks.
-    if path.startswith("/web/tasks/") and path.removeprefix("/web/tasks/").isdecimal():
-        return PLANNER_SECTION
+    if path.startswith("/web/tasks/"):
+        task_id, separator, subpage = path.removeprefix("/web/tasks/").partition("/")
+        if task_id.isdecimal() and (not separator or subpage == "process"):
+            return PLANNER_SECTION
     if path.startswith("/web/tasks/") and path != "/web/tasks/":
         return NavItem("agent_tasks", "/web/tasks", "Поручения агенту", required_permission="scheduling.task.view")
     # `/knowledge/files` nests under `/knowledge`, so the deepest match

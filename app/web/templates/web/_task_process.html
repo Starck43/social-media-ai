@@ -1,0 +1,136 @@
+{% from "web/_ui_components.html" import status_chip %}
+{% set embedded = '&embedded=1' if embedded_editor else '' %}
+{% if not editing|default(false) %}
+{% if unavailable|default(false) %}
+<p class="task-editor-meta">Связанные задачи недоступны.</p>
+{% elif too_large|default(false) %}
+<p class="task-editor-meta">Слишком много связанных задач или условий для просмотра всей схемы.</p>
+{% elif tasks|length == 1 and not reports[task_id].requirements %}
+<p class="task-editor-meta">У этой задачи пока нет доступных связей.</p>
+{% else %}
+<ol class="task-process" aria-label="Этапы выполнения">
+    {% for stage in stages %}
+    <li>
+        <h3 class="task-drawer-section-label" id="process-stage-{{ loop.index }}">
+            Этап {{ loop.index }}{% if stage|length > 1 %} · Параллельно{% endif %}
+        </h3>
+        <ul class="task-process-branches" aria-labelledby="process-stage-{{ loop.index }}">
+            {% for node in stage %}
+            <li class="ui-card ui-surface-subtle" data-process-node="{{ node }}">
+                {% if node == task_id %}{{ status_chip("Текущая задача", tone="accent") }}{% endif %}
+                <a href="/web/tasks/{{ node }}?tab=manage{% if embedded_editor %}&amp;embedded=1{% endif %}"
+                   data-process-link {% if node == task_id %}aria-current="page"{% endif %}>№{{ node }} · {{ tasks[node].title }}</a>
+                {% for edge in reports[node].requirements %}
+                <div class="task-process-requirement">
+                <p class="task-editor-meta">
+                    {% if edge.predecessor_id %}
+                    {{ conditions[edge.requires] }} · №{{ edge.predecessor_id }} {{ tasks[edge.predecessor_id].title }}
+                    {% else %}
+                    Предыдущая задача недоступна
+                    {% endif %}
+                </p>
+                {% if edge.predecessor_id %}
+                    {% set state = requirement_states[edge.state] %}
+                    {% if tasks[edge.predecessor_id].status == "cancelled" %}
+                    {{ status_chip('Предыдущая задача отменена', tone='warning') }}
+                    {% else %}
+                    {{ status_chip(state[0], tone=state[1]) }}
+                    {% endif %}
+                    {% if (node, edge.predecessor_id) in decision_links %}
+                    <a class="ui-button ui-button-quiet" href="/web/tasks/{{ edge.predecessor_id }}?tab=manage{{ embedded }}#task-decisions-card"
+                       data-process-decision>Перейти к решению</a>
+                    {% elif edge.resolved and result_links.get((edge.predecessor_id, edge.resolved.run_id)) %}
+                    <a class="ui-button ui-button-quiet" href="/web/tasks/{{ edge.predecessor_id }}/results?run_id={{ edge.resolved.run_id }}"
+                       data-process-result>Результаты запуска №{{ edge.resolved.run_id }}</a>
+                    {% endif %}
+                {% endif %}
+                </div>
+                {% endfor %}
+                {% set runtime = activations.get(node) %}
+                {% if runtime %}
+                <div class="task-process-runtime">
+                    <p class="task-editor-meta" data-process-status>{{ activation_reason(runtime.reason) }}</p>
+                    {% if runtime.operations %}
+                    <a class="ui-button ui-button-soft" href="/web/tasks/{{ node }}?tab=manage{{ embedded }}#activation-heading" data-process-activation>
+                        {% if 'retry' in runtime.operations %}К возобновлению{% elif 'activate' in runtime.operations %}К подтверждению запуска{% else %}Управление ожиданием{% endif %}
+                    </a>
+                    {% endif %}
+                    {% if runtime.reason in ('failed', 'unknown') %}
+                    <a class="ui-button ui-button-quiet" href="/web/tasks/{{ node }}?tab=manage{{ embedded }}#task-management-runs">История запусков</a>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </li>
+    {% endfor %}
+</ol>
+{% endif %}
+<button type="button" class="ui-button ui-button-quiet" data-process-view>Обновить состояние</button>
+{% endif %}
+{% if can_edit_process|default(false) %}
+<div class="task-process-controls">
+    {% if editing|default(false) %}
+    {% from "web/_pickers.html" import popover_select, work_picker %}
+    {% macro base_fields() %}
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="expected_version" value="{{ tasks[task_id].version }}">
+    {% endmacro %}
+    <h3 class="task-drawer-section-label" tabindex="-1" data-process-heading>Условия для задачи №{{ task_id }}</h3>
+    <p class="task-editor-meta">Сохраняйте каждую связь отдельно. Для запуска потребуется отдельное подтверждение.</p>
+    {% for edge in reports[task_id].requirements if edge.predecessor_id in editable_edges %}
+    {% set previous = tasks[edge.predecessor_id] %}
+    {% set options = [] %}
+    {% for key in editable_edges[previous.id] %}{% set _ = options.append((key, conditions[key])) %}{% endfor %}
+    <form method="post" action="/web/tasks/{{ task_id }}/process" data-process-change
+          aria-label="Связь с задачей №{{ previous.id }}">
+        {{ base_fields() }}
+        <input type="hidden" name="predecessor" value="{{ previous.id }}:{{ previous.version }}">
+        <strong>№{{ previous.id }} · {{ previous.title }}</strong>
+        {% if options|length > 1 %}
+        {{ work_picker('requires', 'edge-' ~ previous.id, options, edge.requires, 'Условие для задачи №' ~ previous.id) }}
+        {% if options|length == 2 %}<p class="task-editor-meta">Привязанное решение сохранится.</p>{% endif %}
+        {% else %}
+        <input type="hidden" name="requires" value="{{ edge.requires }}">
+        <p class="task-editor-meta">{{ conditions[edge.requires] }} · Закреплён конкретный результат.</p>
+        {% endif %}
+        <div class="task-editor-actions">
+            {% if options|length > 1 %}
+            <button type="submit" class="ui-button ui-button-soft" name="operation" value="edit">Сохранить условие</button>
+            {% endif %}
+            <button type="submit" class="ui-button ui-button-danger-quiet" name="operation" value="remove"
+                    data-confirm-title="Удалить связь с задачей №{{ previous.id }}?"
+                    data-confirm="Задача №{{ task_id }} больше не будет ждать это условие. Обе задачи и их результаты сохранятся."
+                    data-confirm-label="Удалить связь">Удалить связь</button>
+        </div>
+    </form>
+    {% endfor %}
+    {% if masked %}
+    <p class="task-editor-meta">Добавление связей недоступно, пока часть условий скрыта.</p>
+    {% elif full %}
+    <p class="task-editor-meta">Достигнут лимит условий. Сначала удалите ненужную связь.</p>
+    {% elif choices %}
+    <form method="post" action="/web/tasks/{{ task_id }}/process" data-process-change aria-label="Новая связь">
+        {{ base_fields() }}
+        <strong>Предыдущая задача</strong>
+        {{ popover_select('predecessor', 'process-predecessor', choices, placeholder='Выберите задачу',
+                          allow_empty=false, label='Предыдущая задача', work=true, searchable=true) }}
+        {{ work_picker('requires', 'process-condition', conditions.items(), 'success', 'Условие новой связи') }}
+        <button type="submit" class="ui-button ui-button-soft" name="operation" value="add" disabled>Добавить связь</button>
+    </form>
+    {% else %}
+    <p class="task-editor-meta">На этой странице нет других доступных задач.</p>
+    {% endif %}
+    <div class="task-editor-actions">
+        {% if next_page %}<button type="button" class="ui-button" data-process-edit="{{ next_page }}">Следующие задачи</button>{% endif %}
+        {% if before %}<button type="button" class="ui-button" data-process-edit>К началу списка</button>{% endif %}
+        <button type="button" class="ui-button ui-button-quiet" data-process-view>К схеме</button>
+    </div>
+    <p role="alert" tabindex="-1" data-process-error hidden></p>
+    <button type="button" class="ui-button" data-process-edit hidden>Обновить схему</button>
+    {% else %}
+    <button type="button" class="ui-button" data-process-edit>Изменить связи</button>
+    {% endif %}
+</div>
+{% endif %}

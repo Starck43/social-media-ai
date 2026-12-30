@@ -7,10 +7,12 @@ import hmac
 import json
 from datetime import datetime
 from email.utils import getaddresses
+from itertools import batched, groupby
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import and_, case, func, or_, select, tuple_
+from sqlalchemy.orm import load_only
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -137,13 +139,35 @@ async def _linked(session, tenant, rows):
     if not keys:
         return []
     i = ContactIdentity
+    # A manually entered address is independent of an account-bound peer.
+    # Unknown provenance, verified and provider-derived identities still veto.
+    manual = (
+        select(Contact.id)
+        .where(
+            Contact.tenant_id == tenant,
+            Contact.id == i.contact_id,
+            Contact.merged_into_id.is_(None),
+            workspace_contact_predicate(),
+        )
+        .correlate(i)
+        .exists()
+    )
     identities = (
         await session.execute(
             select(i.connection_id, i.kind, i.blind_index, i.contact_id).where(
                 i.tenant_id == tenant,
                 or_(
                     tuple_(i.connection_id, i.kind, i.blind_index).in_(list(keys)),
-                    and_(i.connection_id.is_(None), tuple_(i.kind, i.blind_index).in_([(k, v) for _, k, v in keys])),
+                    and_(
+                        i.connection_id.is_(None),
+                        tuple_(i.kind, i.blind_index).in_([(k, v) for _, k, v in keys]),
+                        or_(
+                            i.kind.not_in(("email", "phone")),
+                            i.verified.is_not(False),
+                            i.source_native_id_encrypted.is_not(None),
+                            ~manual,
+                        ),
+                    ),
                 ),
             )
         )
@@ -199,9 +223,11 @@ def _directory_anchor(scope, cursor):
         raise ValueError("invalid_cursor")
     try:
         anchor = json.loads(_codec(scope).decrypt(cursor.encode(), ttl=86400))
-        if type(anchor) is not int or anchor <= 0:
-            raise ValueError("invalid_cursor")
-        return anchor
+        if type(anchor) is int and anchor > 0:
+            return anchor
+        if isinstance(anchor, list) and len(anchor) == 2 and all(type(x) is int and x > 0 for x in anchor):
+            return tuple(anchor)
+        raise ValueError("invalid_cursor")
     except (InvalidToken, TypeError, ValueError):
         raise ValueError("invalid_cursor") from None
 
@@ -215,6 +241,58 @@ def _peer_label(msg):
     return "Telegram · " + msg.original_id.partition(":")[0]
 
 
+async def _personal_witnesses(session, tenant, base, batch):
+    """Find the newest admitted message per contact, continuing past filtered windows."""
+    m = UnifiedMessage
+    matches = {}
+    before = {}
+    pending = batch
+    window = 100
+    # Bound work under the membership locks. The directory cursor resumes the
+    # first unresolved contact before exposing any lower-ranked matches.
+    for _ in range(2):
+        remaining = base.where(m.contact_id.in_(pending))
+        if before:
+            remaining = remaining.where(m.id < case(before, value=m.contact_id))
+        ranked = remaining.with_only_columns(
+            m.id,
+            func.row_number().over(partition_by=m.contact_id, order_by=m.id.desc()).label("witness_rank"),
+            maintain_column_froms=True,
+        ).subquery()
+        candidates = (
+            base.join(ranked, ranked.c.id == m.id)
+            .where(ranked.c.witness_rank <= window)
+            .order_by(m.contact_id.desc(), m.id.desc())
+            .options(
+                load_only(
+                    m.id, m.contact_id, m.channel, m.direction, m.sender_encrypted, m.recipient_encrypted, m.original_id
+                ),
+                load_only(MessageThread.thread_key, MessageThread.participants_encrypted),
+            )
+        )
+        rows = (await session.execute(candidates)).all()
+        for msg, _, account in await _linked(session, tenant, rows):
+            matches.setdefault(msg.contact_id, (msg, account))
+
+        # Only a full, unresolved window can have older evidence. Each contact
+        # advances independently because message IDs from different peers interleave.
+        before = {}
+        for cid, group in groupby(rows, key=lambda row: row[0].contact_id):
+            if cid not in matches:
+                messages = list(group)
+                if len(messages) == window:
+                    before[cid] = messages[-1][0].id
+        if not before:
+            break
+        pending = tuple(before)
+    return matches, before
+
+
+def _start_cursor(tenant, actor, contact_id, message_id):
+    scope = ("personal-contact-start-v1", tenant, actor, contact_id)
+    return "w." + _directory_cursor(scope, message_id)
+
+
 async def personal_contact_page(session, *, limit=50, cursor=None):
     tenant, actor = await _actor(session)
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -223,10 +301,12 @@ async def personal_contact_page(session, *, limit=50, cursor=None):
     anchor = _directory_anchor(scope, cursor) if cursor is not None else None
     m = UnifiedMessage
     base = _candidates(tenant, actor)
-    if anchor is not None:
+    resume_id = None
+    if isinstance(anchor, tuple):
+        resume_id, mid = anchor
+        base = base.where(or_(m.contact_id < resume_id, and_(m.contact_id == resume_id, m.id < mid)))
+    elif anchor is not None:
         base = base.where(m.contact_id < anchor)
-    # Scan bounded distinct contacts, then at most the same 100 recent candidates
-    # used by contact_page for each. The exact identity check is batched in _linked.
     window = min(100, max(32, 2 * limit))
     ids_stmt = (
         base.with_only_columns(m.contact_id, maintain_column_froms=True)
@@ -239,43 +319,46 @@ async def personal_contact_page(session, *, limit=50, cursor=None):
     if not selected:
         return {"items": [], "next_cursor": None}
 
-    ranked = (
-        base.where(m.contact_id.in_(selected))
-        .with_only_columns(
-            m.id,
-            func.row_number().over(partition_by=m.contact_id, order_by=m.id.desc()).label("witness_rank"),
-            maintain_column_froms=True,
-        )
-        .subquery()
-    )
-    candidates = (
-        base.join(ranked, ranked.c.id == m.id)
-        .where(ranked.c.witness_rank <= 100)
-        .order_by(m.contact_id.desc(), m.id.desc())
-    )
-    rows = await _linked(session, tenant, (await session.execute(candidates)).all())
     by_contact = {}
-    for msg, _, account in rows:
-        by_contact.setdefault(
-            msg.contact_id,
-            {
-                "id": msg.contact_id,
+    boundary = None
+    # At most 1,000 peers per identity lookup. Five binds per peer stay below
+    # asyncpg's 32,767-argument limit even if every candidate has a distinct key.
+    for batch in batched(selected, 10):
+        matches, unresolved = await _personal_witnesses(session, tenant, base, batch)
+        # Preserve directory order even when a higher ID required a deeper scan.
+        for cid in batch:
+            if cid in unresolved:
+                boundary = (cid, unresolved[cid])
+                break
+            if cid not in matches:
+                continue
+            msg, account = matches[cid]
+            by_contact[cid] = {
+                "id": cid,
                 "display_name": _peer_label(msg),
                 "channel": msg.channel,
                 "account_label": account.label,
-            },
-        )
+            }
+            if cid == resume_id:
+                by_contact[cid]["timeline_cursor"] = _start_cursor(tenant, actor, cid, msg.id)
+        if boundary is not None or len(by_contact) > limit:
+            break
     items = list(by_contact.values())[:limit]
     if len(by_contact) > limit:
         boundary = items[-1]["id"]
-    elif len(candidate_ids) > window:
+    elif boundary is None and len(candidate_ids) > window:
         boundary = selected[-1]
-    else:
-        boundary = None
     return {
         "items": items,
         "next_cursor": _directory_cursor(scope, boundary) if boundary is not None else None,
     }
+
+
+def timeline_start(cursor):
+    """Preserve a directory locator when changing channels on an authorized page."""
+    if isinstance(cursor, str) and len(cursor) <= 512 and cursor.startswith("w."):
+        return "w." + cursor[2:].partition(".")[0]
+    return None
 
 
 async def contact_page(session, contact_id, *, channel=None, limit=50, before_id=None, cursor=None):
@@ -286,7 +369,7 @@ async def contact_page(session, contact_id, *, channel=None, limit=50, before_id
         raise ValueError("invalid_page")
     contact = (
         await session.execute(
-            select(Contact).where(
+            select(Contact.id).where(
                 Contact.tenant_id == tenant, Contact.id == contact_id, Contact.merged_into_id.is_(None)
             )
         )
@@ -298,31 +381,47 @@ async def contact_page(session, contact_id, *, channel=None, limit=50, before_id
     shared = await session.scalar(
         select(Contact.id).where(Contact.id == contact_id, Contact.tenant_id == tenant, workspace_contact_predicate())
     )
-    if shared is None:
-        admitted = (
-            _candidates(tenant, actor)
-            .where(UnifiedMessage.contact_id == contact_id)
-            .order_by(UnifiedMessage.id.desc())
-            .limit(100)
-        )
-        if not await _linked(session, tenant, (await session.execute(admitted)).all()):
-            raise ContactUnavailable("Contact unavailable")
-
+    base = _candidates(tenant, actor)
     scope = tenant, actor, contact_id, channel
     m = UnifiedMessage
-    query = _candidates(tenant, actor).where(m.contact_id == contact_id)
+    query = base.where(m.contact_id == contact_id)
+
+    # A deep directory result carries a scoped locator, never an access grant.
+    # Recheck its message against current account, binding and peer evidence.
+    start = None
+    page_cursor = cursor
+    if locator := timeline_start(cursor):
+        try:
+            witness = _directory_anchor(("personal-contact-start-v1", tenant, actor, contact_id), locator[2:])
+        except ValueError:
+            # Keep a guessed private ID indistinguishable from a missing contact.
+            witness = None
+        if type(witness) is int:
+            ref = (await session.execute(query.where(m.id == witness))).all()
+            if not await _linked(session, tenant, ref):
+                raise ContactUnavailable("Contact unavailable")
+            start = locator
+            page_cursor = cursor[len(start) + 1 :] if cursor != start else None
+            scope = (*scope, witness)
+
     if channel is not None:
         query = query.where(m.channel == channel)
     anchor = None
-    if before_id is not None:
-        if type(before_id) is not int or before_id <= 0 or cursor is not None:
-            raise ValueError("invalid_cursor")
+    if type(before_id) is int and 0 < before_id <= 2**31 - 1 and cursor is None:
         ref = (await session.execute(query.where(m.id == before_id))).all()
-        if not await _linked(session, tenant, ref):
-            raise ValueError("invalid_cursor")
-        anchor = ref[0][0].sent_at, before_id
-    elif cursor is not None:
-        anchor = unpack_cursor(scope, cursor)
+        if await _linked(session, tenant, ref):
+            anchor = ref[0][0].sent_at, before_id
+            if shared is None:
+                start = _start_cursor(tenant, actor, contact_id, before_id)
+                scope = (*scope, before_id)
+    if shared is None and start is None:
+        matches, _ = await _personal_witnesses(session, tenant, base, (contact_id,))
+        if not matches:
+            raise ContactUnavailable("Contact unavailable")
+    if before_id is not None and anchor is None:
+        raise ValueError("invalid_cursor")
+    if page_cursor is not None:
+        anchor = unpack_cursor(scope, page_cursor)
     if anchor:
         query = query.where(tuple_(m.sent_at, m.id) < anchor)
 
@@ -337,11 +436,16 @@ async def contact_page(session, contact_id, *, channel=None, limit=50, before_id
         boundary = visible[-1][0]
     elif len(rows) > window:
         boundary = rows[window - 1][0]
+    next_cursor = None
+    if boundary is not None:
+        next_cursor = pack_cursor(scope, (boundary.sent_at, boundary.id))
+        if start:
+            next_cursor = f"{start}.{next_cursor}"
     return {
         "contact_id": contact_id,
         "items": [_project(msg, account) for msg, _, account in reversed(visible)],
         "next_before_id": visible[-1][0].id if visible and boundary is not None else None,
-        "next_cursor": pack_cursor(scope, (boundary.sent_at, boundary.id)) if boundary is not None else None,
+        "next_cursor": next_cursor,
         # No global counts: they would disclose invisible connections and coverage outside the page.
         "coverage": "partial",
     }

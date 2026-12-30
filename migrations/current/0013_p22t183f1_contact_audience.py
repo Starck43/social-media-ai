@@ -5,8 +5,8 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "i_p22t183f1_contact_audience"
-down_revision = "i_p22t183_contact_decisions"
+revision = "0013"
+down_revision = "0012"
 branch_labels = None
 depends_on = None
 

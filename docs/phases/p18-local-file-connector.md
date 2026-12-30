@@ -26,7 +26,10 @@ Desktop pairing, unattended schedules, OCR and platform checks remain separate.
 ## Baseline: done and arriving
 
 - In `dev`: `LOCAL_GATEWAY` descriptor (certificate fingerprint), `local_only`/`company`/`cloud` boundaries with chat refusal for local-only content (P12-T11), local-connector constraints in [PRODUCT_PLAN](../product/PRODUCT_PLAN.md#extension-contracts).
-- Arriving via open PRs: P12-T12 file workspace — private catalog, scans/traversal, bounded text read, line evidence, private storage, admission contract ([PR #327](https://github.com/Starck43/social-media-ai/pull/327)); [P12-T13 contract review (accepted)](../audit/p12/p12-t13.md); P8-T34 Yandex Disk read-only pilot. Folder policies: P12-T15 (TODO).
+- Accepted inputs: [P12-T12 file-workspace increment](../audit/p12/p12-t12-increment.md)
+  (private catalog, bounded reads and evidence), [P12-T13 contract review](../audit/p12/p12-t13.md),
+  [P8-T34 metadata pilot](../audit/p8/p8-t34.md), and [P12-T15 read-only folder policy](../audit/p12/p12-t15.md).
+  This does not certify native activation, live provider access or file writes.
 
 ## Adapted requirements
 

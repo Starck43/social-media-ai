@@ -243,7 +243,7 @@ def test_template_escapes_inert_text_and_has_no_implicit_consent_or_scripts():
     rendered = env.get_template("web/file_workspace.html").render(
         file={"id": 4, "name": "<img src=x>"},
         connection_id=3,
-        action_url="/knowledge/files/4/workspace?connection_id=3",
+        action_url="/web/knowledge/files/4/workspace",
         file_csrf="a" * 64,
         consent={"processing": False, "retention": False},
         records=[],
@@ -368,12 +368,14 @@ def test_private_routes_are_post_csrf_scoped_and_recheck_consent():
         CREDENTIALS_KEY="not-used",
     )
     consent = {"processing": True, "retention": True, "revision": "rev1"}
+    record = {"id": "a" * 32, "captured_at": "2026-01-01", "expires_at": "2026-01-02"}
+    payload = {"binding": {"consent_revision": "rev1"}, "excerpts": [], "candidates": []}
     manager = SimpleNamespace(
         consent_state=AsyncMock(side_effect=lambda **k: dict(consent)),
-        list_results=AsyncMock(return_value=[]),
+        list_results=AsyncMock(return_value=[record]),
         set_consent=AsyncMock(),
         forget_object=AsyncMock(),
-        get=AsyncMock(),
+        get=AsyncMock(return_value=SimpleNamespace(payload=json.dumps(payload))),
     )
     catalog = SimpleNamespace(detail=AsyncMock(return_value={"id": 4, "name": "test.txt", "kind": "file"}))
     preview = SimpleNamespace(
@@ -415,7 +417,7 @@ def test_private_routes_are_post_csrf_scoped_and_recheck_consent():
     mod._manager = lambda: manager
     mod._content = lambda: content
     app = FastAPI()
-    app.include_router(mod.router, prefix="/app")
+    app.include_router(mod.router, prefix="/web")
     app.add_middleware(SessionMiddleware, secret_key="synthetic-session-key", https_only=True)
 
     @app.middleware("http")
@@ -426,25 +428,38 @@ def test_private_routes_are_post_csrf_scoped_and_recheck_consent():
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test.local") as c:
-            url = "/knowledge/files/4/workspace?connection_id=3"
+            url = "/web/knowledge/files/4/workspace?connection_id=3"
             page = await c.get(url)
             assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
             assert "default-src 'none'" in page.headers["content-security-policy"]
             assert content.original.await_count == content.preview.await_count == 0
             token = re.search(r'name="_csrf" value="([a-f0-9]+)"', page.text).group(1)
-            bad = await c.post(url.replace("/workspace?", "/workspace/original?"), data={"_csrf": "bad"})
+            actions = re.findall(r'<form action="([^"]+)" method="post"', page.text)
+            operations = ("original", "consent", "preview", "result", "forget")
+            assert actions == [f"/web/knowledge/files/4/workspace/{op}?connection_id=3" for op in operations]
+            original_url, consent_url, preview_url, result_url, forget_url = actions
+            bad = await c.post(original_url, data={"_csrf": "bad"})
             assert bad.status_code == 403 and content.original.await_count == 0
-            ok = await c.post(url.replace("/workspace?", "/workspace/original?"), data={"_csrf": token})
+            ok = await c.post(original_url, data={"_csrf": token})
             assert ok.status_code == 200 and ok.content == b"hi" and "attachment" in ok.headers["content-disposition"]
             assert "sandbox" in ok.headers["content-security-policy"]
-            result = await c.post(
-                url.replace("/workspace?", "/workspace/preview?"), data={"_csrf": token, "start": "1", "end": "1"}
-            )
+            content.original.assert_awaited_once_with(**SCOPE)
+            result = await c.post(preview_url, data={"_csrf": token, "start": "1", "end": "1"})
             assert result.status_code == 200 and "quote" in result.text
-            consent["revision"] = "rev2"
-            result = await c.post(
-                url.replace("/workspace?", "/workspace/preview?"), data={"_csrf": token, "start": "1", "end": "1"}
+            content.preview.assert_awaited_once_with(**SCOPE, start=1, end=1)
+            saved = await c.post(result_url, data={"_csrf": token, "result_id": record["id"]})
+            assert saved.status_code == 200
+            manager.get.assert_awaited_once_with(**SCOPE, result_id=record["id"])
+            forgotten = await c.post(forget_url, data={"_csrf": token, "confirm": "forget"})
+            assert forgotten.status_code == 303 and forgotten.headers["location"] == url
+            manager.forget_object.assert_awaited_once_with(**SCOPE)
+            changed = await c.post(consent_url, data={"_csrf": token, "processing": "1", "retention": "0"})
+            assert changed.status_code == 303 and changed.headers["location"] == url
+            manager.set_consent.assert_awaited_once_with(
+                tenant_id=1, actor_id=2, connection_id=3, processing=True, retention=False, policy_revision="p"
             )
+            consent["revision"] = "rev2"
+            result = await c.post(preview_url, data={"_csrf": token, "start": "1", "end": "1"})
             assert result.status_code == 404 and "quote" not in result.text
             assert (await c.get(url + "&connection_id=3")).status_code == 404
             assert (await c.get(url + "&path=secret")).status_code == 404

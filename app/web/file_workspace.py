@@ -65,8 +65,12 @@ def _content():
     return FileContentService(FileContentManager(enabled=True))
 
 
+def _workspace_path(args):
+    return f'/web/knowledge/files/{args["object_id"]}/workspace'
+
+
 def _url(args):
-    return f'/knowledge/files/{args["object_id"]}/workspace?' + urlencode({"connection_id": args["connection_id"]})
+    return _workspace_path(args) + "?" + urlencode({"connection_id": args["connection_id"]})
 
 
 def _mount_args(args):
@@ -97,7 +101,7 @@ async def _page(request, args, *, preview=None, result=None, message=None):
         "web/file_workspace.html",
         file=item,
         connection_id=args["connection_id"],
-        action_url=_url(args),
+        action_url=_workspace_path(args),
         file_csrf=_token(request, args),
         consent=consent,
         records=records,

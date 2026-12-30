@@ -386,6 +386,7 @@ async def test_personal_directory_and_timeline_resume_after_group_mail(workspace
                     ),
                 )
                 assert group.created and group.contact_id == peer["id"] and group.thread.contact_id == peer["id"]
+            group_thread_id = group.thread.id
 
         async with async_session_maker() as session:
             # The newest contact is resolved after the older contact in the same batch.
@@ -399,3 +400,60 @@ async def test_personal_directory_and_timeline_resume_after_group_mail(workspace
             assert filtered["items"] == [] and filtered["next_cursor"]
             older = await list_contact_messages(session, peer["id"], cursor=filtered["next_cursor"])
             assert older["items"] == original["items"] and older["next_cursor"] is None
+
+        # A much deeper history must resume across requests, without exposing any
+        # ambiguous contact ID or requiring a full scan for every timeline page.
+        from app.models.communications.message import UnifiedMessage
+
+        async with async_session_maker.begin() as session:
+            for uid in range(201, 1101):
+                instant = datetime(2026, 1, 2, tzinfo=timezone.utc) + timedelta(seconds=uid)
+                session.add(
+                    UnifiedMessage(
+                        tenant_id=workspace.tenants[0].id,
+                        contact_id=peer["id"],
+                        connection_id=fixture.mail,
+                        thread_id=group_thread_id,
+                        channel="email",
+                        original_id=f"INBOX:3:{uid}",
+                        direction="inbound",
+                        sender_encrypted="b@example.org",
+                        recipient_encrypted="team@example.org",
+                        sent_at=instant,
+                        received_at=instant,
+                    )
+                )
+
+        cursor = None
+        for _ in range(5):
+            async with async_session_maker() as session:
+                partial = await personal_contact_page(session, limit=1, cursor=cursor)
+                assert partial["items"] == [] and partial["next_cursor"]
+                cursor = partial["next_cursor"]
+        async with async_session_maker() as session:
+            resumed = await personal_contact_page(session, limit=1, cursor=cursor)
+            (item,) = resumed["items"]
+            assert item["id"] == peer["id"] and item["display_name"] == peer["display_name"]
+            following = await personal_contact_page(session, limit=1, cursor=resumed["next_cursor"])
+            assert [row["id"] for row in following["items"]] == [fixture.contact]
+            start = item["timeline_cursor"]
+            assert (await list_contact_messages(session, peer["id"], channel="telegram", cursor=start))["items"] == []
+            with pytest.raises(ValueError):
+                await list_contact_messages(session, fixture.contact, cursor=start)
+
+        cursor = start
+        for _ in range(5):
+            async with async_session_maker() as session:
+                page = await list_contact_messages(session, peer["id"], limit=100, cursor=cursor)
+                assert page["items"] == [] and page["next_cursor"]
+                cursor = page["next_cursor"]
+        async with async_session_maker() as session:
+            page = await list_contact_messages(session, peer["id"], limit=100, cursor=cursor)
+            assert page["items"] == original["items"] and page["next_cursor"] is None
+        async with async_session_maker.begin() as session:
+            account = await session.get(WorkspaceConnection, fixture.mail)
+            account.is_active = False
+        async with async_session_maker() as session:
+            for token in (start, cursor):
+                with pytest.raises(ContactUnavailable):
+                    await list_contact_messages(session, peer["id"], cursor=token)

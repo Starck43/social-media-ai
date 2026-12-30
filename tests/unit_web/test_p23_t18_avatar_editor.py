@@ -102,6 +102,47 @@ def avatar_mark_fits(button):
     )
 
 
+def assert_avatar_dialog_layout(dialog, secondary, save):
+    # The preview, file chooser and help share the left column. The neutral
+    # secondary action and outlined save stack in the right column.
+    preview = dialog.locator("[data-avatar-current] .shell-avatar").bounding_box()
+    picker = dialog.get_by_role("button", name="Выбрать файл").bounding_box()
+    help_box = dialog.locator("#account-avatar-status").bounding_box()
+    leave = secondary.bounding_box()
+    submit = save.bounding_box()
+    assert preview["width"] >= 112 and abs(preview["width"] - preview["height"]) <= 1
+    assert picker["y"] >= preview["y"] + preview["height"]
+    assert help_box["y"] >= picker["y"] + picker["height"]
+    assert picker["x"] >= preview["x"] - 1 and help_box["x"] >= preview["x"] - 1
+    assert picker["x"] + picker["width"] <= preview["x"] + preview["width"] + 1
+    assert help_box["x"] + help_box["width"] <= preview["x"] + preview["width"] + 1
+    assert leave["x"] >= preview["x"] + preview["width"]
+    assert abs(leave["x"] - submit["x"]) <= 1
+    assert abs(leave["width"] - submit["width"]) <= 1
+    assert submit["y"] >= leave["y"] + leave["height"]
+    assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    # Compare actual theme tokens, not just class names. Both actions remain
+    # outlined and the saved portrait's reset is ordinary neutral text.
+    assert secondary.evaluate(
+        """el => {
+            const style = getComputedStyle(el);
+            const surface = getComputedStyle(el.closest("dialog"));
+            return style.borderTopStyle === "solid" && parseFloat(style.borderTopWidth) >= 1 &&
+                style.borderTopColor !== "rgba(0, 0, 0, 0)" &&
+                style.color === surface.color;
+        }"""
+    )
+    assert save.evaluate(
+        """el => {
+            const style = getComputedStyle(el);
+            const surface = getComputedStyle(el.closest("dialog"));
+            return style.borderTopStyle === "solid" && parseFloat(style.borderTopWidth) >= 1 &&
+                style.backgroundColor === surface.backgroundColor &&
+                style.borderTopColor === style.color;
+        }"""
+    )
+
+
 @pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (390, 844, "light"), (844, 390, "dark")])
 def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, height, theme):
     account_url, posts = account_server
@@ -147,6 +188,7 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         expect(dialog.get_by_role("button", name="Вернуть инициалы")).to_have_count(0)
         keep_initials = dialog.get_by_role("button", name="Оставить инициалы")
         expect(keep_initials).to_be_visible()
+        assert_avatar_dialog_layout(dialog, keep_initials, save)
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         box = dialog.bounding_box()
         assert box["width"] <= min(width - 16, 432) and box["height"] <= height
@@ -200,6 +242,7 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         reset = dialog.get_by_role("button", name="Вернуть инициалы")
         expect(reset).to_be_visible()
         expect(keep_initials).to_have_count(0)
+        assert_avatar_dialog_layout(dialog, reset, save)
         file.set_input_files({"name": "replacement.png", "mimeType": "image/png", "buffer": PNG})
         expect(dialog.get_by_text("replacement.png", exact=True)).to_be_visible()
         dialog.get_by_role("button", name="Закрыть").click()

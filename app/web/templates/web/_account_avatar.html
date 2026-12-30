@@ -47,12 +47,14 @@
             <form method="post" action="/web/settings/account/avatar/delete" data-confirm-title="Убрать аватар?"
                   data-confirm="Изображение будет удалено. Вместо него появятся ваши инициалы." data-confirm-label="Вернуть инициалы">
                 <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
-                <button type="submit" class="ui-button ui-button-danger-quiet" data-avatar-reset disabled>Вернуть инициалы</button>
+                <button type="submit" class="ui-button" data-avatar-reset disabled>Вернуть инициалы</button>
             </form>
             {% else %}
-            <button type="button" class="ui-button ui-button-quiet" data-dialog-close>Оставить инициалы</button>
+            <form method="dialog">
+                <button type="submit" class="ui-button">Оставить инициалы</button>
+            </form>
             {% endif %}
-            <button class="ui-button ui-button-primary disabled:opacity-50 disabled:cursor-not-allowed" type="submit" form="account-avatar-upload" disabled>Сохранить</button>
+            <button class="ui-button settings-avatar-save disabled:opacity-50 disabled:cursor-not-allowed" type="submit" form="account-avatar-upload" disabled>Сохранить</button>
         </div>
     </div>
 </dialog>

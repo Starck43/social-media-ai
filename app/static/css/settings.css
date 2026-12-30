@@ -159,7 +159,20 @@
   overflow: hidden;
 }
 /* The full portrait is the only editor trigger; the corner mark is decorative. */
-.settings-avatar-choice { display: flex; align-items: center; gap: .625rem; }
+.settings-avatar-choice {
+  display: grid;
+  justify-items: center;
+  gap: .625rem;
+}
+.settings-avatar-choice > [data-avatar-current],
+.settings-avatar-choice > [data-avatar-pending],
+.settings-avatar-file { width: 100%; max-width: 10rem; }
+.settings-avatar-choice .shell-avatar {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  font-size: 2rem;
+}
 .settings-avatar-trigger {
   position: relative;
   display: inline-flex;
@@ -188,11 +201,24 @@
 .settings-avatar-mark .ui-icon { width: .875rem; height: .875rem; }
 .settings-avatar-trigger:hover .settings-avatar-mark { background: var(--color-slate-700); }
 .settings-page .settings-avatar-dialog { box-sizing: border-box; width: min(25rem, calc(100vw - 2rem)); }
-.settings-avatar-file { display: grid; justify-items: start; gap: .375rem; min-width: 0; }
-.settings-avatar-file [role="status"] { margin: 0; overflow-wrap: anywhere; }
+.settings-avatar-dialog .settings-dialog-body {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: .875rem;
+}
+.settings-avatar-file { display: grid; gap: .375rem; min-width: 0; }
+.settings-avatar-file [role="status"] { margin: 0; overflow-wrap: anywhere; text-align: center; }
 .settings-avatar-dialog [hidden] { display: none; }
-.settings-avatar-dialog [role="alert"]:not([hidden]) { margin: .75rem 0 0; }
-.settings-avatar-dialog .settings-dialog-actions { justify-content: space-between; }
+.settings-avatar-dialog [role="alert"]:not([hidden]) { margin: .75rem 0 0; overflow-wrap: anywhere; }
+.settings-avatar-dialog .settings-dialog-actions {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: .5rem;
+}
+.settings-avatar-dialog .settings-dialog-actions form,
+.settings-avatar-dialog .settings-dialog-actions button { width: 100%; }
+.settings-avatar-save { border-color: var(--ui-accent); color: var(--ui-accent); font-weight: 600; }
 
 .settings-page .settings-plans { width: min(48rem, calc(100vw - 2rem)); }
 .settings-dialog[open] { display: flex; flex-direction: column; }

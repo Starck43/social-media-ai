@@ -1,6 +1,7 @@
 """Explicit contact projections shared by HTTP and privacy export."""
 
-from app.core.database import with_db_session
+from app.core.config import settings
+from app.core.database import async_session_maker, with_db_session
 from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeJournal
 from app.models.managers.contact_manager import ContactUnavailable, require_contact_permission
 from app.services.contacts.audience import workspace_contact_predicate
@@ -67,6 +68,9 @@ async def list_contacts(*, limit=50, before_id=None):
 
 
 async def contact_detail(contact_id, *, session=None, action=ActionType.VIEW):
+    if session is None and settings.CONTACT_PROFILE_SHARING_ENABLED:
+        async with async_session_maker() as local_session:
+            return await contact_detail(contact_id, session=local_session, action=action)
     tenant = require_contact_permission(action)
     row = await Contact.objects.filter(
         workspace_contact_predicate(), id=contact_id, tenant_id=tenant, merged_into_id=None, session=session
@@ -83,8 +87,15 @@ async def contact_detail(contact_id, *, session=None, action=ActionType.VIEW):
         .order_by(ContactConsent.id)
         .all()
     )
+    from app.services.contacts.shared_profiles import projected_shared_profiles
+
     return {
         **contact_dict(row),
+        **(
+            {"shared_profiles": await projected_shared_profiles(session, contact_id, action=action)}
+            if settings.CONTACT_PROFILE_SHARING_ENABLED
+            else {}
+        ),
         "identities": [identity_dict(item) for item in identities],
         "consents": [consent_dict(item) for item in consents],
     }
@@ -101,6 +112,13 @@ class ContactPrivacy:
     @with_db_session
     async def export_contact(cls, contact_id, session):
         tenant = require_contact_permission(ActionType.EXPORT)
+        # The same tenant-first lock order as share confirmation: never hold a
+        # contact lock waiting for the workspace share lock.
+        from app.services.workspace.task_surface import actor_identity
+
+        authorized_tenant, _, _ = await actor_identity(session, "contact", ActionType.EXPORT)
+        if authorized_tenant != tenant:
+            raise PermissionError("Contact access denied")
         await Contact.objects._locked(contact_id, session)
         data = await contact_detail(contact_id, session=session, action=ActionType.EXPORT)
         rows = (

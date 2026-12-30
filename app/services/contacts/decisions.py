@@ -86,6 +86,10 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
         linked = await session.scalar(select(column).where(model.tenant_id == tenant, column.in_(ids)).limit(1))
         if linked is not None:
             raise ContactDecisionUnavailable("contact_decision_unavailable")
+    from app.services.contacts.shared_profiles import live_profile_contact_ids
+
+    if await live_profile_contact_ids(session, tenant, ids):
+        raise ContactDecisionUnavailable("contact_decision_unavailable")
 
     stmt = (
         select(
@@ -188,9 +192,14 @@ async def search_local_merge_choices(session, *, query="", before_id=None):
     if before_id is not None:
         stmt = stmt.where(Contact.id < before_id)
     rows = (await session.scalars(stmt.limit(SEARCH_SCAN + 1))).all()
+    from app.services.contacts.shared_profiles import live_profile_contact_ids
+
+    attached = await live_profile_contact_ids(session, tenant, [row.id for row in rows[:SEARCH_SCAN]])
     result = []
     next_id = None
     for index, row in enumerate(rows[:SEARCH_SCAN]):
+        if row.id in attached:
+            continue
         item = _describe(row)
         label = f'{item["name"]} №{item["id"]} {item["created_on"]}'.casefold()
         if not normalized or (exact_id.isascii() and exact_id.isdigit()) or normalized in label:

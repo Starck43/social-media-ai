@@ -108,6 +108,7 @@ class Settings(BaseSettings):
     PUBLIC_BASE_URL: str = ""
     CALENDAR_EVENT_WRITE_ENABLED: bool = False
     KILL_CALENDAR_EVENT_WRITE: bool = False
+    CONTACT_PROFILE_SHARING_ENABLED: bool = False
     CONTACT_LOCAL_MERGE_ENABLED: bool = False
     GMAIL_API_ENABLED: bool = False
     GMAIL_API_CLIENT_ID: str = ""

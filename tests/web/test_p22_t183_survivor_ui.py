@@ -13,7 +13,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.admin.csrf import CSRFTokenManager
 from app.web import contacts
-from tests.shared.template_shell import shell_perms
+from tests.shared.template_shell import shell_perms, shell_user
 from tests.unit_web.test_dashboard_overview import _offer, _render
 
 __source_only__ = True
@@ -47,7 +47,7 @@ def web(monkeypatch):
     @app.get("/web/")
     async def fixture_today(request: Request):
         # Use the real Today template and identical projection. Dashboard data selection is mocked.
-        return HTMLResponse(_render(_offer(), real_base=True, request=request, **REVIEW))
+        return HTMLResponse(_render(_offer(), real_base=True, request=request, user=shell_user(id=7), **REVIEW))
 
     monkeypatch.setattr(
         contacts,

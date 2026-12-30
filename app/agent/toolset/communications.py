@@ -128,6 +128,22 @@ async def propose_contact_merge(source_contact_id: int, target_contact_id: int) 
     }
 
 
+async def preview_contact_profile_share(message_id: int, contact_id: int) -> dict[str, Any]:
+    from app.core.database import async_session_maker
+    from app.services.contacts.shared_profiles import ShareUnavailable, preview_shared_profile
+
+    try:
+        async with async_session_maker() as session:
+            await preview_shared_profile(session, message_id=message_id, contact_id=contact_id)
+    except (PermissionError, ShareUnavailable):
+        return {"status": "profile_unavailable", "writes": False}
+    return {
+        "status": "needs_user_sharing_approval",
+        "href": f"/web/contacts/profiles?contact_id={contact_id}&message_id={message_id}",
+        "writes": False,
+    }
+
+
 def register_communications_tools():
     from app.agent.tools import TOOL_REGISTRY, tool
     from app.core.access_catalog import resolve_permission_key
@@ -154,6 +170,21 @@ def register_communications_tools():
             required_permission="comms.message.view",
             confirm=False,
         )(contact_timeline)
+    if "preview_contact_profile_share" not in TOOL_REGISTRY:
+        tool(
+            name="preview_contact_profile_share",
+            description="Подготовить ссылку на подтверждение подключения профиля из выбранного прямого письма к карточке. Не делиться данными автоматически.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "message_id": {"type": "integer", "minimum": 1},
+                    "contact_id": {"type": "integer", "minimum": 1},
+                },
+                "required": ["message_id", "contact_id"],
+                "additionalProperties": False,
+            },
+            required_permission="contacts.contact.update",
+        )(preview_contact_profile_share)
     if "propose_contact_merge" not in TOOL_REGISTRY:
         tool(
             name="propose_contact_merge",

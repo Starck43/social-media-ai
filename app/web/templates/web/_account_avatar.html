@@ -5,7 +5,7 @@
     {%- if portrait_etag -%}
     <img class="shell-avatar-img" src="/web/settings/account/avatar?v={{ portrait_etag }}" alt="">
     {%- else -%}
-    {{ (user.username or '?')[:2]|upper }}
+    {{ (user.display_name|default(user.username, true) or '?')[:2]|upper }}
     {%- endif -%}
 </span>
 {%- endmacro %}

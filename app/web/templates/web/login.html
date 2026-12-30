@@ -34,7 +34,8 @@
         </form>
         {% endif %}
         {% if yandex_auth_configured|default(false) %}
-        <form method="post" action="/web/auth/oauth/yandex/start">
+        <form method="post" action="/web/auth/oauth/yandex/start" class="space-y-2">
+            {% include "web/_yandex_profile_choice.html" %}
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="mode" value="login">
             <input type="hidden" name="next" value="{{ next if next is defined and next else '' }}">

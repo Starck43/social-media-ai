@@ -26,6 +26,7 @@ from cryptography.fernet import Fernet, InvalidToken
 # 0015 adds only nullable user avatar data, media type and ETag columns.
 # 0016 changes only action-audit CHECK constraints (accepted F3).
 # 0017 adds non-secret provider account identifiers and a unique lower(email) index.
+# P23-T26 adds account display and reset preferences, no credential store.
 # The separate retained-note and 1C layout guards below must also pass.
 GENERATIONS = {
     "0124": (False, False, False),
@@ -104,6 +105,7 @@ GENERATIONS = {
             "0015",
             "0016",
             "0017",
+            "p23t26_yandex_profile",
         ),
         (True, True, True),
     ),
@@ -148,6 +150,7 @@ VERSIONED_GENERATIONS = frozenset(
         "0015",
         "0016",
         "0017",
+        "p23t26_yandex_profile",
     )
 )
 
@@ -155,11 +158,25 @@ VERSIONED_GENERATIONS = frozenset(
 # 0153 follows the historical 1C history migration; Initial includes it.
 ONEC_HISTORY_GENERATIONS = VERSIONED_GENERATIONS | {"p17t03_onec_history", "p17t08_onec_history_status"}
 NOTE_ATTACHMENT_GENERATIONS = frozenset(
-    {"0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017"}
+    {
+        "0006",
+        "0007",
+        "0008",
+        "0009",
+        "0010",
+        "0011",
+        "0012",
+        "0013",
+        "0014",
+        "0015",
+        "0016",
+        "0017",
+        "p23t26_yandex_profile",
+    }
 )
 
 
-T22_GENERATIONS = frozenset({"0015", "0016", "0017"})
+T22_GENERATIONS = frozenset({"0015", "0016", "0017", "p23t26_yandex_profile"})
 
 
 class RotationError(RuntimeError):

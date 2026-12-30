@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, LargeBinary, String, func
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, LargeBinary, String, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.types import ActionType, PlatformRoleType
@@ -25,6 +25,8 @@ class User(Base, TimestampMixin):
     email: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
     hashed_password: Mapped[str] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    display_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    avatar_import_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     avatar_content_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     avatar_etag: Mapped[str | None] = mapped_column(String(32), nullable=True)

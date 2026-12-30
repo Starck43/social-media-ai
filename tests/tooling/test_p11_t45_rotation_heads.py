@@ -97,13 +97,14 @@ class RotationHeadTests(unittest.TestCase):
         self.assertEqual(revisions["0016"], "0015")
         self.assertEqual(revisions["0017"], "0016")
         generations, versioned = rotation_layouts()
-        for revision in ("0015", "0016", "0017"):
+        self.assertEqual(revisions["p23t26_yandex_profile"], "0017")
+        for revision in ("0015", "0016", "0017", "p23t26_yandex_profile"):
             with self.subTest(revision=revision):
                 self.assertEqual(generations[revision], (True, True, True))
                 self.assertIn(revision, versioned)
                 self.assertIn(revision, namespace["NOTE_ATTACHMENT_GENERATIONS"])
                 self.assertIn(revision, namespace["T22_GENERATIONS"])
-        for code in ("unreviewed_future", "0018", "p23t18_social_identity"):
+        for code in ("unreviewed_future", "0019", "p23t18_social_identity"):
             self.assertNotIn(code, generations)
             self.assertNotIn(code, versioned)
             self.assertNotIn(code, namespace["NOTE_ATTACHMENT_GENERATIONS"])

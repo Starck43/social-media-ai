@@ -2,7 +2,8 @@
     <h3 id="account-profile">Профиль</h3>
     {% include 'web/_account_avatar.html' %}
     <dl class="settings-facts mt-4">
-        <div><dt>Имя</dt><dd>{{ user.username }}</dd></div>
+        {% if user.display_name|default('') %}<div><dt>Имя</dt><dd>{{ user.display_name }}</dd></div>{% endif %}
+        <div><dt>Логин</dt><dd>{{ user.username }}</dd></div>
         <div><dt>Электронная почта</dt><dd>{{ user.email|default('—', true) }}</dd></div>
     </dl>
 </section>

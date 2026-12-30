@@ -404,6 +404,7 @@ async def social_oauth_start(
     provider_id: str,
     next: str = Form(""),
     mode: str = Form("login"),
+    import_profile: str = Form(""),
     token: str = Form("", alias="_csrf"),
 ):
     from app.services.auth.social_login import SocialAuthError, start_social_auth
@@ -431,6 +432,7 @@ async def social_oauth_start(
             mode=mode,
             link_user_id=user.id if mode == "link" else None,
             link_nonce=nonce,
+            import_profile=provider_id == "yandex" and (mode == "register" or import_profile == "yes"),
         )
     except SocialAuthError:
         add_flash(request, "error", "Вход через внешний сервис пока не настроен.")
@@ -441,6 +443,14 @@ async def social_oauth_start(
 def _oauth_error(request: Request, text: str, target: str) -> RedirectResponse:
     add_flash(request, "error", text)
     return RedirectResponse(target, status_code=303, headers=_OAUTH_HEADERS)
+
+
+def _yandex_link_hint(request):
+    return _oauth_error(
+        request,
+        "Войдите в свой аккаунт привычным способом. В настройках аккаунта откройте «Безопасность» и подключите Яндекс ID. Если аккаунта ещё нет, зарегистрируйтесь.",
+        "/web/login?next=/web/settings",
+    )
 
 
 @router.get("/auth/oauth/{provider_id}/callback")
@@ -458,6 +468,7 @@ async def social_oauth_callback(
     from app.models import SocialAuthBinding
     from app.models.managers.tenant_manager import PlanLimitError
     from app.services.auth.social_login import SocialAuthError, exchange_social_identity
+    from app.services.auth.yandex_profile import fill_yandex_profile
 
     user = getattr(request.state, "web_user", None)
     fallback = _ACCOUNT_SECURITY if user is not None else "/web/login"
@@ -511,6 +522,8 @@ async def social_oauth_callback(
                     await session.flush()
         except IntegrityError:
             return _oauth_error(request, "Не удалось подключить этот профиль.", fallback)
+        if not await fill_yandex_profile(current, identity, pending):
+            return _oauth_error(request, "Не удалось подтвердить подключение.", fallback)
         add_flash(request, "success", "Внешний профиль подключён для входа в аккаунт.")
         return RedirectResponse(_ACCOUNT_SECURITY, status_code=303, headers=_OAUTH_HEADERS)
 
@@ -528,11 +541,15 @@ async def social_oauth_callback(
                 )
             )
         if existing_user is None or not existing_user.is_active:
+            if provider_id == "yandex":
+                return _yandex_link_hint(request)
             return _oauth_error(
                 request,
                 "Не удалось войти. Зарегистрируйтесь или войдите привычным способом и подключите профиль в настройках.",
                 fallback,
             )
+        if not await fill_yandex_profile(existing_user, identity, pending):
+            return _oauth_error(request, "Не удалось подтвердить вход в аккаунт.", fallback)
         request.session["token"] = create_tokens_pair(subject=str(existing_user.id))["access_token"]
         _remember_recent_auth(request, existing_user.id)
         for key in ("app_tenant_id", "_flashes", "evidence_context"):
@@ -554,6 +571,8 @@ async def social_oauth_callback(
                 or await session.scalar(select(User.id).where(func.lower(User.email) == func.lower(identity.email)))
                 is not None
             ):
+                if provider_id == "yandex":
+                    return _yandex_link_hint(request)
                 return _oauth_error(
                     request,
                     "Не удалось зарегистрироваться. Войдите привычным способом и подключите профиль.",
@@ -570,7 +589,9 @@ async def social_oauth_callback(
                 SocialAuthBinding(user_id=user.id, provider_id=identity.provider_id, provider_subject=identity.subject)
             )
             await session.flush()
-            tenant_id = await _create_workspace(user, identity.display_name or username, session=session)
+            # Do not publish a personal Yandex name as the workspace title.
+            title = username if provider_id == "yandex" else identity.display_name or username
+            tenant_id = await _create_workspace(user, title, session=session)
     except (PlanLimitError, IntegrityError):
         return _oauth_error(
             request,
@@ -578,6 +599,8 @@ async def social_oauth_callback(
             "/web/register",
         )
 
+    if not await fill_yandex_profile(user, identity, pending):
+        return _oauth_error(request, "Не удалось подтвердить вход в аккаунт.", fallback)
     request.session["token"] = create_tokens_pair(subject=str(user.id))["access_token"]
     _remember_recent_auth(request, user.id)
     for key in ("app_tenant_id", "_flashes", "evidence_context"):

@@ -46,7 +46,8 @@
         </form>
         {% endif %}
         {% if yandex_auth_configured|default(false) %}
-        <form method="post" action="/web/auth/oauth/yandex/start">
+        <form method="post" action="/web/auth/oauth/yandex/start" class="space-y-2">
+            <p class="ui-muted text-sm">При регистрации сохраним почту, имя и аватар из Яндекс ID. Если имя или фото недоступны, аккаунт всё равно будет создан.</p>
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="mode" value="register">
             <button type="submit" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-900">

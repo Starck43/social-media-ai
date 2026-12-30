@@ -11,6 +11,7 @@
         <form method="post" action="/web/auth/oauth/{{ profile.id }}/start">
             <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
             <input type="hidden" name="mode" value="link">
+            {% if profile.id == 'yandex' %}{% include "web/_yandex_profile_choice.html" %}{% endif %}
             <button type="submit" class="ui-button ui-button-quiet">Подключить</button>
         </form>
         {% else %}

@@ -13,7 +13,7 @@ import base64
 import hashlib
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -93,6 +93,7 @@ class SocialAuthPendingState:
     client_id: str = ""
     link_user_id: int | None = None
     link_nonce: str | None = None
+    import_profile: bool = False
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,8 @@ class SocialAuthIdentity:
     subject: str
     email: str | None
     preferred_username: str
-    display_name: str
+    display_name: str = field(repr=False)
+    avatar_id: str | None = field(default=None, repr=False)
 
 
 def _generate_pkce_pair() -> tuple[str, str]:
@@ -137,6 +139,7 @@ class SocialAuthStateStore:
         client_id: str = "",
         link_user_id: int | None = None,
         link_nonce: str | None = None,
+        import_profile: bool = False,
         now: datetime | None = None,
     ) -> SocialAuthPendingState:
         if provider_id not in SOCIAL_AUTH_SPECS or not browser_session_id:
@@ -159,6 +162,7 @@ class SocialAuthStateStore:
             client_id=client_id,
             link_user_id=link_user_id,
             link_nonce=link_nonce,
+            import_profile=provider_id == "yandex" and import_profile is True,
             expires_at=current + timedelta(seconds=STATE_TTL_SECONDS),
         )
         self._records[token] = pending
@@ -271,6 +275,7 @@ def start_social_auth(
     mode: str = "login",
     link_user_id: int | None = None,
     link_nonce: str | None = None,
+    import_profile: bool = False,
     store: SocialAuthStateStore = social_auth_state_store,
 ) -> str:
     spec = SOCIAL_AUTH_SPECS.get(provider_id)
@@ -289,12 +294,13 @@ def start_social_auth(
         client_id=cid,
         link_user_id=link_user_id,
         link_nonce=link_nonce,
+        import_profile=import_profile,
     )
     params = {
         "response_type": "code",
         "client_id": cid,
         "redirect_uri": redirect_uri,
-        "scope": spec.scope,
+        "scope": "login:email login:info login:avatar" if pending.import_profile else spec.scope,
         "state": pending.state_token,
         "code_challenge": pending.code_challenge,
         "code_challenge_method": "S256",
@@ -391,6 +397,7 @@ async def exchange_social_identity(
     if not isinstance(profile, dict):
         raise SocialAuthError("userinfo_failed")
 
+    portrait = None
     if provider_id == "google":
         subject = profile.get("sub")
         email = profile.get("email") if profile.get("email_verified") is True else None
@@ -403,7 +410,17 @@ async def exchange_social_identity(
         subject = profile.get("id")
         email = profile.get("default_email")
         preferred = profile.get("login")
-        display_name = profile.get("real_name") or profile.get("display_name")
+        display_name = ""
+        if pending.import_profile:
+            from app.services.auth.yandex_profile import avatar_id, profile_name
+
+            display_name = profile_name(profile)
+            portrait = avatar_id(profile)
+            for private in (access_token, clean_code, csec):
+                if private in display_name:
+                    display_name = ""
+                if portrait and private in portrait:
+                    portrait = None
 
     if (
         not isinstance(subject, str)
@@ -433,7 +450,8 @@ async def exchange_social_identity(
             subject=subject,
             email=email,
             preferred_username=sanitize_username_base(name, email or "user@invalid"),
-            display_name=display or name or email or "Workspace",
+            display_name=display if provider_id == "yandex" else display or name or email or "Workspace",
+            avatar_id=portrait,
         ),
         pending,
     )

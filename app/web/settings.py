@@ -307,7 +307,9 @@ async def account_avatar_delete(request: Request, token: str = Form("", alias="_
     user = request.state.web_user
     async with async_session_maker() as session, session.begin():
         await session.execute(
-            update(User).where(User.id == user.id).values(avatar_data=None, avatar_content_type=None, avatar_etag=None)
+            update(User)
+            .where(User.id == user.id)
+            .values(avatar_data=None, avatar_content_type=None, avatar_etag=None, avatar_import_blocked=True)
         )
     add_flash(request, "success", "Портрет удалён. В меню снова отображаются инициалы.")
     return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)

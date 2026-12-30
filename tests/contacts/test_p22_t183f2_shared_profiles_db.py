@@ -361,6 +361,8 @@ async def test_stale_applied_slot_can_be_reapproved_and_removed_grantor_cannot_b
     seed = await _seed(world)
     old = await _grant(world, seed)
     assert await _confirm(world, seed, old) == "applied"
+    choices = await _call(world, search_local_merge_choices, query=str(seed.target), actor=1)
+    assert choices["items"] == []
 
     async def set_membership(active):
         async with async_session_maker.begin() as session:
@@ -436,3 +438,28 @@ async def test_grant_mutation_does_not_deadlock_parent_cascade(personal_world, m
         assert result is None or isinstance(result, ShareUnavailable), repr(result)
     async with async_session_maker() as session:
         assert await session.scalar(select(SharedContactProfile.id).where(SharedContactProfile.ref == ref)) is None
+
+
+async def test_inverse_refuses_populated_shared_profiles(personal_world):
+    import runpy
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    inverse = runpy.run_path(
+        str(Path(__file__).resolve().parents[2] / "migrations/current/0014_p22t183f2_shared_contact_profiles.py")
+    )["downgrade"]
+
+    def downgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            inverse()
+
+    seed = await _seed(personal_world)
+    ref = await _grant(personal_world, seed)
+    async with async_session_maker() as session:
+        with pytest.raises(RuntimeError, match="shared_contact_profiles_inverse_refused"):
+            await (await session.connection()).run_sync(downgrade)
+        row = await session.scalar(select(SharedContactProfile).where(SharedContactProfile.ref == ref))
+        assert row is not None and row.state == "pending"
+        await session.rollback()

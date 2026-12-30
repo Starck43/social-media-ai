@@ -8,7 +8,7 @@ from sqlalchemy import exists, or_, select, update
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
-from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeDecision, SharedContactProfile
+from app.models import Contact, ContactConsent, ContactIdentity, ContactMergeDecision
 from app.models.communications.message import ContactChannelStat, MessageThread, UnifiedMessage
 from app.models.crm.entity import CrmEntity
 from app.models.planner.events import PlannerEventClaim, PlannerEventGroup, PlannerEventRun
@@ -86,23 +86,9 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
         linked = await session.scalar(select(column).where(model.tenant_id == tenant, column.in_(ids)).limit(1))
         if linked is not None:
             raise ContactDecisionUnavailable("contact_decision_unavailable")
-    # Terminal grants are retained as audit lineage, not active attachments.
-    if (
-        await session.scalar(
-            select(SharedContactProfile.id)
-            .where(
-                SharedContactProfile.tenant_id == tenant,
-                or_(SharedContactProfile.contact_id.in_(ids), SharedContactProfile.source_contact_id.in_(ids)),
-                or_(
-                    SharedContactProfile.state == "applied",
-                    (SharedContactProfile.state == "pending")
-                    & (SharedContactProfile.expires_at > datetime.now(timezone.utc)),
-                ),
-            )
-            .limit(1)
-        )
-        is not None
-    ):
+    from app.services.contacts.shared_profiles import live_profile_contact_ids
+
+    if await live_profile_contact_ids(session, tenant, ids):
         raise ContactDecisionUnavailable("contact_decision_unavailable")
 
     stmt = (
@@ -168,21 +154,6 @@ def local_merge_extra_predicates():
     )
     return [
         ~ineligible,
-        ~exists(
-            select(SharedContactProfile.id)
-            .where(
-                SharedContactProfile.tenant_id == Contact.tenant_id,
-                or_(
-                    SharedContactProfile.contact_id == Contact.id, SharedContactProfile.source_contact_id == Contact.id
-                ),
-                or_(
-                    SharedContactProfile.state == "applied",
-                    (SharedContactProfile.state == "pending")
-                    & (SharedContactProfile.expires_at > datetime.now(timezone.utc)),
-                ),
-            )
-            .correlate(Contact)
-        ),
         *(
             ~exists(select(column).where(model.tenant_id == Contact.tenant_id, column == Contact.id).correlate(Contact))
             for model, column in _related_columns()
@@ -221,9 +192,14 @@ async def search_local_merge_choices(session, *, query="", before_id=None):
     if before_id is not None:
         stmt = stmt.where(Contact.id < before_id)
     rows = (await session.scalars(stmt.limit(SEARCH_SCAN + 1))).all()
+    from app.services.contacts.shared_profiles import live_profile_contact_ids
+
+    attached = await live_profile_contact_ids(session, tenant, [row.id for row in rows[:SEARCH_SCAN]])
     result = []
     next_id = None
     for index, row in enumerate(rows[:SEARCH_SCAN]):
+        if row.id in attached:
+            continue
         item = _describe(row)
         label = f'{item["name"]} №{item["id"]} {item["created_on"]}'.casefold()
         if not normalized or (exact_id.isascii() and exact_id.isdigit()) or normalized in label:

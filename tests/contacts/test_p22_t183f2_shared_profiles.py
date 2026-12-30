@@ -54,7 +54,7 @@ def test_positive_evidence_is_exact_and_snapshot_changes(mail):
 
 
 @pytest.mark.parametrize(
-    "change", ["outbound", "unavailable", "hidden", "other_mailbox", "epoch", "unread_uid", "revoked"]
+    "change", ["outbound", "unavailable", "hidden", "other_mailbox", "epoch", "unread_uid", "revoked", "invalid_sender"]
 )
 def test_direct_mail_rejects_unadmitted_evidence(mail, change):
     msg, _, account, _ = mail
@@ -70,6 +70,8 @@ def test_direct_mail_rejects_unadmitted_evidence(mail, change):
         msg.original_id = "INBOX:8:9"
     elif change == "unread_uid":
         msg.original_id = "INBOX:7:11"
+    elif change == "invalid_sender":
+        msg.sender_encrypted = "postmaster"
     elif change == "revoked":
         account.config["history_cursor"]["binding"] = "other"
     with pytest.raises(shares.ShareUnavailable):
@@ -118,6 +120,8 @@ async def test_apply_is_idempotent_and_never_moves_source(monkeypatch, state, re
     )
     monkeypatch.setattr(shares, "_target", AsyncMock(return_value=mail[3]))
     monkeypatch.setattr(shares, "_evidence", AsyncMock(return_value=e))
+    grant = AsyncMock(return_value=row)
+    monkeypatch.setattr(shares, "_grant", grant)
     session = SimpleNamespace(flush=AsyncMock())
     if result == "unavailable":
         with pytest.raises(shares.ShareUnavailable):
@@ -125,6 +129,7 @@ async def test_apply_is_idempotent_and_never_moves_source(monkeypatch, state, re
     else:
         assert await shares._apply(session, row, key="test") == result
         assert row.state == "applied"
+        grant.assert_awaited_once_with(session, 5, 6, "uuid", lock=True)
     assert (row.contact_id, row.message_id) == (4, 2)
     assert session.flush.await_count == (1 if result == "applied" else 0)
 
@@ -169,6 +174,7 @@ def test_disabled_post_does_not_touch_database(monkeypatch):
 async def test_expired_duplicate_never_returns_old_ref_and_frees_quota(monkeypatch, mail):
     e = shares.direct_mail_evidence(*mail)
     old = SimpleNamespace(
+        id=17,
         state="pending",
         expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
         ref="old-expired",
@@ -186,10 +192,10 @@ async def test_expired_duplicate_never_returns_old_ref_and_frees_quota(monkeypat
     monkeypatch.setattr(shares, "_target", AsyncMock(return_value=mail[3]))
     monkeypatch.setattr(shares, "_evidence", AsyncMock(return_value=e))
     transaction = SimpleNamespace(
-        execute=AsyncMock(),
+        scalar=AsyncMock(return_value=None),
         scalars=AsyncMock(
             side_effect=[
-                SimpleNamespace(all=lambda: []),
+                SimpleNamespace(all=lambda: [old]),
                 SimpleNamespace(all=lambda: [old]),
                 SimpleNamespace(all=lambda: []),
             ]
@@ -207,8 +213,11 @@ async def test_expired_duplicate_never_returns_old_ref_and_frees_quota(monkeypat
     )
     assert ref != "old-expired" and old.state == "expired"
     assert added[0].ref == ref and added[0].state == "pending"
-    assert transaction.execute.await_count == 3
-    assert "expires_at" in str(transaction.execute.await_args_list[0].args[0])
+    assert transaction.scalars.await_count == 3
+    from sqlalchemy.dialects import postgresql
+
+    lock = transaction.scalars.await_args_list[1].args[0]
+    assert "FOR UPDATE SKIP LOCKED" in str(lock.compile(dialect=postgresql.dialect()))
 
 
 @pytest.mark.asyncio

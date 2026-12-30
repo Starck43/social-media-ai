@@ -165,149 +165,95 @@ def test_avatar_response_headers_enforce_nosniff_and_svg_sandbox():
 
 
 def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
     from jinja2 import Environment, FileSystemLoader, select_autoescape
+    from starlette.middleware.sessions import SessionMiddleware
 
     from app.admin.csrf import CSRFTokenManager
     from app.web import settings as web_settings
 
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="synthetic-portrait-session")
     manager = CSRFTokenManager("synthetic-only-portrait-tests")
+    app.state.csrf_manager = manager
     csrf = manager.generate_token()
-
+    app.include_router(web_settings.router, prefix="/web/settings")
     stored = {"avatar_data": None, "avatar_content_type": None, "avatar_etag": None}
+    actor = 42
 
-    class _FakeUpload:
-        def __init__(self, payload: bytes):
-            self._payload = payload
-            self.closed = False
+    @app.middleware("http")
+    async def actor_scope(request, call_next):
+        request.state.web_user = (
+            NS(id=actor, username="alex", is_active=True, **stored) if actor else None
+        )
+        return await call_next(request)
 
-        async def read(self, n: int = -1) -> bytes:
-            return self._payload[:n] if n >= 0 else self._payload
-
-        async def close(self) -> None:
-            self.closed = True
-
-    class _FakeSession:
+    class Session:
         @asynccontextmanager
         async def begin(self):
             yield
 
         async def execute(self, stmt):
             params = stmt.compile().params
-            stored["avatar_data"] = params["avatar_data"]
-            stored["avatar_content_type"] = params["avatar_content_type"]
-            stored["avatar_etag"] = params["avatar_etag"]
+            assert actor in params.values()
+            for name in stored:
+                stored[name] = params[name]
 
     @asynccontextmanager
-    async def _fake_session_maker():
-        yield _FakeSession()
+    async def session_maker():
+        yield Session()
 
-    monkeypatch.setattr("app.core.database.async_session_maker", _fake_session_maker)
-
-    def _make_request(*, form_data=None, headers=None):
-        user = NS(
-            id=42,
-            username="alex",
-            is_active=True,
-            avatar_data=stored["avatar_data"],
-            avatar_content_type=stored["avatar_content_type"],
-            avatar_etag=stored["avatar_etag"],
-        )
-        req = NS(
-            state=NS(web_user=user),
-            app=NS(state=NS(csrf_manager=manager)),
-            session={"_csrf": csrf, "_flashes": []},
-            headers=headers or {},
-        )
-
-        async def _form():
-            return form_data or {}
-
-        req.form = _form
-        return req
-
-    env = Environment(
-        loader=FileSystemLoader(str(ROOT / "app/web/templates")),
-        autoescape=select_autoescape(["html", "xml"]),
-    )
-    env.globals["icon"] = lambda name, cls="": ""
-    env.globals["url_for"] = lambda name, path="": f"/static/{path}"
-    env.globals["static_v"] = lambda path="": f"/static/{path}"
+    monkeypatch.setattr("app.core.database.async_session_maker", session_maker)
+    env = Environment(loader=FileSystemLoader(str(ROOT / "app/web/templates")),
+                      autoescape=select_autoescape(["html", "xml"]))
+    env.globals.update(icon=lambda name, cls="": "", url_for=lambda name, path="": f"/static/{path}",
+                       static_v=lambda path="": f"/static/{path}")
     shell_tpl = env.get_template("web/_shell_nav.html")
-    base_ctx = dict(
-        menu_id="desktop",
-        nav=[],
-        section="",
-        workspaces=[],
-        tenant=None,
-        csrf="csrf-tok",
-        perms=NS(can_open_chat=False, is_platform_admin=False),
-    )
+    base_ctx = dict(menu_id="desktop", nav=[], section="", workspaces=[], tenant=None, csrf=csrf,
+                    perms=NS(can_open_chat=False, is_platform_admin=False))
+    url = "/web/settings/account/avatar"
 
-    async def _run():
-        # 1. Existing user without avatar -> 404 on endpoint, initials in sidebar
-        r_missing = await web_settings.account_avatar_get(_make_request())
-        assert r_missing.status_code == 404
-        html_initial = shell_tpl.render(user=NS(username="alex", avatar_etag=stored["avatar_etag"], has_admin_access=lambda: False), **base_ctx)
-        assert "AL" in html_initial
-        assert "/web/settings/account/avatar" not in html_initial
+    def shell():
+        return shell_tpl.render(user=NS(username="alex", avatar_etag=stored["avatar_etag"],
+                                        has_admin_access=lambda: False), **base_ctx)
 
-        # 2. Upload real PNG -> stored, served with nosniff + ETag, displayed in sidebar
-        up_png = _FakeUpload(REAL_PNG_1X1)
-        r_up1 = await web_settings.account_avatar_upload(
-            _make_request(form_data={"_csrf": csrf, "avatar": up_png})
-        )
-        assert r_up1.status_code == 303
-        assert up_png.closed is True
-        etag_png = stored["avatar_etag"]
-        assert stored["avatar_content_type"] == "image/png" and etag_png
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.get(url).status_code == 404
+        assert "AL" in shell() and url not in shell()
 
-        r_get1 = await web_settings.account_avatar_get(_make_request())
-        assert r_get1.status_code == 200
-        assert r_get1.body == REAL_PNG_1X1
-        assert r_get1.headers["x-content-type-options"] == "nosniff"
-        assert r_get1.headers["etag"] == f'"{etag_png}"'
+        def upload(payload, token=csrf):
+            return client.post(url, data={"_csrf": token}, files={"avatar": ("portrait", payload, "application/octet-stream")},
+                               follow_redirects=False)
 
-        # Conditional GET returns 304 Not Modified
-        r_304 = await web_settings.account_avatar_get(_make_request(headers={"if-none-match": f'"{etag_png}"'}))
-        assert r_304.status_code == 304
+        assert upload(REAL_PNG_1X1, "wrong").status_code == 403
+        assert stored["avatar_etag"] is None
+        assert upload(REAL_PNG_1X1).status_code == 303
+        first = stored["avatar_etag"]
+        assert stored["avatar_content_type"] == "image/png" and first
+        result = client.get(url)
+        assert result.content == REAL_PNG_1X1
+        assert result.headers["x-content-type-options"] == "nosniff"
+        assert result.headers["cache-control"] == "private, no-store"
+        assert client.get(url, headers={"if-none-match": result.headers["etag"]}).status_code == 304
+        assert f"{url}?v={first}" in shell()
 
-        html_png = shell_tpl.render(user=NS(username="alex", avatar_etag=etag_png, has_admin_access=lambda: False), **base_ctx)
-        assert f'/web/settings/account/avatar?v={etag_png}' in html_png
+        assert upload(REAL_SVG_LOGO).status_code == 303
+        second = stored["avatar_etag"]
+        assert second != first and stored["avatar_content_type"] == "image/svg+xml"
+        assert client.get(url).headers["content-security-policy"] == "default-src 'none'; sandbox"
+        assert f"{url}?v={second}" in shell()
+        assert upload(REAL_PNG_1X1[:8]).headers["location"].endswith("#account-avatar-error")
+        assert upload(b" " * (avatar_mod.MAX_AVATAR_BYTES + 20_000)).headers["location"].endswith("#account-avatar-error")
+        assert stored["avatar_etag"] == second
 
-        # 3. Replace with SVG -> ETag changes (cache refresh) & SVG served with sandbox CSP
-        up_svg = _FakeUpload(REAL_SVG_LOGO)
-        r_up2 = await web_settings.account_avatar_upload(
-            _make_request(form_data={"_csrf": csrf, "avatar": up_svg})
-        )
-        assert r_up2.status_code == 303
-        etag_svg = stored["avatar_etag"]
-        assert etag_svg != etag_png
-        assert stored["avatar_content_type"] == "image/svg+xml"
-
-        r_get2 = await web_settings.account_avatar_get(_make_request())
-        assert r_get2.status_code == 200
-        assert "sandbox" in r_get2.headers["content-security-policy"]
-        html_svg = shell_tpl.render(user=NS(username="alex", avatar_etag=etag_svg, has_admin_access=lambda: False), **base_ctx)
-        assert f'/web/settings/account/avatar?v={etag_svg}' in html_svg
-
-        # 4. Unsafe SVG rejected without overwriting existing avatar
-        up_bad = _FakeUpload(b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>')
-        r_bad = await web_settings.account_avatar_upload(
-            _make_request(form_data={"_csrf": csrf, "avatar": up_bad})
-        )
-        assert r_bad.status_code == 303
-        assert r_bad.headers["location"].endswith("#account-avatar-error")
-        assert stored["avatar_etag"] == etag_svg
-
-        # 5. Reset back to initials
-        r_del = await web_settings.account_avatar_delete(_make_request(), token=csrf)
-        assert r_del.status_code == 303
+        actor = None
+        assert client.get(url).status_code == 403
+        assert upload(REAL_PNG_1X1).status_code == 403
+        actor = 42
+        assert client.post(url + "/delete", data={"_csrf": csrf}, follow_redirects=False).status_code == 303
         assert stored["avatar_data"] is None and stored["avatar_etag"] is None
-        html_reset = shell_tpl.render(user=NS(username="alex", avatar_etag=stored["avatar_etag"], has_admin_access=lambda: False), **base_ctx)
-        assert "AL" in html_reset
-        assert "/web/settings/account/avatar" not in html_reset
-
-    asyncio.run(_run())
+        assert "AL" in shell() and url not in shell()
 
 
 # ------------------------------------------------------------ social auth ----

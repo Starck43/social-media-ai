@@ -357,7 +357,7 @@ def _remember_recent_auth(request: Request, user_id: int) -> None:
 def recent_auth_nonce(request: Request) -> str | None:
     user = getattr(request.state, "web_user", None)
     marker = request.session.get(_RECENT_AUTH_KEY)
-    if not user or not user.is_active or not isinstance(marker, dict):
+    if not getattr(user, "is_active", False) or not isinstance(marker, dict):
         return None
     issued = marker.get("at")
     nonce = marker.get("nonce")

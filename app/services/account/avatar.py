@@ -24,6 +24,7 @@ MAX_AVATAR_BYTES = 512 * 1024  # 512 KiB
 MAX_SVG_ELEMENTS = 1000
 MAX_SVG_DEPTH = 32
 MAX_SVG_USE_ELEMENTS = 20
+MAX_SVG_RENDER_NODES = 5000
 MAX_RASTER_DIMENSION = 2048
 MAX_RASTER_TOTAL_PIXELS = 8_000_000
 MAX_RASTER_FRAMES = 64
@@ -221,13 +222,13 @@ def _validate_raster(payload: bytes, mime: str) -> None:
                 image.verify()
             with Image.open(io.BytesIO(payload), formats=list(_RASTER_FORMATS)) as image:
                 pixels = 0
-                for frame in range(MAX_RASTER_FRAMES + 1):
-                    try:
-                        image.seek(frame)
-                    except EOFError:
-                        break
+                frame_count = getattr(image, "n_frames", 1)
+                if not 1 <= frame_count <= MAX_RASTER_FRAMES:
+                    raise AvatarValidationError("image_too_large")
+                for frame in range(frame_count):
+                    image.seek(frame)
                     pixels += check_dimensions(image)
-                    if frame == MAX_RASTER_FRAMES or pixels > MAX_RASTER_TOTAL_PIXELS:
+                    if pixels > MAX_RASTER_TOTAL_PIXELS:
                         raise AvatarValidationError("image_too_large")
                     image.load()
     except AvatarValidationError:
@@ -282,6 +283,44 @@ def _sanitize_attr_value(attr_lower: str, value: str) -> str | None:
     if _FORBIDDEN_VALUE_RE.search(cleaned):
         return None
     return cleaned
+
+
+def _check_reference_budget(root: ET.Element) -> None:
+    """Bound the expanded vector graph, including repeated local references."""
+    index: dict[str, ET.Element] = {}
+    for node in root.iter():
+        key = node.get("id")
+        if key:
+            if key in index:
+                raise AvatarValidationError("invalid_svg")
+            index[key] = node
+    memo: dict[ET.Element, int] = {}
+    visiting: set[ET.Element] = set()
+
+    def cost(node: ET.Element, depth: int) -> int:
+        if depth > 64 or node in visiting:
+            raise AvatarValidationError("svg_too_complex")
+        if node in memo:
+            return memo[node]
+        visiting.add(node)
+        total = 1
+        refs = []
+        for attr, value in node.attrib.items():
+            if attr == "href" and _LOCAL_FRAGMENT_RE.fullmatch(value):
+                refs.append(value[1:])
+            else:
+                match = _SAFE_URL_REF_RE.fullmatch(value)
+                if match:
+                    refs.append(match[1])
+        for target in (*node, *(index[ref] for ref in refs if ref in index)):
+            total += cost(target, depth + 1)
+            if total > MAX_SVG_RENDER_NODES:
+                raise AvatarValidationError("svg_too_complex")
+        visiting.remove(node)
+        memo[node] = total
+        return total
+
+    cost(root, 0)
 
 
 def sanitize_svg(raw: bytes) -> bytes:
@@ -358,6 +397,7 @@ def sanitize_svg(raw: bytes) -> bytes:
     clean_root = _clone(root, 0)
     if clean_root is None:
         raise AvatarValidationError("invalid_svg")
+    _check_reference_budget(clean_root)
     clean_root.set("xmlns", SVG_NS)
     if "viewBox" not in clean_root.attrib and not ("width" in clean_root.attrib and "height" in clean_root.attrib):
         clean_root.set("viewBox", "0 0 128 128")

@@ -231,21 +231,29 @@ async def account_avatar_upload(request: Request):
 
     if not _personal_access(request):
         return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
-    form = await request.form()
-    token = form.get("_csrf", "")
-    if not isinstance(token, str) or not ensure_csrf(request, token):
-        return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
-    upload = form.get("avatar")
-    if upload is None or not hasattr(upload, "read"):
-        request.session["_avatar_error"] = "Выберите файл изображения или SVG."
-        return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
+    # Enforce a total request bound even for chunked bodies, before Starlette
+    # can spool arbitrary multipart content. Allow only the file and CSRF field.
+    body_limit = MAX_AVATAR_BYTES + 16 * 1024
     try:
-        raw = await upload.read(MAX_AVATAR_BYTES + 1)
-    finally:
-        close = getattr(upload, "close", None)
-        if callable(close):
-            await close()
-    try:
+        length = request.headers.get("content-length")
+        if length is not None and not 0 <= int(length) <= body_limit:
+            raise AvatarValidationError("file_too_large")
+        if request.headers.get("content-type", "").split(";", 1)[0].lower() != "multipart/form-data":
+            raise AvatarValidationError("invalid_image")
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > body_limit:
+                raise AvatarValidationError("file_too_large")
+            body.extend(chunk)
+        request._body = bytes(body)
+        async with request.form(max_files=1, max_fields=1, max_part_size=4096) as form:
+            token = form.get("_csrf", "")
+            if not isinstance(token, str) or not ensure_csrf(request, token):
+                return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+            upload = form.get("avatar")
+            if upload is None or not hasattr(upload, "read"):
+                raise AvatarValidationError("empty_file")
+            raw = await upload.read(MAX_AVATAR_BYTES + 1)
         validated = validate_and_sanitize_avatar(raw)
     except AvatarValidationError as exc:
         messages = {
@@ -260,6 +268,9 @@ async def account_avatar_upload(request: Request):
         request.session["_avatar_error"] = messages.get(
             exc.code, "Неподдерживаемый формат. Поддерживаются PNG, JPEG, WebP, GIF, AVIF, BMP, ICO и SVG."
         )
+        return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
+    except (ValueError, HTTPException):
+        request.session["_avatar_error"] = "Некорректный файл изображения."
         return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
 
     user = request.state.web_user

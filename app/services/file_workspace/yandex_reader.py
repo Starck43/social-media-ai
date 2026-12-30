@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -20,6 +21,7 @@ from app.integrations.file_workspace.yandex_disk import DiskPage, MetadataError,
 from app.integrations.file_workspace.yandex_http import YandexMetadataClient
 from app.models import WorkspaceConnectionSecret
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
+from app.models.managers.yandex_disk_grant import LockedGrant, authorized_read
 from app.utils.crypto import decrypt_secret
 
 _MAX_RESTRICTIONS = 100
@@ -73,7 +75,7 @@ async def list_owned_folder(
     provider: str = "yandex_disk",
     before_read=None,
 ) -> DiskPage:
-    """List an authorized page without changing connection status.
+    """List an authorized page, renewing an expiring personal grant when needed.
 
     Only trusted application or test code can inject a client. Never take one
     from a request. By default the transport is pinned to the fixed endpoint.
@@ -128,42 +130,54 @@ async def _read_owned_folder(
         raise ConnectionDenied()
     if client is None:
         client = YandexMetadataClient()
-    async with async_session_maker() as session, session.begin():
-        await _authorize(session, tenant_id, actor_id, write=verify_root, require_source_view=True)
-        connection = await _connection(session, tenant_id, actor_id, connection_id)
-        if (
-            not connection.is_active
-            or connection.state not in {"unverified", "verified"}
-            or connection.provider_id != provider
-            or connection.platform != provider
-            or connection.auth_method != methods[provider]
-            or (provider == "mailru_cloud" and connection.state != "verified")
-            or connection.schema_version != CATALOG_VERSION
-        ):
-            raise ConnectionDenied()
-        policy = _stored_policy(connection.config)
-        # The root comes from the freshly loaded authorized connection, never
-        # a posted tenant, URL or a previously cached policy.
-        root = connection.config["file_policy"]["root"]
-        if verify_root:
-            if provider != "yandex_disk" or connection.state != "unverified" or folder is not None:
+
+    @asynccontextmanager
+    async def locked():
+        async with async_session_maker() as session, session.begin():
+            await _authorize(session, tenant_id, actor_id, write=verify_root, require_source_view=True)
+            connection = await _connection(session, tenant_id, actor_id, connection_id)
+            if (
+                not connection.is_active
+                or connection.state not in {"unverified", "verified"}
+                or connection.provider_id != provider
+                or connection.platform != provider
+                or connection.auth_method != methods[provider]
+                or (provider == "mailru_cloud" and connection.state != "verified")
+                or connection.schema_version != CATALOG_VERSION
+            ):
                 raise ConnectionDenied()
-            # Match the OAuth picker: never enable the whole disk as a task source.
-            if not _components(root) or len(root) > 1024:
-                raise MetadataError("select_subfolder")
-        if folder is None:
-            folder = root
-        if not policy.permits(folder, FileOperation.LIST):
-            raise ConnectionDenied()
-        if before_read is not None:
-            await before_read(session, connection)
-        secret = await session.get(WorkspaceConnectionSecret, connection.id)
-        if not secret or not secret.secret_encrypted:
-            raise ConnectionDenied()
-        try:
-            token = decrypt_secret(secret.secret_encrypted)
-        except (ValueError, RuntimeError, TypeError, AttributeError):
-            raise ConnectionDenied() from None
+            policy = _stored_policy(connection.config)
+            # The root comes from the freshly loaded authorized connection, never
+            # a posted tenant, URL or a previously cached policy.
+            root = connection.config["file_policy"]["root"]
+            if verify_root:
+                if provider != "yandex_disk" or connection.state != "unverified" or folder is not None:
+                    raise ConnectionDenied()
+                # Match the OAuth picker: never enable the whole disk as a task source.
+                if not _components(root) or len(root) > 1024:
+                    raise MetadataError("select_subfolder")
+            selected = root if folder is None else folder
+            if not policy.permits(selected, FileOperation.LIST):
+                raise ConnectionDenied()
+            if before_read is not None:
+                await before_read(session, connection)
+            secret = await session.get(WorkspaceConnectionSecret, connection.id)
+            if not secret or not secret.secret_encrypted:
+                raise ConnectionDenied()
+            try:
+                token = decrypt_secret(secret.secret_encrypted)
+            except (ValueError, RuntimeError, TypeError, AttributeError):
+                raise ConnectionDenied() from None
+            yield LockedGrant(
+                connection,
+                secret,
+                token,
+                (connection.account_key, connection.state, json.dumps(connection.config, sort_keys=True)),
+                (connection, policy, selected, root),
+            )
+
+    async with authorized_read(locked) as (token, context):
+        connection, policy, selected, root = context
         try:
             async with asyncio.timeout(_TOTAL_TIMEOUT):
                 if provider == "mailru_cloud":
@@ -176,20 +190,20 @@ async def _read_owned_folder(
                     page = await list_mailru_folder(
                         account=account,
                         password=password,
-                        folder=folder,
+                        folder=selected,
                         policy=policy,
                         offset=offset,
                         limit=limit,
                     )
                 else:
                     page = await list_folder(
-                        client, token=token, folder=folder, policy=policy, offset=offset, limit=limit
+                        client, token=token, folder=selected, policy=policy, offset=offset, limit=limit
                     )
                 if verify_root:
                     connection.state = "verified"
                     connection.checked_at = datetime.now(timezone.utc)
                 return replace(
-                    page, current_path=_disk_path(_components(folder)), root_path=_disk_path(_components(root))
+                    page, current_path=_disk_path(_components(selected)), root_path=_disk_path(_components(root))
                 )
         except TimeoutError:
             raise MetadataError("provider_unavailable") from None

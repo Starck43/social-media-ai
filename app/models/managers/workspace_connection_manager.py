@@ -116,6 +116,8 @@ def _projection(row, *, include_yandex_folder=False):
         "is_active": row.is_active,
     }
 
+    if row.provider_id == "yandex_disk" and row.state == "reauth":
+        projection["state_label"] = "Требуется повторный вход через Яндекс ID"
     if include_yandex_folder and row.provider_id == "yandex_disk" and row.is_active:
         policy = row.config.get("file_policy")
         root = policy.get("root") if isinstance(policy, dict) else None

@@ -830,7 +830,7 @@ async def test_assembled_browse_pagination_and_provider_error(workspace_data, pi
         assert "Следующая страница" not in second.text
         pinned_http.status = b"401 Unauthorized"
         error = await client.post(endpoint, data={"_csrf": csrf})
-        assert error.status_code == 503 and "Проверьте токен" in error.text
+        assert error.status_code == 503 and "Войдите через Яндекс ID заново" in error.text
         # A provider failure is not a folder view: no listing legend, no sibling nav.
         assert "Содержимое папки" not in error.text and "Следующая страница" not in error.text
         assert TEST_TOKEN not in error.text and error.headers["cache-control"] == "no-store"
@@ -856,7 +856,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
     monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_SECRET", SecretStr("test-yandex-client-secret"))
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "http://localhost:8000")
     exchanged = []
-    payload = {"access_token": TEST_TOKEN, "refresh_token": "discard-me"}
+    payload = {"access_token": TEST_TOKEN, "refresh_token": "mock-refresh-1", "expires_in": 3600}
 
     async def exchange_stream():
         reader = asyncio.StreamReader()
@@ -978,12 +978,16 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
             assert row.state == "verified" and row.checked_at is not None
             assert row.owner_user_id == actor.id
             assert row.config["file_policy"] == {"version": 1, "root": target, "restrictions": []}
-            assert secret.secret_encrypted != TEST_TOKEN and decrypt_secret(secret.secret_encrypted) == TEST_TOKEN
+            from app.models.managers.yandex_disk_grant import access_token
+
+            grant = decrypt_secret(secret.secret_encrypted)
+            assert access_token(grant) == TEST_TOKEN and "mock-refresh-1" in grant
+            assert "mock-refresh-1" not in secret.secret_encrypted + str(row.config)
             connection_id = row.id
 
         refreshed = await client.get(settings_path)
         assert "Доступ к папке проверен при подключении" in refreshed.text
-        assert TEST_TOKEN not in refreshed.text and "discard-me" not in refreshed.text
+        assert TEST_TOKEN not in refreshed.text and "mock-refresh-1" not in refreshed.text
         disable_form = refreshed.text.split(f'/yandex-connections/{connection_id}/disable"', 1)[1]
         disable_csrf = re.search(csrf_pattern, disable_form).group(1)
         assert (
@@ -1125,3 +1129,78 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
         assert len(data.writers) == total
         async with async_session_maker() as session:
             assert (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted == ""
+
+
+@pytest.mark.parametrize("outcome", ["rotate", "disconnect", "rejected"])
+async def test_disk_refresh_commits_once_before_read(workspace_data, monkeypatch, outcome):
+    from pydantic import SecretStr
+
+    from app.integrations.file_workspace.yandex_disk import MetadataError
+    from app.models.managers import yandex_disk_grant as grant
+    from app.utils.crypto import decrypt_secret
+
+    now = 10000
+    monkeypatch.setattr(grant, "time", lambda: now)
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_SECRET", SecretStr("synthetic-secret"))
+    initial = grant.make_grant(
+        {"access_token": "original", "refresh_token": "first-refresh", "expires_in": 100}, "synthetic-client"
+    )
+    now += 85
+    started, resume = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def refresh(**kwargs):
+        assert kwargs["refresh_token"] == "first-refresh"
+        calls.append("refresh")
+        started.set()
+        await resume.wait()
+        if outcome == "rejected":
+            raise MetadataError("reauthorization_required")
+        return {"access_token": "renewed", "refresh_token": "new-refresh", "expires_in": 3600}
+
+    def handler(request):
+        calls.append("list")
+        assert request.headers["Authorization"] == "OAuth renewed"
+        return httpx.Response(200, json=provider_response())
+
+    monkeypatch.setattr(grant, "refresh_yandex_token", refresh)
+    with actor(workspace_data) as args:
+        cid = args["connection_id"]
+        async with async_session_maker() as session, session.begin():
+            (await session.get(WorkspaceConnection, cid)).state = "verified"
+            (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted = encrypt_secret(initial)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            reading = asyncio.create_task(list_owned_folder(**args, client=client))
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                async with async_session_maker() as session, session.begin():
+                    secret = await session.get(WorkspaceConnectionSecret, cid)
+                    assert "first-refresh" not in decrypt_secret(secret.secret_encrypted)
+                with pytest.raises(MetadataError, match="provider_unavailable"):
+                    await asyncio.wait_for(list_owned_folder(**args, client=client), 5)
+                if outcome == "disconnect":
+                    async with async_session_maker() as session, session.begin():
+                        (await session.get(WorkspaceConnection, cid)).is_active = False
+                        (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted = ""
+                resume.set()
+                if outcome == "rotate":
+                    assert (await asyncio.wait_for(reading, 5)).items
+                    assert (await list_owned_folder(**args, client=client)).items
+                else:
+                    with pytest.raises(ConnectionDenied if outcome == "disconnect" else MetadataError):
+                        await asyncio.wait_for(reading, 5)
+            finally:
+                resume.set()
+                await asyncio.gather(reading, return_exceptions=True)
+        async with async_session_maker() as session, session.begin():
+            conn = await session.get(WorkspaceConnection, cid)
+            secret = await session.get(WorkspaceConnectionSecret, cid)
+            if outcome == "rotate":
+                assert calls == ["refresh", "list", "list"]
+                assert "new-refresh" in decrypt_secret(secret.secret_encrypted)
+                assert conn.state == "verified"
+            else:
+                assert calls == ["refresh"]
+                assert not secret.secret_encrypted
+                assert not conn.is_active if outcome == "disconnect" else conn.state == "reauth"

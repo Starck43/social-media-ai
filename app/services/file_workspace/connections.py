@@ -40,7 +40,14 @@ def validate_yandex_token(oauth_token: str) -> str:
 
 
 async def create_yandex_connection(
-    *, tenant_id: int, actor_id: int, label: str, root: str, oauth_token: str, folder_verified: bool = False
+    *,
+    tenant_id: int,
+    actor_id: int,
+    label: str,
+    root: str,
+    oauth_token: str,
+    folder_verified: bool = False,
+    disk_grant: str | None = None,
 ) -> dict:
     """Create a personal connection and selected read-only root.
 
@@ -50,12 +57,17 @@ async def create_yandex_connection(
     """
     label, root = validate_yandex_folder(label, root)
     token = validate_yandex_token(oauth_token)
+    if disk_grant is not None:
+        from app.models.managers.yandex_disk_grant import access_token
+
+        if not folder_verified or access_token(disk_grant) != token:
+            raise FolderConnectionInputError("invalid_token")
     return await _create_folder_connection(
         tenant_id=tenant_id,
         actor_id=actor_id,
         label=label,
         root=root,
-        secret=token,
+        secret=disk_grant if disk_grant is not None else token,
         provider="yandex_disk",
         method="oauth_token",
         verified=folder_verified,

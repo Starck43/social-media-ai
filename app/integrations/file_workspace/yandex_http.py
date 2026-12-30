@@ -11,7 +11,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import h11
 import httpx
@@ -37,7 +37,7 @@ _CLOSE_TIMEOUT = 1.0
 @dataclass(frozen=True)
 class _Response:
     status_code: int
-    _body: bytes
+    _body: bytes = field(repr=False)
 
     async def aiter_bytes(self):
         if self._body:
@@ -93,7 +93,14 @@ def _encode_request(request: httpx.Request) -> tuple[h11.Connection, bytes]:
 
 
 async def _exchange(
-    protocol, reader, writer, request: bytes, max_response_bytes: int, *, success_status: int = 200
+    protocol,
+    reader,
+    writer,
+    request: bytes,
+    max_response_bytes: int,
+    *,
+    success_status: int = 200,
+    oauth_error: bool = False,
 ) -> _Response:
     writer.write(request)
     await writer.drain()
@@ -123,10 +130,8 @@ async def _exchange(
             encodings = [value.strip().lower() for name, value in event.headers if name.lower() == b"content-encoding"]
             if any(value != b"identity" for value in encodings) or len(encodings) > 1:
                 raise httpx.HTTPError("provider_unavailable")
-            # Non-200 bodies are drained, never returned: the reader reports the
-            # status alone, and leaving the message unconsumed would not be a
-            # bounded single-use exchange.
-            keep_body = status == success_status
+            # Only the OAuth refresh caller needs the bounded invalid_grant error.
+            keep_body = status == success_status or (oauth_error and status == 400)
             for name, value in event.headers:
                 if name.lower() == b"content-length" and int(value) > max_response_bytes:
                     raise MetadataError("response_too_large")
@@ -164,12 +169,26 @@ class YandexMetadataClient:
 
 
 async def _request_once(
-    protocol, request: bytes, opener: Callable, max_response_bytes: int, *, success_status: int = 200
+    protocol,
+    request: bytes,
+    opener: Callable,
+    max_response_bytes: int,
+    *,
+    success_status: int = 200,
+    oauth_error: bool = False,
 ) -> _Response:
     writer = None
     try:
         reader, writer = await opener()
-        return await _exchange(protocol, reader, writer, request, max_response_bytes, success_status=success_status)
+        return await _exchange(
+            protocol,
+            reader,
+            writer,
+            request,
+            max_response_bytes,
+            success_status=success_status,
+            oauth_error=oauth_error,
+        )
     except (TimeoutError, OSError, ValueError, h11.ProtocolError, NetworkUnavailable):
         raise httpx.HTTPError("provider_unavailable") from None
     finally:
@@ -184,22 +203,44 @@ async def _request_once(
 
 async def exchange_yandex_code(*, code: str, verifier: str, client_id: str, client_secret: str) -> dict:
     """Exchange a grant at the fixed Yandex ID endpoint with a bounded response."""
+    data = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier}
+    return await _exchange_grant(data, client_id, client_secret)
+
+
+async def refresh_yandex_token(*, refresh_token: str, client_id: str, client_secret: str) -> dict:
+    """Single request. Only an explicit invalid grant confirms loss of authorization."""
+    data = {"grant_type": "refresh_token", "refresh_token": refresh_token}
+    return await _exchange_grant(data, client_id, client_secret)
+
+
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+async def _exchange_grant(data, client_id, client_secret):
+    refreshing = data["grant_type"] == "refresh_token"
+    error = "provider_unavailable" if refreshing else "oauth_exchange_failed"
     try:
         request = httpx.Request(
             "POST",
             f"https://{OAUTH_HOST}/token",
-            data={"grant_type": "authorization_code", "code": code, "code_verifier": verifier},
+            data=data,
             headers={"Accept": "application/json", "Accept-Encoding": "identity", "Connection": "close"},
         )
         request = next(httpx.BasicAuth(client_id, client_secret).auth_flow(request))
         protocol, wire = _encode_request(request)
         async with asyncio.timeout(15):
-            response = await _request_once(protocol, wire, open_yandex_oauth_tls, 16 * 1024)
-        if response.status_code != 200:
-            raise ValueError
-        payload = json.loads(response._body)
+            response = await _request_once(protocol, wire, open_yandex_oauth_tls, 16 * 1024, oauth_error=refreshing)
+        payload = json.loads(response._body, object_pairs_hook=_unique_fields)
         if not isinstance(payload, dict):
             raise ValueError
-    except (httpx.HTTPError, MetadataError, ValueError, UnicodeError, TimeoutError, h11.ProtocolError):
-        raise MetadataError("oauth_exchange_failed") from None
-    return payload
+        if response.status_code == 200 and "error" not in payload:
+            return payload
+        if refreshing and response.status_code == 400 and payload.get("error") == "invalid_grant":
+            error = "reauthorization_required"
+    except (httpx.HTTPError, MetadataError, ValueError, UnicodeError, TimeoutError, h11.ProtocolError, RecursionError):
+        pass
+    raise MetadataError(error)

@@ -315,18 +315,22 @@ and reports the source unavailable when it cannot verify the provider.
 Yandex Disk browser authorization is available in Settings → My connections when
 the deployment supplies `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`
 for a Yandex OAuth application registered for `cloud_api:disk.read` only.
-Register the exact callback `<PUBLIC_BASE_URL>/app/settings/yandex-connections/oauth/callback`.
+Register the exact callback `<PUBLIC_BASE_URL>/settings/yandex-connections/oauth/callback`.
 Use an HTTPS origin, or a registered loopback HTTP origin for local development.
-The app asks for explicit consent, verifies the selected folder and stores the
-access token encrypted using the existing credentials key. The permission at
-Yandex can cover the disk. The app applies its read-only policy to the selected
-folder. A successful folder check records access at setup time. When the access
-token expires, connect again and disconnect the previous entry. Disconnecting
-deletes the local token; the account holder can revoke the grant in Yandex ID.
-OAuth authorization and folder selection must finish in the same application
-process and browser session within ten minutes of starting OAuth. The access
-token lives in that process until selection, cancellation, failure or expiry.
-A restart requires starting setup again.
+The app requests read-only access and verifies the selected folder. Although
+Yandex can grant access to the entire Disk, the app restricts reads to the
+selected root. Complete the OAuth callback within ten minutes. Folder choice
+then has up to one hour, bounded by token lifetime. Both steps must use the same
+process and browser session. Restarting the process interrupts unfinished setup.
+
+New grants store access, expiry and any refresh token encrypted together.
+The next authorized read renews a refreshable grant after 75% of its lifetime
+or 90 days, whichever comes first. There is no background keepalive. Yandex
+can expire both tokens during inactivity. An interrupted or rejected rotation
+may require a new sign-in. Older token-only connections require a fresh OAuth
+grant to gain automatic renewal. Choose the same folder, update task bindings
+to the new connection, then disconnect the old one. Disconnecting deletes local
+credentials. The account holder can revoke the grant in Yandex ID.
 
 Mail.ru Cloud uses the fixed HTTPS authority `webdav.cloud.mail.ru`. Users
 enter their account and an external app password, verify access, then confirm a
@@ -353,7 +357,7 @@ button appears only after the application exists:
 2. Name: the product name a user recognises on the consent screen, plus icon and a
    reachable contact email.
 3. Platform **Веб-сервисы**, Redirect URI exactly
-   `<PUBLIC_BASE_URL>/app/settings/yandex-connections/oauth/callback`. Scheme,
+   `<PUBLIC_BASE_URL>/settings/yandex-connections/oauth/callback`. Scheme,
    host, port and path must match; query and fragment are ignored. Add a separate
    local-development URI if needed — the console may reject plain loopback HTTP, and
    in that case test locally with a manually issued token instead.

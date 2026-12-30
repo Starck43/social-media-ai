@@ -1,5 +1,6 @@
 """Registered task card, PostgreSQL dependency projections and offline Chromium."""
 
+import asyncio
 import json
 import os
 import re
@@ -15,14 +16,20 @@ from sqlalchemy import select
 
 from app.core.database import async_session_maker
 from app.core.pii import encrypt_pii
+from app.core.tenant_context import tenant_scope
+from app.jobs.dispatcher import _execute_claimed
 from app.main import create_application
-from app.models import CollectedItem
+from app.models import CollectedItem, Source
+from app.models.managers.job_manager import JobManager
 from app.models.planner import Task, TaskDependency, TaskRun
 from app.models.planner.task_run import TaskActivation
 from app.services.commands.task_decisions import task_decision_service
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, ResultPin, dependency_service
 from app.services.task_execution_plans import execution_plan_service
+from app.services.task_run_admission import task_run_service
+from app.services.task_run_prerequisites import activation_service
+from app.services.task_run_triggers import task_trigger_service
 from app.web.task_process import MAX_INSPECTIONS, MAX_TASKS
 from tests.shared.web_session import session_cookie
 
@@ -118,6 +125,7 @@ async def test_private_decisions_do_not_count_towards_visible_graph_size(workspa
         result = await client.get(f"/web/tasks/{root.id}/process")
         assert result.status_code == 200 and "нет доступных связей" in result.text
         assert "Ветка" not in result.text and "Слишком много" not in result.text
+        assert "data-process-decision" not in result.text
         branch = await client.get(f"/web/tasks/{branches[0].id}/process")
         assert branch.status_code == 200 and "Предыдущая задача недоступна" in branch.text
         assert root.title not in branch.text and "Внутреннее решение" not in branch.text
@@ -329,6 +337,9 @@ async def test_edit_preserves_review_and_cannot_probe_redacted_links(workspace):
     async with signed_in(workspace) as client:
         editor = await client.get(url + "?edit=1")
         assert "Привязанное решение сохранится" in editor.text and "Скрытый текст" not in editor.text
+        graph = await client.get(url)
+        assert f"/web/tasks/{parent.id}?tab=manage#task-decisions-card" in graph.text
+        assert "Ожидание" in graph.text and "Скрытый текст" not in graph.text
         payload = await process_form(client, parent, child, operation="edit", requires="rejected")
         assert (await client.post(url, data={**payload, "requires": "success"})).status_code == 400
         assert (await client.post(url, data=payload)).status_code == 200
@@ -343,6 +354,8 @@ async def test_edit_preserves_review_and_cannot_probe_redacted_links(workspace):
             parent, child = await task_service.get(parent.id), await task_service.get(child.id)
         hidden = await client.get(url + "?edit=1")
         assert parent.title not in hidden.text and "data-process-change" not in hidden.text
+        graph = await client.get(url)
+        assert "Предыдущая задача недоступна" in graph.text and "data-process-decision" not in graph.text
         for before, operation in [(parent, "edit"), (parent, "remove"), (parent, "add"), (unrelated, "add")]:
             forged = await process_form(client, before, child, operation=operation)
             response = await client.post(url, data=forged)
@@ -420,6 +433,17 @@ async def test_saved_result_cannot_be_silently_replaced(workspace, vk_sources):
     with workspace.scope():
         resolved = (await dependency_service.inspect(child.id)).requirements[0].resolved
         assert resolved.model_dump() == {**pin.model_dump(), "kind": "collected", "task_id": parent.id}
+    async with signed_in(workspace) as client:
+        results_url = f"/web/tasks/{parent.id}/results?run_id={run.id}"
+        graph = await client.get(url)
+        assert results_url in graph.text and "Закрытый материал" not in graph.text
+        assert (await client.get(results_url)).status_code == 200
+        with workspace.scope():
+            async with async_session_maker() as db, db.begin():
+                (await db.get(Source, source)).is_active = False
+        revoked = await client.get(url)
+        assert "Предыдущая задача недоступна" in revoked.text
+        assert parent.title not in revoked.text and "data-process-result" not in revoked.text
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -471,3 +495,111 @@ async def test_edit_from_card_keyboard_touch_and_remove_confirmation(workspace, 
             tenant = workspace.tenants[0].id
             assert await db.scalar(select(TaskActivation.task_id).where(TaskActivation.tenant_id == tenant)) is None
             assert await db.scalar(select(TaskRun.id).where(TaskRun.tenant_id == tenant)) is None
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+async def test_live_activation_recovery_and_confirm_replay(workspace, vk_sources, width):
+    tenant = workspace.tenants[0].id
+    plan = {
+        "version": 1,
+        "bindings": [
+            {"name": "vk", "capability": "vk.posts.read", "resource_id": vk_sources[0], "vk_access": {"mode": "api"}}
+        ],
+        "steps": [
+            {
+                "name": "collect",
+                "operation": "social.collect",
+                "bindings": ["vk"],
+                "window": {"type": "rolling", "days": 7},
+            }
+        ],
+    }
+    with workspace.scope():
+        parent = await task_service.create(CreateTask(title="Проверка источника", visibility="workspace"))
+        child = await task_service.create(CreateTask(title="Сбор", visibility="workspace"))
+        await execution_plan_service.publish(child.id, child.version, json.dumps(plan))
+        child = await task_service.get(child.id)
+        await link((parent, child, "success"))
+        child = await task_service.get(child.id)
+
+    async def tick():
+        with tenant_scope(tenant):
+            await task_trigger_service.tick(tenant, datetime.now(timezone.utc))
+
+    async def runs():
+        with workspace.scope():
+            async with async_session_maker() as db:
+                return (await db.scalars(select(TaskRun).where(TaskRun.task_id == child.id).order_by(TaskRun.id))).all()
+
+    path = f"/web/tasks/{child.id}"
+    card = f"{ROOT}{path}?tab=manage&process=1"
+    async with signed_in(workspace, viewer=True) as viewer:
+        denied = await viewer.get(path + "/process")
+        assert denied.status_code == 200 and "data-process-activation" not in denied.text
+        assert "Нет права управлять" in denied.text
+    async with signed_in(workspace) as client, chromium_page(client, width) as page:
+        panel = page.locator("[data-task-process]")
+        active = page.locator("[data-task-activation]")
+
+        async def confirm(operation):
+            target = f"{path}/activation/{operation}"
+            await panel.locator("[data-process-activation]").click()
+            await page.wait_for_url(re.compile(r"#activation-heading$"))
+            await expect(active).to_be_visible()
+            await active.locator(f'form[action="{target}/preview"] button').click()
+            form = page.locator(f'form[action="{target}"]')
+            await expect(form).to_be_visible()
+            payload = await form.evaluate("f => Object.fromEntries(new FormData(f))")
+            with workspace.scope():
+                before = (await task_service.get(child.id)).version
+            async with page.expect_navigation(wait_until="networkidle"):
+                await form.locator("button[type=submit]").click()
+            # Replay the exact signed confirmation via the registered POST.
+            assert (await client.post(target, data=payload)).status_code == 303
+            with workspace.scope():
+                assert (await task_service.get(child.id)).version == before + 1
+            assert (await page.goto(card, wait_until="networkidle")).status == 200
+
+        assert (await page.goto(card, wait_until="networkidle")).status == 200
+        await expect(panel).to_contain_text("нужно отдельное подтверждение")
+        assert await panel.locator("form").count() == 0
+        assert await panel.evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+        await confirm("activate")
+        await expect(panel).to_contain_text("Ждём завершения предыдущих задач")
+        assert not await runs()
+        if width == 390:
+            await confirm("cancel")
+            await expect(panel).to_contain_text("Запуск отменён")
+            await expect(panel.locator("[data-process-activation]")).to_have_count(0)
+            with workspace.scope():
+                await task_service.complete(parent.id, parent.version)
+            await tick()
+            assert not await runs()
+            return
+        with workspace.scope():
+            await task_service.complete(parent.id, parent.version)
+        await asyncio.gather(tick(), tick())
+        (first,) = await runs()
+        with workspace.scope():
+            current = await task_service.get(child.id)
+            await task_service.update(
+                child.id, UpdateTask(scope="occurrence", expected_version=current.version, title="Изменённый сбор")
+            )
+        # The worker must refuse the changed activation before any provider step.
+        job = await JobManager.claim_job(first.job_id)
+        assert job and job.task_run_id == first.id
+        assert (await _execute_claimed(job))["status"] == "failed"
+        await panel.get_by_role("button", name="Обновить состояние").click()
+        await expect(panel).to_contain_text("Не удалось выполнить задачу")
+        await expect(panel).to_contain_text("Условие выполнено")
+        await expect(panel.get_by_role("link", name="К возобновлению")).to_be_visible()
+        await confirm("retry")
+        await asyncio.gather(tick(), tick())
+        failed, retried = await runs()
+        assert failed.id == first.id and failed.result["code"] == "activation_changed"
+        assert retried.status == "pending" and retried.job_id != failed.job_id
+        with workspace.scope():
+            await task_run_service.cancel_run(child.id, retried.id)
+            assert (await activation_service.status(child.id))["operations"] == ()
+        await tick()
+        assert len(await runs()) == 2

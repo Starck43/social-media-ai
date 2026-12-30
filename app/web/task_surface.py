@@ -2557,10 +2557,15 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
 async def task_process(
     request: Request, task_id: int = Path(gt=0, le=2**31 - 1), before: int | None = Query(None, gt=0, le=2**31 - 1)
 ):
+    from app.web.nav import allows, section_of
     from app.web.task_process import ProcessUnavailable, process_layout
 
+    results_section = section_of(f"/web/tasks/{task_id}/results")
     try:
-        layout = await process_layout(task_id, editing=request.query_params.get("edit") == "1", before=before)
+        layout = await process_layout(
+            task_id, editing=request.query_params.get("edit") == "1", before=before,
+            allow_results=bool(results_section and allows(results_section, getattr(request.state, "web_perms", None))),
+        )
     except ProcessUnavailable:
         layout = {"unavailable": True}
     except PermissionError:
@@ -2570,6 +2575,7 @@ async def task_process(
     response = render(
         request,
         "web/_task_process.html",
+        activation_reason=_activation_reason,
         embedded_editor=request.query_params.get("embedded") == "1",
         **layout,
     )

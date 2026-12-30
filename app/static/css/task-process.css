@@ -67,3 +67,26 @@
 .task-process-controls form > button {
     justify-self: start;
 }
+
+.task-process-requirement,
+.task-process-runtime {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: .375rem;
+    margin-top: .65rem;
+}
+
+.task-process-runtime {
+    border-top: 1px solid var(--color-border);
+    padding-top: .65rem;
+}
+
+.task-process :is(.task-process-requirement, .task-process-runtime) a {
+    white-space: normal;
+    max-width: 100%;
+}
+
+.task-process + [data-process-view] {
+    margin-top: .75rem;
+}

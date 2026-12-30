@@ -1,4 +1,5 @@
 {% from "web/_ui_components.html" import status_chip %}
+{% set embedded = '&embedded=1' if embedded_editor else '' %}
 {% if not editing|default(false) %}
 {% if unavailable|default(false) %}
 <p class="task-editor-meta">Связанные задачи недоступны.</p>
@@ -20,6 +21,7 @@
                 <a href="/web/tasks/{{ node }}?tab=manage{% if embedded_editor %}&amp;embedded=1{% endif %}"
                    data-process-link {% if node == task_id %}aria-current="page"{% endif %}>№{{ node }} · {{ tasks[node].title }}</a>
                 {% for edge in reports[node].requirements %}
+                <div class="task-process-requirement">
                 <p class="task-editor-meta">
                     {% if edge.predecessor_id %}
                     {{ conditions[edge.requires] }} · №{{ edge.predecessor_id }} {{ tasks[edge.predecessor_id].title }}
@@ -27,7 +29,37 @@
                     Предыдущая задача недоступна
                     {% endif %}
                 </p>
+                {% if edge.predecessor_id %}
+                    {% set state = requirement_states[edge.state] %}
+                    {% if tasks[edge.predecessor_id].status == "cancelled" %}
+                    {{ status_chip('Предыдущая задача отменена', tone='warning') }}
+                    {% else %}
+                    {{ status_chip(state[0], tone=state[1]) }}
+                    {% endif %}
+                    {% if (node, edge.predecessor_id) in decision_links %}
+                    <a class="ui-button ui-button-quiet" href="/web/tasks/{{ edge.predecessor_id }}?tab=manage{{ embedded }}#task-decisions-card"
+                       data-process-decision>Перейти к решению</a>
+                    {% elif edge.resolved and result_links.get((edge.predecessor_id, edge.resolved.run_id)) %}
+                    <a class="ui-button ui-button-quiet" href="/web/tasks/{{ edge.predecessor_id }}/results?run_id={{ edge.resolved.run_id }}"
+                       data-process-result>Результаты запуска №{{ edge.resolved.run_id }}</a>
+                    {% endif %}
+                {% endif %}
+                </div>
                 {% endfor %}
+                {% set runtime = activations.get(node) %}
+                {% if runtime %}
+                <div class="task-process-runtime">
+                    <p class="task-editor-meta" data-process-status>{{ activation_reason(runtime.reason) }}</p>
+                    {% if runtime.operations %}
+                    <a class="ui-button ui-button-soft" href="/web/tasks/{{ node }}?tab=manage{{ embedded }}#activation-heading" data-process-activation>
+                        {% if 'retry' in runtime.operations %}К возобновлению{% elif 'activate' in runtime.operations %}К подтверждению запуска{% else %}Управление ожиданием{% endif %}
+                    </a>
+                    {% endif %}
+                    {% if runtime.reason in ('failed', 'unknown') %}
+                    <a class="ui-button ui-button-quiet" href="/web/tasks/{{ node }}?tab=manage{{ embedded }}#task-management-runs">История запусков</a>
+                    {% endif %}
+                </div>
+                {% endif %}
             </li>
             {% endfor %}
         </ul>
@@ -35,6 +67,7 @@
     {% endfor %}
 </ol>
 {% endif %}
+<button type="button" class="ui-button ui-button-quiet" data-process-view>Обновить состояние</button>
 {% endif %}
 {% if can_edit_process|default(false) %}
 <div class="task-process-controls">

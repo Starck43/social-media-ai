@@ -9,6 +9,8 @@ from app.models.planner import Task, TaskDependency
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.dependencies import DECISIONS, DependencyChange, DependencyEdit, ResultPin, dependency_service
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+from app.services.task_run_prerequisites import activation_service
+from app.services.workspace.task_results_view import selected_run_displayed
 from app.types import ActionType
 
 CHOICE_PAGE = 50
@@ -152,7 +154,61 @@ async def _component(session, identity, task_id, inspect, parents):
     return component
 
 
-async def process_layout(task_id: int, *, editing=False, before=None) -> dict:
+REQUIREMENT_STATES = {
+    "satisfied": ("Условие выполнено", "success"),
+    "pending": ("Ожидание", "muted"),
+    "denied": ("В согласовании отказано", "danger"),
+    "skipped": ("Ветка пропущена", "muted"),
+    "unavailable": ("Недоступно", "warning"),
+}
+
+
+async def _runtime(session, identity, tasks, reports, allow_results):
+    """Link to existing task actions only when their own projections authorize them."""
+    activations = {}
+    decisions = set()
+    results = {}
+    for node, task in tasks.items():
+        requirements = reports[node].requirements
+        if not requirements:
+            continue
+        if reports[node].state != "unavailable":
+            activation = await activation_service.for_card(session, task, identity)
+            if activation:
+                activations[node] = activation
+        for edge in requirements:
+            parent = edge.predecessor_id
+            if parent is None:
+                continue
+            if edge.resolved and allow_results:
+                key = (parent, edge.resolved.run_id)
+                if key not in results:
+                    results[key] = await selected_run_displayed(session, identity, *key)
+            # T05 validates the reviewer's identity, version, rights and expiry.
+            # An unbound approval also reports pending, but has no decision to open.
+            if (
+                edge.requires in DECISIONS
+                and edge.state == "pending"
+                and tasks[parent].status in {"todo", "in_progress"}
+            ):
+                bound = await session.scalar(
+                    select(TaskDependency.decision_id.is_not(None)).where(
+                        TaskDependency.tenant_id == identity[0],
+                        TaskDependency.successor_id == node,
+                        TaskDependency.predecessor_id == parent,
+                    )
+                )
+                if bound:
+                    decisions.add((node, parent))
+    return {
+        "activations": activations,
+        "decision_links": decisions,
+        "result_links": results,
+        "requirement_states": REQUIREMENT_STATES,
+    }
+
+
+async def process_layout(task_id: int, *, editing=False, before=None, allow_results=False) -> dict:
     """Discover successors by ID only. Follow an edge only when inspect exposes it."""
     reports = {}
     parents = {}
@@ -192,11 +248,17 @@ async def process_layout(task_id: int, *, editing=False, before=None) -> dict:
                 return {"unavailable": True, **editor}
         tasks = {
             row.id: row
-            for row in await session.execute(
-                select(Task.id, Task.title_encrypted.label("title"), Task.version).where(
+            for row in await session.scalars(
+                select(Task).where(
                     Task.tenant_id == tenant, Task.id.in_(component), task_service.visibility(actor, role)
                 )
             )
+        }
+
+        runtime = {} if editor.get("editing") else await _runtime(session, identity, tasks, reports, allow_results)
+        display = {
+            node: {"title": row.title_encrypted, "version": row.version, "status": row.status}
+            for node, row in tasks.items()
         }
 
     stages = []
@@ -210,7 +272,8 @@ async def process_layout(task_id: int, *, editing=False, before=None) -> dict:
     return {
         "task_id": task_id,
         "stages": stages,
-        "tasks": tasks,
+        "tasks": display,
+        **runtime,
         "reports": {node_id: reports[node_id] for node_id in component if node_id in reports},
         "conditions": CONDITIONS,
         **editor,

@@ -5,6 +5,11 @@
 {% block page_heading %}Личный аккаунт Telegram{% endblock %}
 {% block page_context %}Вход и восстановление · текущее пространство{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endblock %}
+{% block primary %}
+{% if settings_dialog and service_state|default('') == 'connected' %}
+<a href="/web/settings/telegram-accounts/workspace" class="ui-button ui-button-quiet">Отключить доступ в этом пространстве…</a>
+{% endif %}
+{% endblock %}
 {% block content %}
 <div class="telegram-accounts">
     {% if not source_connect %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">← Разрешения пространства</a>{% endif %}

@@ -78,7 +78,7 @@
     {% endif %}
 {% elif card.platform == 'email' %}
     {% if source_connect == 'gmail' and settings_dialog|default(false) and card.gmail_oauth_offer|default(false) %}
-    <details class="settings-connector-drawer">
+    <details class="settings-connector-drawer"{% if workspace_connection_rows|default([])|selectattr('is_active')|list %} open{% endif %}>
         <summary class="settings-connector-summary">Подключение через пароль приложения</summary>
         {% include "web/_mail_connections.html" %}
     </details>

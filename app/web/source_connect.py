@@ -3,6 +3,7 @@
 from app.core.config import settings
 from app.integrations.catalog import WORKSPACE_PROVIDER_IDS
 from app.integrations.catalog.task_capabilities import connector_product_capabilities
+from app.integrations.oauth.google_origin import google_origin
 from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
 from app.services.social.connections import connection_status
 from app.services.social.connector_authorizations import connector_authorizations
@@ -20,8 +21,8 @@ def google_calendar_oauth_configured() -> bool:
         if hasattr(secret_raw, "get_secret_value")
         else str(secret_raw or "").strip()
     )
-    public_base = (getattr(settings, "PUBLIC_BASE_URL", "") or "").rstrip("/")
-    return bool(client_id and client_secret and public_base.startswith("https://"))
+    public_base = google_origin(getattr(settings, "PUBLIC_BASE_URL", "") or "")
+    return bool(client_id and client_secret and public_base)
 
 
 def vk_state(status):

@@ -19,7 +19,7 @@
     {% endif %}
 {% endif %}
 {% if card.gmail_oauth_state|default('') %}
-    <details class="settings-connector-drawer">
+    <details class="settings-connector-drawer" open>
         <summary class="settings-connector-summary">Управление доступом Google</summary>
         <form method="post" action="/settings/oauth/gmail/disconnect"
               data-confirm="Связь с Gmail будет удалена только в этом пространстве. Письма и другие подключения не изменятся."

@@ -4,6 +4,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
+from bs4 import BeautifulSoup
 
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, WORKSPACE_PROVIDERS
 from tests.shared.settings_layout_fixtures import context, environment
@@ -21,6 +22,7 @@ def test_registry_covers_all_providers_and_keeps_mail_version():
     assert set(PROVIDERS) == {
         "vk",
         "telegram",
+        "max",
         "yandex_mail",
         "mailru_mail",
         "gmail",
@@ -43,6 +45,8 @@ def test_registry_covers_all_providers_and_keeps_mail_version():
         "jira_cloud",
         "local_gateway",
     }
+    assert PROVIDERS["max"].availability == "workspace_social"
+    assert PROVIDERS["max"].capabilities == ("max.posts.read",)
     assert PROVIDERS["onec"].availability == "workspace_health"
     assert PROVIDERS["onec"].capabilities == ("health_check",)
     assert PROVIDERS["google_calendar"].availability == "workspace_calendar"
@@ -59,7 +63,20 @@ def test_registry_covers_all_providers_and_keeps_mail_version():
             assert not provider.description and not provider.icon_asset
             continue
         assert provider.description and provider.category and provider.setup_hint and provider.auth_protocol
-        assert provider.methods and provider.icon_asset.startswith("icons/providers/")
+        assert provider.methods
+        if provider.id == "max":
+            assert not provider.icon_asset
+            mark = (
+                environment()
+                .from_string(
+                    "{% from 'web/_settings_connector_mark.html' import connector_mark %}{{ connector_mark('max') }}"
+                )
+                .render()
+            )
+            doc = BeautifulSoup(mark, "html.parser")
+            assert doc.select_one('[data-mark="max"][aria-hidden="true"] svg path')
+            continue
+        assert provider.icon_asset.startswith("icons/providers/")
         icon = ROOT / "app/static" / provider.icon_asset
         tree = ElementTree.parse(icon)
         assert tree.getroot().tag == "{http://www.w3.org/2000/svg}svg"
@@ -68,12 +85,10 @@ def test_registry_covers_all_providers_and_keeps_mail_version():
 
 
 def test_shared_macros_escape_values_and_never_fill_secrets():
-    template = environment().from_string(
-        """
+    template = environment().from_string("""
     {% from "web/components/provider.html" import provider_icon, provider_fields %}
     {{ provider_icon(provider) }}
-    {{ provider_fields(provider.methods[0], "test", login) }}"""
-    )
+    {{ provider_fields(provider.methods[0], "test", login) }}""")
     html = template.render(provider=PROVIDERS["mailru_mail"], login='x"><script>bad</script>')
     assert 'src="http://fixture.test/static/icons/providers/mailru-mail.svg"' in html
     assert 'aria-hidden="true"' in html and 'alt=""' in html
@@ -83,13 +98,21 @@ def test_shared_macros_escape_values_and_never_fill_secrets():
     assert "value=" not in password
 
 
-@pytest.mark.parametrize("provider_id", ["bitrix24", "mailru_cloud", "local_gateway", "google_calendar"])
-def test_unavailable_provider_has_no_save_or_connect_form(provider_id):
+@pytest.mark.parametrize(
+    ("provider_id", "status"),
+    [
+        ("bitrix24", "Скоро"),
+        ("mailru_cloud", "Не подключён"),
+        ("local_gateway", "В браузере"),
+        ("google_calendar", "Не подключён"),
+    ],
+)
+def test_catalog_preview_has_no_save_or_connect_form(provider_id, status):
     provider = PROVIDERS[provider_id]
     ctx = context("connections")
     ctx["connections"] = [
         dict(
-            platform=provider.platform,
+            platform=provider.id,
             provider=provider,
             title=provider.label,
             purpose=provider.description,
@@ -101,43 +124,46 @@ def test_unavailable_provider_has_no_save_or_connect_form(provider_id):
         )
     ]
     html = environment().get_template("web/settings.html").render(**ctx)
-    assert provider.icon_asset in html
-    assert "пока недоступны" in html
+    doc = BeautifulSoup(html, "html.parser")
+    mark = doc.select_one(f'[data-mark="{provider_id}"]')
+    assert mark["aria-hidden"] == "true" and mark.select_one("svg")
+    tile = mark.find_parent("section", class_="settings-connector-card")
+    assert tile.select_one(".settings-connector-pill").get_text(strip=True) == status
+    assert tile.select_one("form") is None
     for method in provider.methods:
         for field in method.fields:
             assert f'name="{field.name}"' not in html
     assert "/settings/workspace-connections" not in html
 
 
-def test_yandex_disk_pilot_stays_read_only_without_the_write_capability():
-    """The pilot section replaced the generic "unavailable" copy for this provider.
-
-    It still must not offer a save or connect form unless the request carries
-    workspace write capability, and it must say what the pilot does not do.
-    """
+def test_yandex_disk_stays_read_only_without_the_write_capability():
     provider = PROVIDERS["yandex_disk"]
     ctx = context("connections")
-    ctx["connections"] = [
-        dict(
-            platform=provider.platform,
-            provider=provider,
-            title=provider.label,
-            purpose=provider.description,
-            is_oauth=False,
-            status=None,
-            manual_kinds=[],
-            rows=[],
-            details=None,
-        )
-    ]
-    html = environment().get_template("web/settings.html").render(**ctx)
-    assert provider.icon_asset in html
-    assert "Пилот" in html
-    assert "Запись и удаление в пилоте выключены" in html
+    card = dict(
+        platform=provider.platform,
+        provider=provider,
+        title=provider.label,
+        purpose=provider.description,
+        is_oauth=False,
+        status=None,
+        manual_kinds=[],
+        rows=[],
+        details=None,
+        plan_allowed=True,
+    )
+    ctx.update(connections=[card], workspace_connection_write=False, yandex_oauth_configured=True)
+    env = environment()
+    tiles = env.get_template("web/settings.html").render(**ctx)
+    assert 'data-source-connect="yandex_disk"' in tiles
+    assert ">Не подключён</span>" in tiles
+    dialog = env.get_template("web/_source_connect_card.html").render(
+        **ctx, card=card, source_connect="yandex_disk", settings_dialog=True, service_state="unavailable"
+    )
+    assert "Только чтение. Запись и удаление недоступны" in dialog
     for method in provider.methods:
         for field in method.fields:
-            assert f'name="{field.name}"' not in html
-    assert "/settings/workspace-connections" not in html
+            assert f'name="{field.name}"' not in dialog
+    assert "<form" not in dialog
 
 
 @pytest.mark.parametrize(

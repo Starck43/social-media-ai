@@ -298,7 +298,12 @@ Use HTTPS in deployment. Local development supports
 `PUBLIC_BASE_URL=http://localhost`. Use distinct web clients for Calendar and Gmail.
 For Google sign-in, configure `GOOGLE_AUTH_CLIENT_ID` and
 `GOOGLE_AUTH_CLIENT_SECRET` and register `/web/auth/oauth/google/callback` on
-the same origin. Choose the
+the same origin. Sign-in and existing-account linking use an explicit provider-subject association.
+A matching email is not proof of an existing account. Link from account settings
+within ten minutes of authenticating to that account; do not backfill links from email.
+Accounts created by the former email-only OAuth flow without a password or a stable
+binding require separately verified operator recovery; do not enable the old flow.
+Choose the
 read-only OAuth scope (`calendar.events.readonly`) when event writes are not
 needed. The writable scope is `calendar.events`; per-connection write consent
 is still required. Connecting explicitly authorizes calendar reads and starts
@@ -352,9 +357,9 @@ as long as the callback origin and server signing key stay the same. Yandex
 limits device tokens to 30 per user and client and can retire the oldest.
 If an initial read-only request also offers write access, cancel it and check
 the Disk client configuration.
-Before switching, preserve the existing sign-in client in `YANDEX_AUTH_CLIENT_ID`
-and `YANDEX_AUTH_CLIENT_SECRET` if sign-in uses the Disk fallback. Check other
-connectors using the same fallback. Existing grants bound to a different client
+Sign-in requires a dedicated registered Yandex ID client (`YANDEX_AUTH_CLIENT_ID`,
+`YANDEX_AUTH_CLIENT_SECRET`) with `/web/auth/oauth/yandex/callback` and `login:email`.
+The Disk client is never a sign-in fallback. Check other connectors before switching clients. Existing grants bound to a different client
 need fresh consent. Changing a client's permissions can revoke its existing
 tokens. See [Yandex OAuth](https://yandex.ru/dev/id/doc/ru/codes/code-url)
 and [revocation](https://yandex.ru/dev/id/doc/ru/tokens/token-invalidate).

@@ -224,6 +224,7 @@ async def account_avatar_get(request: Request):
 async def account_avatar_upload(request: Request):
     """Validate and save a personal portrait/logo (raster image or sanitized SVG)."""
     from sqlalchemy import update
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     from app.core.database import async_session_maker
     from app.models import User
@@ -269,7 +270,7 @@ async def account_avatar_upload(request: Request):
             exc.code, "Неподдерживаемый формат. Поддерживаются PNG, JPEG, WebP, GIF, AVIF, BMP, ICO и SVG."
         )
         return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
-    except (ValueError, HTTPException):
+    except (ValueError, StarletteHTTPException):
         request.session["_avatar_error"] = "Некорректный файл изображения."
         return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
 
@@ -302,9 +303,7 @@ async def account_avatar_delete(request: Request, token: str = Form("", alias="_
     user = request.state.web_user
     async with async_session_maker() as session, session.begin():
         await session.execute(
-            update(User)
-            .where(User.id == user.id)
-            .values(avatar_data=None, avatar_content_type=None, avatar_etag=None)
+            update(User).where(User.id == user.id).values(avatar_data=None, avatar_content_type=None, avatar_etag=None)
         )
     add_flash(request, "success", "Портрет удалён. В меню снова отображаются инициалы.")
     return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
@@ -355,22 +354,14 @@ async def settings_page(request: Request):
     }
 
     if tab == "account":
-        from sqlalchemy import select
-
-        from app.core.database import async_session_maker
-        from app.models import SocialAuthBinding
         from app.services.account.avatar import MAX_AVATAR_BYTES
-        from app.services.auth.social_login import social_auth_configured
+        from app.services.auth.social_login import social_signin_profiles
+
         from .auth import recent_auth_nonce
 
         context["avatar_max_bytes"] = MAX_AVATAR_BYTES
         context["avatar_error"] = request.session.pop("_avatar_error", None)
-        async with async_session_maker() as session:
-            linked = set((await session.scalars(select(SocialAuthBinding.provider_id).where(SocialAuthBinding.user_id == user.id))).all())
-        context["social_signin_profiles"] = [
-            {"id": provider, "label": label, "linked": provider in linked, "configured": social_auth_configured(provider)}
-            for provider, label in (("google", "Google"), ("yandex", "Яндекс ID"))
-        ]
+        context["social_signin_profiles"] = await social_signin_profiles(user.id)
         context["social_link_recent"] = recent_auth_nonce(request) is not None
         context["password_error"] = request.session.pop("_password_error", None)
     elif tab == "tariff":

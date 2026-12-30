@@ -155,7 +155,9 @@ _ALLOWED_STYLE_PROPS = frozenset(
 
 _LOCAL_FRAGMENT_RE = re.compile(r"^#[A-Za-z_][A-Za-z0-9_.:-]{0,63}$")
 _SAFE_URL_REF_RE = re.compile(r"^url\(#([A-Za-z_][A-Za-z0-9_.:-]{0,63})\)$")
-_FORBIDDEN_VALUE_RE = re.compile(r"(javascript:|vbscript:|data:|expression\s*\(|@import|https?://|//|\\)", re.IGNORECASE)
+_FORBIDDEN_VALUE_RE = re.compile(
+    r"(javascript:|vbscript:|data:|expression\s*\(|@import|https?://|//|\\)", re.IGNORECASE
+)
 _FORBIDDEN_RAW_SVG_RE = re.compile(rb"<!\s*(doctype|entity)|<\?\s*xml-stylesheet", re.IGNORECASE)
 
 
@@ -423,7 +425,9 @@ def validate_and_sanitize_avatar(raw: bytes) -> ValidatedAvatar:
 
     # Check if SVG (starts with optional BOM/whitespace + <svg or <?xml)
     head = payload[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
-    if head.startswith(b"<svg") or (head.startswith((b"<?xml", b"<!--", b"<!doctype")) and b"<svg" in payload[:2048].lower()):
+    if head.startswith(b"<svg") or (
+        head.startswith((b"<?xml", b"<!--", b"<!doctype")) and b"<svg" in payload[:2048].lower()
+    ):
         clean_svg = sanitize_svg(payload)
         etag = hashlib.sha256(clean_svg).hexdigest()[:16]
         return ValidatedAvatar(data=clean_svg, content_type="image/svg+xml", etag=etag)

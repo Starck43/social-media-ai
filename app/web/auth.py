@@ -208,7 +208,6 @@ async def register_submit(
             error="Сессия истекла, попробуйте ещё раз",
             **_social_auth_flags(),
         )
-    email = email.strip().lower()
     errors = []
     if len(username) < 3 or len(username) > 50:
         errors.append("Имя пользователя — от 3 до 50 символов")
@@ -349,9 +348,7 @@ _OAUTH_HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-r
 
 def _remember_recent_auth(request: Request, user_id: int) -> None:
     request.session.pop(_AUTH_BROWSER_KEY, None)
-    request.session[_RECENT_AUTH_KEY] = {
-        "uid": user_id, "at": int(time.time()), "nonce": secrets.token_urlsafe(32)
-    }
+    request.session[_RECENT_AUTH_KEY] = {"uid": user_id, "at": int(time.time()), "nonce": secrets.token_urlsafe(32)}
 
 
 def recent_auth_nonce(request: Request) -> str | None:
@@ -484,9 +481,11 @@ async def social_oauth_callback(
                     return _oauth_error(request, "Не удалось подключить этот профиль.", fallback)
                 if existing is None:
                     # Both the external subject and each user's provider slot are unique.
-                    session.add(SocialAuthBinding(
-                        user_id=current.id, provider_id=identity.provider_id, provider_subject=identity.subject
-                    ))
+                    session.add(
+                        SocialAuthBinding(
+                            user_id=current.id, provider_id=identity.provider_id, provider_subject=identity.subject
+                        )
+                    )
                     await session.flush()
         except IntegrityError:
             return _oauth_error(request, "Не удалось подключить этот профиль.", fallback)
@@ -498,7 +497,9 @@ async def social_oauth_callback(
     if pending.mode == "login":
         async with async_session_maker() as session:
             existing_user = await session.scalar(
-                select(User).join(SocialAuthBinding, SocialAuthBinding.user_id == User.id).where(
+                select(User)
+                .join(SocialAuthBinding, SocialAuthBinding.user_id == User.id)
+                .where(
                     SocialAuthBinding.provider_id == identity.provider_id,
                     SocialAuthBinding.provider_subject == identity.subject,
                     User.is_active.is_(True),
@@ -526,11 +527,13 @@ async def social_oauth_callback(
     try:
         async with async_session_maker() as session, session.begin():
             # Existing addresses are a conflict only; never an authentication factor.
-            if await session.scalar(bound) is not None or await session.scalar(
-                select(User.id).where(func.lower(User.email) == identity.email)
-            ) is not None:
+            if (
+                await session.scalar(bound) is not None
+                or await session.scalar(select(User.id).where(func.lower(User.email) == identity.email)) is not None
+            ):
                 return _oauth_error(
-                    request, "Не удалось зарегистрироваться. Войдите привычным способом и подключите профиль.",
+                    request,
+                    "Не удалось зарегистрироваться. Войдите привычным способом и подключите профиль.",
                     "/web/login",
                 )
             user = await User.objects.create_user(
@@ -540,11 +543,17 @@ async def social_oauth_callback(
                 role_id=viewer.id,
                 session=session,
             )
-            session.add(SocialAuthBinding(user_id=user.id, provider_id=identity.provider_id, provider_subject=identity.subject))
+            session.add(
+                SocialAuthBinding(user_id=user.id, provider_id=identity.provider_id, provider_subject=identity.subject)
+            )
             await session.flush()
             tenant_id = await _create_workspace(user, identity.display_name or username, session=session)
     except (PlanLimitError, IntegrityError):
-        return _oauth_error(request, "Не удалось завершить регистрацию. Попробуйте снова или войдите привычным способом.", "/web/register")
+        return _oauth_error(
+            request,
+            "Не удалось завершить регистрацию. Попробуйте снова или войдите привычным способом.",
+            "/web/register",
+        )
 
     request.session["token"] = create_tokens_pair(subject=str(user.id))["access_token"]
     _remember_recent_auth(request, user.id)
@@ -552,5 +561,8 @@ async def social_oauth_callback(
         request.session.pop(key, None)
     add_flash(request, "success", "Аккаунт и workspace созданы. Добро пожаловать!")
     return remember_workspace(
-        request, RedirectResponse(pending.next_target or _APP_HOME, status_code=303, headers=_OAUTH_HEADERS), user.id, tenant_id
+        request,
+        RedirectResponse(pending.next_target or _APP_HOME, status_code=303, headers=_OAUTH_HEADERS),
+        user.id,
+        tenant_id,
     )

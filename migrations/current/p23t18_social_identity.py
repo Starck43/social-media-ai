@@ -29,7 +29,11 @@ def upgrade():
 
 def downgrade():
     bindings = sa.Table("social_auth_bindings", sa.MetaData(), sa.Column("id", sa.Integer()), schema=S)
-    op.execute(sa.text(f"LOCK TABLE {op.get_bind().dialect.identifier_preparer.format_table(bindings)} IN ACCESS EXCLUSIVE MODE"))
+    op.execute(
+        sa.text(
+            f"LOCK TABLE {op.get_bind().dialect.identifier_preparer.format_table(bindings)} IN ACCESS EXCLUSIVE MODE"
+        )
+    )
     if op.get_bind().scalar(sa.select(sa.exists(sa.select(bindings.c.id)))):
         raise RuntimeError("Cannot remove populated sign-in bindings; doing so could lock users out.")
     op.drop_table("social_auth_bindings", schema=S)

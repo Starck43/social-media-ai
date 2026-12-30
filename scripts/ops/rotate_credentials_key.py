@@ -24,6 +24,7 @@ from cryptography.fernet import Fernet, InvalidToken
 # Post-Initial 0001–0015 retain these credential stores. The 0005 search cursor
 # and 0006 note filename are PII envelopes, not CREDENTIALS_KEY ciphertext.
 # 0015 adds only nullable user avatar data, media type and ETag columns.
+# p23t18_social_identity adds only non-secret provider account identifiers.
 # The separate retained-note and 1C layout guards below must also pass.
 GENERATIONS = {
     "0124": (False, False, False),
@@ -100,6 +101,7 @@ GENERATIONS = {
             "0013",
             "0014",
             "0015",
+            "p23t18_social_identity",
         ),
         (True, True, True),
     ),
@@ -142,6 +144,7 @@ VERSIONED_GENERATIONS = frozenset(
         "0013",
         "0014",
         "0015",
+        "p23t18_social_identity",
     )
 )
 
@@ -149,8 +152,11 @@ VERSIONED_GENERATIONS = frozenset(
 # 0153 follows the historical 1C history migration; Initial includes it.
 ONEC_HISTORY_GENERATIONS = VERSIONED_GENERATIONS | {"p17t03_onec_history", "p17t08_onec_history_status"}
 NOTE_ATTACHMENT_GENERATIONS = frozenset(
-    {"0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015"}
+    {"0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "p23t18_social_identity"}
 )
+
+
+T22_GENERATIONS = frozenset({"0015", "p23t18_social_identity"})
 
 
 class RotationError(RuntimeError):
@@ -419,7 +425,7 @@ def rotate_in_transaction(
         # T22 uses exact ciphertext equality as the generation fence for
         # multiple roots of one Yandex Disk grant. Preserve that equivalence,
         # never group independently encrypted grants by plaintext.
-        shared_replacements = {} if label == "workspace_connections" and revisions[0] == "0015" else None
+        shared_replacements = {} if label == "workspace_connections" and revisions[0] in T22_GENERATIONS else None
         for row in conn.execute(sa.select(identity, column)):
             row_id, ciphertext = row
             if ciphertext is None:
@@ -429,7 +435,7 @@ def rotate_in_transaction(
             if ciphertext == "":
                 if allow_empty:
                     continue
-                if label == "personal_access" and revisions[0] == "0015":
+                if label == "personal_access" and revisions[0] in T22_GENERATIONS:
                     # T22 consumes the VK verifier before HTTP exchange, leaving
                     # an inactive, unlabelled tombstone with no refresh secret.
                     # This is not a missing active credential.

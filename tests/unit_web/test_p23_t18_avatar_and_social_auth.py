@@ -17,12 +17,12 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
-
 from PIL import Image
 
 from app.services.account import avatar as avatar_mod
 
 ROOT = Path(__file__).resolve().parents[2]
+
 
 def _raster(fmt: str, size=(16, 16)) -> bytes:
     data = io.BytesIO()
@@ -122,7 +122,17 @@ def test_sanitize_svg_strips_xss_vectors_and_external_refs():
     )
     result = avatar_mod.validate_and_sanitize_avatar(raw)
     text = result.data.decode("utf-8")
-    for forbidden in ("<script", "onload", "onclick", "foreignobject", "iframe", "javascript:", "evil.example", "<style", "\\"):
+    for forbidden in (
+        "<script",
+        "onload",
+        "onclick",
+        "foreignobject",
+        "iframe",
+        "javascript:",
+        "evil.example",
+        "<style",
+        "\\",
+    ):
         assert forbidden not in text.lower()
     assert 'href="#safeIcon"' in text
     assert 'fill="#0ea5e9"' in text and 'opacity="0.9"' in text
@@ -178,15 +188,13 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
     manager = CSRFTokenManager("synthetic-only-portrait-tests")
     app.state.csrf_manager = manager
     csrf = manager.generate_token()
-    app.include_router(web_settings.router, prefix="/web/settings")
+    app.include_router(web_settings.router, prefix="/web")
     stored = {"avatar_data": None, "avatar_content_type": None, "avatar_etag": None}
     actor = 42
 
     @app.middleware("http")
     async def actor_scope(request, call_next):
-        request.state.web_user = (
-            NS(id=actor, username="alex", is_active=True, **stored) if actor else None
-        )
+        request.state.web_user = NS(id=actor, username="alex", is_active=True, **stored) if actor else None
         return await call_next(request)
 
     class Session:
@@ -205,26 +213,42 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
         yield Session()
 
     monkeypatch.setattr("app.core.database.async_session_maker", session_maker)
-    env = Environment(loader=FileSystemLoader(str(ROOT / "app/web/templates")),
-                      autoescape=select_autoescape(["html", "xml"]))
-    env.globals.update(icon=lambda name, cls="": "", url_for=lambda name, path="": f"/static/{path}",
-                       static_v=lambda path="": f"/static/{path}")
+    env = Environment(
+        loader=FileSystemLoader(str(ROOT / "app/web/templates")), autoescape=select_autoescape(["html", "xml"])
+    )
+    env.globals.update(
+        icon=lambda name, cls="": "",
+        url_for=lambda name, path="": f"/static/{path}",
+        static_v=lambda path="": f"/static/{path}",
+    )
     shell_tpl = env.get_template("web/_shell_nav.html")
-    base_ctx = dict(menu_id="desktop", nav=[], section="", workspaces=[], tenant=None, csrf=csrf,
-                    perms=NS(can_open_chat=False, is_platform_admin=False))
+    base_ctx = dict(
+        menu_id="desktop",
+        nav=[],
+        section="",
+        workspaces=[],
+        tenant=None,
+        csrf=csrf,
+        perms=NS(can_open_chat=False, is_platform_admin=False),
+    )
     url = "/web/settings/account/avatar"
 
     def shell():
-        return shell_tpl.render(user=NS(username="alex", avatar_etag=stored["avatar_etag"],
-                                        has_admin_access=lambda: False), **base_ctx)
+        return shell_tpl.render(
+            user=NS(username="alex", avatar_etag=stored["avatar_etag"], has_admin_access=lambda: False), **base_ctx
+        )
 
     with TestClient(app, base_url="http://localhost") as client:
         assert client.get(url).status_code == 404
         assert "AL" in shell() and url not in shell()
 
         def upload(payload, token=csrf):
-            return client.post(url, data={"_csrf": token}, files={"avatar": ("portrait", payload, "application/octet-stream")},
-                               follow_redirects=False)
+            return client.post(
+                url,
+                data={"_csrf": token},
+                files={"avatar": ("portrait", payload, "application/octet-stream")},
+                follow_redirects=False,
+            )
 
         assert upload(REAL_PNG_1X1, "wrong").status_code == 403
         assert stored["avatar_etag"] is None
@@ -244,7 +268,9 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
         assert client.get(url).headers["content-security-policy"] == "default-src 'none'; sandbox"
         assert f"{url}?v={second}" in shell()
         assert upload(REAL_PNG_1X1[:8]).headers["location"].endswith("#account-avatar-error")
-        assert upload(b" " * (avatar_mod.MAX_AVATAR_BYTES + 20_000)).headers["location"].endswith("#account-avatar-error")
+        assert (
+            upload(b" " * (avatar_mod.MAX_AVATAR_BYTES + 20_000)).headers["location"].endswith("#account-avatar-error")
+        )
         assert stored["avatar_etag"] == second
 
         actor = None
@@ -393,7 +419,9 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
         def _google_unverified(request: httpx.Request) -> httpx.Response:
             if request.url.host == "oauth2.googleapis.com":
                 return httpx.Response(200, json={"access_token": "tok-google"})
-            return httpx.Response(200, json={"sub": "google-sub-1", "email": "u@gmail.com", "email_verified": False, "name": "Unverified"})
+            return httpx.Response(
+                200, json={"sub": "google-sub-1", "email": "u@gmail.com", "email_verified": False, "name": "Unverified"}
+            )
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_google_unverified)) as client:
             with pytest.raises(social_login.SocialAuthError) as exc:
@@ -422,7 +450,10 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
         def _google_verified(request: httpx.Request) -> httpx.Response:
             if request.url.host == "oauth2.googleapis.com":
                 return httpx.Response(200, json={"access_token": "tok-google-2"})
-            return httpx.Response(200, json={"sub": "google-sub-2", "email": "User@Gmail.com", "email_verified": True, "given_name": "Alex"})
+            return httpx.Response(
+                200,
+                json={"sub": "google-sub-2", "email": "User@Gmail.com", "email_verified": True, "given_name": "Alex"},
+            )
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_google_verified)) as client:
             identity, pending = await social_login.exchange_social_identity(
@@ -456,7 +487,10 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
             if request.url.host == "oauth.yandex.ru":
                 return httpx.Response(200, json={"access_token": "tok-ya"})
             assert request.headers.get("Authorization") == "OAuth tok-ya"
-            return httpx.Response(200, json={"id": "101", "client_id": "y-auth-client", "default_email": "ivan@yandex.ru", "login": "ivan"})
+            return httpx.Response(
+                200,
+                json={"id": "101", "client_id": "y-auth-client", "default_email": "ivan@yandex.ru", "login": "ivan"},
+            )
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_yandex_ok)) as client:
             identity, pending = await social_login.exchange_social_identity(
@@ -593,14 +627,16 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
 
     def start(client, mode):
         response = client.post(
-            "/web/auth/oauth/google/start", data={"_csrf": csrf, "mode": mode, "next": "/web/settings"},
+            "/web/auth/oauth/google/start",
+            data={"_csrf": csrf, "mode": mode, "next": "/web/settings"},
             follow_redirects=False,
         )
         return parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
 
     def callback(client, state):
-        return client.get("/web/auth/oauth/google/callback", params={"state": state, "code": "synthetic-code"},
-                          follow_redirects=False)
+        return client.get(
+            "/web/auth/oauth/google/callback", params={"state": state, "code": "synthetic-code"}, follow_redirects=False
+        )
 
     with TestClient(app, base_url="http://localhost") as client:
         # Unknown identity, including an unbound local email: no account creation or session.
@@ -639,12 +675,14 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     with TestClient(app, base_url="http://localhost") as client:
         # Personal link requires both recent sign-in and explicit CSRF-protected intent.
         actor = active
-        response = client.post("/web/auth/oauth/google/start", data={"_csrf": csrf, "mode": "link"},
-                               follow_redirects=False)
+        response = client.post(
+            "/web/auth/oauth/google/start", data={"_csrf": csrf, "mode": "link"}, follow_redirects=False
+        )
         assert response.headers["location"].endswith("#account-security")
         actor = None
-        response = client.post("/web/login", data={"username": "alex", "password": "synthetic", "_csrf": csrf},
-                               follow_redirects=False)
+        response = client.post(
+            "/web/login", data={"username": "alex", "password": "synthetic", "_csrf": csrf}, follow_redirects=False
+        )
         assert response.status_code == 302
         actor = active
         rows[:] = [active, None]

@@ -85,3 +85,25 @@ class RotationHeadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_t18_preserves_t22_reviewed_generation(self):
+        source = (ROOT / "scripts/ops/rotate_credentials_key.py").read_text()
+        node = next(
+            statement
+            for statement in ast.parse(source).body
+            if isinstance(statement, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "T22_GENERATIONS" for target in statement.targets)
+        )
+        namespace = {"__builtins__": {}, "frozenset": frozenset}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "t22-layout", "exec"), namespace)
+        # Locate the T18 revision by file suffix: integration may renumber it.
+        candidate = next(path for path in (ROOT / "migrations/current").glob("*p23t18_social_identity.py"))
+        rev = next(
+            ast.literal_eval(stmt.value)
+            for stmt in ast.parse(candidate.read_text()).body
+            if isinstance(stmt, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "revision" for t in stmt.targets)
+        )
+        self.assertIn("0015", namespace["T22_GENERATIONS"])
+        self.assertIn(rev, namespace["T22_GENERATIONS"])
+        self.assertNotIn("unreviewed_future", namespace["T22_GENERATIONS"])

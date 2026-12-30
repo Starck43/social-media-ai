@@ -432,3 +432,25 @@ async def exchange_social_identity(
         ),
         pending,
     )
+
+
+async def social_signin_profiles(user_id: int) -> list[dict[str, Any]]:
+    """Project only the caller's linked provider slots and public configuration flags."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import SocialAuthBinding
+
+    if type(user_id) is not int or user_id <= 0:
+        return []
+    async with async_session_maker() as session:
+        linked = set(
+            (
+                await session.scalars(select(SocialAuthBinding.provider_id).where(SocialAuthBinding.user_id == user_id))
+            ).all()
+        )
+    return [
+        {"id": provider, "label": label, "linked": provider in linked, "configured": configured}
+        for provider, label in (("google", "Google"), ("yandex", "Яндекс ID"))
+        if (configured := social_auth_configured(provider)) or provider in linked
+    ]

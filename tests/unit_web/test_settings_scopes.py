@@ -199,7 +199,15 @@ def gateway(monkeypatch):
 
     fake_models = {key: NS(objects=Query(key), id="id") for key in ["source", "agentscenario", "models", "users"]}
     fake_models["source"].in_directory = lambda: "directory-only"
+
+    async def social_profiles(uid):
+        calls.append(("social-signin", uid))
+        return []
+
     modules = {
+        "app.services.account.avatar": dict(MAX_AVATAR_BYTES=512 * 1024),
+        "app.services.auth.social_login": dict(social_signin_profiles=social_profiles),
+        "app.web.auth": dict(recent_auth_nonce=lambda _: None),
         "app.core.database": dict(async_session_maker=lambda: nullcontext(object())),
         "app.web.account_limits": dict(account_limits=account_limits),
         "app.services.web_research.policy": dict(yandex_usage=yandex_usage),
@@ -244,7 +252,7 @@ def gateway(monkeypatch):
 async def test_member_does_not_query_other_people_or_hidden_configuration(gateway, tab):
     ns, calls = gateway
     response = await ns["settings_page"](request(tab))
-    assert calls == ([("models", 101)] if tab == "agent" else [])
+    assert calls == {"agent": [("models", 101)], "account": [("social-signin", 101)]}.get(tab, [])
     assert response.headers["Cache-Control"] == "private, no-store"
     assert response.context["tab"] == {"agent": "models"}.get(tab, tab)
     assert response.context["settings_team_visible"] is False
@@ -269,7 +277,7 @@ async def test_personal_connections_always_use_caller_id_metadata_only(gateway, 
 @pytest.mark.parametrize(
     "tab,allowed",
     [
-        ("account", set()),
+        ("account", {"social-signin"}),
         ("team", {"members", "users"}),
         ("agent", {"models"}),
         ("notifications", set()),

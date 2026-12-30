@@ -292,8 +292,13 @@ optional compatibility profile.
 
 Google Calendar OAuth uses the deployment's `GOOGLE_CALENDAR_CLIENT_ID` and
 `GOOGLE_CALENDAR_CLIENT_SECRET`; its registered callback must match
-`PUBLIC_BASE_URL` plus `/app/settings/oauth/google_calendar/callback`, and
-`PUBLIC_BASE_URL` must be an externally reachable HTTPS URL. Choose the
+`PUBLIC_BASE_URL` plus `/settings/oauth/google_calendar/callback`.
+Use HTTPS in deployment. Local development supports
+`http://localhost/settings/oauth/google_calendar/callback` with
+`PUBLIC_BASE_URL=http://localhost`. Use distinct web clients for Calendar and Gmail.
+For Google sign-in, configure `GOOGLE_AUTH_CLIENT_ID` and
+`GOOGLE_AUTH_CLIENT_SECRET` and register `/web/auth/oauth/google/callback` on
+the same origin. Choose the
 read-only OAuth scope (`calendar.events.readonly`) when event writes are not
 needed. The writable scope is `calendar.events`; per-connection write consent
 is still required. Connecting explicitly authorizes calendar reads and starts

@@ -18,9 +18,10 @@ the same source permissions used by personal connections.
    your audience and handling of restricted data before public use. For a
    controlled test, configure the test audience and test accounts in Google
    Cloud; do not use real mailbox data in automated tests.
-3. Register the exact HTTPS callback
+3. For local development register `http://localhost/settings/oauth/gmail/callback`
+   and set `PUBLIC_BASE_URL=http://localhost`. For deployment register the exact HTTPS callback
    `https://<your-app-domain>/settings/oauth/gmail/callback`. Set
-   `PUBLIC_BASE_URL` to that HTTPS origin (no path), and
+   `PUBLIC_BASE_URL` to the corresponding origin (no path), and
    `GMAIL_API_CLIENT_ID`, `GMAIL_API_CLIENT_SECRET` via deployment secrets.
    The normal encrypted vault also requires the configured `CREDENTIALS_KEY`. Only then set `GMAIL_API_ENABLED=true`. Default: **off**. No migration is
    required. If using multiple web processes, route both Gmail start and

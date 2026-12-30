@@ -17,7 +17,7 @@ from app.models.managers.job_manager import JobManager
 from app.models.planner import Task, TaskRun, TaskTrigger
 from app.services import task_run_operations
 from app.services.commands.task_decisions import task_decision_service
-from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, ResultPin, dependency_service
 from app.services.planner.tasks import PlannerConflict
 from app.services.task_execution_plans import execution_plan_service
@@ -264,6 +264,63 @@ async def test_pause_retry_cancel_and_versioned_consent(workspace):
     await _tick(workspace)
     (cancelled,) = await _runs(successor, cancel)
     assert cancelled.status == "cancelled"
+
+
+@pytest.mark.parametrize("operation", ["activate", "retry"])
+@pytest.mark.parametrize("after_preview", [False, True])
+async def test_cancelled_predecessor_blocks_activation_and_retry(workspace, operation, after_preview):
+    plan = mail_plan(*await _connection(workspace))
+    plan["trigger"] = {"type": "schedule", "cron": "* * * * *", "timezone": "UTC"}
+    with workspace.scope():
+        parent = await task_service.create(CreateTask(title="Predecessor"))
+        child = await _link(await _publish(plan), (parent, {"requires": "success"}))
+        if operation == "retry":
+            await _confirm(child)
+            await _confirm(child, "pause")
+        version = (await task_service.get(child.id)).version
+        if after_preview:
+            preview = await activation_service.preview(child.id, operation)
+            assert preview["reason"] == "prerequisite_pending"
+        await task_service.update(
+            parent.id, UpdateTask(expected_version=parent.version, scope="occurrence", status="cancelled")
+        )
+        if after_preview:
+            with pytest.raises(PlannerConflict, match="predecessor_cancelled"):
+                await activation_service.confirm(child.id, operation, preview["confirmation"])
+        with pytest.raises(PlannerConflict, match="predecessor_cancelled"):
+            await activation_service.preview(child.id, operation)
+        card = await activation_service.status(child.id)
+        assert card["reason"] == "predecessor_cancelled"
+        assert card["operations"] == (("cancel",) if operation == "retry" else ())
+    await _tick(workspace, datetime.now(timezone.utc) + timedelta(minutes=5))
+    assert not await _runs(child)
+    async with async_session_maker() as db:
+        task = await db.get(Task, child.id)
+        assert task.version == version
+        active = await activation_for(db, task)
+        if operation == "retry":
+            assert active.state == "paused" and active.task_version == version and active.run_id is None
+        else:
+            assert active is None
+        trigger = await db.scalar(select(TaskTrigger).where(TaskTrigger.task_id == child.id))
+        assert trigger is None or (not trigger.enabled and trigger.next_due_at is None)
+
+
+async def test_cancelled_predecessor_does_not_block_pause_or_cancel(workspace):
+    plan = mail_plan(*await _connection(workspace))
+    with workspace.scope():
+        parent = await task_service.create(CreateTask(title="Predecessor"))
+        child = await _link(await _publish(plan), (parent, {"requires": "success"}))
+        await _confirm(child)
+        await task_service.update(
+            parent.id, UpdateTask(expected_version=parent.version, scope="occurrence", status="cancelled")
+        )
+        assert (await activation_service.status(child.id))["operations"] == ("pause", "cancel")
+        assert await _confirm(child, "pause") == "paused"
+        assert (await activation_service.status(child.id))["operations"] == ("cancel",)
+        assert await _confirm(child, "cancel") == "cancelled"
+    await _tick(workspace)
+    assert not await _runs(child)
 
 
 async def test_confirmed_schedule_holds_due_until_matching_occurrence(workspace):

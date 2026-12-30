@@ -37,6 +37,8 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 
 26. [P23-T26](../audit/p23/p23-t26.md) — DONE 2026-12-31. Yandex ID profile import on registration, explicit link and sign-in (5be186a7d).
 
+- [P23-T28](../audit/p23/p23-t28.md) — DONE 2026-12-31. Automatic social portraits and same-account link confirmation (59701e2df).
+
 ## First wave handoff
 
 Each first-wave card is independently deliverable on current dev. Read its scope and the [delivery rules](#delivery-rules). No access to the planning chat or sibling branches is needed. T01 uses existing reads, T02 keeps existing consumers compatible, T03 uses existing card data. Do not depend on unmerged sibling branches. Each first-wave change must work on its own, including when a sibling has already landed. Document any shared-file conflict before expanding scope.

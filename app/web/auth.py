@@ -12,7 +12,7 @@ import re
 import secrets
 import time
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
 from app.admin.csrf import issue_token, rotate_session_id, verify_request_token
@@ -515,14 +515,16 @@ async def social_link_reauth(
     address = client_address(request)
     try:
         await guard_login(user.username, address)
-        verified = await authenticate(user.username, password, verify_password)
     except LoginLocked:
         return await _confirm_link(request, provider_id, error="Не удалось подтвердить пароль.")
-    except HTTPException:
+    # A local username may look like another account's email. Reauthenticate
+    # the signed-in actor without interpreting their username as an identifier.
+    current = await User.objects.get(id=pending.link_user_id, is_active=True)
+    if current is None:
+        return _oauth_error(request, expired, _ACCOUNT_SECURITY)
+    if not password or not verify_password(password, current.hashed_password):
         await record_login_failure(user.username, address)
         return await _confirm_link(request, provider_id, error="Не удалось подтвердить пароль.")
-    if verified.id != user.id:
-        return _oauth_error(request, expired, _ACCOUNT_SECURITY)
     await clear_login_failures(user.username)
     return _resume_link(request, provider_id)
 

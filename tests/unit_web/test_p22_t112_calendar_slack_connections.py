@@ -597,10 +597,10 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
 
     # Yandex CalDAV discovery select maps {id, label} from caldav.py:142 & never echoes password
     assert 'formaction="/web/settings/calendar-connections/yandex/discover"' in html
-    assert (
-        '<option value="/calendars/alice@yandex.ru/events-1/">Рабочий (/calendars/alice@yandex.ru/events-1/)</option>'
-        in html
-    )
+    discovery = BeautifulSoup(html, "html.parser")
+    option = discovery.select_one('[data-popover-option="/calendars/alice@yandex.ru/events-1/"]')
+    assert option is not None and "Рабочий (/calendars/alice@yandex.ru/events-1/)" in option.get_text(strip=True)
+    assert discovery.select_one('input[name="calendar_id"][type="hidden"][value="/calendars/alice@yandex.ru/events-1/"]')
     pwd_parts = html.split('name="app_password"')
     assert len(pwd_parts) >= 2
     for chunk in pwd_parts[1:]:
@@ -615,7 +615,8 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
     assert 'action="/web/settings/slack-connections/91/channels"' in html
     assert 'value="C01GENERAL, G02OPS"' in html
     assert 'action="/web/settings/slack-connections/91/disconnect"' in html
-    assert "пока не настроены на этом сервере" in html
+    assert "Подключение нового рабочего пространства Slack временно недоступно" in html
+    assert "/web/settings/slack-connections/oauth/start" not in html
 
 
 def test_settings_hides_google_calendar_form_when_oauth_unconfigured():
@@ -648,7 +649,10 @@ def test_settings_hides_google_calendar_form_when_oauth_unconfigured():
         )
     )
     assert "/web/settings/calendar-connections/google/start" not in html
-    assert "Google Calendar пока не настроен администратором" in html
+    status = BeautifulSoup(html, "html.parser").find(
+        "p", role="status", string=lambda text: text and "Google Calendar" in text
+    )
+    assert status and "временно недоступно" in status.text and "администратору" in status.text
 
 
 @pytest.mark.parametrize("platform", ["google_calendar", "yandex_calendar", "slack"])

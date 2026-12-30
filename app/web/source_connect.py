@@ -108,21 +108,14 @@ async def telegram_state(accounts, can_attach, **scope):
 
 
 async def panel_states(request):
-    from app.services.connections.provider_oauth import slack_oauth_configured, yandex_calendar_oauth_configured
-    from app.services.file_workspace.yandex_oauth import oauth_configured as disk_configured
+    from app.web.settings_connector_cards import connector_readiness
 
     actor = request.state.web_user.id
     tenant_id = request.state.tenant_id
     scope = {"tenant_id": tenant_id, "actor_id": actor}
     vk = await connection_status("vk", actor)
     states = {"vk": vk_state(vk)}
-    ready = {
-        "vk": vk.state != "unconfigured",
-        "yandex_disk": disk_configured(),
-        "google_calendar": google_calendar_oauth_configured(),
-        "yandex_calendar": yandex_calendar_oauth_configured(),
-        "slack": slack_oauth_configured(),
-    }
+    ready = connector_readiness()
     try:
         rows, write = await workspace_connections.list_for_actor(**scope)
     except ConnectionDenied:
@@ -149,11 +142,10 @@ async def panel_states(request):
     except ConnectionDenied:
         states["telegram"] = "unavailable"
     missing = "unconfigured" if getattr(request.state.web_user, "is_superuser", False) else "unavailable"
-    for platform, configured in ready.items():
-        if not configured and states[platform] != "connected":
-            states[platform] = missing
     tenant = getattr(request.state, "tenant", None)
     for platform in states:
+        if not ready.get(platform, True) and states[platform] != "connected":
+            states[platform] = missing
         caps = connector_product_capabilities(platform)
         if caps and (tenant is None or hasattr(tenant, "plan")) and not decide(tenant, caps).allowed:
             states[platform] = "unavailable"

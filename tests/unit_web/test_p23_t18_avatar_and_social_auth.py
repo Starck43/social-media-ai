@@ -295,6 +295,39 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
                 follow_redirects=False,
             )
 
+        def preview(payload, token=csrf, filename="photo.svg"):
+            return client.post(
+                url + "/preview",
+                data={"_csrf": token},
+                files={"avatar": (filename, payload, "application/octet-stream")},
+                follow_redirects=False,
+            )
+
+        # The preview shares the upload guard/validator and must never enter
+        # the persistence path, even when replacing an already saved portrait.
+        def forbid_session():
+            pytest.fail("preview attempted to open a write session")
+
+        with monkeypatch.context() as no_write:
+            no_write.setattr("app.core.database.async_session_maker", forbid_session)
+            for token in ("wrong", foreign_csrf):
+                assert preview(REAL_PNG_1X1, token).status_code == 403
+            actor = None
+            assert preview(REAL_PNG_1X1).status_code == 403
+            actor = 42
+            for payload in (b"garbage", REAL_PNG_1X1[:8], b"<svg", b"x" * (avatar_mod.MAX_AVATAR_BYTES + 16385)):
+                rejected = preview(payload)
+                assert rejected.status_code == 422 and rejected.json()["detail"]
+                assert rejected.headers["cache-control"] == "private, no-store"
+            for payload, media in ((REAL_PNG_1X1, "image/png"), (REAL_SVG_LOGO, "image/svg+xml")):
+                result = preview(payload)
+                assert result.status_code == 200 and result.headers["content-type"] == media
+                assert result.content == avatar_mod.validate_and_sanitize_avatar(payload).data
+                assert result.headers["cache-control"] == "private, no-store"
+                assert result.headers["x-content-type-options"] == "nosniff"
+                assert "sandbox" in result.headers["content-security-policy"]
+            assert stored == {"avatar_data": None, "avatar_content_type": None, "avatar_etag": None}
+
         assert upload(REAL_PNG_1X1, foreign_csrf).status_code == 403
         assert upload(REAL_PNG_1X1, manager.generate_token()).status_code == 403
         assert upload(REAL_PNG_1X1, "wrong").status_code == 403

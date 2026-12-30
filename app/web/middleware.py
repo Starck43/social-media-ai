@@ -82,6 +82,8 @@ PERSONAL_ACCOUNT_PATHS = frozenset(
         "/settings/account/delete",
         "/web/settings/account/password",
         "/web/settings/account/delete",
+        "/settings/account/avatar/preview",
+        "/web/settings/account/avatar/preview",
         "/settings/account/avatar/delete",
         "/web/settings/account/avatar/delete",
         "/settings/models/save",

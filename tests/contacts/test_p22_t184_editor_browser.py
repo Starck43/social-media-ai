@@ -83,7 +83,7 @@ def test_actor_grant_picker_posts_selected_sources_and_never_auto_selects(monkey
         ref = SECOND if before_id else FIRST
         return ([SimpleNamespace(ref=ref), stale], None if before_id else 4)
 
-    async def current_choice(session, tenant, actor, row):
+    async def current_choice(session, tenant, row):
         if row is stale:
             return None
         return {"ref": row.ref, "contact_id": 99, "label": "Разрешённый профиль", "state": "pending"}

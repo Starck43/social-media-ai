@@ -210,3 +210,25 @@ async def test_echoed_oauth_token_never_opens_uploader(suffix):
     with pytest.raises(MetadataError, match="^disk_create_unavailable$"):
         await YandexCreateClient(_opener=open_api_only).create(TOKEN, PATH, PAYLOAD, before_put=check)
     assert opened == [API] and wire.closed
+
+
+@pytest.mark.asyncio
+async def test_grant_expiring_during_uploader_open_closes_socket_without_put():
+    wire = Wire((200, TICKET), (201, {}))
+    expired = False
+
+    async def open_and_expire(host):
+        nonlocal expired
+        connection = await wire.open(host)
+        if host == HOST:
+            expired = True
+        return connection
+
+    async def check():
+        if expired:
+            raise PermissionError("expired")
+
+    with pytest.raises(PermissionError, match="expired"):
+        await YandexCreateClient(_opener=open_and_expire).create(TOKEN, PATH, PAYLOAD, before_put=check)
+    assert expired and wire.closed
+    assert [method for method, _ in wire.calls] == ["GET"]

@@ -31,6 +31,7 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 class Provider:
     def __init__(self):
+        self.folder_id = "folder-id"
         self.revision = 10
         self.outcome = "created"
         self.verified = False
@@ -39,7 +40,7 @@ class Provider:
 
     async def folder(self, token, root):
         assert (token, root) == ("write", "disk:/chosen")
-        return "folder-id", self.revision
+        return self.folder_id, self.revision
 
     async def create(self, token, path, payload, *, before_put):
         assert (token, path, payload) == ("write", "disk:/chosen/one.txt", b"example")
@@ -171,3 +172,21 @@ async def test_revocation_and_approval_drift_prevent_dispatch(workspace, proposa
         await disk_create.confirm(request, **confirmation)
     assert provider.puts == 0 and provider.tickets == int(change == "after_ticket")
     assert len(await _receipts(request)) == int(change == "after_ticket")
+
+
+async def test_replaced_folder_cannot_bypass_unknown_destination_hold(workspace, proposal):
+    request, confirmation, provider = proposal
+    provider.outcome = "unknown"
+    with workspace.scope():
+        assert await disk_create.confirm(request, **confirmation) == "unknown"
+        provider.folder_id = "replacement-id"
+        provider.verified = True
+        with pytest.raises(PermissionError, match="receipt_mismatch"):
+            await disk_create.reconcile(request)
+        preview = await disk_create.preview(request)
+        with pytest.raises(PermissionError, match="already_claimed"):
+            await disk_create.confirm(request, approved=True, confirmation=preview["confirmation"])
+        provider.folder_id = "folder-id"
+        assert await disk_create.reconcile(request) == "content_verified"
+    assert provider.tickets == provider.puts == 1
+    assert len(await _receipts(request)) == 1

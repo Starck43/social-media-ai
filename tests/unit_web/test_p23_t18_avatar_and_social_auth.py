@@ -10,6 +10,7 @@ import base64
 import hashlib
 import io
 import socket
+import struct
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -62,6 +63,41 @@ def test_validate_avatar_accepts_supported_raster_formats(payload: bytes, expect
     assert result.content_type == expected_mime
     assert result.data == payload
     assert len(result.etag) == 16
+
+
+def test_ico_checks_each_embedded_variant(monkeypatch):
+    data = io.BytesIO()
+    Image.new("RGBA", (64, 64), "#579496").save(data, "ICO", sizes=[(16, 16), (32, 32), (64, 64)])
+    # An ordinary ICO can also have multiple directory entries for the same size.
+    second = io.BytesIO()
+    Image.new("RGBA", (16, 16), "#834791").save(second, "ICO", sizes=[(16, 16)])
+    entries, frames = [], []
+    for icon in (data.getvalue(), second.getvalue()):
+        for idx in range(struct.unpack_from("<H", icon, 4)[0]):
+            meta = struct.unpack_from("<BBBBHHII", icon, 6 + 16 * idx)
+            entries.append(meta[:6])
+            frames.append(icon[meta[7] : meta[7] + meta[6]])
+    start = 6 + 16 * len(frames)
+    directory = bytearray(struct.pack("<HHH", 0, 1, len(frames)))
+    for meta, frame in zip(entries, frames):
+        directory.extend(struct.pack("<BBBBHHII", *meta, len(frame), start))
+        start += len(frame)
+    payload = bytes(directory) + b"".join(frames)
+    real_open = avatar_mod.Image.open
+    decoded = []
+
+    def recording_open(*args, **kwargs):
+        image = real_open(*args, **kwargs)
+        decoded.append(image.size)
+        return image
+
+    monkeypatch.setattr(avatar_mod.Image, "open", recording_open)
+    result = avatar_mod.validate_and_sanitize_avatar(payload)
+    assert result.content_type == "image/x-icon"
+    assert result.data == payload
+    assert sorted(decoded) == [(16, 16), (16, 16), (32, 32), (64, 64)]
+    with pytest.raises(avatar_mod.AvatarValidationError, match="invalid_image"):
+        avatar_mod.validate_and_sanitize_avatar(payload[:-16])
 
 
 def test_validate_avatar_enforces_exact_512kib_boundary():
@@ -175,12 +211,12 @@ def test_avatar_response_headers_enforce_nosniff_and_svg_sandbox():
 
 
 def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
-    from fastapi import FastAPI
+    from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
     from jinja2 import Environment, FileSystemLoader, select_autoescape
     from starlette.middleware.sessions import SessionMiddleware
 
-    from app.admin.csrf import CSRFTokenManager
+    from app.admin.csrf import CSRFTokenManager, issue_token
     from app.web import settings as web_settings
 
     app = FastAPI()
@@ -191,6 +227,12 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
     app.include_router(web_settings.router, prefix="/web")
     stored = {"avatar_data": None, "avatar_content_type": None, "avatar_etag": None}
     actor = 42
+
+    async def csrf_route(request):
+        return {"csrf": issue_token(request)}
+
+    csrf_route.__annotations__["request"] = Request
+    app.get("/test/csrf")(csrf_route)
 
     @app.middleware("http")
     async def actor_scope(request, call_next):
@@ -239,6 +281,9 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
         )
 
     with TestClient(app, base_url="http://localhost") as client:
+        csrf = client.get("/test/csrf").json()["csrf"]
+        with TestClient(app, base_url="http://localhost") as neighbor:
+            foreign_csrf = neighbor.get("/test/csrf").json()["csrf"]
         assert client.get(url).status_code == 404
         assert "AL" in shell() and url not in shell()
 
@@ -250,6 +295,8 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
                 follow_redirects=False,
             )
 
+        assert upload(REAL_PNG_1X1, foreign_csrf).status_code == 403
+        assert upload(REAL_PNG_1X1, manager.generate_token()).status_code == 403
         assert upload(REAL_PNG_1X1, "wrong").status_code == 403
         assert stored["avatar_etag"] is None
         assert upload(REAL_PNG_1X1).status_code == 303
@@ -277,6 +324,8 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
         assert client.get(url).status_code == 403
         assert upload(REAL_PNG_1X1).status_code == 403
         actor = 42
+        assert client.post(url + "/delete", data={"_csrf": foreign_csrf}, follow_redirects=False).status_code == 403
+        assert stored["avatar_etag"] == second
         assert client.post(url + "/delete", data={"_csrf": csrf}, follow_redirects=False).status_code == 303
         assert stored["avatar_data"] is None and stored["avatar_etag"] is None
         assert "AL" in shell() and url not in shell()
@@ -544,10 +593,11 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     from urllib.parse import parse_qs, urlsplit
 
     from fastapi import FastAPI, Request
+    from fastapi.responses import HTMLResponse
     from fastapi.testclient import TestClient
     from starlette.middleware.sessions import SessionMiddleware
 
-    from app.admin.csrf import CSRFTokenManager
+    from app.admin.csrf import CSRFTokenManager, issue_token
     from app.services.auth import social_login
     from app.web import auth as web_auth
 
@@ -571,7 +621,11 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         return await call_next(request)
 
     async def get_session_route(request):
-        return {"signed_in": request.session.get("token"), "recent": bool(web_auth.recent_auth_nonce(request))}
+        return {
+            "signed_in": request.session.get("token"),
+            "recent": bool(web_auth.recent_auth_nonce(request)),
+            "csrf": issue_token(request),
+        }
 
     get_session_route.__annotations__["request"] = Request
     app.get("/test/session")(get_session_route)
@@ -623,12 +677,17 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     monkeypatch.setattr(web_auth, "guard_login", AsyncMock())
     monkeypatch.setattr(web_auth, "authenticate", AsyncMock(return_value=active))
     monkeypatch.setattr(web_auth, "clear_login_failures", AsyncMock())
-    csrf = app.state.csrf_manager.generate_token()
+    monkeypatch.setattr(
+        web_auth, "render", lambda *args, **kwargs: HTMLResponse("", status_code=kwargs.get("status_code", 200))
+    )
+
+    def token(client):
+        return client.get("/test/session").json()["csrf"]
 
     def start(client, mode):
         response = client.post(
             "/web/auth/oauth/google/start",
-            data={"_csrf": csrf, "mode": mode, "next": "/web/settings"},
+            data={"_csrf": token(client), "mode": mode, "next": "/web/settings"},
             follow_redirects=False,
         )
         return parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
@@ -637,6 +696,28 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         return client.get(
             "/web/auth/oauth/google/callback", params={"state": state, "code": "synthetic-code"}, follow_redirects=False
         )
+
+    with (
+        TestClient(app, base_url="http://localhost") as client,
+        TestClient(app, base_url="http://localhost") as neighbor,
+    ):
+        own_csrf = token(client)
+        foreign_csrf = token(neighbor)
+        assert own_csrf != foreign_csrf
+        for mode in ("login", "register"):
+            response = client.post(
+                "/web/auth/oauth/google/start", data={"_csrf": foreign_csrf, "mode": mode}, follow_redirects=False
+            )
+            assert response.headers["location"] == ("/web/login" if mode == "login" else "/web/register")
+        password = {"username": "alex", "password": "synthetic", "_csrf": foreign_csrf}
+        assert client.post("/web/login", data=password, follow_redirects=False).status_code == 403
+        assert (
+            client.post(
+                "/web/register", data={**password, "email": "a@example.com"}, follow_redirects=False
+            ).status_code
+            == 403
+        )
+        assert client.get("/test/session").json()["signed_in"] is None
 
     with TestClient(app, base_url="http://localhost") as client:
         # Unknown identity, including an unbound local email: no account creation or session.
@@ -675,16 +756,28 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     with TestClient(app, base_url="http://localhost") as client:
         # Personal link requires both recent sign-in and explicit CSRF-protected intent.
         actor = active
+        before_login = token(client)
         response = client.post(
-            "/web/auth/oauth/google/start", data={"_csrf": csrf, "mode": "link"}, follow_redirects=False
+            "/web/auth/oauth/google/start", data={"_csrf": before_login, "mode": "link"}, follow_redirects=False
         )
         assert response.headers["location"].endswith("#account-security")
         actor = None
         response = client.post(
-            "/web/login", data={"username": "alex", "password": "synthetic", "_csrf": csrf}, follow_redirects=False
+            "/web/login",
+            data={"username": "alex", "password": "synthetic", "_csrf": before_login},
+            follow_redirects=False,
         )
         assert response.status_code == 302
         actor = active
+        assert token(client) != before_login
+        with TestClient(app, base_url="http://localhost") as neighbor:
+            foreign = token(neighbor)
+        for invalid in (before_login, foreign, app.state.csrf_manager.generate_token()):
+            denied = client.post(
+                "/web/auth/oauth/google/start", data={"_csrf": invalid, "mode": "link"}, follow_redirects=False
+            )
+            assert denied.headers["location"].endswith("#account-security")
+        assert not any(row[0] == active.id for row in inserted)
         rows[:] = [active, None]
         state = start(client, "link")
         assert callback(client, state).headers["location"].endswith("#account-security")
@@ -699,6 +792,14 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         state = start(client, "link")
         actor = NS(id=10, is_active=True)
         assert callback(client, state).status_code == 303
+        assert inserted.count((9, "google", subject)) == 1
+        actor = active
+        state = start(client, "link")
+        logged_out = client.post("/web/logout", data={"_csrf": token(client)}, follow_redirects=False)
+        assert logged_out.status_code == 302
+        actor = None
+        assert callback(client, state).status_code == 303
+        assert client.get("/test/session").json()["signed_in"] is None
         assert inserted.count((9, "google", subject)) == 1
 
 
@@ -763,7 +864,14 @@ def test_login_and_register_routes_and_templates_provider_matrix(monkeypatch, go
     rendered: list[tuple[str, dict]] = []
     monkeypatch.setattr(web_auth, "render", lambda req, tpl, **ctx: rendered.append((tpl, ctx)) or NS(status_code=200))
 
-    req = NS(state=NS(web_user=None), query_params={}, session={})
+    from app.admin.csrf import CSRFTokenManager
+
+    req = NS(
+        state=NS(web_user=None),
+        query_params={},
+        session={},
+        app=NS(state=NS(csrf_manager=CSRFTokenManager("synthetic"))),
+    )
     asyncio.run(web_auth.login_page(req))
     asyncio.run(web_auth.register_page(req))
     assert rendered[0][0] == "web/login.html"
@@ -811,6 +919,7 @@ def test_account_security_template_renders_portrait_upload_and_delete():
     acc_html = acc_tpl.render(
         user=NS(username="alex", email="alex@example.com", avatar_etag="abc123def4567890"),
         csrf="tok-csrf",
+        account_csrf="bound-account-csrf",
         can_change_password=True,
         can_delete_account=False,
         account_delete_blockers=[],
@@ -819,3 +928,4 @@ def test_account_security_template_renders_portrait_upload_and_delete():
     assert 'enctype="multipart/form-data"' in acc_html
     assert "image/svg+xml" in acc_html
     assert 'action="/web/settings/account/avatar/delete"' in acc_html
+    assert acc_html.count('value="bound-account-csrf"') == 2

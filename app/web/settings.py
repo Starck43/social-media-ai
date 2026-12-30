@@ -224,6 +224,8 @@ async def account_avatar_get(request: Request):
 async def account_avatar_upload(request: Request):
     """Validate and save a personal portrait/logo (raster image or sanitized SVG)."""
     from sqlalchemy import update
+
+    from app.admin.csrf import verify_request_token
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
     from app.core.database import async_session_maker
@@ -249,7 +251,7 @@ async def account_avatar_upload(request: Request):
         request._body = bytes(body)
         async with request.form(max_files=1, max_fields=1, max_part_size=4096) as form:
             token = form.get("_csrf", "")
-            if not isinstance(token, str) or not ensure_csrf(request, token):
+            if not isinstance(token, str) or not verify_request_token(request, token):
                 return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
             upload = form.get("avatar")
             if upload is None or not hasattr(upload, "read"):
@@ -295,10 +297,12 @@ async def account_avatar_delete(request: Request, token: str = Form("", alias="_
     """Reset the caller's portrait back to two-letter initials."""
     from sqlalchemy import update
 
+    from app.admin.csrf import verify_request_token
+
     from app.core.database import async_session_maker
     from app.models import User
 
-    if not _personal_access(request) or not ensure_csrf(request, token):
+    if not _personal_access(request) or not verify_request_token(request, token):
         return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
     user = request.state.web_user
     async with async_session_maker() as session, session.begin():
@@ -354,11 +358,13 @@ async def settings_page(request: Request):
     }
 
     if tab == "account":
+        from app.admin.csrf import issue_token
         from app.services.account.avatar import MAX_AVATAR_BYTES
         from app.services.auth.social_login import social_signin_profiles
 
         from .auth import recent_auth_nonce
 
+        context["account_csrf"] = issue_token(request)
         context["avatar_max_bytes"] = MAX_AVATAR_BYTES
         context["avatar_error"] = request.session.pop("_avatar_error", None)
         context["social_signin_profiles"] = await social_signin_profiles(user.id)

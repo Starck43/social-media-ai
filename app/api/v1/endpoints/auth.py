@@ -2,6 +2,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy.exc import IntegrityError
 
 from app.core.logger import logger
 from app.models import PlatformRole, User
@@ -147,7 +148,7 @@ async def create_user(new_user: UserCreate) -> dict[str, Any]:
         )
 
     # Check if email already exists
-    if new_user.email and await User.objects.exists(email=new_user.email):
+    if new_user.email and await User.objects.email_exists_ci(new_user.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered",
@@ -175,6 +176,10 @@ async def create_user(new_user: UserCreate) -> dict[str, Any]:
         # Generate tokens for the new user
         tokens = create_tokens_pair(subject=str(user.id))
         return tokens
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Username or email already registered"
+        ) from None
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error creating user") from e
 

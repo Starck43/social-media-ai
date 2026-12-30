@@ -9,7 +9,7 @@
         <span class="ui-muted">Подключён{% if not profile.configured %} · вход недоступен{% endif %}</span>
         {% elif social_link_recent %}
         <form method="post" action="/web/auth/oauth/{{ profile.id }}/start">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
             <input type="hidden" name="mode" value="link">
             <button type="submit" class="ui-button ui-button-quiet">Подключить</button>
         </form>

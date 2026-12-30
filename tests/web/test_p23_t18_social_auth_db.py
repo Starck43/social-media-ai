@@ -2,28 +2,41 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import secrets
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+from bs4 import BeautifulSoup
 from PIL import Image
 from sqlalchemy import func, select, update
 
 from app.core.database import async_session_maker
-from app.models import SocialAuthBinding, User
+from app.models import SocialAuthBinding, Tenant, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.services.auth import social_login
 from tests.web.test_web_settings import _cleanup, _client, _csrf, _register
 
+pytestmark = pytest.mark.tenancy
+
+
+async def _form_csrf(client, path, action):
+    response = await client.get(path)
+    assert response.status_code == 200
+    form = BeautifulSoup(response.text, "html.parser").find("form", action=action)
+    assert form is not None
+    token = form.find("input", attrs={"name": "_csrf"})
+    assert token and token.get("value")
+    return token["value"]
+
 
 async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
     """Real user/workspace/identity constraints, HTTP cookie and avatar ownership."""
-    import pytest
-
     nonce = secrets.token_hex(8)
     subject = f"t18-{nonce}"
     new_subject = f"t18-new-{nonce}"
@@ -48,7 +61,7 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
         path = (
             "/web/settings?tab=account" if mode == "link" else "/web/register" if mode == "register" else "/web/login"
         )
-        csrf = await _csrf(client, path)
+        csrf = await _form_csrf(client, path, "/web/auth/oauth/google/start")
         start = await client.post(
             "/web/auth/oauth/google/start", data={"_csrf": csrf, "mode": mode}, follow_redirects=False
         )
@@ -96,8 +109,8 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
             # Valid image is private to the caller; reset restores initials.
             payload = io.BytesIO()
             Image.new("RGB", (16, 16), "#579496").save(payload, "PNG")
-            csrf = await _csrf(first, "/web/settings?tab=account")
             portrait_url = "/web/settings/account/avatar"
+            csrf = await _form_csrf(first, "/web/settings?tab=account", portrait_url)
             uploaded = await first.post(
                 portrait_url,
                 data={"_csrf": csrf},
@@ -164,3 +177,176 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
         assert not await bindings()
         async with async_session_maker() as session:
             assert await session.scalar(select(func.count()).select_from(User).where(User.email == new_email)) == 0
+
+
+@pytest.mark.parametrize("winner", ["password", "oauth"])
+async def test_p23_t18_concurrent_case_variant_registration_is_atomic(monkeypatch, winner):
+    """Both requests pass their initial checks, then the DB decides the sole winner."""
+    nonce = secrets.token_hex(8)
+    address = f"t18race{nonce}@example.com"
+    password_email = f"T18Race{nonce}@example.com"
+    password_username = f"pw{nonce}"
+    oauth_username = f"oa{nonce}"
+    subject = f"t18race-{nonce}"
+    password_workspace = f"Password race {nonce}"
+    oauth_workspace = f"OAuth race {nonce}"
+    identity = social_login.SocialAuthIdentity("google", subject, address, oauth_username, oauth_workspace)
+    monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
+    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-signin-client")
+    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "synthetic-signin-secret")
+
+    async def exchange(**kwargs):
+        pending = social_login.social_auth_state_store.consume(
+            kwargs["state"], provider_id=kwargs["provider_id"], browser_session_id=kwargs["browser_session_id"]
+        )
+        return identity, pending
+
+    monkeypatch.setattr(social_login, "exchange_social_identity", exchange)
+    original_create = User.objects.create_user
+    ready = {mode: asyncio.Event() for mode in ("password", "oauth")}
+    release = {mode: asyncio.Event() for mode in ready}
+
+    async def coordinated_create(*args, **kwargs):
+        mode = "password" if kwargs["username"] == password_username else "oauth"
+        ready[mode].set()
+        await asyncio.wait_for(release[mode].wait(), timeout=20)
+        return await original_create(*args, **kwargs)
+
+    monkeypatch.setattr(User.objects, "create_user", coordinated_create)
+    pending_tasks = {}
+    try:
+        async with await _client() as password_client, await _client() as oauth_client:
+            password_csrf = await _csrf(password_client, "/web/register")
+            oauth_csrf = await _form_csrf(oauth_client, "/web/register", "/web/auth/oauth/google/start")
+            start = await oauth_client.post(
+                "/web/auth/oauth/google/start", data={"_csrf": oauth_csrf, "mode": "register"}, follow_redirects=False
+            )
+            state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+            pending_tasks["password"] = asyncio.create_task(
+                password_client.post(
+                    "/web/register",
+                    data={
+                        "_csrf": password_csrf,
+                        "username": password_username,
+                        "email": password_email,
+                        "password": "Synthetic-only-password-1",
+                        "workspace": password_workspace,
+                    },
+                    follow_redirects=False,
+                )
+            )
+            pending_tasks["oauth"] = asyncio.create_task(
+                oauth_client.get(
+                    "/web/auth/oauth/google/callback",
+                    params={"state": state, "code": "synthetic-code"},
+                    follow_redirects=False,
+                )
+            )
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in ready.values())), timeout=20)
+            release[winner].set()
+            won = await asyncio.wait_for(pending_tasks[winner], timeout=20)
+            release["password" if winner == "oauth" else "oauth"].set()
+            lost = await asyncio.wait_for(pending_tasks["password" if winner == "oauth" else "oauth"], timeout=20)
+            assert won.status_code in (302, 303) and won.headers["location"].startswith("/web/")
+            assert lost.status_code == (409 if winner == "oauth" else 303)
+            if winner == "password":
+                assert lost.headers["location"] == "/web/register"
+
+            async with async_session_maker() as session:
+                users = list((await session.scalars(select(User).where(func.lower(User.email) == address))).all())
+                linked = list(
+                    (
+                        await session.scalars(
+                            select(SocialAuthBinding).where(SocialAuthBinding.provider_subject == subject)
+                        )
+                    ).all()
+                )
+            assert len(users) == 1
+            assert users[0].username == (password_username if winner == "password" else oauth_username)
+            assert len(await TenantUserManager().web_memberships(users[0].id)) == 1
+            assert [row.user_id for row in linked] == ([users[0].id] if winner == "oauth" else [])
+            async with async_session_maker() as session:
+                spaces = list(
+                    (
+                        await session.scalars(
+                            select(Tenant.name).where(Tenant.name.in_((password_workspace, oauth_workspace)))
+                        )
+                    ).all()
+                )
+            assert spaces == [oauth_workspace if winner == "oauth" else password_workspace]
+            weaker = oauth_client if winner == "password" else password_client
+            assert (await weaker.get("/web/settings?tab=account", follow_redirects=False)).status_code != 200
+    finally:
+        for event in release.values():
+            event.set()
+        if pending_tasks:
+            await asyncio.gather(*pending_tasks.values(), return_exceptions=True)
+        async with async_session_maker() as session:
+            users = list((await session.scalars(select(User).where(func.lower(User.email) == address))).all())
+        await _cleanup(*users)
+        async with async_session_maker() as session:
+            assert (
+                await session.scalar(select(func.count()).select_from(User).where(func.lower(User.email) == address))
+                == 0
+            )
+            assert (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(SocialAuthBinding)
+                    .where(SocialAuthBinding.provider_subject == subject)
+                )
+                == 0
+            )
+
+
+async def test_p23_t18_migration_refuses_preexisting_case_collisions():
+    """Transactional, isolated-schema-only rehearsal; no normalization/backfill."""
+    from sqlalchemy import inspect
+
+    from app.core.config import settings
+    from app.models import PlatformRole
+    from app.types import PlatformRoleType
+
+    assert settings.DB_SCHEMA == "test_schema"
+    migration = next(
+        rev.module
+        for rev in ScriptDirectory.from_config(Config("alembic.ini")).walk_revisions()
+        if rev.path.endswith("p23t18_social_identity.py")
+    )
+    role = await PlatformRole.objects.get_by_codename(PlatformRoleType.USER)
+    nonce = secrets.token_hex(8)
+    addresses = [f"T18Guard{nonce}@example.com", f"t18guard{nonce}@example.com"]
+    async with async_session_maker() as session:
+        # The named disposable schema has no retained sign-in bindings.
+        assert await session.scalar(select(func.count()).select_from(SocialAuthBinding)) == 0
+        connection = await session.connection()
+
+        def rehearse(conn):
+            with Operations.context(MigrationContext.configure(conn)):
+                migration.downgrade()
+                assert not inspect(conn).has_table("social_auth_bindings", schema=settings.DB_SCHEMA)
+                for idx, email in enumerate(addresses):
+                    conn.execute(
+                        User.__table__.insert().values(
+                            username=f"t18guard{nonce}{idx}",
+                            email=email,
+                            hashed_password="synthetic-only",
+                            role_id=role.id,
+                            is_active=True,
+                        )
+                    )
+                with pytest.raises(RuntimeError, match="1 case-insensitive collision groups"):
+                    migration.upgrade()
+                # Failure occurs before any new identity table/index or address rewrite.
+                assert not inspect(conn).has_table("social_auth_bindings", schema=settings.DB_SCHEMA)
+                observed = conn.execute(select(User.email).where(func.lower(User.email) == addresses[1])).scalars()
+                assert set(observed) == set(addresses)
+
+        await connection.run_sync(rehearse)
+        await session.rollback()
+    async with async_session_maker() as session:
+        assert (
+            await session.scalar(select(func.count()).select_from(User).where(func.lower(User.email) == addresses[1]))
+            == 0
+        )
+        assert await session.scalar(select(func.count()).select_from(SocialAuthBinding)) == 0

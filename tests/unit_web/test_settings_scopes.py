@@ -205,6 +205,7 @@ def gateway(monkeypatch):
         return []
 
     modules = {
+        "app.admin.csrf": dict(issue_token=lambda _: "synthetic-bound-csrf"),
         "app.services.account.avatar": dict(MAX_AVATAR_BYTES=512 * 1024),
         "app.services.auth.social_login": dict(social_signin_profiles=social_profiles),
         "app.web.auth": dict(recent_auth_nonce=lambda _: None),

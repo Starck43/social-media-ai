@@ -188,9 +188,10 @@ async def test_workspace_helper_never_splits_membership_transaction(monkeypatch)
 async def test_failed_registration_rolls_back_account_and_issues_no_token(monkeypatch):
     from app.core import database
 
-    monkeypatch.setattr(auth, "ensure_csrf", lambda *_: True)
+    monkeypatch.setattr(auth, "verify_request_token", lambda *_: True)
+    monkeypatch.setattr(auth, "issue_token", lambda *_: "bound-csrf")
     monkeypatch.setattr(User.objects, "get_by_username_or_email", AsyncMock(return_value=None))
-    monkeypatch.setattr(User.objects, "exists", AsyncMock(return_value=False))
+    monkeypatch.setattr(User.objects, "email_exists_ci", AsyncMock(return_value=False))
     monkeypatch.setattr(auth.Role.objects, "get", AsyncMock(return_value=NS(id=3)))
     create_user = AsyncMock(return_value=NS(id=501))
     monkeypatch.setattr(User.objects, "create_user", create_user)

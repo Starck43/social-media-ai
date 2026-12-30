@@ -22,6 +22,7 @@ def account_server():
     # A real loopback 303 exercises native multipart navigation without a
     # database or user account. Playwright routing alone skips redirect hops.
     ctx = context("account")
+    ctx["account_csrf"] = "fixture-bound-account-csrf"
     env = environment()
     env.globals.update(static_v=lambda path: "/static/" + path, url_for=lambda name, path: "/static/" + path)
     template = env.get_template("web/settings.html")
@@ -137,7 +138,7 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         expect(edit).to_be_visible()
         assert len(posts) == 1 and posts[0][0] == AVATAR
         assert b'name="avatar"; filename="new-avatar.png"' in posts[0][1]
-        assert b'name="_csrf"' in posts[0][1] and b"fixture-csrf" in posts[0][1]
+        assert b'name="_csrf"' in posts[0][1] and b"fixture-bound-account-csrf" in posts[0][1]
         assert PNG in posts[0][1]
         edit.click()
         reset = dialog.get_by_role("button", name="Вернуть инициалы")
@@ -172,5 +173,5 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         confirm.locator("[data-confirm-accept]").click()
         expect(opener).to_be_visible()
         assert len(posts) == 4 and posts[-1][0] == AVATAR + "/delete"
-        assert parse_qs(posts[-1][1].decode()) == {"_csrf": ["fixture-csrf"]}
+        assert parse_qs(posts[-1][1].decode()) == {"_csrf": ["fixture-bound-account-csrf"]}
         browser.close()

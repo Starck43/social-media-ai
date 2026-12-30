@@ -15,6 +15,7 @@ import time
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
+from app.admin.csrf import issue_token, rotate_session_id, verify_request_token
 from app.core.hashing import verify_password
 from app.models import Role, User
 from app.models.managers.tenant_manager import (
@@ -92,10 +93,11 @@ def _login_target(raw: str | None) -> str | None:
     return None
 
 
-def _social_auth_flags() -> dict[str, bool]:
+def _social_auth_flags(request: Request) -> dict[str, bool | str]:
     from app.services.auth.social_login import google_auth_configured, yandex_auth_configured
 
     return {
+        "csrf": issue_token(request),
         "google_auth_configured": google_auth_configured(),
         "yandex_auth_configured": yandex_auth_configured(),
     }
@@ -106,7 +108,7 @@ async def login_page(request: Request):
     target = _login_target(request.query_params.get("next"))
     if getattr(request.state, "web_user", None) is not None:
         return RedirectResponse(target or _APP_HOME, status_code=302, headers=_NO_STORE)
-    return render(request, "web/login.html", next=target, **_social_auth_flags())
+    return render(request, "web/login.html", next=target, **_social_auth_flags(request))
 
 
 @router.post("/login")
@@ -117,14 +119,14 @@ async def login_submit(
     next: str = Form(""),
     token: str = Form("", alias="_csrf"),
 ):
-    if not ensure_csrf(request, token):
+    if not verify_request_token(request, token):
         return render(
             request,
             "web/login.html",
             next=_login_target(next),
             status_code=403,
             error="Сессия истекла, попробуйте ещё раз",
-            **_social_auth_flags(),
+            **_social_auth_flags(request),
         )
     # The budget is shared with the console and the API and stored in the
     # database: a new cookie does not hand the visitor another attempt.
@@ -138,7 +140,7 @@ async def login_submit(
             next=_login_target(next),
             status_code=400,
             error="Неверный логин или пароль",
-            **_social_auth_flags(),
+            **_social_auth_flags(request),
         )
     try:
         user = await authenticate(username, password, verify_password)
@@ -152,7 +154,7 @@ async def login_submit(
             next=_login_target(next),
             status_code=400,
             error="Неверный логин или пароль",
-            **_social_auth_flags(),
+            **_social_auth_flags(request),
         )
     await clear_login_failures(username)
     tokens = create_tokens_pair(subject=str(user.id))
@@ -173,7 +175,8 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
         if user is not None and type(getattr(user, "id", None)) is int and type(last_tid) is int and last_tid > 0:
             write_workspace_cookie(request, response, user.id, last_tid)
         request.session.pop("token", None)
-        request.session.pop(_AUTH_BROWSER_KEY, None)
+        _invalidate_social_auth(request)
+        rotate_session_id(request)
         request.session.pop(_RECENT_AUTH_KEY, None)
         request.session.pop("app_tenant_id", None)
         request.session.pop("_flashes", None)
@@ -188,7 +191,7 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
 async def register_page(request: Request):
     if getattr(request.state, "web_user", None) is not None:
         return RedirectResponse(_APP_HOME, status_code=302, headers=_NO_STORE)
-    return render(request, "web/register.html", **_social_auth_flags())
+    return render(request, "web/register.html", **_social_auth_flags(request))
 
 
 @router.post("/register")
@@ -200,13 +203,13 @@ async def register_submit(
     workspace: str = Form(""),
     token: str = Form("", alias="_csrf"),
 ):
-    if not ensure_csrf(request, token):
+    if not verify_request_token(request, token):
         return render(
             request,
             "web/register.html",
             status_code=403,
             error="Сессия истекла, попробуйте ещё раз",
-            **_social_auth_flags(),
+            **_social_auth_flags(request),
         )
     errors = []
     if len(username) < 3 or len(username) > 50:
@@ -215,7 +218,7 @@ async def register_submit(
         errors.append("Пароль — не короче 8 символов")
     if await User.objects.get_by_username_or_email(username) is not None:
         errors.append("Такое имя пользователя уже занято")
-    if await User.objects.exists(email=email):
+    if await User.objects.email_exists_ci(email):
         errors.append("Такой e-mail уже зарегистрирован")
     if errors:
         return render(
@@ -224,7 +227,7 @@ async def register_submit(
             status_code=400,
             error="; ".join(errors),
             form={"username": username, "email": email, "workspace": workspace},
-            **_social_auth_flags(),
+            **_social_auth_flags(request),
         )
 
     viewer = await Role.objects.get(codename=PlatformRoleType.USER.value)
@@ -234,8 +237,10 @@ async def register_submit(
             "web/register.html",
             status_code=500,
             error="Не настроены роли — обратитесь к оператору",
-            **_social_auth_flags(),
+            **_social_auth_flags(request),
         )
+    from sqlalchemy.exc import IntegrityError
+
     from app.core.database import async_session_maker
     from app.models.managers.tenant_manager import PlanLimitError
 
@@ -246,7 +251,15 @@ async def register_submit(
             )
             tenant_id = await _create_workspace(user, workspace or username, session=session)
     except PlanLimitError as error:
-        return render(request, "web/register.html", status_code=409, error=str(error), **_social_auth_flags())
+        return render(request, "web/register.html", status_code=409, error=str(error), **_social_auth_flags(request))
+    except IntegrityError:
+        return render(
+            request,
+            "web/register.html",
+            status_code=409,
+            error="Не удалось зарегистрироваться. Проверьте имя и адрес.",
+            **_social_auth_flags(request),
+        )
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
     _remember_recent_auth(request, user.id)
@@ -346,8 +359,17 @@ _ACCOUNT_SECURITY = "/web/settings?tab=account#account-security"
 _OAUTH_HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 
 
+def _invalidate_social_auth(request: Request) -> None:
+    from app.services.auth.social_login import social_auth_state_store
+
+    browser_id = request.session.pop(_AUTH_BROWSER_KEY, None)
+    if isinstance(browser_id, str):
+        social_auth_state_store.invalidate_browser(browser_id)
+
+
 def _remember_recent_auth(request: Request, user_id: int) -> None:
-    request.session.pop(_AUTH_BROWSER_KEY, None)
+    _invalidate_social_auth(request)
+    rotate_session_id(request)
     request.session[_RECENT_AUTH_KEY] = {"uid": user_id, "at": int(time.time()), "nonce": secrets.token_urlsafe(32)}
 
 
@@ -388,7 +410,7 @@ async def social_oauth_start(
 
     user = getattr(request.state, "web_user", None)
     fallback = _ACCOUNT_SECURITY if mode == "link" else "/web/register" if mode == "register" else "/web/login"
-    if not ensure_csrf(request, token) or mode not in {"login", "register", "link"}:
+    if not verify_request_token(request, token) or mode not in {"login", "register", "link"}:
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз.")
         return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
     nonce = recent_auth_nonce(request) if mode == "link" else None
@@ -529,7 +551,8 @@ async def social_oauth_callback(
             # Existing addresses are a conflict only; never an authentication factor.
             if (
                 await session.scalar(bound) is not None
-                or await session.scalar(select(User.id).where(func.lower(User.email) == identity.email)) is not None
+                or await session.scalar(select(User.id).where(func.lower(User.email) == func.lower(identity.email)))
+                is not None
             ):
                 return _oauth_error(
                     request,

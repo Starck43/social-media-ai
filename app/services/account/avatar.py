@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import struct
 import warnings
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
@@ -205,6 +206,60 @@ _RASTER_FORMATS = {
 }
 
 
+def _validate_ico(payload: bytes) -> None:
+    """Validate each self-contained icon variant before retaining the container."""
+    if len(payload) < 6:
+        raise AvatarValidationError("invalid_image")
+    count = struct.unpack_from("<H", payload, 4)[0]
+    if not 1 <= count <= MAX_RASTER_FRAMES:
+        raise AvatarValidationError("image_too_large" if count else "invalid_image")
+    directory_end = 6 + 16 * count
+    if directory_end > len(payload):
+        raise AvatarValidationError("invalid_image")
+    pixels = 0
+    for idx in range(count):
+        offset = 6 + 16 * idx
+        width, height, colors, reserved, planes, bpp, size, start = struct.unpack_from("<BBBBHHII", payload, offset)
+        dimensions = (width or 256, height or 256)
+        pixels += dimensions[0] * dimensions[1]
+        if pixels > MAX_RASTER_TOTAL_PIXELS:
+            raise AvatarValidationError("image_too_large")
+        if size < 12 or start < directory_end or start + size > len(payload):
+            raise AvatarValidationError("invalid_image")
+        frame = payload[start : start + size]
+        # Check the actual embedded dimensions before the ICO plugin may decode
+        # a bitmap mask or raster. Directory dimensions alone are untrusted.
+        if frame.startswith(b"\x89PNG\r\n\x1a\n"):
+            if len(frame) < 24 or frame[12:16] != b"IHDR":
+                raise AvatarValidationError("invalid_image")
+            actual = struct.unpack_from(">II", frame, 16)
+        else:
+            header_size = struct.unpack_from("<I", frame)[0]
+            if header_size == 12:
+                w, full_h = struct.unpack_from("<HH", frame, 4)
+            elif 40 <= header_size <= len(frame):
+                w, full_h = struct.unpack_from("<ii", frame, 4)
+            else:
+                raise AvatarValidationError("invalid_image")
+            if full_h % 2:
+                raise AvatarValidationError("invalid_image")
+            actual = (w, abs(full_h) // 2)
+        if actual != dimensions:
+            raise AvatarValidationError("invalid_image")
+        # Open a single entry rather than selecting by size: two entries may
+        # share dimensions, and other frame bytes cannot satisfy this decoder.
+        standalone = (
+            payload[:4]
+            + struct.pack("<H", 1)
+            + struct.pack("<BBBBHHII", width, height, colors, reserved, planes, bpp, size, 22)
+            + frame
+        )
+        with Image.open(io.BytesIO(standalone), formats=["ICO"]) as image:
+            if image.size != dimensions:
+                raise AvatarValidationError("invalid_image")
+            image.load()
+
+
 def _validate_raster(payload: bytes, mime: str) -> None:
     """Bound actual decoding, not just the compressed byte count or magic bytes."""
 
@@ -217,6 +272,9 @@ def _validate_raster(payload: bytes, mime: str) -> None:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
+            if mime == "image/x-icon":
+                _validate_ico(payload)
+                return
             with Image.open(io.BytesIO(payload), formats=list(_RASTER_FORMATS)) as image:
                 if _RASTER_FORMATS.get(image.format or "") != mime:
                     raise AvatarValidationError("invalid_image")
@@ -237,7 +295,7 @@ def _validate_raster(payload: bytes, mime: str) -> None:
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise AvatarValidationError("image_too_large") from None
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError, OverflowError):
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError, OverflowError, struct.error):
         raise AvatarValidationError("invalid_image") from None
 
 

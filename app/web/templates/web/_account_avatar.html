@@ -26,7 +26,7 @@
     </div>
     <div class="settings-form settings-dialog-body">
         <form id="account-avatar-upload" method="post" action="/web/settings/account/avatar" enctype="multipart/form-data">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
             <input id="account-avatar-file" type="file" name="avatar" hidden
                    aria-label="Файл аватара" data-max-bytes="{{ limit }}"
                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.ico,.svg">
@@ -46,7 +46,7 @@
             {% if portrait_etag %}
             <form method="post" action="/web/settings/account/avatar/delete" data-confirm-title="Убрать аватар?"
                   data-confirm="Изображение будет удалено. Вместо него появятся ваши инициалы." data-confirm-label="Вернуть инициалы">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
                 <button type="submit" class="ui-button ui-button-danger-quiet" data-avatar-reset disabled>Вернуть инициалы</button>
             </form>
             {% endif %}

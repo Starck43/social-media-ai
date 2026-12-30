@@ -164,6 +164,11 @@ class SocialAuthStateStore:
         self._records[token] = pending
         return pending
 
+    def invalidate_browser(self, browser_session_id: str) -> None:
+        for token, pending in tuple(self._records.items()):
+            if pending.browser_session_id == browser_session_id:
+                self._records.pop(token, None)
+
     def consume(
         self,
         state_token: str,

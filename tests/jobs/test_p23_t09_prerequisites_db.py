@@ -17,7 +17,7 @@ from app.models.managers.job_manager import JobManager
 from app.models.planner import Task, TaskRun, TaskTrigger
 from app.services import task_run_operations
 from app.services.commands.task_decisions import task_decision_service
-from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, ResultPin, dependency_service
 from app.services.planner.tasks import PlannerConflict
 from app.services.task_execution_plans import execution_plan_service
@@ -266,6 +266,82 @@ async def test_pause_retry_cancel_and_versioned_consent(workspace):
     assert cancelled.status == "cancelled"
 
 
+@pytest.mark.parametrize("operation", ["activate", "retry"])
+@pytest.mark.parametrize("after_preview", [False, True])
+async def test_cancelled_predecessor_blocks_activation_and_retry(workspace, operation, after_preview):
+    plan = mail_plan(*await _connection(workspace))
+    plan["trigger"] = {"type": "schedule", "cron": "* * * * *", "timezone": "UTC"}
+    with workspace.scope():
+        parent = await task_service.create(CreateTask(title="Predecessor"))
+        child = await _link(await _publish(plan), (parent, {"requires": "success"}))
+        if operation == "retry":
+            await _confirm(child)
+            await _confirm(child, "pause")
+        version = (await task_service.get(child.id)).version
+        if after_preview:
+            preview = await activation_service.preview(child.id, operation)
+            assert preview["reason"] == "prerequisite_pending"
+        await task_service.update(
+            parent.id, UpdateTask(expected_version=parent.version, scope="occurrence", status="cancelled")
+        )
+        if after_preview:
+            with pytest.raises(PlannerConflict, match="predecessor_cancelled"):
+                await activation_service.confirm(child.id, operation, preview["confirmation"])
+        with pytest.raises(PlannerConflict, match="predecessor_cancelled"):
+            await activation_service.preview(child.id, operation)
+        card = await activation_service.status(child.id)
+        assert card["reason"] == "predecessor_cancelled"
+        assert card["operations"] == (("cancel",) if operation == "retry" else ())
+    await _tick(workspace, datetime.now(timezone.utc) + timedelta(minutes=5))
+    assert not await _runs(child)
+    async with async_session_maker() as db:
+        task = await db.get(Task, child.id)
+        assert task.version == version
+        active = await activation_for(db, task)
+        if operation == "retry":
+            assert active.state == "paused" and active.task_version == version and active.run_id is None
+        else:
+            assert active is None
+        trigger = await db.scalar(select(TaskTrigger).where(TaskTrigger.task_id == child.id))
+        assert trigger is None or (not trigger.enabled and trigger.next_due_at is None)
+
+
+async def test_cancelled_predecessor_does_not_block_pause_or_cancel(workspace):
+    plan = mail_plan(*await _connection(workspace))
+    with workspace.scope():
+        parent = await task_service.create(CreateTask(title="Predecessor"))
+        child = await _link(await _publish(plan), (parent, {"requires": "success"}))
+        await _confirm(child)
+        await task_service.update(
+            parent.id, UpdateTask(expected_version=parent.version, scope="occurrence", status="cancelled")
+        )
+        assert (await activation_service.status(child.id))["operations"] == ("pause", "cancel")
+        assert await _confirm(child, "pause") == "paused"
+        assert (await activation_service.status(child.id))["operations"] == ("cancel",)
+        assert await _confirm(child, "cancel") == "cancelled"
+    await _tick(workspace)
+    assert not await _runs(child)
+
+
+async def test_pending_sibling_cannot_mask_cancelled_branch(workspace):
+    plan = mail_plan(*await _connection(workspace))
+    success = {"requires": "success"}
+    with workspace.scope():
+        root = await task_service.create(CreateTask(title="Pending"))
+        branch = await _link(await _publish(plan, "Branch"), (root, success))
+        await _confirm(branch)
+        branch = await task_service.get(branch.id)
+        join = await _link(await _publish(plan, "Join"), (root, success), (branch, success))
+        preview = await activation_service.preview(join.id, "activate")
+        assert preview["reason"] == "prerequisite_pending"
+        await _confirm(branch, "cancel")
+        assert await activation_service.status(join.id) == {"reason": "predecessor_cancelled", "operations": ()}
+        with pytest.raises(PlannerConflict, match="predecessor_cancelled"):
+            await activation_service.confirm(join.id, "activate", preview["confirmation"])
+    await _tick(workspace)
+    assert not await _runs(branch, join)
+
+
 async def test_confirmed_schedule_holds_due_until_matching_occurrence(workspace):
     plan = mail_plan(*await _connection(workspace))
     plan["trigger"] = {"type": "schedule", "cron": "* * * * *", "timezone": "UTC"}
@@ -468,7 +544,13 @@ async def test_join_ignores_only_decision_excluded_unconfirmed_draft(workspace, 
                     task.version += 1
     await asyncio.gather(_tick(workspace), _tick(workspace))
     with workspace.scope():
-        assert await _reason(draft) == "activation_required"
+        if outcome in {"accepted", "rejected"}:
+            assert await _reason(draft) == "activation_required"
+        else:
+            reason = "predecessor_cancelled" if outcome == "cancelled" else "prerequisite_unavailable"
+            assert await activation_service.status(draft.id) == {"reason": reason, "operations": ()}
+        async with async_session_maker() as db:
+            assert await activation_for(db, await db.get(Task, draft.id)) is None
     if outcome in {"accepted", "rejected"}:
         (run,) = await _runs(draft, join)
         assert run.task_id == join.id
@@ -532,6 +614,9 @@ async def test_finished_activation_cannot_cover_a_new_approval(workspace, monkey
     (run,) = await _runs(branch)
     assert await _dispatch(run) == "done" and calls == ["INBOX"]
     with workspace.scope():
+        join = await _link(await _publish(plan), (await task_service.get(branch.id), {"requires": "success"}))
+        preview = await activation_service.preview(join.id, "activate")
+        assert preview["reason"] == "ready"
         approval, reference = await _approval(workspace)
         branch = await _link(
             await task_service.get(branch.id),
@@ -539,9 +624,8 @@ async def test_finished_activation_cannot_cover_a_new_approval(workspace, monkey
         )
         if close_branch:
             branch = (await task_service.complete(branch.id, branch.version)).task
-        join = await _link(await _publish(plan), (branch, {"requires": "success"}))
-        preview = await activation_service.preview(join.id, "activate")
-        assert preview["reason"] != "ready"
+        with pytest.raises(PlannerConflict, match="prerequisite_unavailable"):
+            await activation_service.preview(join.id, "activate")
         with pytest.raises(PlannerConflict, match="prerequisite_unavailable"):
             await activation_service.confirm(join.id, "activate", preview["confirmation"])
     await _tick(workspace)

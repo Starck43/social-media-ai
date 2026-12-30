@@ -3,6 +3,8 @@
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.agent.toolset.work_tasks import _ADVICE_MAX_STEPS, _proposal_graph
 from app.core.database import async_session_maker
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -74,22 +76,24 @@ async def _actor(db):
     return actor
 
 
-async def prepare_linked_drafts(steps: list[dict]) -> dict:
+async def prepare_linked_drafts(steps: list[dict], *, session: AsyncSession | None = None) -> dict:
     """The tool contract has already copied and type-checked the public arguments."""
+    if session is None:
+        async with async_session_maker() as db, db.begin():
+            return await prepare_linked_drafts(steps, session=db)
     _validate(steps)
     versions = {}
-    async with async_session_maker() as db, db.begin():
-        actor = await _actor(db)
-        for step in steps:
-            if "reuse_task_id" in step:
-                row = await task_service._task(db, step["reuse_task_id"], actor, lock=True)
-                versions[step["key"]] = row.version
-                step["title"] = row.title_encrypted
-            for field in ("title", "output"):
-                text = " ".join(step[field].split())
-                if not text or len(text) > 500 or "\x00" in text:
-                    raise ValueError("invalid_draft_text")
-                step[field] = text
+    actor = await _actor(session)
+    for step in steps:
+        if "reuse_task_id" in step:
+            row = await task_service._task(session, step["reuse_task_id"], actor, lock=True)
+            versions[step["key"]] = row.version
+            step["title"] = row.title_encrypted
+        for field in ("title", "output"):
+            text = " ".join(step[field].split())
+            if not text or len(text) > 500 or "\x00" in text:
+                raise ValueError("invalid_draft_text")
+            step[field] = text
     return {"steps": steps, "review": {"versions": versions, "code": uuid4().hex[:12]}}
 
 

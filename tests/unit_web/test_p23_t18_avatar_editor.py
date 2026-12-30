@@ -84,13 +84,20 @@ def avatar_mark_fits(button):
             const hit = button.getBoundingClientRect();
             const mark = button.querySelector(".settings-avatar-mark");
             const glyph = mark.getBoundingClientRect();
+            const corner = getComputedStyle(button).direction === "rtl" ? picture.left : picture.right;
+            const x = glyph.left + glyph.width / 2;
+            const y = glyph.top + glyph.height / 2;
+            const isHit = (px, py) => button.contains(document.elementFromPoint(px, py));
             return hit.width >= 44 && hit.height >= 44 &&
                 hit.width <= picture.width + 1 && hit.height <= picture.height + 1 &&
                 glyph.width === glyph.height && glyph.width < picture.width / 2 &&
-                glyph.left >= picture.left + picture.width / 2 &&
-                glyph.top >= picture.top && glyph.bottom < picture.top + picture.height / 2 &&
-                glyph.right <= picture.right &&
-                getComputedStyle(mark).borderTopLeftRadius === "50%";
+                Math.abs(x - corner) <= 1 && Math.abs(y - picture.top) <= 1 &&
+                glyph.left >= 0 && glyph.right <= document.documentElement.clientWidth &&
+                glyph.top >= 0 && glyph.bottom <= document.documentElement.clientHeight &&
+                getComputedStyle(mark).borderTopLeftRadius === "50%" &&
+                // An overflowing badge must remain clickable, not clipped by the tile.
+                isHit(x, y - glyph.height / 4) &&
+                isHit(x + (corner === picture.right ? 1 : -1) * glyph.width / 4, y);
         }"""
     )
 

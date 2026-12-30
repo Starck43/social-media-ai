@@ -772,7 +772,7 @@ async def test_assembled_browse_csrf_privacy_and_authorization(workspace_data, p
 
         response = await owner.post(endpoint, data={"_csrf": csrf})
         assert response.status_code == 200
-        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["cache-control"] == "private, no-store"
         assert response.headers["referrer-policy"] == "no-referrer"
         assert "default-src 'none'" in response.headers["content-security-policy"]
         assert TEST_TOKEN not in response.text and "report.txt" in response.text
@@ -848,7 +848,7 @@ async def test_assembled_browse_pagination_and_provider_error(workspace_data, pi
         assert error.status_code == 503 and "Войдите через Яндекс ID заново" in error.text
         # A provider failure is not a folder view: no listing legend, no sibling nav.
         assert "Содержимое папки" not in error.text and "Следующая страница" not in error.text
-        assert TEST_TOKEN not in error.text and error.headers["cache-control"] == "no-store"
+        assert TEST_TOKEN not in error.text and error.headers["cache-control"] == "private, no-store"
         assert len(pinned_http.calls) == 3 and all(writer.closed for writer in pinned_http.calls)
 
 
@@ -952,7 +952,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
         picker = "/web/settings/cloud-folders/pick"
 
         def fields(response, label):
-            assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+            assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
             assert TEST_TOKEN not in response.text
             return next(form["fields"] for form in _FormsParser.parse(response.text).forms if label in form["text"])
 

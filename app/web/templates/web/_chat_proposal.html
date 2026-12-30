@@ -1,0 +1,62 @@
+{% from "web/_macros.html" import choice_check %}
+<template x-if="message.proposal && isLast(message)">
+    <div x-data="chatProposal()">
+        <button type="button" class="ui-button ui-button-soft" @click="editProposal(message.proposal)">Изменить шаги</button>
+        <dialog x-ref="proposalDialog" class="shell-dialog chat-proposal" aria-labelledby="chat-proposal-title"
+                @cancel="if (saving) $event.preventDefault()">
+            <div class="shell-dialog-heading">
+                <h2 id="chat-proposal-title">Связанные задачи</h2>
+                <button type="button" class="ui-sidebar-close" :disabled="saving" aria-label="Вернуться в чат"
+                        @click="$refs.proposalDialog.close()">{{ icon('close') }}</button>
+            </div>
+            <form @submit.prevent="saveProposal(message.proposal.id, conversationParam(), csrf, () => loadTranscript())">
+                <div class="chat-proposal-steps">
+                    <p>После правки проверьте предложение в чате. Задачи будут созданы только после подтверждения, без запуска.</p>
+                    <template x-for="(step, index) in steps" :key="step.key">
+                        <fieldset class="ui-card" :disabled="saving" :data-step-key="step.key">
+                            <legend x-text="'Шаг ' + (index + 1) + (step.reuse_task_id ? ' · Задача №' + step.reuse_task_id : '')"></legend>
+                            <label>Название
+                                <input class="ui-control w-full" required maxlength="500" x-model="step.title"
+                                       :readonly="!!step.reuse_task_id">
+                            </label>
+                            <label>Ожидаемый результат
+                                <input class="ui-control w-full" required maxlength="500" x-model="step.output">
+                            </label>
+                            <fieldset x-show="!step.reuse_task_id">
+                                <legend>Дождаться результатов</legend>
+                                <template x-for="parent in steps.filter(item => item.key !== step.key)" :key="parent.key">
+                                    <label class="ui-choice-control">
+                                        <input type="checkbox" :value="parent.key" x-model="step.depends_on">
+                                        {{ choice_check() }}
+                                        <span x-text="(steps.indexOf(parent) + 1) + ' · ' + (parent.title || 'Новый шаг')"></span>
+                                    </label>
+                                </template>
+                            </fieldset>
+                            <fieldset>
+                                <legend>Условие перехода к следующим шагам</legend>
+                                <div class="flex flex-wrap gap-2">
+                                    <template x-for="(label, kind) in message.proposal.conditions" :key="kind">
+                                        <label class="ui-choice-control">
+                                            <input type="radio" :name="'condition-' + step.key" :value="kind" x-model="step.result_kind">
+                                            {{ choice_check() }}
+                                            <span x-text="label"></span>
+                                        </label>
+                                    </template>
+                                </div>
+                            </fieldset>
+                            <button type="button" class="ui-button ui-button-quiet" x-show="!step.reuse_task_id"
+                                    :disabled="steps.length <= 2" @click="removeStep(index)">Убрать шаг</button>
+                        </fieldset>
+                    </template>
+                    <button type="button" class="ui-button ui-button-soft" @click="addStep()"
+                            :disabled="saving || steps.length >= message.proposal.limit">Добавить шаг</button>
+                </div>
+                <p x-show="problem" role="alert" class="ui-callout ui-callout--danger" x-text="problem"></p>
+                <div class="flex flex-wrap justify-end gap-2 pt-3">
+                    <button type="button" class="ui-button" :disabled="saving" @click="$refs.proposalDialog.close()">Отмена</button>
+                    <button type="submit" class="ui-button ui-button-primary" :disabled="saving">Вернуть в чат</button>
+                </div>
+            </form>
+        </dialog>
+    </div>
+</template>

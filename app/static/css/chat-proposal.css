@@ -1,0 +1,22 @@
+dialog.chat-proposal[open], .chat-proposal form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+.chat-proposal-steps {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    padding-block: .75rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.chat-proposal fieldset {
+    min-width: 0;
+    display: grid;
+    gap: .5rem;
+    overflow-wrap: anywhere;
+}
+.chat-proposal-steps > fieldset { padding: .75rem; }
+.chat-proposal legend { font-weight: 600; }

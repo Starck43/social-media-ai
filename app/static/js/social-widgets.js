@@ -34,12 +34,17 @@
         const channel = config.provider_id === 'yandex' && 'BroadcastChannel' in window
             ? new BroadcastChannel('social-' + config.state) : null;
         const listeners = new AbortController();
-        const timeout = setTimeout(reset, 12000);
+        let timeout;
         const expiry = setTimeout(reset, 270000);
+        let frameDark = dark();
         const theme = new MutationObserver(() => {
-            if (initialDark !== dark()) reset();
+            if (frameDark === dark()) return;
+            frameDark = dark();
+            fallback.hidden = false;
+            frame.style.visibility = 'hidden';
+            frame.style.height = '0';
+            load();
         });
-        const initialDark = dark();
         theme.observe(document.documentElement, {attributes: true, attributeFilter: ['class']});
         function reset() {
             listeners.abort();
@@ -79,10 +84,15 @@
                 submitGoogle(form, config.state, data.credential);
             }
         }, {signal: listeners.signal});
-        frame.addEventListener('load', () => frame.contentWindow.postMessage(
-            {type: 'init', config, dark: initialDark, compact, mode}, origin
-        ), {once: true});
-        frame.src = '/static/social-widget.html';
+        function load() {
+            clearTimeout(timeout);
+            timeout = setTimeout(reset, 12000);
+            frame.onload = () => frame.contentWindow.postMessage(
+                {type: 'init', config, dark: frameDark, compact, mode}, origin
+            );
+            frame.src = '/static/social-widget.html';
+        }
+        load();
         fallback.before(frame);
         return reset;
     }

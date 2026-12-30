@@ -16,7 +16,16 @@
         script.onerror = fail;
         // Neither SDK's initialization promise guarantees an embedded button loaded.
         button.addEventListener('load', event => {
-            if (event.target.tagName === 'IFRAME') send('rendered');
+            if (event.target.tagName !== 'IFRAME') return;
+            // A blocked or unfinished frame can load at zero size.
+            const size = new ResizeObserver(entries => {
+                const {width, height} = entries[0].contentRect;
+                if (width > 0 && height > 0) {
+                    size.disconnect();
+                    send('rendered');
+                }
+            });
+            size.observe(event.target);
         }, true);
         script.onload = () => {
             if (google) {

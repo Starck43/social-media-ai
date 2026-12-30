@@ -55,7 +55,9 @@ def test_widget_fallback_and_completion(mode):
         url = urlsplit(req.url)
         if url.hostname != "fixture.test":
             if not blocked and url.hostname in ("accounts.google.com", "yastatic.net"):
-                return route.fulfill(content_type="text/javascript", body=GOOGLE if "google" in url.hostname else YANDEX)
+                return route.fulfill(
+                    content_type="text/javascript", body=GOOGLE if "google" in url.hostname else YANDEX
+                )
             return route.abort()
         if url.path.startswith("/static/") and (path := ROOT / "app" / url.path[1:]).is_file():
             return route.fulfill(path=path)
@@ -75,11 +77,14 @@ def test_widget_fallback_and_completion(mode):
             )
         if req.method == "POST":
             posted.append((url.path, parse_qs(req.post_data)))
-        return route.fulfill(content_type="text/html", body={"/entry": content, "/complete": complete}.get(url.path, ""))
+        return route.fulfill(
+            content_type="text/html", body={"/entry": content, "/complete": complete}.get(url.path, "")
+        )
 
     with sync_playwright() as runtime:
         browser = runtime.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None)
-        page = browser.new_page(viewport={"width": 375, "height": 812}, color_scheme="dark")
+        context = browser.new_context(viewport={"width": 375, "height": 812}, color_scheme="dark")
+        page = context.new_page()
         page.context.route("**/*", intercept)
         entry = "http://fixture.test/entry"
         page.goto(entry)

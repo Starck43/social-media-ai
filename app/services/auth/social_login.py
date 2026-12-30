@@ -469,7 +469,7 @@ def _identity_from_profile(
         google_photo = google_photo_url(profile)
     else:
         # The user ID is stable across apps; psuid is client-specific.
-        if profile.get("client_id") != cid:
+        if profile.get("client_id") != pending.client_id:
             raise SocialAuthError("invalid_provider_identity")
         subject = profile.get("id")
         email = profile.get("default_email")

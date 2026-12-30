@@ -39,6 +39,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 
 - [P23-T28](../audit/p23/p23-t28.md) — DONE 2026-12-31. Automatic social portraits and same-account link confirmation (59701e2df).
 - [P23-T29](../audit/p23/p23-t29.md) — DONE 2026-12-31. Google and Yandex ID buttons with isolated SDK hosting and OAuth fallback (bcea2e810).
+- [P23-T30](../audit/p23/p23-t30.md) — DONE 2026-12-31. Hide unconfigured connectors and retain saved-account management (af6a94b00).
 
 ## First wave handoff
 

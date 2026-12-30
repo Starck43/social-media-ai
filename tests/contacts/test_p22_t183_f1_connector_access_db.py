@@ -229,3 +229,141 @@ async def test_greeting_status_does_not_expose_private_or_merged_contact(persona
         with pytest.raises(Bitrix24Error) as spoofed:
             await status(tenant_id=tenant, actor_id=actor.id, greeting_id=visible)
         assert spoofed.value.status_code == 403
+
+
+async def test_shared_greeting_recipient_does_not_share_sender_delivery(personal_world):
+    from app.models.actions.business_command import BusinessCommand
+    from app.models.communications.outbox import OutboxMessage, OutboxTarget
+    from app.models.crm.greeting_history import GreetingHistory
+    from app.services.communications.outbox_store import CAPABILITIES
+    from app.services.crm.messaging import crm_messaging_service
+
+    tenant = personal_world.tenants[0].id
+    sender, other = personal_world.users[:2]
+    now = datetime.now(timezone.utc)
+    digest = "sha256:" + "1" * 64
+    with tenant_scope(tenant), permission_scope(sender, member_grants=workspace_grants("owner")):
+        recipient = await create_manual_contact(workspace_id=tenant, name="Shared recipient")
+
+    # Keep the outbox and command graph in one rollback-only transaction.
+    async with async_session_maker() as session:
+        account = _account(tenant, sender, mail=True)
+        message = OutboxMessage(
+            tenant_id=tenant,
+            author_id=sender.id,
+            contact_id=recipient,
+            idempotency_key=uuid4().hex,
+            request_hash=digest,
+            content_encrypted="Synthetic",
+            content_hash=digest,
+            purpose="greeting",
+            state="sent",
+            timezone="UTC",
+            approved_by=sender.id,
+            approved_hash=digest,
+            approval_expires_at=now,
+            scheduled_at=now,
+        )
+        session.add_all([account, message])
+        await session.flush()
+        command = BusinessCommand(
+            tenant_id=tenant,
+            capability=CAPABILITIES["email"],
+            actor_user_id=sender.id,
+            connection_id=account.id,
+            idempotency_key=uuid4().hex,
+            payload_hash=digest,
+            state="succeeded",
+        )
+        session.add(command)
+        await session.flush()
+        target = OutboxTarget(
+            tenant_id=tenant,
+            message_id=message.id,
+            channel="email",
+            connection_id=account.id,
+            identity_id=1,
+            recipient_encrypted="recipient@example.invalid",
+            credential_hash=digest,
+            content_hash=digest,
+            command_id=command.id,
+            idempotency_key=uuid4().hex,
+            state="sent",
+            attempts=1,
+            claim_token=str(uuid4()),
+            claimed_at=now,
+            provider_message_id="synthetic-private-message",
+        )
+        history = GreetingHistory(
+            tenant_id=tenant,
+            contact_id=recipient,
+            event_type="birthday",
+            event_date=now.date(),
+            year=now.year,
+            channel="email",
+            draft_text_encrypted="Synthetic",
+            status="approved",
+            command_id=command.id,
+        )
+        session.add_all([target, history])
+        await session.flush()
+        scope = {"tenant_id": tenant, "greeting_id": history.id, "session": session}
+        status = crm_messaging_service.get_greeting_delivery_status
+        with tenant_scope(tenant), permission_scope(other, member_grants=workspace_grants("owner")):
+            with pytest.raises(Bitrix24Error) as denied:
+                await status(actor_id=other.id, **scope)
+            assert denied.value.code == "greeting_not_found" and denied.value.status_code == 404
+            assert history.status == "approved" and history.sent_at is None
+            with pytest.raises(Bitrix24Error) as denied:
+                await crm_messaging_service.send_greeting(actor_id=other.id, connection_id=account.id, **scope)
+            assert denied.value.code == "greeting_not_found"
+        with tenant_scope(tenant), permission_scope(sender, member_grants=workspace_grants("owner")):
+            result = await status(actor_id=sender.id, **scope)
+            assert result["provider_message_id"] == target.provider_message_id
+            assert result["outbox_message_id"] == message.id and result["outbox_target_id"] == target.id
+            assert result["status"] == "sent"
+            with pytest.raises(Bitrix24Error) as duplicate:
+                await crm_messaging_service.send_greeting(actor_id=sender.id, connection_id=account.id, **scope)
+            assert duplicate.value.code == "greeting_already_processed" and duplicate.value.status_code == 409
+            account.is_active = False
+            await session.flush()
+            with pytest.raises(Bitrix24Error) as revoked:
+                await status(actor_id=sender.id, **scope)
+            assert revoked.value.code == "greeting_not_found"
+            account.is_active = True
+            message.author_id = other.id
+            await session.flush()
+            with pytest.raises(Bitrix24Error) as changed:
+                await status(actor_id=sender.id, **scope)
+            assert changed.value.code == "greeting_not_found"
+
+
+async def test_hidden_processed_greeting_send_is_indistinguishable_from_missing(personal_world):
+    from app.models.crm.greeting_history import GreetingHistory
+    from app.services.crm.messaging import crm_messaging_service
+
+    tenant = personal_world.tenants[0].id
+    actor = personal_world.users[1]
+    today = datetime.now(timezone.utc).date()
+    with tenant_scope(tenant), permission_scope(actor, member_grants=workspace_grants("owner")):
+        async with async_session_maker() as session:
+            private = Contact(tenant_id=tenant, display_name_encrypted="Private")
+            session.add(private)
+            await session.flush()
+            history = GreetingHistory(
+                tenant_id=tenant,
+                contact_id=private.id,
+                event_type="birthday",
+                event_date=today,
+                year=today.year,
+                status="sent",
+                draft_text_encrypted="Synthetic",
+            )
+            session.add(history)
+            await session.flush()
+            for lookup in ({"greeting_id": history.id}, {"contact_id": private.id, "year": today.year}):
+                with pytest.raises(Bitrix24Error) as denied:
+                    await crm_messaging_service.send_greeting(
+                        tenant_id=tenant, actor_id=actor.id, connection_id=1, session=session, **lookup
+                    )
+                assert denied.value.code == "greeting_not_found" and denied.value.status_code == 404

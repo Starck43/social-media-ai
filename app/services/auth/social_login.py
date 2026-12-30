@@ -73,7 +73,7 @@ SOCIAL_AUTH_SPECS: dict[str, SocialAuthProviderSpec] = {
         token_url="https://oauth.yandex.ru/token",
         userinfo_url="https://login.yandex.ru/info?format=json",
         callback_path=YANDEX_AUTH_CALLBACK_PATH,
-        scope="login:email login:info",
+        scope="login:email",
         allowed_hosts=("oauth.yandex.ru", "login.yandex.ru"),
     ),
 }
@@ -217,12 +217,20 @@ def _auth_redirect_uri(callback_path: str) -> str | None:
 
 
 def _auth_client_credentials(provider_id: str) -> tuple[str, str]:
+    """Resolve (client_id, client_secret) strictly as a matched pair."""
     if provider_id == "google":
-        return _str_setting("GOOGLE_AUTH_CLIENT_ID"), _secret_setting("GOOGLE_AUTH_CLIENT_SECRET")
+        cid = _str_setting("GOOGLE_AUTH_CLIENT_ID")
+        csec = _secret_setting("GOOGLE_AUTH_CLIENT_SECRET")
+        return (cid, csec) if (cid and csec) else ("", "")
     if provider_id == "yandex":
-        cid = _str_setting("YANDEX_AUTH_CLIENT_ID") or _str_setting("YANDEX_DISK_CLIENT_ID")
-        csec = _secret_setting("YANDEX_AUTH_CLIENT_SECRET") or _secret_setting("YANDEX_DISK_CLIENT_SECRET")
-        return cid, csec
+        auth_id = _str_setting("YANDEX_AUTH_CLIENT_ID")
+        auth_secret = _secret_setting("YANDEX_AUTH_CLIENT_SECRET")
+        if auth_id or auth_secret:
+            # Never mix a partial YANDEX_AUTH_* setting with YANDEX_DISK_* credentials.
+            return (auth_id, auth_secret) if (auth_id and auth_secret) else ("", "")
+        disk_id = _str_setting("YANDEX_DISK_CLIENT_ID")
+        disk_secret = _secret_setting("YANDEX_DISK_CLIENT_SECRET")
+        return (disk_id, disk_secret) if (disk_id and disk_secret) else ("", "")
     return "", ""
 
 

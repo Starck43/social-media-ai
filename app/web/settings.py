@@ -410,6 +410,15 @@ async def settings_page(request: Request):
         )
         from app.services.tenancy.entitlements import decide
 
+        headers = getattr(request, "headers", {})
+        platform = headers.get("X-Source-Connect")
+        settings_dialog = platform and headers.get("X-Connector-Surface") == "settings"
+        if settings_dialog and (
+            headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
+            or headers.get("X-App-User", str(user.id)) != str(user.id)
+        ):
+            return HTMLResponse("Аккаунт или пространство изменились.", status_code=409)
+
         credentials = await user_credentials.web_metadata_for_user(user_id=user.id)
         statuses = {status.platform: status for status in await connection_statuses(user.id)}
         # One card per connector: the P12 catalog decides which connectors exist
@@ -426,7 +435,9 @@ async def settings_page(request: Request):
         }
         try:
             workspace_rows, can_configure = await workspace_connections.list_for_actor(
-                tenant_id=tenant_id, actor_id=user.id
+                tenant_id=tenant_id,
+                actor_id=user.id,
+                **({"include_yandex_folder": True} if settings_dialog and platform == "yandex_disk" else {}),
             )
         except ConnectionDenied:
             workspace_rows, can_configure = [], False
@@ -561,9 +572,6 @@ async def settings_page(request: Request):
         from app.web.settings_connector_cards import expand_mail_cards
 
         catalog_cards = expand_mail_cards(connection_cards, workspace_rows, can_configure)
-        headers = getattr(request, "headers", {})
-        platform = headers.get("X-Source-Connect")
-        settings_dialog = platform and headers.get("X-Connector-Surface") == "settings"
 
         # Gmail API is a dedicated credential. Never mix its status into the
         # existing IMAP state or source routes that identify the IMAP method.
@@ -593,12 +601,6 @@ async def settings_page(request: Request):
         # A Sources dialog requests just one card. Keep the same workspace,
         # plan, credential metadata and CSRF decisions as the full page.
         if platform:
-            # Presentation only: all permission, plan and tenant checks remain those above.
-            if settings_dialog and (
-                request.headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
-                or request.headers.get("X-App-User", str(user.id)) != str(user.id)
-            ):
-                return HTMLResponse("Аккаунт или пространство изменились.", status_code=409)
             # The original Sources dialog selects the whole email platform.
             choices = connection_cards if platform == "email" else catalog_cards
             card = next((item for item in choices if item.get("card_key", item["platform"]) == platform), None)
@@ -2009,12 +2011,41 @@ async def _show_folder_picker(
         destination = SOURCES + ("mailru_cloud" if mailru else "yandex_disk")
     if action == "cancel":
         return _yandex_oauth_redirect(destination)
+    lookup = (
+        action == "list"
+        and pending.provider == "yandex_disk"
+        and offset == 0
+        and request.query_params.get("lookup") == "1"
+    )
+
+    def retry_lookup(message: str):
+        # An expired or concurrently consumed handle must never reappear in a form.
+        get(handle, _yandex_browse_session_id(request, create=False))
+        return _private_file_response(
+            render(
+                request,
+                "web/cloud_folder_picker.html",
+                from_sources=from_sources,
+                csrf=_yandex_browse_csrf(request),
+                handle=handle,
+                folder="/",
+                can_confirm=False,
+                lookup_error=message,
+                lookup_path=folder,
+            )
+        )
+
     try:
-        parts = _components(folder)
+        await _authorize_setup(tenant, actor)
+        try:
+            parts = _components(folder)
+        except ValueError:
+            if not lookup:
+                raise
+            return retry_lookup("Проверьте путь. Укажите его от корня Диска без косой черты в конце.")
         if action == "confirm" and not parts and not mailru:
             raise ValueError
         folder = "/" + "/".join(parts)
-        await _authorize_setup(tenant, actor)
         policy = ReadOnlyFolderPolicy(pending.root)
         limit = 1 if action == "confirm" else 100
         offset = 0 if action == "confirm" else offset
@@ -2030,14 +2061,19 @@ async def _show_folder_picker(
                     limit=limit,
                 )
             else:
-                page = await list_folder(
-                    YandexMetadataClient(),
-                    token=pending.credential,
-                    folder=folder,
-                    policy=policy,
-                    offset=offset,
-                    limit=limit,
-                )
+                try:
+                    page = await list_folder(
+                        YandexMetadataClient(),
+                        token=pending.credential,
+                        folder=folder,
+                        policy=policy,
+                        offset=offset,
+                        limit=limit,
+                    )
+                except MetadataError as exc:
+                    if not lookup or str(exc) != "folder_unavailable":
+                        raise
+                    return retry_lookup("Папка не найдена. Проверьте путь или выберите папку из списка.")
         if action == "confirm":
             if pending.expires_at <= datetime.now(timezone.utc):
                 raise PickerExpired

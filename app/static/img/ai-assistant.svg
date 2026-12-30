@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <title>AI Assistant</title>
+  <rect width="64" height="64" rx="15" fill="#07556e"/>
+  <path fill="#fff" d="M7 44 21 17h8L15 44zm28 3 14-27h8L43 47z"/>
+  <path fill="#67e8f9" d="M18 50 37 14h9L27 50z"/>
+</svg>

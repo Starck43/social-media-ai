@@ -99,9 +99,9 @@ async def _authorize(session, tenant_id, actor_id, *, write=False, require_sourc
     return ("source", ActionType.CREATE) in grants
 
 
-def _projection(row):
+def _projection(row, *, include_yandex_folder=False):
     # Explicit allowlist: never project arbitrary config, metadata or ciphertext.
-    return {
+    projection = {
         "id": row.id,
         "label": row.label,
         "provider_id": row.provider_id,
@@ -115,6 +115,13 @@ def _projection(row):
         "checked_at": row.checked_at,
         "is_active": row.is_active,
     }
+
+    if include_yandex_folder and row.provider_id == "yandex_disk" and row.is_active:
+        policy = row.config.get("file_policy")
+        root = policy.get("root") if isinstance(policy, dict) else None
+        if isinstance(root, str) and root not in {"", "/", "disk:/"}:
+            projection["working_folder"] = root
+    return projection
 
 
 def _configuration(provider_id, method, values, label):
@@ -148,7 +155,7 @@ async def _connection(session, tenant_id, actor_id, connection_id):
 
 
 class WorkspaceConnectionManager:
-    async def list_for_actor(self, *, tenant_id, actor_id):
+    async def list_for_actor(self, *, tenant_id, actor_id, include_yandex_folder=False):
         async with async_session_maker() as session, session.begin():
             can_write = await _authorize(session, tenant_id, actor_id)
             rows = (
@@ -166,7 +173,7 @@ class WorkspaceConnectionManager:
                 .scalars()
                 .all()
             )
-            return [_projection(row) for row in rows], can_write
+            return [_projection(row, include_yandex_folder=include_yandex_folder) for row in rows], can_write
 
     async def save(self, *, tenant_id, actor_id, provider_id, method, values, label="", connection_id=None):
         config, secrets, label = _configuration(provider_id, method, values, label)

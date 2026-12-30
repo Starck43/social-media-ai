@@ -1265,8 +1265,14 @@ dialog.shell-dialog {
 
 /* Dialog mock visual language for the persistent rail and its icon controls. */
 .shell-brand { display:flex; align-items:center; gap:10px; padding:4px 0 14px 4px; color:var(--color-text); font:600 .9375rem var(--cn-sans, ui-sans-serif, system-ui, sans-serif); }
-.shell-brand-mark { display:grid; place-items:center; flex-shrink:0; width:36px; height:36px; border-radius:var(--ui-radius-control); background:var(--ui-accent); color:var(--color-surface); }
-.shell-brand-mark .ui-icon { width:18px; height:18px; }
+.shell-brand-mark {
+    flex-shrink:0;
+    width:36px;
+    height:36px;
+    background-color:var(--ui-accent);
+    -webkit-mask:url("../icons/brand/ai-assistant.svg") center / contain no-repeat;
+    mask:url("../icons/brand/ai-assistant.svg") center / contain no-repeat;
+}
 .shell-brand-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand { justify-content:center; gap:0; padding:4px 0 14px; }
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:absolute; width:1px; height:1px; clip-path:inset(50%); }

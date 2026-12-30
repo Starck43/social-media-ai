@@ -30,6 +30,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 21. [P23-T21](../audit/p23/p23-t21.md) — DONE 2026-12-30. Isolated Yandex Disk device grants, safe consent recovery and callback log privacy (387975e6d).
 22. [P23-T22](../audit/p23/p23-t22.md) — DONE 2026-12-30. Shared cloud folder screens, per-folder Disk access and service disconnect, and VK OAuth with personal revocation (c62809987).
 23. [P23-T23](../audit/p23/p23-t23.md) — DONE 2026-12-30. Separate per-folder Disk write consent (013a435d0).
+24. [P23-T24](../audit/p23/p23-t24.md) — DONE 2026-12-30. Unified connector dialog regression checks (c6907b507).
 
 ## First wave handoff
 

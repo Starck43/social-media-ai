@@ -26,7 +26,7 @@ No open items.
 
 ### Priority P2
 
-- [P23-T18](docs/tasks/p23-t18.md) Account portrait upload (image/SVG) and Google/Yandex OAuth sign-in/registration — **READY** · AI Studio · — · `P2` · `C3`
+- [P23-T18](docs/tasks/p23-t18.md) Account portrait upload (image/SVG) and Google/Yandex OAuth sign-in/registration — **IN_PROGRESS** · Astra · [review thread #791](https://github.com/Starck43/social-media-ai/issues/791#issuecomment-8225331260) · `P2` · `C3`
 
 **[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T14 and T16 are accepted. T15 awaits live read validation and provider safeguards.
 

@@ -32,6 +32,8 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 23. [P23-T23](../audit/p23/p23-t23.md) — DONE 2026-12-30. Separate per-folder Disk write consent (013a435d0).
 24. [P23-T24](../audit/p23/p23-t24.md) — DONE 2026-12-30. Unified connector dialog regression checks (c6907b507).
 
+25. [P23-T25](../tasks/p23-t25.md) — Confirmed Yandex Disk text creation for eligible task runs.
+
 ## First wave handoff
 
 Each first-wave card is independently deliverable on current dev. Read its scope and the [delivery rules](#delivery-rules). No access to the planning chat or sibling branches is needed. T01 uses existing reads, T02 keeps existing consumers compatible, T03 uses existing card data. Do not depend on unmerged sibling branches. Each first-wave change must work on its own, including when a sibling has already landed. Document any shared-file conflict before expanding scope.

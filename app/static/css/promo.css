@@ -12,7 +12,6 @@
 .promo-header, .promo-walk, .promo-footer { border-block-end: 1px solid var(--color-border); }
 .promo-header-layout, .promo-footer-layout { min-height: 4.65rem; display: flex; align-items: center; gap: 1rem; }
 .promo-brand { display: inline-flex; align-items: center; gap: .5rem; font-size: 1.2rem; font-weight: 700; white-space: nowrap; }
-.promo-brand svg { width: 2rem; height: 2rem; color: var(--ui-accent); }
 .promo-nav { display: flex; align-items: center; margin-inline-start: auto; gap: .2rem; }
 .promo-nav [aria-current="page"] { color: var(--ui-accent); text-decoration: underline; text-underline-offset: .28em; }
 .promo-account { max-width: 16rem; }

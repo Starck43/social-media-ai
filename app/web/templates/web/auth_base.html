@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+    {% include "web/_brand_head.html" %}
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}AI Assistant{% endblock %}</title>
@@ -22,7 +23,7 @@
         </select>
     </div>
     <a href="/" class="mb-6 flex items-center justify-center gap-2 text-xl font-semibold tracking-tight">
-        <span class="h-2.5 w-2.5 rounded-full bg-cyan-500 dark:bg-cyan-400"></span>
+        <img src="/static/img/ai-assistant.svg" width="32" height="32" alt="">
         AI Assistant
     </a>
 

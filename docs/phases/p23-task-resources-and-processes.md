@@ -38,6 +38,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 26. [P23-T26](../audit/p23/p23-t26.md) — DONE 2026-12-31. Yandex ID profile import on registration, explicit link and sign-in (5be186a7d).
 
 - [P23-T28](../audit/p23/p23-t28.md) — DONE 2026-12-31. Automatic social portraits and same-account link confirmation (59701e2df).
+- [P23-T29](../audit/p23/p23-t29.md) — DONE 2026-12-31. Google and Yandex ID buttons with isolated SDK hosting and OAuth fallback (bcea2e810).
 
 ## First wave handoff
 

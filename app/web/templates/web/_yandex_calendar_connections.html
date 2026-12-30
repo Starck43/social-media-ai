@@ -5,7 +5,7 @@
 {% set ycal_prefix = 'ycal-dialog' if source_connect|default(false) else 'ycal-settings' %}
 {% set has_ycal = calendar_connections|default([])|selectattr('provider', 'equalto', 'yandex_calendar')|list or workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_calendar')|selectattr('is_active')|list %}
 {% set ycal_oauth = yandex_calendar_oauth_configured|default(false) %}
-<p class="settings-connector-hint">События выбранного календаря Яндекса отображаются в планировщике. Запись событий включается только по явному согласию.</p>
+<p class="settings-connector-hint">События выбранного календаря Яндекса отображаются в планировщике.{% if not ycal_oauth %} Запись событий включается только по явному согласию.{% endif %}</p>
 {% include 'web/_calendar_connection_rows.html' %}
 {% if calendar_can_create|default(false) %}
     {% if ycal_oauth %}
@@ -14,30 +14,11 @@
           {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
           autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <p class="text-xs ui-muted">Быстрый вход через Яндекс ID. По умолчанию — только чтение событий.</p>
-        <details class="settings-connector-drawer">
-            <summary class="settings-connector-summary">Запись событий</summary>
-            <div class="space-y-3">
-                <fieldset class="connector-choice-group">
-                    <legend>Режим доступа</legend>
-                    <label class="ui-choice-control">
-                        <input type="radio" name="access_mode" value="read_only" checked>{{ choice_check() }}
-                        <span>Только чтение событий (рекомендуется)</span>
-                    </label>
-                    <label class="ui-choice-control">
-                        <input type="radio" name="access_mode" value="read_write">{{ choice_check() }}
-                        <span>Чтение и запись событий</span>
-                    </label>
-                </fieldset>
-                <label class="ui-choice-control">
-                    <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
-                    <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
-                </label>
-            </div>
-        </details>
+        <p class="text-xs ui-muted">Через Яндекс ID доступны только чтение календаря и событий.</p>
         <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">{{ 'Добавить ещё через Яндекс ID' if has_ycal else 'Подключить через Яндекс ID' }}</button>
     </form>
-    {% else %}
+    {% endif %}
+    {% if ycal_oauth %}<details class="settings-connector-drawer"{% if ycal_items %} open{% endif %}><summary class="settings-connector-summary">Подключить с паролем приложения (CalDAV)</summary>{% endif %}
     <form method="post"
           action="/web/settings/calendar-connections/yandex/connect"
           autocomplete="off">
@@ -111,7 +92,7 @@
         </label>
         <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">Подключить Яндекс Календарь</button>
     </form>
-    {% endif %}
+    {% if ycal_oauth %}</details>{% endif %}
 {% else %}
 <p class="text-xs ui-muted" role="status">Подключать календари могут участники с правом создания задач планировщика.</p>
 {% endif %}

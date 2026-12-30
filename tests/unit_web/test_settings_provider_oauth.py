@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from bs4 import BeautifulSoup
 
 from app.integrations.calendar.caldav import YandexCalendar
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, SLACK
@@ -86,10 +87,13 @@ def test_provider_oauth_configured_rules(monkeypatch):
     monkeypatch.setattr(mod.settings, "SLACK_OAUTH_CLIENT_ID", "sl-id", raising=False)
     monkeypatch.setattr(mod.settings, "SLACK_OAUTH_CLIENT_SECRET", SimpleNamespace(get_secret_value=lambda: "sl-sec"), raising=False)
 
-    assert mod.yandex_mail_oauth_configured() is True
-    assert mod.yandex_calendar_oauth_configured() is True
+    assert mod.yandex_mail_oauth_configured() is False
+    assert mod.yandex_calendar_oauth_configured() is False
     assert mod.mailru_mail_oauth_configured() is True
     assert mod.slack_oauth_configured() is True
+
+    monkeypatch.setattr(mod.settings, "YANDEX_MAIL_CLIENT_ID", "mail-only")
+    monkeypatch.setattr(mod.settings, "YANDEX_MAIL_CLIENT_SECRET", "mail-secret")
 
     # Loopback HTTP allowed for Yandex & Mail.ru, forbidden for Slack.
     monkeypatch.setattr(mod.settings, "PUBLIC_BASE_URL", "http://localhost:8000", raising=False)
@@ -179,7 +183,7 @@ def test_templates_render_one_click_oauth_and_preserve_manual_fallbacks():
     assert "/web/settings/slack-connections/oauth/start" not in html_slack_off
     assert "временно недоступно" in html_slack_off
 
-    # 2. Mail OAuth buttons replace manual app-password form when OAuth2 is configured; fallback appears only when unconfigured.
+    # 2. The Yandex manual fallback is collapsed; Mail.ru behavior remains unchanged.
     for pid, expected_label in (("yandex_mail", "Войти через Яндекс ID"), ("mailru_mail", "Войти через Mail.ru")):
         mail_card = {
             "platform": "email",
@@ -200,8 +204,15 @@ def test_templates_render_one_click_oauth_and_preserve_manual_fallbacks():
         )
         assert f'action="/web/settings/mail-connections/{pid}/oauth/start"' in html_mail_oauth
         assert expected_label in html_mail_oauth
-        assert 'action="/web/settings/workspace-connections"' not in html_mail_oauth
-        assert 'type="password"' not in html_mail_oauth
+        manual = BeautifulSoup(html_mail_oauth, "html.parser").select('form[action="/web/settings/workspace-connections"]')
+        if pid == "yandex_mail":
+            (form,) = manual
+            assert form.find_parent("details") is not None
+            assert not form.find_parent("details").has_attr("open")
+            assert form.select_one('input[type="password"]')
+        else:
+            assert not manual
+            assert 'type="password"' not in html_mail_oauth
 
         html_mail_manual = env.get_template("web/_mail_connections.html").render(
             **ctx,
@@ -228,9 +239,10 @@ def test_templates_render_one_click_oauth_and_preserve_manual_fallbacks():
     )
     assert 'action="/web/settings/calendar-connections/yandex/oauth/start"' in html_ycal_oauth
     assert "Подключить через Яндекс ID" in html_ycal_oauth
-    assert 'action="/web/settings/calendar-connections/yandex/connect"' not in html_ycal_oauth
-    assert 'formaction="/web/settings/calendar-connections/yandex/discover"' not in html_ycal_oauth
-    assert 'name="app_password"' not in html_ycal_oauth
+    manual = BeautifulSoup(html_ycal_oauth, "html.parser").select_one('form[action="/web/settings/calendar-connections/yandex/connect"]')
+    assert manual.find_parent("details") is not None and not manual.find_parent("details").has_attr("open")
+    assert manual.select_one('[formaction="/web/settings/calendar-connections/yandex/discover"]')
+    assert manual.select_one('[name="app_password"]')
 
     html_ycal_manual = env.get_template("web/_yandex_calendar_connections.html").render(
         **ctx,

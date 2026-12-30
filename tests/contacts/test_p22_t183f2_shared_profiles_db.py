@@ -387,9 +387,10 @@ async def test_stale_applied_slot_can_be_reapproved_and_removed_grantor_cannot_b
     try:
         with tenant_scope(seed.tenant), permission_scope(world.users[1], member_grants=workspace_grants("owner")):
             other = await create_manual_contact(workspace_id=seed.tenant, name="Other")
-        world.merge_targets.add(other)
-        review = await _call(world, propose_local_merge, seed.target, other, actor=1)
-        assert await _call(world, decide_local_merge, review, approve=True, actor=1) == "approved"
+            async with async_session_maker() as session:
+                review = await propose_local_merge(session, seed.target, other)
+                assert await decide_local_merge(session, review, approve=True) == "approved"
+                await session.rollback()
     finally:
         await set_membership(True)
 
@@ -463,3 +464,48 @@ async def test_inverse_refuses_populated_shared_profiles(personal_world):
         row = await session.scalar(select(SharedContactProfile).where(SharedContactProfile.ref == ref))
         assert row is not None and row.state == "pending"
         await session.rollback()
+
+
+@pytest.mark.parametrize("operation", ["grant", "confirm"])
+async def test_evidence_writer_locks_imap_connection_before_message(personal_world, operation):
+    world = personal_world
+    seed = await _seed(world)
+    preview = await _call(world, preview_shared_profile, message_id=seed.mid, contact_id=seed.target)
+    existing = await _grant(world, seed, preview["snapshot"]) if operation == "confirm" else None
+
+    async def write_share():
+        if existing is None:
+            return await _grant(world, seed, preview["snapshot"])
+        return await _confirm(world, seed, existing)
+
+    async with async_session_maker.begin() as session:
+        await session.scalar(
+            select(WorkspaceConnection.id).where(WorkspaceConnection.id == seed.connection).with_for_update()
+        )
+        # A source refresh may still need FK locks on the workspace. Holding
+        # the workspace write lock must not make a writer wait on the refresh.
+        with pytest.raises(ShareUnavailable):
+            await asyncio.wait_for(write_share(), timeout=5)
+        assert (
+            await session.scalar(
+                select(UnifiedMessage.id).where(UnifiedMessage.id == seed.mid).with_for_update(nowait=True)
+            )
+            == seed.mid
+        )
+    result = await write_share()
+    if existing is None:
+        assert await _confirm(world, seed, result) == "applied"
+    else:
+        assert result == "applied"
+
+
+async def test_confirm_refuses_contended_source_contact_during_parent_erasure(personal_world):
+    seed = await _seed(personal_world)
+    ref = await _grant(personal_world, seed)
+    async with async_session_maker.begin() as session:
+        await session.scalar(select(Contact.id).where(Contact.id == seed.source).with_for_update())
+        with pytest.raises(ShareUnavailable):
+            await asyncio.wait_for(_confirm(personal_world, seed, ref), timeout=5)
+        await session.execute(delete(Contact).where(Contact.id == seed.source))
+    async with async_session_maker() as session:
+        assert await session.scalar(select(SharedContactProfile.id).where(SharedContactProfile.ref == ref)) is None

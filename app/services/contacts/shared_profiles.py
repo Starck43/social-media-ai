@@ -25,6 +25,7 @@ from app.models.integrations.connection import WorkspaceConnection, WorkspaceCon
 from app.services.communications.contact_timeline import _candidates, counterpart
 from app.services.communications.history_intake import HistoryUnavailable, history_binding
 from app.services.contacts.identity import normalized_identity
+from app.services.task_source_eligibility import eligible_connection
 from app.services.workspace.task_surface import actor_identity
 from app.types import ActionType
 
@@ -154,7 +155,26 @@ async def _target(session, tenant, target_id, *, lock=True):
 async def _evidence(session, tenant, actor, message_id, target, *, lock=True):
     stmt = _candidates(tenant, actor).where(UnifiedMessage.id == message_id)
     if lock:
-        stmt = stmt.with_for_update(of=(UnifiedMessage, MessageThread, WorkspaceConnection, Contact))
+        # IMAP locks the connector before writing messages or threads. Lock only
+        # the exact owner-scoped connector first, and refuse contention because a
+        # concurrent sync may still need workspace FK locks for its writes.
+        source_connection = (
+            select(UnifiedMessage.connection_id)
+            .where(UnifiedMessage.tenant_id == tenant, UnifiedMessage.id == message_id)
+            .scalar_subquery()
+        )
+        connection_id = await session.scalar(
+            select(WorkspaceConnection.id)
+            .where(*eligible_connection(tenant, actor), WorkspaceConnection.id == source_connection)
+            .with_for_update(skip_locked=True)
+        )
+        if connection_id is None:
+            raise ShareUnavailable("profile_unavailable")
+        # Re-read the evidence under the exact connector lock. A concurrent
+        # source erasure or prune can take the other parent locks in another order.
+        stmt = stmt.where(WorkspaceConnection.id == connection_id).with_for_update(
+            of=(UnifiedMessage, MessageThread, Contact), skip_locked=True
+        )
     row = (await session.execute(stmt)).one_or_none()
     if row is None:
         raise ShareUnavailable("profile_unavailable")
@@ -168,7 +188,7 @@ async def _evidence(session, tenant, actor, message_id, target, *, lock=True):
         ContactIdentity.blind_index == evidence.peer_key,
     )
     if lock:
-        identity_query = identity_query.with_for_update()
+        identity_query = identity_query.with_for_update(skip_locked=True)
     if await session.scalar(identity_query) is None:
         raise ShareUnavailable("profile_unavailable")
     # A role revocation/regrant or credential replacement must not revive an old share.
@@ -177,8 +197,8 @@ async def _evidence(session, tenant, actor, message_id, target, *, lock=True):
     )
     secret = select(WorkspaceConnectionSecret.updated_at).where(WorkspaceConnectionSecret.connection_id == account.id)
     if lock:
-        membership = membership.with_for_update(read=True)
-        secret = secret.with_for_update(read=True)
+        membership = membership.with_for_update(read=True, skip_locked=True)
+        secret = secret.with_for_update(read=True, skip_locked=True)
     member_generation = (await session.execute(membership)).one_or_none()
     secret_generation = await session.scalar(secret)
     if member_generation is None or secret_generation is None:

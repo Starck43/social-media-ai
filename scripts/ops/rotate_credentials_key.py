@@ -21,10 +21,11 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet, InvalidToken
 
 # Reviewed encrypted-store layouts; unknown revisions must continue to fail closed.
-# Post-Initial 0001–0015 retain these credential stores. The 0005 search cursor
+# Post-Initial 0001–0017 retain these credential stores. The 0005 search cursor
 # and 0006 note filename are PII envelopes, not CREDENTIALS_KEY ciphertext.
 # 0015 adds only nullable user avatar data, media type and ETag columns.
-# p23t18_social_identity adds only non-secret provider account identifiers.
+# 0016 changes only action-audit CHECK constraints (accepted F3).
+# 0017 adds non-secret provider account identifiers and a unique lower(email) index.
 # The separate retained-note and 1C layout guards below must also pass.
 GENERATIONS = {
     "0124": (False, False, False),
@@ -101,7 +102,8 @@ GENERATIONS = {
             "0013",
             "0014",
             "0015",
-            "p23t18_social_identity",
+            "0016",
+            "0017",
         ),
         (True, True, True),
     ),
@@ -144,7 +146,8 @@ VERSIONED_GENERATIONS = frozenset(
         "0013",
         "0014",
         "0015",
-        "p23t18_social_identity",
+        "0016",
+        "0017",
     )
 )
 
@@ -152,11 +155,11 @@ VERSIONED_GENERATIONS = frozenset(
 # 0153 follows the historical 1C history migration; Initial includes it.
 ONEC_HISTORY_GENERATIONS = VERSIONED_GENERATIONS | {"p17t03_onec_history", "p17t08_onec_history_status"}
 NOTE_ATTACHMENT_GENERATIONS = frozenset(
-    {"0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "p23t18_social_identity"}
+    {"0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017"}
 )
 
 
-T22_GENERATIONS = frozenset({"0015", "p23t18_social_identity"})
+T22_GENERATIONS = frozenset({"0015", "0016", "0017"})
 
 
 class RotationError(RuntimeError):

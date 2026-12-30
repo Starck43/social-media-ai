@@ -162,6 +162,7 @@ async def test_service_supplies_bounded_window_to_real_manager_signature(monkeyp
 
 def test_migration_checks_match_live_registry():
     import runpy
+    from pathlib import Path
 
     from app.services.audit_codes import audit_check_sql
 
@@ -170,7 +171,9 @@ def test_migration_checks_match_live_registry():
     latest = runpy.run_path("tests/fixtures/historical/versions/0178_p22t97_schedule_identity.py")
     assert migration["checks"](export=True) == policy["checks"](policy=False)
     assert policy["checks"](policy=True) == latest["checks"](maintenance=False)
-    assert latest["checks"](maintenance=True) == audit_check_sql()
+    oauth = runpy.run_path(str(next(Path("migrations/current").glob("*p22_t183_f3_oauth_revoke.py"))))
+    assert latest["checks"](maintenance=True) == oauth["checks"](revoke=False)
+    assert oauth["checks"](revoke=True) == audit_check_sql()
     assert "onec.audit_export" not in migration["checks"](export=False)["action"]
 
 

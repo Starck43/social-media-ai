@@ -92,10 +92,8 @@ function chatApp() {
                 this._contextMedia = window.matchMedia?.('(max-width: 1199px)');
                 const setLayout = () => {
                     this.compactContext = Boolean(this._contextMedia?.matches);
-                    let desktopOpen = true;
-                    try { desktopOpen = sessionStorage.getItem('chat.workspace.panel') !== 'closed'; } catch (_) {}
-                    // A desktop preference must never automatically obscure the phone transcript.
-                    this.panelOpen = !this.isEmbedded && !this.compactContext && desktopOpen;
+                    // Desktop keeps the right sidebar permanently visible; phone opens it from the composer button.
+                    this.panelOpen = !this.isEmbedded && !this.compactContext;
                     this.commandsOpen = false;
                     this.$nextTick(() => this.syncWorkspacePanel());
                 };
@@ -281,13 +279,11 @@ function chatApp() {
                 else panel.open = true; // Inline sidebar; do not take focus on initial load.
             },
             toggleWorkspacePanel(opener) {
-                if (!this.panelOpen) this._contextOpener = opener || this.$refs.panelToggle;
+                if (!this.compactContext) return;
+                if (!this.panelOpen) this._contextOpener = opener || this.$refs.composerContext;
                 this.panelOpen = !this.panelOpen;
-                if (!this.compactContext) {
-                    try { sessionStorage.setItem('chat.workspace.panel', this.panelOpen ? 'open' : 'closed'); } catch (_) {}
-                }
                 this.syncWorkspacePanel();
-                const target = this.panelOpen ? this.$refs.workspacePanel : (this._contextOpener || this.$refs.panelToggle);
+                const target = this.panelOpen ? this.$refs.workspacePanel : (this._contextOpener || this.$refs.composerContext);
                 target?.focus({preventScroll: true});
                 this.onScroll();
             },

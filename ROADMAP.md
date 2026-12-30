@@ -19,7 +19,6 @@ No open items.
 
 ### Priority P1
 
-- [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **READY** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack · local review only, no PR
 - [P4-T01](docs/tasks/p4-t01.md) Operator recovery without duplicate delivery on authorized staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout after separate cutoff, impact and restore review — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One authorized staging operations proof, not a local rehearsal — **BLOCKED** · unassigned · — · `P1` · `C4`
@@ -101,7 +100,8 @@ No open items.
 * [P23-T17](docs/audit/p23/p23-t17.md) — verify Google sign-in, Gmail and Calendar against configured web clients and actual consent before activation.
 * [P23-T20](docs/audit/p23/p23-t20.md#live-provider-check) — verify live Yandex Disk grant renewal with fresh owner consent before relying on automatic renewal.
 * [P23-T21](docs/audit/p23/p23-t21.md#live-provider-check) — the owner confirmed live Yandex Disk read-only consent and the folder picker succeeded. Register separate Yandex sign-in, Calendar and Mail clients with their callbacks before enabling those flows.
-* [P23-T23](docs/audit/p23/p23-t23.md) — verify live dual-client consent and renewal before enabling Disk writes. Track existing Gmail and Mail.ru unified dialog test failures separately.
+* [P22-T183-F3](docs/audit/p22/p22-t183-f3.md) — check connector.authorize separately before enabling OAuth authorization. Apply 0016 before disconnect.
+* [P23-T23](docs/audit/p23/p23-t23.md) — verify live dual-client consent and renewal before enabling Disk writes.
 * [P23-T22](docs/audit/p23/p23-t22.md#live-provider-check) — before relying on automatic renewal for a multi-folder Disk grant, verify shared rotation and workspace disconnect with a separately authorized provider account. Use a separately authorized VK account for a live disconnect check.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.

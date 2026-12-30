@@ -5,8 +5,8 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p23t18_social_identity"
-down_revision = "0015"
+revision = "0017"
+down_revision = "0016"
 branch_labels = None
 depends_on = None
 

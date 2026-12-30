@@ -75,35 +75,40 @@ class RotationHeadTests(unittest.TestCase):
             with self.subTest(revision=revision):
                 self.assertEqual(generations[revision], (True, True, True))
                 self.assertIn(revision, versioned)
-        for revision in ("baseline_0191", *(f"{i:04d}" for i in range(1, 16))):
+        for revision in ("baseline_0191", *(f"{i:04d}" for i in range(1, 18))):
             with self.subTest(revision=revision):
                 self.assertEqual(generations[revision], (True, True, True))
                 self.assertIn(revision, versioned)
         self.assertNotIn("unreviewed_future", generations)
         self.assertNotIn("0128", versioned)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-    def test_t18_preserves_t22_reviewed_generation(self):
+    def test_accepted_f3_and_t18_keep_t22_and_attachment_layouts(self):
         source = (ROOT / "scripts/ops/rotate_credentials_key.py").read_text()
-        node = next(
+        names = {"T22_GENERATIONS", "NOTE_ATTACHMENT_GENERATIONS"}
+        nodes = [
             statement
             for statement in ast.parse(source).body
             if isinstance(statement, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == "T22_GENERATIONS" for target in statement.targets)
-        )
+            and any(isinstance(target, ast.Name) and target.id in names for target in statement.targets)
+        ]
         namespace = {"__builtins__": {}, "frozenset": frozenset}
-        exec(compile(ast.Module(body=[node], type_ignores=[]), "t22-layout", "exec"), namespace)
-        # Locate the T18 revision by file suffix: integration may renumber it.
-        candidate = next(path for path in (ROOT / "migrations/current").glob("*p23t18_social_identity.py"))
-        rev = next(
-            ast.literal_eval(stmt.value)
-            for stmt in ast.parse(candidate.read_text()).body
-            if isinstance(stmt, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "revision" for t in stmt.targets)
-        )
-        self.assertIn("0015", namespace["T22_GENERATIONS"])
-        self.assertIn(rev, namespace["T22_GENERATIONS"])
-        self.assertNotIn("unreviewed_future", namespace["T22_GENERATIONS"])
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), "reviewed-layouts", "exec"), namespace)
+        revisions = graph()
+        self.assertEqual(revisions["0016"], "0015")
+        self.assertEqual(revisions["0017"], "0016")
+        generations, versioned = rotation_layouts()
+        for revision in ("0015", "0016", "0017"):
+            with self.subTest(revision=revision):
+                self.assertEqual(generations[revision], (True, True, True))
+                self.assertIn(revision, versioned)
+                self.assertIn(revision, namespace["NOTE_ATTACHMENT_GENERATIONS"])
+                self.assertIn(revision, namespace["T22_GENERATIONS"])
+        for code in ("unreviewed_future", "0018", "p23t18_social_identity"):
+            self.assertNotIn(code, generations)
+            self.assertNotIn(code, versioned)
+            self.assertNotIn(code, namespace["NOTE_ATTACHMENT_GENERATIONS"])
+            self.assertNotIn(code, namespace["T22_GENERATIONS"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,6 +25,7 @@ def _registry() -> dict[str, AuditCode]:
             codes[code] = AuditCode(resource)
 
     register("scheduling", "maintenance_schedule", ("maintenance_admit",))
+    register("connector", "connection", ("revoke",))
     register("crm", "contact", ("contact_create", "contact_update", "contact_delete"))
     register("comms", "campaign", ("campaign_create", "campaign_approve", "campaign_send"))
     register("planner", "task", ("task_create", "task_update", "task_complete"))

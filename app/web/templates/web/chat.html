@@ -64,7 +64,7 @@
     {% macro chat_utilities() %}
         {% if can_select_chat_model | default(false) %}
         <button type="button" class="ui-button ui-button-quiet ui-button-icon" @click="$refs.chatParameters.showModal()"
-                aria-label="Параметры чата" title="Параметры чата">{{ icon('sliders') }}</button>
+                aria-label="Инструкция агента" title="Инструкция агента">{{ icon('sliders') }}</button>
         {% endif %}
         <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')"
                 aria-label="Очистить чат" title="Очистить чат">{{ icon('broom') }}</button>
@@ -76,12 +76,6 @@
     <template x-teleport="#page-actions">
         <div class="chat-header-actions" data-chat-header-actions>
             {{ chat_utilities() }}
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel($event.currentTarget)"
-                    aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
-                    :aria-label="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'"
-                    :title="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'">
-                {{ icon('panel-right') }}
-            </button>
         </div>
     </template>
     {% endif %}
@@ -573,25 +567,34 @@
     </div>
     {% if can_select_chat_model | default(false) and not is_embedded %}
     <dialog class="chat-params-dialog" x-ref="chatParameters" aria-labelledby="chat-params-title">
-        <h2 id="chat-params-title">Параметры чата пространства</h2>
+        <h2 id="chat-params-title">Инструкция агента</h2>
+        <p class="chat-params-subtitle">Действует для всех чатов пространства. Инструкции конкретных задач задаются внутри самой задачи.</p>
         <form method="post" action="/web/settings/agent" class="grid gap-3 text-sm">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="parameters_only" value="yes">
             <input type="hidden" name="conversation" :value="conversationParam()">
-            <label>Макс. токенов в ответе
-                <input class="ui-control w-full" type="number" min="64" max="8192" name="agent_max_tokens"
-                       value="{{ tenant.agent_max_tokens if tenant.agent_max_tokens|default(none) is not none else '' }}" placeholder="1024">
+            <label class="chat-params-field">Правила и стиль ответов
+                <textarea class="ui-control w-full" name="agent_system_prompt" rows="4"
+                          placeholder="Например: отвечай кратко, деловым тоном, суммы указывай в рублях…">{{ tenant.agent_system_prompt|default('', true) }}</textarea>
             </label>
-            <label>Температура
-                <input class="ui-control w-full" type="number" min="0" max="2" step="0.1" name="agent_temperature"
-                       value="{{ tenant.agent_temperature if tenant.agent_temperature|default(none) is not none else '' }}" placeholder="0.3">
-            </label>
-            <label>Дополнительный системный промпт
-                <textarea class="ui-control w-full" name="agent_system_prompt" rows="4">{{ tenant.agent_system_prompt|default('', true) }}</textarea>
-            </label>
-            <div class="chat-attachment-dialog-actions">
-                <button type="button" @click="$refs.chatParameters.close()">Отмена</button>
-                <button type="submit" class="ui-button">Сохранить</button>
+            <details class="chat-params-advanced">
+                <summary>Технические параметры модели</summary>
+                <div class="chat-params-advanced-grid">
+                    <label class="chat-params-field">Макс. токенов
+                        <input class="ui-control w-full" type="number" min="64" max="8192" name="agent_max_tokens"
+                               value="{{ tenant.agent_max_tokens if tenant.agent_max_tokens|default(none) is not none else '' }}" placeholder="1024">
+                        <span class="chat-params-field-hint">Ограничение длины ответа.</span>
+                    </label>
+                    <label class="chat-params-field">Температура
+                        <input class="ui-control w-full" type="number" min="0" max="2" step="0.1" name="agent_temperature"
+                               value="{{ tenant.agent_temperature if tenant.agent_temperature|default(none) is not none else '' }}" placeholder="0.3">
+                        <span class="chat-params-field-hint">0 — точнее, выше — свободнее.</span>
+                    </label>
+                </div>
+            </details>
+            <div class="chat-params-actions">
+                <button type="button" class="ui-button ui-button-quiet" @click="$refs.chatParameters.close()">Отмена</button>
+                <button type="submit" class="ui-button ui-button-primary">Сохранить</button>
             </div>
         </form>
     </dialog>

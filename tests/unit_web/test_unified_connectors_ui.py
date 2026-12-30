@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
-from types import SimpleNamespace as NS
+import runpy
 
 import pytest
 from bs4 import BeautifulSoup
@@ -13,6 +12,8 @@ from app.integrations.catalog import WORKSPACE_PROVIDERS
 from tests.shared.settings_layout_fixtures import ROOT, context, environment
 
 __source_only__ = True
+
+expand_mail_cards = runpy.run_path(str(ROOT / "app/web/settings_connector_cards.py"))["expand_mail_cards"]
 
 CONNECTOR_TEMPLATES = (
     "app/web/templates/web/_source_connect_step.html",
@@ -30,6 +31,12 @@ CONNECTOR_TEMPLATES = (
     "app/web/templates/web/onec.html",
     "app/web/templates/web/telegram_login.html",
 )
+
+
+def _mail_card(provider_id):
+    raw = dict(platform="email", plan_allowed=True, provider_forms=WORKSPACE_PROVIDERS)
+    cards = expand_mail_cards([raw], rows=[], can_write=True)
+    return next(card for card in cards if card["card_key"] == provider_id)
 
 
 def test_connector_templates_use_custom_ui_and_no_legacy_controls():
@@ -61,24 +68,20 @@ def test_connector_templates_use_custom_ui_and_no_legacy_controls():
 def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, account, service_state):
     """Gmail never renders email/password IMAP inputs; disconnect is uncollapsed at the bottom."""
     ctx = context("connections")
-    card = dict(
-        platform="email",
-        card_key="gmail",
-        title="Gmail",
-        plan_allowed=True,
-        provider_forms=tuple(p for p in WORKSPACE_PROVIDERS if p.id == "gmail"),
+    card = _mail_card("gmail")
+    card.update(
         gmail_oauth_offer=offer,
         gmail_oauth_state=state,
         gmail_oauth_account=account,
-        gmail_oauth_tenant=7,
-        gmail_oauth_actor=11,
+        gmail_oauth_tenant=ctx["tenant"].id,
+        gmail_oauth_actor=ctx["user"].id,
         gmail_oauth_csrf="gmail-csrf",
     )
     html = (
         environment()
         .get_template("web/_source_connect_card.html")
         .render(
-            **dict(ctx, workspace_connection_write=True, workspace_connection_rows=[]),
+            **dict(ctx, workspace_connection_write=True, workspace_connection_rows=card["mail_accounts"]),
             card=card,
             source_connect="gmail",
             settings_dialog=True,
@@ -89,11 +92,25 @@ def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, 
     assert not doc.select('input[type="password"], input[name="app_password"], input[name="account_login"]')
     assert not doc.select('form[action="/web/settings/workspace-connections"]')
     assert not doc.select("details")
+    assert doc.select_one("template[data-settings-mail-projection] #conn-ws-gmail")
+    forms = doc.select("form")
+    expected = []
+    if offer:
+        expected.append("/settings/oauth/gmail/preview" if state == "verified" else "/settings/oauth/gmail/start")
+    if state:
+        expected.append("/settings/oauth/gmail/disconnect")
+    assert [form["action"] for form in forms] == expected
+    for form in forms:
+        assert form["method"] == "post"
+        assert {field["name"]: field["value"] for field in form.select("input")} == {
+            "_csrf": "gmail-csrf",
+            "tenant_id": str(ctx["tenant"].id),
+            "actor_id": str(ctx["user"].id),
+        }
     if state == "verified":
         assert doc.select_one(".connector-summary") is not None
         assert "Gmail подключён" in doc.get_text()
     if state:
-        forms = doc.select("form")
         assert forms[-1]["action"] == "/settings/oauth/gmail/disconnect"
         assert forms[-1].find_parent(class_="connector-danger-footer") is not None
         btn = forms[-1].select_one("button")
@@ -107,7 +124,13 @@ def test_single_content_dialogs_render_expanded_and_disconnect_at_bottom():
 
     # Mail.ru Cloud with no folders: form is the only content -> no <details> wrapper
     cloud_html = env.get_template("web/_source_connect_card.html").render(
-        **dict(ctx, workspace_connection_write=True, workspace_connection_rows=[]),
+        **dict(
+            ctx,
+            workspace_connection_write=True,
+            workspace_connection_rows=[],
+            yandex_browse_csrf="cloud-csrf",
+            mailru_cloud_email=ctx["user"].email,
+        ),
         card=dict(platform="mailru_cloud", title="Облако Mail.ru", plan_allowed=True),
         source_connect="mailru_cloud",
         settings_dialog=True,
@@ -115,7 +138,13 @@ def test_single_content_dialogs_render_expanded_and_disconnect_at_bottom():
     )
     cloud_doc = BeautifulSoup(cloud_html, "html.parser")
     assert not cloud_doc.select("details")
-    assert cloud_doc.select_one('form[action="/web/settings/cloud-connections/mailru"]') is not None
+    (cloud_form,) = cloud_doc.select("form")
+    assert cloud_form["action"] == "/web/settings/mailru-cloud-connections/start"
+    assert cloud_form["method"] == "post" and cloud_form.has_attr("data-connect-navigate")
+    assert sorted(field["name"] for field in cloud_form.select("input")) == ["_csrf", "account", "password"]
+    assert cloud_form.select_one('input[type="hidden"][name="_csrf"]')["value"] == "cloud-csrf"
+    assert cloud_form.select_one('input[type="email"][name="account"][required]')["value"] == ctx["user"].email
+    assert cloud_form.select_one('input[type="password"][name="password"][required]').get("value", "") == ""
 
     # Slack connected: allowed channels form is directly visible; disconnect is the last form in the row
     slack_html = env.get_template("web/_source_connect_card.html").render(
@@ -222,27 +251,21 @@ def test_oauth_connectors_hide_manual_password_forms_when_oauth_is_available():
 
     # Yandex Mail & Mail.ru with OAuth2 enabled
     for pid in ("yandex_mail", "mailru_mail"):
-        provider = next(p for p in WORKSPACE_PROVIDERS if p.id == pid)
+        card = _mail_card(pid)
         mail_html = env.get_template("web/_source_connect_card.html").render(
             **dict(
                 ctx,
                 workspace_connection_write=True,
-                workspace_connection_rows=[],
+                workspace_connection_rows=card["mail_accounts"],
                 yandex_mail_oauth_configured=(pid == "yandex_mail"),
                 mailru_mail_oauth_configured=(pid == "mailru_mail"),
             ),
-            card=dict(
-                platform="email",
-                card_key=pid,
-                title=provider.label,
-                plan_allowed=True,
-                provider=provider,
-                provider_forms=(provider,),
-            ),
+            card=card,
             source_connect=pid,
             settings_dialog=True,
             service_state="add",
         )
         mail_doc = BeautifulSoup(mail_html, "html.parser")
+        assert mail_doc.select_one(f"template[data-settings-mail-projection] #conn-ws-{pid}")
         assert not mail_doc.select('input[type="password"], form[action="/web/settings/workspace-connections"]')
         assert mail_doc.select_one(f'form[action="/web/settings/mail-connections/{pid}/oauth/start"]') is not None

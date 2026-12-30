@@ -97,27 +97,25 @@ def test_context_at_composer_and_commands(width, height, theme):
         ]:
             expect(messages).to_have_css(prop, value)
         if width >= 1200:
+            expect(page.locator(".shell-page-heading")).to_have_css("position", "static")
             expect(panel).to_be_visible()
             assert not panel.evaluate("e => e.matches(':modal')")
             expect(shortcut).not_to_be_visible()
             expect(commands).to_be_visible()
-            header_toggle = page.locator("#page-actions .chat-panel-tab")
-            header_toggle.click()
-            expect(panel).not_to_be_visible()
-            header_toggle.press("Enter")
+            expect(page.locator("#page-actions .chat-panel-tab")).to_have_count(0)
+            expect(panel.locator(".chat-panel-close")).not_to_be_visible()
+            page.keyboard.press("Escape")
             expect(panel).to_be_visible()
-            expect(panel).to_be_focused()
-            assert not panel.evaluate("e => e.matches(':modal')")
             assert posts == []
             assert not errors, errors
             browser.close()
             return
         expect(panel).not_to_be_visible()
         expect(page.locator("#page-actions")).to_be_hidden()
-        for name in ("Параметры чата", "Очистить чат"):
+        for name in ("Инструкция агента", "Очистить чат"):
             expect(page.get_by_role("button", name=name, exact=True)).to_have_count(1)
-        page.get_by_role("button", name="Параметры чата", exact=True).click()
-        params = page.get_by_role("dialog", name="Параметры чата пространства")
+        page.get_by_role("button", name="Инструкция агента", exact=True).click()
+        params = page.get_by_role("dialog", name="Инструкция агента")
         expect(params).to_be_visible()
         params.get_by_role("button", name="Отмена").click()
         page.get_by_role("button", name="Очистить чат", exact=True).click()

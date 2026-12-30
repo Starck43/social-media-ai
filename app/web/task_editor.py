@@ -1132,8 +1132,17 @@ async def prepare_plan(
         if any(step.get("operation") == "contacts.adopt_profiles" for step in stored_plan.get("steps", ())):
             if form.get("mail_grants_present") != "yes" or form.get("task_type") != "mail":
                 raise ExecutionPlanError("sink_unavailable")
-            _decode_editor_plan(current)  # Refuse replacing a custom multi-stage plan.
-            await _require_editor_adoption_grants(session, identity, current)
+            previous = _decode_editor_plan(current)  # Refuse replacing a custom multi-stage plan.
+            submitted = (
+                form.getlist("mail_grant_refs") if hasattr(form, "getlist") else form.get("mail_grant_refs", [])
+            )
+            from app.services.task_contact_evidence import validate_contact_grant_refs
+
+            submitted = validate_contact_grant_refs(submitted) if submitted else ()
+            if set(previous["mail_grant_refs"]) != set(submitted) and form.get("mail_grants_change_confirmed") != "yes":
+                raise ExecutionPlanError("sink_unavailable")
+            # Do not revalidate the old set as a prerequisite for clearing it.
+            # The mail builder validates only submitted refs before preview/publication.
     plan, sources = await editor_plan(
         session, identity, form, task_id=task.id, browser_session=browser_session, creating=creating
     )
@@ -1433,6 +1442,7 @@ def _decode_editor_plan(stored) -> dict:
         }
         if adoption_step is not None:
             values["mail_grant_refs"] = list(adoption_params.grant_refs)
+            values["mail_grants_existing"] = True
         if triage_scenario_id:
             values["scenario_id"] = triage_scenario_id
             values["mail_scenario_id"] = str(triage_scenario_id)
@@ -1596,6 +1606,26 @@ async def _require_editor_adoption_grants(session, identity, stored):
             await validate_plan_contact_grants(session, identity, plan, step)
 
 
+async def _visible_editor_grants(session, identity, values):
+    """Only return references currently authorized to this task owner; stale refs stay private."""
+    from app.services.contacts.shared_profiles import ShareUnavailable, resolve_shared_contact_profile
+
+    if not getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False):
+        return []
+    connections = set(values.get("mail_connection_ids", ()))
+    visible = []
+    for ref in values["mail_grant_refs"]:
+        try:
+            grant = await resolve_shared_contact_profile(
+                session, grant_id=ref, expected_workspace_id=identity[0], expected_principal_id=identity[1]
+            )
+        except (ShareUnavailable, PermissionError):
+            continue
+        if grant.get("grant_id") == ref and str(grant.get("connection_id")) in connections:
+            visible.append(ref)
+    return visible
+
+
 async def load_editor_task(task_id, *, session=None):
     """Read only the editor's supported plan shape and protect other plans from replacement."""
     if session is None:
@@ -1610,7 +1640,10 @@ async def load_editor_task(task_id, *, session=None):
     stored = await execution_plan_service._revision(session, task)
     values = _decode_editor_plan(stored)
     if values.get("mail_grant_refs"):
-        await _require_editor_adoption_grants(session, identity, stored)
+        previous = values["mail_grant_refs"]
+        values["mail_grant_refs"] = await _visible_editor_grants(session, identity, values)
+        if len(values["mail_grant_refs"]) != len(previous):
+            values["mail_grants_stale"] = True
     if "disk_key" in values and not (_allowed("plannertask", ActionType.VIEW) and _allowed("source", ActionType.VIEW)):
         raise PermissionError("source_view_required")
     if "disk_key" in values:

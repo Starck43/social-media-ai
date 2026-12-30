@@ -379,3 +379,52 @@ async def test_authority_loss_after_read_fences_writer(personal_world, monkeypat
             await _pending_grants(session, tenant, [ref])
             message = await session.get(UnifiedMessage, message_id)
             assert (message.contact_id, message.connection_id) == (source, connection)
+
+
+async def test_two_distinct_concurrent_adoption_jobs_do_not_upgrade_shared_workspace_lock(personal_world, monkeypatch):
+    """Both jobs cross the barrier before authorization, then serialize on workspace writes."""
+    import asyncio
+
+    from app.services import task_run_worker
+
+    require_isolated_schema()
+    tenant = personal_world.tenants[0].id
+    owner = personal_world.users[0]
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        target_a, _, source_a, _, ref_a = await _prepare_grant(tenant, owner)
+        target_b, _, source_b, _, ref_b = await _prepare_grant(tenant, owner, "other")
+        receipts = []
+        for source, ref in ((source_a, ref_a), (source_b, ref_b)):
+            task = await api.create_task(WorkTaskCreate(title="Distinct concurrent adoption"))
+            await api.publish_plan(PlanPublication(plan=_plan(source, ref), expected_version=task.version), task.id)
+            receipts.append(await api.run_task(task.id, f"concurrent-{source}"))
+    assert receipts[0].job_id != receipts[1].job_id
+    barrier = asyncio.Barrier(2)
+    arrived = []
+    actual = task_run_worker._perform_step
+
+    async def synchronize_adoption(session, run, plan, methodology, step, outputs, search=None):
+        if step.operation == "contacts.adopt_profiles":
+            arrived.append(run.id)
+            # Before tenant authorization; a barrier after the exclusive lock
+            # would itself manufacture a deadlock.
+            await asyncio.wait_for(barrier.wait(), timeout=15)
+        return await actual(session, run, plan, methodology, step, outputs, search)
+
+    monkeypatch.setattr(task_run_worker, "_perform_step", synchronize_adoption)
+    with history_reader_scope():
+        jobs = [await JobManager.claim_job(receipt.job_id) for receipt in receipts]
+        assert all(job is not None for job in jobs)
+        results = await asyncio.wait_for(
+            asyncio.gather(*(_execute_claimed(job, allow_retry=False) for job in jobs)), timeout=30
+        )
+    assert set(arrived) == {receipt.run_id for receipt in receipts}
+    assert [result["status"] for result in results] == ["done", "done"]
+    with tenant_scope(tenant), permission_scope(owner, member_grants=workspace_grants("owner")):
+        async with async_session_maker.begin() as session:
+            assert await projected_shared_profiles(session, target_a) == [
+                {"kind": "email", "value": "peer@example.invalid", "verified": False, "workspace_shared": True}
+            ]
+            assert await projected_shared_profiles(session, target_b) == [
+                {"kind": "email", "value": "peerother@example.invalid", "verified": False, "workspace_shared": True}
+            ]

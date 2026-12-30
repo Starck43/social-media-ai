@@ -188,6 +188,8 @@
             // Profile grants are actor-specific and must not enter agent drafts.
             payload.delete("mail_grant_refs");
             payload.delete("mail_grants_present");
+            payload.delete("mail_grants_existing");
+            payload.delete("mail_grants_change_confirmed");
             payload.delete("pay_with_own_account");
             payload.delete("intent");
             payload.delete("confirmation");

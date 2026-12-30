@@ -282,10 +282,19 @@ async def _authorize_step(session, run, plan, step, outputs, search=None):
     user = await session.scalar(select(User).where(User.id == run.principal_id, User.is_active.is_(True)))
     if user is None:
         raise TaskRunStopped("task_authorization_lost")
+    # A contact adoption step writes through F2 in this transaction. Acquire the
+    # workspace write lock at its first authorization, before task/run/job or
+    # account locks, never upgrade an already-held shared tenant lock.
+    adoption_write = step.operation == "contacts.adopt_profiles" and not plan.dry_run
     with permission_scope(user):
-        identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
+        identity = await task_service._actor(
+            session, ActionType.UPDATE if adoption_write else ActionType.VIEW, member_channel="web"
+        )
     with permission_scope(user, member_grants=workspace_grants(identity[2])):
-        task = await authorize_task_run(session, run.task_id, member_channel="web")
+        if adoption_write:
+            task = await authorize_task_run(session, run.task_id, lock=True, member_channel="web")
+        else:
+            task = await authorize_task_run(session, run.task_id, member_channel="web")
         if task.status in {"done", "cancelled"}:
             raise TaskRunStopped("task_authorization_lost")
         try:

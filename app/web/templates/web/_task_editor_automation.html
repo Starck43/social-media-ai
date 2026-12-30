@@ -238,6 +238,16 @@
     <fieldset class="task-editor-block" data-contact-adoption data-workspace-id="{{ automation.contact_adoption_workspace }}">
         <legend class="task-editor-legend">Сохранение разрешённых профилей контактов (необязательно)</legend>
         <input type="hidden" name="mail_grants_present" value="yes">
+        {% if values.get('mail_grants_existing') %}
+        <input type="hidden" name="mail_grants_existing" value="yes">
+        {% if values.get('mail_grants_stale') %}
+        <p class="task-editor-meta" role="status">Часть прежних разрешений недоступна. Уберите их или выберите действующие заново.</p>
+        {% endif %}
+        <label class="ui-choice-control task-editor-check-row">
+            <input type="checkbox" name="mail_grants_change_confirmed" value="yes" {% if values.get('mail_grants_change_confirmed') == 'yes' %}checked{% endif %}>{{ choice_check() }}
+            <span>Подтверждаю изменение набора разрешений (в том числе удаление прежних)</span>
+        </label>
+        {% endif %}
         <p class="task-editor-meta">Выберите только уже одобренные разрешения для отмеченных почтовых аккаунтов. Этот шаг не объединяет контакты автоматически.</p>
         <div class="task-inline-source-list" data-contact-grant-list>
             {% for ref in grant_refs|unique %}
@@ -259,6 +269,16 @@
             <button type="button" class="ui-button" data-contact-grant-more hidden>Ещё</button>
             <a class="task-editor-meta" href="/web/contacts/profiles">Управление разрешениями</a>
         </div>
+    </fieldset>
+    {% elif values.get('mail_grants_existing') %}
+    <fieldset class="task-editor-block">
+        <legend class="task-editor-legend">Прежние разрешения профилей недоступны</legend>
+        <input type="hidden" name="mail_grants_present" value="yes">
+        <input type="hidden" name="mail_grants_existing" value="yes">
+        <label class="ui-choice-control task-editor-check-row">
+            <input type="checkbox" name="mail_grants_change_confirmed" value="yes" {% if values.get('mail_grants_change_confirmed') == 'yes' %}checked{% endif %}>{{ choice_check() }}
+            <span>Удалить прежние разрешения, оставить чтение переписки</span>
+        </label>
     </fieldset>
     {% endif %}
     {% set current_mail_scenario_id = ('' if values.get('mail_scenario_id') is none else values.get('mail_scenario_id', '')|string) or (current_scenario_id if task_type == 'mail' else '') %}

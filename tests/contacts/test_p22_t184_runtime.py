@@ -240,3 +240,24 @@ async def test_direct_mail_scope_refuses_mixed_provider_but_generic_scope_still_
     assert {row["id"] for row in await account_scope(session, 1, 2, step)} == {6, 8}
     with pytest.raises(ExecutionPlanError, match="sink_unavailable"):
         await account_scope(session, 1, 2, step, direct_mail_only=True)
+
+
+@pytest.mark.asyncio
+async def test_adoption_first_workspace_authorization_requires_write_lock(monkeypatch):
+    from app.types import ActionType
+
+    class StopAfterFirstLock(Exception):
+        pass
+
+    actor = AsyncMock(side_effect=StopAfterFirstLock())
+    monkeypatch.setattr(task_run_worker.task_service, "_actor", actor)
+    run = SimpleNamespace(principal_id=2)
+    session = SimpleNamespace(scalar=AsyncMock(return_value=SimpleNamespace(id=2, is_active=True)))
+    plan = _plan()
+    with pytest.raises(StopAfterFirstLock):
+        await task_run_worker._authorize_step(session, run, plan, plan.steps[-1], {})
+    actor.assert_awaited_once_with(session, ActionType.UPDATE, member_channel="web")
+    actor.reset_mock()
+    with pytest.raises(StopAfterFirstLock):
+        await task_run_worker._authorize_step(session, run, plan, plan.steps[0], {})
+    actor.assert_awaited_once_with(session, ActionType.VIEW, member_channel="web")

@@ -504,7 +504,7 @@ async def social_oauth_callback(
                     User.is_active.is_(True),
                 )
             )
-        if existing_user is None:
+        if existing_user is None or not existing_user.is_active:
             return _oauth_error(
                 request,
                 "Не удалось войти. Зарегистрируйтесь или войдите привычным способом и подключите профиль в настройках.",

@@ -2563,7 +2563,9 @@ async def task_process(
     results_section = section_of(f"/web/tasks/{task_id}/results")
     try:
         layout = await process_layout(
-            task_id, editing=request.query_params.get("edit") == "1", before=before,
+            task_id,
+            editing=request.query_params.get("edit") == "1",
+            before=before,
             allow_results=bool(results_section and allows(results_section, getattr(request.state, "web_perms", None))),
         )
     except ProcessUnavailable:

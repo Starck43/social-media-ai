@@ -330,6 +330,7 @@ async def test_pending_sibling_cannot_mask_cancelled_branch(workspace):
         root = await task_service.create(CreateTask(title="Pending"))
         branch = await _link(await _publish(plan, "Branch"), (root, success))
         await _confirm(branch)
+        branch = await task_service.get(branch.id)
         join = await _link(await _publish(plan, "Join"), (root, success), (branch, success))
         preview = await activation_service.preview(join.id, "activate")
         assert preview["reason"] == "prerequisite_pending"

@@ -107,7 +107,16 @@ def test_selection_navigation_and_root_scope(width, theme):
         page.route("**/*", serve)
         page.goto(ORIGIN + PICK)
         assert page.evaluate("document.documentElement.classList.contains('dark')") == (theme == "dark")
-        page.locator(".cloud-mark").first.click()
+        mark = page.locator(".cloud-mark").first
+        for checked in (False, True):
+            if checked:
+                mark.click()
+            assert mark.locator("input").is_checked() == checked
+            expect(mark).to_have_css("border-top-width", "0px")
+            expect(mark).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            expect(mark.locator(".sc-choice-circle")).to_be_visible()
+            expect(mark.locator(".sc-choice-circle")).to_have_css("width", "16px" if width == 360 else "20px")
+            assert mark.bounding_box()["height"] >= (44 if width == 360 else 38)
         expect(page.locator('[value="confirm"]:visible')).to_have_count(0)
         trigger = page.get_by_role("button", name="Доступ к папке /" + NAME)
         trigger.click()

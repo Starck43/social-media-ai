@@ -44,7 +44,15 @@ button:disabled, label:has(:disabled) { cursor: default; opacity: .6; }
 .cloud-open .ui-icon:first-child { color: var(--ui-accent); }
 .cloud-next { margin-left: auto; color: var(--color-text-secondary); transform: rotate(-90deg); }
 .cloud-file { min-height: var(--ui-control-height, 38px); color: var(--color-text-secondary); }
-.cloud-mark { flex: none; padding: .5rem; justify-content: center; }
+.cloud-mark {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--ui-control-height, 38px);
+    height: var(--ui-control-height, 38px);
+    cursor: pointer;
+}
 .cloud-paging { margin: .75rem 0; }
 .cloud-selected { margin-top: .5rem; font-size: .875rem; }
 .cloud-folders .work-picker { width: 13rem; max-width: 100%; }
@@ -62,7 +70,7 @@ button:disabled, label:has(:disabled) { cursor: default; opacity: .6; }
 @media (max-width: 639px) {
     .cloud-card { padding: .75rem; }
     .cloud-item { gap: .25rem; }
-    .cloud-mark { min-width: 2.5rem; }
+    .cloud-mark { width: var(--ui-control-height-touch, 44px); height: var(--ui-control-height-touch, 44px); }
     .cloud-mark .sc-choice-circle { width: 1rem; height: 1rem; }
     .cloud-selected { flex-wrap: wrap; }
     .cloud-selected bdi { flex-basis: 100%; }

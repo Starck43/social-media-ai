@@ -28,7 +28,7 @@
 {% macro mark(path) %}
     {% if batch %}
     {% set path = path[5:] if path.startswith('disk:/') else path %}
-    <label class="ui-choice-control cloud-mark" hidden>
+    <label class="cloud-mark" hidden>
         <input type="checkbox" data-folder="{{ path }}" aria-label="Отметить папку {{ path }}" autocomplete="off">
         {{ choice_check() }}
     </label>

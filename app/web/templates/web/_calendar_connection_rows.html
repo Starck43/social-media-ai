@@ -85,21 +85,7 @@
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <input type="hidden" name="connection_id" value="{{ row.id }}">
                     <p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (идентификатор сохраняется при обновлении).</p>
-                    <fieldset class="connector-choice-group">
-                        <legend>Режим доступа</legend>
-                        <label class="ui-choice-control">
-                            <input type="radio" name="access_mode" value="read_only"{% if row.read_only|default(true) %} checked{% endif %}>{{ choice_check() }}
-                            <span>Только чтение событий</span>
-                        </label>
-                        <label class="ui-choice-control">
-                            <input type="radio" name="access_mode" value="read_write"{% if not row.read_only|default(true) %} checked{% endif %}>{{ choice_check() }}
-                            <span>Чтение и запись событий</span>
-                        </label>
-                    </fieldset>
-                    <label class="ui-choice-control">
-                        <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
-                        <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
-                    </label>
+                    <p class="text-xs ui-muted">После обновления через Яндекс ID этот календарь будет доступен только для чтения.</p>
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить заново через Яндекс ID' if is_reauth else 'Обновить доступ через Яндекс ID' }}</button>
                 </form>
             </details>

@@ -110,7 +110,9 @@ async def test_only_provider_registration_is_used_at_token_endpoint(configured, 
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
-@pytest.mark.parametrize("scenario", ["bound", "changed_client", "unbound", "unbound_unexpired", "collision"])
+@pytest.mark.parametrize(
+    "scenario", ["bound", "changed_client", "unbound", "unbound_unexpired", "collision", "broader_grant"]
+)
 async def test_existing_account_refresh_uses_issuing_client_or_requests_reconnect(configured, provider, scenario):
     kind = provider.removeprefix("yandex_")
     cid = f"fixture-{kind}"
@@ -134,18 +136,25 @@ async def test_existing_account_refresh_uses_issuing_client_or_requests_reconnec
     def receive(req):
         calls.append(parse_qs(req.content.decode()))
         return httpx.Response(
-            200, json={"access_token": "renewed-access", "refresh_token": "renewed-refresh", "expires_in": 7200}
+            200,
+            json={
+                "access_token": "renewed-access",
+                "refresh_token": "renewed-refresh",
+                "expires_in": 7200,
+                **({"scope": "calendar:all mail:smtp"} if scenario == "broader_grant" else {}),
+            },
         )
 
     # Identity-map hit on an UNBOUND session. No engine, transaction on a database, or SQL possible.
     async with AsyncSession() as session, httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
         session.add(row)
-        if scenario in {"changed_client", "unbound", "collision"}:
+        if scenario in {"changed_client", "unbound", "collision", "broader_grant"}:
             with pytest.raises(oauth.ProviderOAuthError, match="reauth_required"):
                 await oauth.resolve_oauth_access_token(
                     session, conn, http_client=client, resolver=dns_boundary, now=NOW
                 )
-            assert conn.state == "reauth" and conn.is_active and row.secret_encrypted == ciphertext and not calls
+            assert conn.state == "reauth" and conn.is_active and row.secret_encrypted == ciphertext
+            assert len(calls) == (1 if scenario == "broader_grant" else 0)
         else:
             token = await oauth.resolve_oauth_access_token(
                 session, conn, http_client=client, resolver=dns_boundary, now=NOW
@@ -162,3 +171,80 @@ async def test_existing_account_refresh_uses_issuing_client_or_requests_reconnec
                         refresh_token=["previous-refresh"],
                     )
                 ]
+
+
+@pytest.mark.parametrize(
+    ("provider", "scopes"),
+    [
+        ("yandex_mail", {"login:email", "mail:imap_ro"}),
+        ("yandex_calendar", {"calendar:calendars.read", "calendar:events.read"}),
+    ],
+)
+async def test_scopes_and_pending_registration_cannot_change_in_flight(configured, provider, scopes):
+    spec = oauth.SPECS[provider]
+    assert set(spec.scope.split()) == scopes
+    assert oauth._yandex_granted_scope({}, spec.scope) == spec.scope
+    assert oauth._yandex_granted_scope({"scope": " ".join(reversed(sorted(scopes)))}, spec.scope) == spec.scope
+    for invalid in [None, "", 7, "login:info", spec.scope + " calendar:all"]:
+        with pytest.raises(oauth.ProviderOAuthError, match="unexpected_scope"):
+            oauth._yandex_granted_scope({"scope": invalid}, spec.scope)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: pytest.fail("unexpected HTTP"))) as client:
+        with pytest.raises(oauth.ProviderOAuthError, match="invalid_state"):
+            await oauth._exchange_code(
+                spec,
+                code="test-code",
+                redirect_uri="https://app.example.test" + spec.callback_path,
+                code_verifier="test-verifier",
+                expected_client_id="superseded-registration",
+                http_client=client,
+                resolver=dns_boundary,
+            )
+
+
+@pytest.mark.parametrize("setup", [("read_write", "on"), ("read_only", "on")])
+async def test_calendar_write_setup_fails_before_authorization(configured, setup):
+    with pytest.raises(oauth.ProviderOAuthError, match="read_only_required"):
+        await oauth.start_provider_oauth(
+            provider_id="yandex_calendar", tenant_id=1, actor_id=2, session_id="test-session", setup=setup
+        )
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_cancelled_callback_consumes_actor_bound_state_without_http_or_database(configured, provider):
+    spec = oauth.SPECS[provider]
+    pending = oauth.oauth_state_store.issue(
+        tenant_id=6,
+        actor_user_id=9,
+        provider_id=provider,
+        connection_id=None,
+        redirect_uri="https://app.example.test" + spec.callback_path,
+        browser_session_id="test-session",
+        setup=("read_only", ""),
+        client_id="fixture-" + provider.removeprefix("yandex_"),
+    )
+    args = dict(
+        tenant_id=6, actor_id=9, session_id="test-session", state=pending.state_token, code=None, cancelled=True
+    )
+    if provider == "yandex_mail":
+        args["provider_id"] = provider
+        complete = oauth.complete_mail_oauth
+    else:
+        complete = oauth.complete_yandex_calendar_oauth
+    with pytest.raises(oauth.ProviderOAuthError, match="cancelled"):
+        await complete(**args)
+    with pytest.raises(oauth.ProviderOAuthError, match="invalid_state"):
+        await complete(**args)
+
+
+async def test_yandex_mail_identity_cannot_be_guessed_from_login(configured):
+    def resolve(host, port):
+        assert (host, port) == ("login.yandex.ru", 443)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", port))]
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"login": "shortlogin"}))
+    ) as client:
+        with pytest.raises(oauth.ProviderOAuthError, match="email_unavailable"):
+            await oauth._resolve_mail_identity(
+                oauth.SPECS["yandex_mail"], "unit-only-access", http_client=client, resolver=resolve
+            )

@@ -180,17 +180,15 @@ def _client_credentials(provider_id: str) -> tuple[str, str]:
     return "", ""
 
 
-def _requested_scope(spec: ProviderOAuthSpec, setup: tuple[str, str] | None) -> str:
-    # Preserve only the existing, explicitly consented event-write mode; never grant calendar administration.
-    if spec.provider_id == "yandex_calendar" and setup == ("read_write", "on"):
-        return spec.scope + " calendar:events.write"
-    return spec.scope
-
-
 def _yandex_granted_scope(payload: dict, expected: str) -> str:
     # Yandex may omit scope when it is identical to the request. Never silently accept broader permissions.
     granted = payload.get("scope", expected)
-    if not isinstance(granted, str) or not expected or set(granted.split()) != set(expected.split()):
+    if (
+        not isinstance(expected, str)
+        or not expected
+        or not isinstance(granted, str)
+        or set(granted.split()) != set(expected.split())
+    ):
         raise ProviderOAuthError("unexpected_scope")
     return expected
 
@@ -301,6 +299,8 @@ async def start_provider_oauth(
         raise ProviderOAuthError("invalid_session")
 
     if provider_id == "yandex_calendar":
+        if setup not in {("read_only", ""), ("oauth2", "")}:
+            raise ProviderOAuthError("read_only_required")
         await _authorize_calendar_create()
     else:
         await _authorize_workspace_write(tenant_id, actor_id)
@@ -329,7 +329,7 @@ async def start_provider_oauth(
     if provider_id == "slack":
         params["user_scope"] = spec.scope
     else:
-        params["scope"] = _requested_scope(spec, setup)
+        params["scope"] = spec.scope
     if provider_id in {"yandex_mail", "yandex_calendar"}:
         params["force_confirm"] = "yes"
     elif provider_id == "mailru_mail":
@@ -406,10 +406,8 @@ async def _resolve_mail_identity(
             http_client=http_client,
             resolver=resolver,
         )
+        # A login is not proof of a mailbox address (especially for a custom domain).
         raw_email = str(info.get("default_email") or "").strip().lower()
-        if not raw_email and info.get("login"):
-            login = str(info["login"]).strip().lower()
-            raw_email = login if "@" in login else f"{login}@yandex.ru"
         label = str(info.get("real_name") or info.get("display_name") or raw_email).strip()[:100]
     else:
         info = await _get_oauth_json(
@@ -473,7 +471,8 @@ async def complete_mail_oauth(
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
     scope = (
         _yandex_granted_scope(token_payload, spec.scope)
-        if provider_id == "yandex_mail" else str(token_payload.get("scope") or spec.scope).strip()
+        if provider_id == "yandex_mail"
+        else str(token_payload.get("scope") or spec.scope).strip()
     )
     expires_at = _compute_expires_at(token_payload)
 
@@ -507,6 +506,8 @@ async def complete_mail_oauth(
                     WorkspaceConnection.owner_user_id == actor_id,
                     WorkspaceConnection.provider_id == provider_id,
                     WorkspaceConnection.account_key == email,
+                    # Manual app-password and OAuth rows share mailboxes but not their identity.
+                    WorkspaceConnection.auth_method == "oauth2" if provider_id == "yandex_mail" else True,
                 )
                 .with_for_update()
             )
@@ -594,14 +595,8 @@ async def complete_yandex_calendar_oauth(
     )
     access_token = _validate_token(token_payload.get("access_token"))
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
-    scope = _yandex_granted_scope(token_payload, _requested_scope(spec, pending.setup))
+    scope = _yandex_granted_scope(token_payload, spec.scope)
     expires_at = _compute_expires_at(token_payload)
-
-    setup_mode, setup_consent = pending.setup or ("read_only", "")
-    read_only = setup_mode != "read_write"
-    write_consent = (not read_only) and setup_consent == "on"
-    if not read_only and not write_consent:
-        read_only = True
 
     adapter = (
         calendar_factory(access_token)
@@ -650,8 +645,8 @@ async def complete_yandex_calendar_oauth(
             conn.state = "verified"
             conn.config = {
                 **(conn.config or {}),
-                "read_only": read_only,
-                "write_consent": write_consent,
+                "read_only": True,
+                "write_consent": False,
                 "consented_by": actor_id,
             }
         else:
@@ -668,8 +663,8 @@ async def complete_yandex_calendar_oauth(
                 state="verified",
                 config={
                     "calendar_id": chosen_path,
-                    "read_only": read_only,
-                    "write_consent": write_consent,
+                    "read_only": True,
+                    "write_consent": False,
                     "consented_by": actor_id,
                 },
             )

@@ -76,13 +76,14 @@
     {% endif %}
         {% set _mail_oauth_ready = (provider.id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (provider.id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
         {% if _mail_oauth_ready %}
+        {% set renew_yandex = provider.id == 'yandex_mail' and active_mail_rows|selectattr('provider_id', 'equalto', 'yandex_mail')|selectattr('auth_method', 'equalto', 'oauth2')|selectattr('state', 'equalto', 'reauth')|list %}
         <div class="space-y-2">
-            <p class="text-xs ui-muted">Быстрый вход без пароля приложения (OAuth 2.0 · только чтение).</p>
+            <p class="text-xs ui-muted">{{ 'Выберите тот же ящик, чтобы обновить доступ.' if renew_yandex else 'Быстрый вход без пароля приложения (OAuth 2.0 · только чтение).' }}</p>
             <form method="post"
                   action="/web/settings/mail-connections/{{ provider.id }}/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
                   {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button type="submit" class="ui-button {{ 'ui-button-soft' if active_mail_rows else 'ui-button-primary' }}">{{ 'Войти через Яндекс ID' if provider.id == 'yandex_mail' else 'Войти через Mail.ru' }}</button>
+                <button type="submit" class="ui-button {{ 'ui-button-soft' if active_mail_rows else 'ui-button-primary' }}">{{ 'Подключить заново через Яндекс ID' if renew_yandex else ('Войти через Яндекс ID' if provider.id == 'yandex_mail' else 'Войти через Mail.ru') }}</button>
             </form>
         </div>
         {% else %}

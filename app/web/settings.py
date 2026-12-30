@@ -3030,12 +3030,8 @@ async def yandex_calendar_oauth_start(request: Request):
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = SOURCES + "yandex_calendar" if from_sources else _YCAL_SETTINGS
     access_mode = (form.get("access_mode") or "read_only").strip()
-    if access_mode not in {"read_only", "read_write"}:
-        add_flash(request, "error", "Выберите корректный режим доступа к календарю.")
-        return _private_redirect(fallback)
-    write_consent = "on" if form.get("write_consent") == "on" else ""
-    if access_mode == "read_write" and not write_consent:
-        add_flash(request, "error", "Для записи событий подтвердите согласие.")
+    if access_mode != "read_only" or form.get("write_consent"):
+        add_flash(request, "error", "Через Яндекс ID календарь подключается только для чтения.")
         return _private_redirect(fallback)
     raw_conn_id = (form.get("connection_id") or "").strip()
     connection_id = None
@@ -3053,7 +3049,7 @@ async def yandex_calendar_oauth_start(request: Request):
                 actor_id=user.id,
                 session_id=session_id,
                 connection_id=connection_id,
-                setup=(access_mode, write_consent),
+                setup=("read_only", ""),
             )
     except (ProviderOAuthError, PlannerUnavailable, PermissionError):
         add_flash(request, "error", "Вход через Яндекс ID для Календаря пока не настроен на сервере.")

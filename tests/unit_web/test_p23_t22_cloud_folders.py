@@ -19,13 +19,14 @@ CSP = "default-src 'none'; style-src 'self'; script-src 'nonce-cHJpdmF0ZQ=='; fo
 NAME = 'Проект & <img src=x> "А"'
 
 
-def picker(folder="/", choices=(), provider="yandex_disk"):
+def picker(folder="/", choices=(), provider="yandex_disk", *, write=False):
     items = [NS(name=NAME, path="disk:/" + NAME), NS(name="Архив", path="disk:/Архив")]
     return (
         environment()
         .get_template("web/cloud_folder_picker.html")
         .render(
             provider=provider,
+            disk_write_configured=write,
             folder=folder,
             parent=None if folder == "/" else "/",
             can_confirm=folder != "/" or provider == "mailru_cloud",
@@ -40,12 +41,13 @@ def picker(folder="/", choices=(), provider="yandex_disk"):
     )
 
 
-def browse(provider="yandex_disk"):
+def browse(provider="yandex_disk", *, write=False):
     return (
         environment()
         .get_template("web/yandex_file_browser.html")
         .render(
             provider=provider,
+            disk_write_configured=write,
             csrf="token",
             error=None,
             connection_id=7,

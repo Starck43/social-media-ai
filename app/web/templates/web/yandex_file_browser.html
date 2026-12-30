@@ -23,7 +23,7 @@
 {% if not error %}<p>Здесь видны только названия файлов и папок. Запись и удаление отключены.</p>{% endif %}
 {% endblock %}
 {% block permissions %}
-{% if not error and not mailru and policy_revision|default(none) is not none and root_access|default('') in ('read', 'list', 'read_write') %}
+{% if not error and not mailru and policy_revision|default(none) is not none and (root_access|default('') in ('read', 'list') or (root_access|default('') == 'read_write' and disk_write_configured|default(false))) %}
 <section class="ui-card cloud-card" aria-label="Права доступа">
     <h2>Доступ к папке <bdi>{{ page.root_path }}</bdi></h2>
     <p>Чтение разрешает доступ к содержимому файлов в этой папке и вложенных папках с учётом ограничений.</p>

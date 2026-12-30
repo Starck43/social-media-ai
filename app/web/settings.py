@@ -401,7 +401,7 @@ async def settings_page(request: Request):
         from app.integrations.catalog.task_capabilities import connector_product_capabilities
         from app.models.managers.user_credential_manager import user_credentials
         from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
-        from app.services.file_workspace.yandex_oauth import oauth_configured
+        from app.services.file_workspace.yandex_oauth import oauth_configured, write_configured
         from app.services.social.connections import (
             CONNECTIONS,
             build_workspace_connectors,
@@ -480,6 +480,7 @@ async def settings_page(request: Request):
             workspace_connection_write=can_configure,
             mailru_cloud_email=getattr(user, "email", None) or "",
             yandex_oauth_configured=can_use_yandex_oauth,
+            disk_write_configured=can_use_yandex_oauth and write_configured(),
             google_calendar_oauth_configured=gcal_oauth_ready,
             calendar_can_create=calendar_can_create,
             calendar_can_update=calendar_can_update,
@@ -1880,7 +1881,10 @@ def _verify_yandex_browse_csrf(request: Request, token: str) -> bool:
 def _cloud_page(request, template, **context):
     import secrets
 
+    from app.services.file_workspace.yandex_oauth import write_configured
+
     nonce = secrets.token_urlsafe(24)
+    context["disk_write_configured"] = context.get("provider") == "yandex_disk" and write_configured()
     return _private_file_response(render(request, template, cloud_nonce=nonce, **context), cloud_nonce=nonce)
 
 
@@ -2066,7 +2070,11 @@ async def _start_disk_change(request, change, *, from_sources=False):
             session_id=request.session[SESSION_ID_KEY],
             change=change,
         )
-    except YandexOAuthError:
+    except YandexOAuthError as exc:
+        if str(exc) == "write_not_configured":
+            return _private_file_response(
+                HTMLResponse("Для записи нужно отдельное подключение Яндекса. Права не изменены.", status_code=403)
+            )
         add_flash(request, "error", "Вход через Яндекс пока не настроен. Права не изменены.")
         return _yandex_oauth_redirect()
     if from_sources:

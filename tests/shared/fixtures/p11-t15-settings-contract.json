@@ -830,6 +830,18 @@
     "factory": false,
     "required": false
   },
+  "YANDEX_DISK_WRITE_CLIENT_ID": {
+    "annotation": "<class 'str'>",
+    "default": "",
+    "factory": false,
+    "required": false
+  },
+  "YANDEX_DISK_WRITE_CLIENT_SECRET": {
+    "annotation": "<class 'pydantic.types.SecretStr'>",
+    "default": "<secret>",
+    "factory": false,
+    "required": false
+  },
   "YOOKASSA_HTTP_TIMEOUT": {
     "annotation": "<class 'float'>",
     "default": 15.0,

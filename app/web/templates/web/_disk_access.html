@@ -1,7 +1,15 @@
 {% from 'web/_pickers.html' import work_picker %}
 {% macro permission(id, name='', current='list', label='Права доступа') -%}
-    {{ work_picker(name, id, [('list', 'Только названия'), ('read', 'Чтение'), ('read_write', 'Чтение и запись')], current, label) }}
+    {% set options = [('list', 'Только названия'), ('read', 'Чтение')] %}
+    {% if disk_write_configured|default(false) %}
+        {% set options = options + [('read_write', 'Чтение и запись')] %}
+    {% endif %}
+    {{ work_picker(name, id, options, current, label) }}
 {%- endmacro %}
 {% macro limits() -%}
+    {% if not disk_write_configured|default(false) %}
+    <p class="text-xs ui-muted">Для записи нужно отдельное подключение Яндекса. Обратитесь к администратору. Редактирование документов недоступно.</p>
+    {% else %}
     <p class="text-xs ui-muted">Чтобы разрешить или убрать запись, подтвердите права в том же аккаунте Яндекса. Разрешение на запись действует на весь Диск. Приложение учитывает его только для выбранных папок. Создание файлов, редактирование документов и удаление пока недоступны.</p>
+    {% endif %}
 {%- endmacro %}

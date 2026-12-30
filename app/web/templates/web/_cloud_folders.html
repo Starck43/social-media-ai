@@ -1,5 +1,5 @@
 {% from 'web/_icons.html' import icon %}
-{% from 'web/_disk_access.html' import permission, limits %}
+{% from 'web/_disk_access.html' import permission, limits with context %}
 {% set mailru = provider|default('yandex_disk') == 'mailru_cloud' %}
 {% set cloud = 'Облако Mail.ru' if mailru else 'Яндекс Диск' %}
 <!doctype html>

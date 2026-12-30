@@ -314,10 +314,15 @@ and reports the source unavailable when it cannot verify the provider.
 
 Yandex Disk browser authorization is available in Settings → My connections when
 the deployment supplies `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`
-for a Yandex OAuth application registered for `cloud_api:disk.read`. To support
-explicit write consent, the application must also have `cloud_api:disk.write`.
-A read-only registration continues to support names and reads.
-Register the exact callback `<PUBLIC_BASE_URL>/settings/yandex-connections/oauth/callback`.
+for a dedicated Yandex OAuth application registered for `cloud_api:disk.read` only.
+Optional write consent requires a **second** application with exactly
+`cloud_api:disk.read` and `cloud_api:disk.write`. Configure its separate
+`YANDEX_DISK_WRITE_CLIENT_ID` and `YANDEX_DISK_WRITE_CLIENT_SECRET` pair.
+[Yandex does not support simultaneous different permissions on a single app](https://yandex.com/dev/id/doc/en/concepts/glossary#r).
+Do not reuse a sign-in, Mail, Calendar or read-only Disk client. If the write
+pair is missing, incomplete or reused, names and reads remain available and
+new write consent is blocked. Register the same exact callback for both apps.
+Use `<PUBLIC_BASE_URL>/settings/yandex-connections/oauth/callback`.
 Use an HTTPS origin, or a registered loopback HTTP origin for local development.
 The initial request is always read-only. A single quick selection allows reads.
 Alternatively, select up to ten non-overlapping folders per authorization and
@@ -329,8 +334,9 @@ names and reads is local. Adding or removing write consent requires a separate
 confirmation and new OAuth grant in the original account. A mixed selection
 uses the original read grant for names and reads and a separate grant for the
 selected read/write folders. The provider grant covers the whole Disk. The app
-compares [Yandex user and client IDs](https://yandex.ru/dev/id/doc/ru/user-information)
-without profile permissions and verifies the folders before saving. Cancellation,
+checks each token against its issuing client ID, compares the stable
+[Yandex user ID](https://yandex.ru/dev/id/doc/ru/user-information) across
+clients (the app-specific `psuid` differs) and verifies the folders before saving. Cancellation,
 a different account or a stale mount leaves the saved selection unchanged.
 
 Consent does not enable file operations. The runtime still denies creation,
@@ -396,8 +402,9 @@ button appears only after the application exists:
    local-development URI if needed — the console may reject plain loopback HTTP, and
    in that case test locally with a manually issued token instead.
 4. Under «Доступ к данным» select **«Чтение всего Диска»** (`cloud_api:disk.read`).
-   Enable `cloud_api:disk.write` only for deployments offering explicit write consent.
-   The callback and refresh check the exact requested set, excluding `disk.info`,
+   For optional write consent, register a separate app for read and write using
+   the same callback and the write pair above. Each callback and refresh uses
+   its own client and checks the exact requested set, excluding `disk.info`,
    `app_folder` and unrelated scopes. Yandex can omit the scope on a full grant.
 5. Create the application and copy **ClientID** and **ClientSecret** into
    `YANDEX_DISK_CLIENT_ID` / `YANDEX_DISK_CLIENT_SECRET`, with `PUBLIC_BASE_URL` set

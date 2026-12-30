@@ -1,5 +1,6 @@
 """Real callback, grant storage, read guards and policy edits. Synthetic SQL and HTTP boundaries."""
 
+import base64
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -107,10 +108,13 @@ def disk(monkeypatch):
     monkeypatch.setattr(settings, "CREDENTIALS_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_ID", "client")
     monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_SECRET", SecretStr("synthetic"))
+    monkeypatch.setattr(settings, "YANDEX_DISK_WRITE_CLIENT_ID", "write-client")
+    monkeypatch.setattr(settings, "YANDEX_DISK_WRITE_CLIENT_SECRET", SecretStr("write-synthetic"))
     monkeypatch.setattr(yandex_oauth, "oauth_state_store", OAuthStateStore())
     monkeypatch.setattr(folder_picker, "_pending", {})
     state = NS(store=store, now=1000, scope=BOTH, uid="42", client="client", failure=None, reads=[], codes=[])
     state.refreshes = []
+    state.write_client = "write-client"
     monkeypatch.setattr(grants, "time", lambda: state.now)
 
     async def request_once(protocol, wire, opener, limit, **kwargs):
@@ -126,13 +130,20 @@ def disk(monkeypatch):
             else:
                 state.codes.append(fields)
                 token = "write" if "read and write" in fields["device_name"][0] else "limited"
+            pair = b"client:synthetic" if token == "limited" else b"write-client:write-synthetic"
+            assert auth == b"Basic " + base64.b64encode(pair)
             payload = dict(access_token=token, expires_in=400, refresh_token="refresh-" + token)
             if state.scope is not None:
                 payload["scope"] = state.scope
         elif opener is yandex_http.open_yandex_id_tls:
             assert line == b"GET /info?format=json HTTP/1.1" and b"Host: login.yandex.ru" in wire
             assert auth in {b"OAuth original", b"OAuth write", b"OAuth limited"}
-            payload = dict(id=state.uid if auth == b"OAuth write" else "42", client_id=state.client)
+            write = auth == b"OAuth write"
+            payload = dict(
+                id=state.uid if write else "42",
+                client_id=state.write_client if write else state.client,
+                psuid="client-specific-write" if write else "client-specific-read",
+            )
         else:
             assert opener is yandex_http.open_yandex_tls and line.startswith(b"GET /v1/disk/resources?")
             path = parse_qs(urlsplit(line.split()[1].decode()).query)["path"][0]
@@ -175,6 +186,7 @@ def consent(response, scope):
     link = urlsplit(doc.select_one("a[rel=noreferrer]")["href"])
     assert link.netloc == "oauth.yandex.ru" and link.path == "/authorize"
     params = parse_qs(link.query)
+    assert params["client_id"] == ["write-client" if scope == BOTH else "client"]
     assert params["scope"] == [scope] and "optional_scope" not in params
     assert params["force_confirm"] == ["yes"] and "code_challenge" in params
     assert "original" not in str(doc) and "редактирование документов" in doc.get_text()
@@ -244,6 +256,7 @@ async def test_mixed_grants_are_isolated_and_renew_together(disk):
         ("scope", "cloud_api:disk.write", "право чтения"),
         ("uid", "78", "другой аккаунт"),
         ("client", "foreign", "Не удалось"),
+        ("write_client", "client", "Не удалось"),
         ("failure", "disk:/d", "Не удалось"),
     ],
 )
@@ -340,3 +353,42 @@ async def test_no_write_registration_refuses_consent_before_provider_or_picker(m
         with pytest.raises(yandex_oauth.YandexOAuthError, match="write_not_configured"):
             await yandex_oauth.start_yandex_oauth(**OWNER, session_id="browser", change=change)
     assert not store.rows
+
+
+@pytest.mark.parametrize(
+    "client,secret", [("", "unused"), ("client", "unused"), (" CLIENT ", "unused"), ("write-client", "")]
+)
+async def test_partial_or_shared_write_client_never_falls_back_to_read(disk, monkeypatch, client, secret):
+    monkeypatch.setattr(settings, "YANDEX_DISK_WRITE_CLIENT_ID", client)
+    monkeypatch.setattr(settings, "YANDEX_DISK_WRITE_CLIENT_SECRET", SecretStr(secret))
+    assert not yandex_oauth.write_configured()
+    assert yandex_oauth.oauth_configured()
+    url = await yandex_oauth.start_yandex_oauth(**OWNER, session_id="browser")
+    params = parse_qs(urlsplit(url).query)
+    assert params["client_id"] == ["client"] and params["scope"] == [READ]
+    with pytest.raises(MetadataError, match="unexpected_client"):
+        grants.make_grant({"access_token": "synthetic", "expires_in": 300}, "client", write=True)
+    assert not disk.codes
+
+
+async def test_changed_write_registration_denies_callback_and_renewal(disk, monkeypatch):
+    params = await batch()
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "YANDEX_DISK_WRITE_CLIENT_ID", "replacement")
+        await callback(params, "истёк")
+    assert not disk.codes and not disk.store.rows
+    await callback(await batch())
+    disk.now += 301
+    monkeypatch.setattr(settings, "YANDEX_DISK_WRITE_CLIENT_SECRET", SecretStr(""))
+    with pytest.raises(MetadataError, match="reauthorization_required"):
+        await yandex_reader.list_owned_folder(**OWNER, connection_id=3)
+    assert not disk.refreshes
+
+
+def test_optional_write_pair_defaults_and_secret_exclusion():
+    from app.core.config import Settings
+
+    client = Settings(_env_file=None, YANDEX_DISK_WRITE_CLIENT_SECRET="write-secret-fixture")
+    assert "write-secret-fixture" not in str(client.safe_dict()) + repr(client) + str(client.model_dump())
+    assert not Settings.model_fields["YANDEX_DISK_WRITE_CLIENT_ID"].default
+    assert not Settings.model_fields["YANDEX_DISK_WRITE_CLIENT_SECRET"].default.get_secret_value()

@@ -26,6 +26,27 @@ _RENEW_AFTER = 90 * 86400
 _PENDING_SECONDS = 60
 
 
+def disk_client(write: bool) -> tuple[str, str]:
+    """Select one complete pair. Different scopes require different Yandex apps."""
+    if not write:
+        return settings.YANDEX_DISK_CLIENT_ID, settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value()
+    client_id = settings.YANDEX_DISK_WRITE_CLIENT_ID.strip()
+    secret = settings.YANDEX_DISK_WRITE_CLIENT_SECRET.get_secret_value()
+    other_clients = (
+        settings.YANDEX_DISK_CLIENT_ID,
+        settings.YANDEX_AUTH_CLIENT_ID,
+        settings.YANDEX_MAIL_CLIENT_ID,
+        settings.YANDEX_CALENDAR_CLIENT_ID,
+    )
+    if (
+        not client_id
+        or not secret.strip()
+        or any(client_id.casefold() == other.strip().casefold() for other in other_clients)
+    ):
+        return "", ""
+    return client_id, secret
+
+
 def _token(value: object) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= 2048 or any(not 33 <= ord(c) <= 126 for c in value):
         raise MetadataError("invalid_credentials")
@@ -34,6 +55,8 @@ def _token(value: object) -> str:
 
 def make_grant(payload: dict, client_id: str, *, write: bool = False) -> str:
     """Return plaintext for encryption. Omitted scope means the exact requested grant."""
+    if write and (not client_id or client_id != disk_client(True)[0]):
+        raise MetadataError("unexpected_client")
     if not isinstance(payload, dict):
         raise MetadataError("invalid_credentials")
     expected = {READ_SCOPE, WRITE_SCOPE} if write else {READ_SCOPE}
@@ -192,16 +215,16 @@ async def authorized_read(locked, *, renew=True):
                     binding = current.binding
                     group = _GrantGroup(current.connection.account_key.rsplit(":", 1)[0])
                     continue
+            client_id, client_secret = disk_client(data.get("write", False))
             if "pending" in data:
                 if 0 <= now - data["pending"] < _PENDING_SECONDS:
                     raise MetadataError("provider_unavailable")
                 current.replace(group, "")
             elif data.get("write", False) != current.connection.config["file_policy"].get("write_consent", False):
                 raise ConnectionDenied()
-            elif data["client_id"] != settings.YANDEX_DISK_CLIENT_ID:
+            elif data["client_id"] != client_id:
                 raise MetadataError("reauthorization_required")
             elif renew and data["refresh"] and now >= data["renew"]:
-                client_secret = settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value()
                 if not client_secret:
                     raise MetadataError("provider_unavailable")
                 binding = current.binding

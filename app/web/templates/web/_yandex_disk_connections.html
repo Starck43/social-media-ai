@@ -13,7 +13,7 @@
     <p class="ui-muted">Задачи могут работать только с выбранными папками. Запись и удаление отключены для задач.</p>
 </div>
 {% else %}
-<p class="settings-connector-hint">Выберите папки для задач. {% if writable %}Можно разрешить просмотр названий, чтение или чтение и запись.{% else %}Только чтение. Запись и удаление недоступны.{% endif %}</p>
+<p class="settings-connector-hint">Выберите папки для задач. {% if writable %}Можно разрешить просмотр названий или чтение файлов.{% else %}Только чтение. Запись и удаление недоступны.{% endif %}</p>
 {% endif %}
 {% if writable and yandex_oauth_configured|default(false) %}
 {{ limits() }}

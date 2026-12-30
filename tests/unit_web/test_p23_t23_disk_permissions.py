@@ -17,6 +17,7 @@ def test_settings_browse_and_selection_use_same_consent_choice(width, theme):
     ctx = settings_context()
     ctx.update(
         yandex_oauth_configured=True,
+        disk_write_configured=True,
         yandex_browse_csrf="bound",
         workspace_connection_rows=[
             dict(
@@ -55,8 +56,8 @@ def test_settings_browse_and_selection_use_same_consent_choice(width, theme):
         page.set_default_timeout(5000)
         browser_routes(page, ctx)
         page.route(ORIGIN + ACCESS, submit)
-        page.route(ORIGIN + BROWSE, lambda route: route.fulfill(content_type="text/html", body=browse()))
-        page.route(ORIGIN + PICK, lambda route: route.fulfill(content_type="text/html", body=picker()))
+        page.route(ORIGIN + BROWSE, lambda route: route.fulfill(content_type="text/html", body=browse(write=True)))
+        page.route(ORIGIN + PICK, lambda route: route.fulfill(content_type="text/html", body=picker(write=True)))
         page.goto(URL)
         page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
         page.locator("#conn-ws-yandex_disk [data-source-connect]").click()

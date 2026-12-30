@@ -1,10 +1,12 @@
-{% from 'web/_disk_access.html' import permission %}
+{% from 'web/_disk_access.html' import permission with context %}
 {% from 'web/_icons.html' import icon %}
 {% set folder = row.working_folder|default('') or row.label %}
 {% set verified = row.state|default('') == 'verified' %}
 <div class="disk-folder" data-yandex-connection="{{ row.id }}">
     <span class="disk-path" title="{{ row.label }}">{{ icon('folder') }} <bdi>{{ folder }}</bdi></span>
-    {% if writable and verified and row.policy_revision|default('') %}
+    {% if verified and row.root_access|default('') == 'read_write' and not disk_write_configured|default(false) %}
+    <span class="text-xs ui-muted">Подключение для записи недоступно</span>
+    {% elif writable and verified and row.policy_revision|default('') %}
     <form method="post" class="inline" data-disk-access="{{ row.root_access }}" action="/web/settings/yandex-connections/{{ row.id }}/access">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
         <input type="hidden" name="revision" value="{{ row.policy_revision }}">

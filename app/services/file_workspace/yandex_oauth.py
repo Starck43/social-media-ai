@@ -17,7 +17,7 @@ from app.integrations.file_workspace.yandex_http import (
 )
 from app.integrations.file_workspace.yandex_tls import OAUTH_HOST
 from app.integrations.oauth.state import OAuthStateError, oauth_state_store
-from app.models.managers.yandex_disk_grant import READ_SCOPE, WRITE_SCOPE
+from app.models.managers.yandex_disk_grant import READ_SCOPE, WRITE_SCOPE, disk_client
 
 from .folder_picker import PendingFolder, get, issue
 
@@ -59,6 +59,10 @@ def oauth_configured() -> bool:
     )
 
 
+def write_configured() -> bool:
+    return oauth_configured() and bool(disk_client(True)[0])
+
+
 def _device(tenant_id: int, actor_id: int, write: bool) -> str:
     """Reuse one opaque device per deployment and owner, separate from ordinary login grants."""
     mode = "write" if write else "read"
@@ -85,6 +89,9 @@ async def start_yandex_oauth(
         raise YandexOAuthError("not_configured")
     await _authorize_setup(tenant_id, actor_id)
     write = _needs_write(change)
+    if change and not write_configured():
+        raise YandexOAuthError("write_not_configured")
+    client_id, _ = disk_client(write)
     pending = oauth_state_store.issue(
         tenant_id=tenant_id,
         actor_user_id=actor_id,
@@ -92,12 +99,12 @@ async def start_yandex_oauth(
         connection_id=None,
         redirect_uri=redirect_uri,
         browser_session_id=session_id,
-        setup=("change", issue(change)) if change else ("", "/"),
+        setup=(client_id, issue(change) if change else "/"),
     )
     query = urlencode(
         {
             "response_type": "code",
-            "client_id": settings.YANDEX_DISK_CLIENT_ID,
+            "client_id": client_id,
             "redirect_uri": redirect_uri,
             "scope": f"{READ_SCOPE} {WRITE_SCOPE}" if write else READ_SCOPE,
             "device_id": _device(tenant_id, actor_id, write),
@@ -123,9 +130,10 @@ async def complete_yandex_oauth(
     except OAuthStateError:
         raise YandexOAuthError("invalid_state") from None
     change = None
-    if pending.setup and pending.setup[0] == "change":
+    if pending.setup and pending.setup[1] != "/":
         change = get(pending.setup[1], f"yandex-browse:{session_id}:{actor_id}:{tenant_id}", consume=True)
     write = _needs_write(change)
+    client_id, client_secret = disk_client(write)
     if cancelled:
         raise YandexOAuthError("cancelled")
     if (
@@ -133,6 +141,8 @@ async def complete_yandex_oauth(
         or pending.redirect_uri != _redirect_uri()
         or not pending.code_verifier
         or not pending.setup
+        or (pending.setup[0] and pending.setup[0] != client_id)
+        or (change and not write_configured())
     ):
         raise YandexOAuthError("invalid_state")
     if not 1 <= len(code) <= 2048 or any(not 33 <= ord(char) <= 126 for char in code):
@@ -144,8 +154,8 @@ async def complete_yandex_oauth(
         verifier=pending.code_verifier,
         **({"write": True} if write else {}),
         device_id=_device(tenant_id, actor_id, write),
-        client_id=settings.YANDEX_DISK_CLIENT_ID,
-        client_secret=settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value(),
+        client_id=client_id,
+        client_secret=client_secret,
     )
     # Yandex omits scope when the full requested set was granted.
     expected = {READ_SCOPE, WRITE_SCOPE} if write else {READ_SCOPE}
@@ -159,7 +169,7 @@ async def complete_yandex_oauth(
         raise YandexOAuthError("write_scope")
     if rights != expected:
         raise YandexOAuthError("extra_write" if WRITE_SCOPE in rights else "extra_scope")
-    grant = make_grant(response, settings.YANDEX_DISK_CLIENT_ID, write=write)
+    grant = make_grant(response, client_id, write=write)
     if change:
         try:
             async with asyncio.timeout(35):
@@ -193,8 +203,11 @@ async def _apply_change(change, grant, tenant_id, actor_id):
     from .folder_permissions import replace_root_grant
 
     async def same_account(old, new):
-        client = settings.YANDEX_DISK_CLIENT_ID
-        if await yandex_account_id(old, client) != await yandex_account_id(new, client):
+        # Yandex's id is account-wide. psuid changes with the application.
+        write = _needs_write(change)
+        previous_client, _ = disk_client(not write)
+        next_client, _ = disk_client(write)
+        if await yandex_account_id(old, previous_client) != await yandex_account_id(new, next_client):
             raise YandexOAuthError("account_changed")
 
     async def check(token, root):

@@ -10,7 +10,7 @@
     <strong role="status">{{ icon('circle-check') }} Gmail подключён</strong>
     <p class="ui-muted">{{ card.gmail_oauth_account }} · Доступны только заголовки писем. Отправка писем выключена.</p>
 </div>
-{% else %}
+{% elif not card.management_only|default(false) %}
 <p class="settings-connector-hint">Войдите через аккаунт Google, чтобы видеть темы, отправителей и даты. Тексты писем и вложения недоступны.</p>
 {% endif %}
 {% if card.gmail_oauth_offer|default(false) %}

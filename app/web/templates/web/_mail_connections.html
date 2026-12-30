@@ -28,7 +28,7 @@
             </form>
         </div>
         {% set _row_oauth_ready = (row.provider_id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (row.provider_id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
-        {% if row.auth_method != 'oauth2' and not _row_oauth_ready %}
+        {% if not card.management_only|default(false) and row.provider_id != 'gmail' and row.auth_method != 'oauth2' and not _row_oauth_ready %}
         <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if source_connect|default(false) and row.state == "reauth" %} open{% endif %}>
             <summary class="settings-connector-summary">Изменить подключение</summary>
             <form method="post" action="/web/settings/workspace-connections" class="mt-2 space-y-2.5">

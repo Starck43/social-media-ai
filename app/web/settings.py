@@ -459,7 +459,7 @@ async def settings_page(request: Request):
         from app.integrations.catalog.task_capabilities import connector_product_capabilities
         from app.models.managers.user_credential_manager import user_credentials
         from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
-        from app.services.file_workspace.yandex_oauth import oauth_configured, write_configured
+        from app.services.file_workspace.yandex_oauth import write_configured
         from app.services.social.connections import (
             CONNECTIONS,
             build_workspace_connectors,
@@ -503,15 +503,10 @@ async def settings_page(request: Request):
         from app.web.settings_connections import load_calendar_connections_view as _load_calendar_view
         from app.web.settings_connections import load_slack_connections_view as _load_slack_view
         from app.web.settings_connections import read_yandex_calendar_discovery as _read_ycal_discovery
-        from app.web.source_connect import google_calendar_oauth_configured
-        from app.services.connections.provider_oauth import (
-            mailru_mail_oauth_configured,
-            slack_oauth_configured,
-            yandex_calendar_oauth_configured,
-            yandex_mail_oauth_configured,
-        )
+        from app.web.settings_connector_cards import connector_readiness, expand_mail_cards, visible_connector_cards
 
-        can_use_yandex_oauth = can_configure and oauth_configured()
+        readiness = connector_readiness()
+        can_use_yandex_oauth = can_configure and readiness["yandex_disk"]
         calendar_can_create = _perms_can(request, "plannertask", "create")
         calendar_can_update = _perms_can(request, "plannertask", "update")
         calendar_can_delete = _perms_can(request, "plannertask", "delete")
@@ -523,11 +518,6 @@ async def settings_page(request: Request):
         slack_rows = await _load_slack_view(
             tenant_id, user.id, workspace_rows, transport_enabled=slack_transport_enabled
         )
-        gcal_oauth_ready = google_calendar_oauth_configured()
-        slack_oauth_ready = slack_oauth_configured()
-        yandex_mail_oauth_ready = can_configure and yandex_mail_oauth_configured()
-        mailru_mail_oauth_ready = can_configure and mailru_mail_oauth_configured()
-        yandex_calendar_oauth_ready = yandex_calendar_oauth_configured()
         context.update(
             workspace_connection_rows=workspace_rows,
             vk_history_workspace=tenant_id,
@@ -539,7 +529,7 @@ async def settings_page(request: Request):
             mailru_cloud_email=getattr(user, "email", None) or "",
             yandex_oauth_configured=can_use_yandex_oauth,
             disk_write_configured=can_use_yandex_oauth and write_configured(),
-            google_calendar_oauth_configured=gcal_oauth_ready,
+            google_calendar_oauth_configured=readiness["google_calendar"],
             calendar_can_create=calendar_can_create,
             calendar_can_update=calendar_can_update,
             calendar_can_delete=calendar_can_delete,
@@ -549,10 +539,10 @@ async def settings_page(request: Request):
             yandex_calendar_discovery=_read_ycal_discovery(tenant_id, user.id),
             slack_connections=slack_rows,
             slack_transport_enabled=slack_transport_enabled,
-            slack_oauth_configured=slack_oauth_ready,
-            yandex_mail_oauth_configured=yandex_mail_oauth_ready,
-            mailru_mail_oauth_configured=mailru_mail_oauth_ready,
-            yandex_calendar_oauth_configured=yandex_calendar_oauth_ready,
+            slack_oauth_configured=readiness["slack"],
+            yandex_mail_oauth_configured=can_configure and readiness["yandex_mail"],
+            mailru_mail_oauth_configured=can_configure and readiness["mailru_mail"],
+            yandex_calendar_oauth_configured=readiness["yandex_calendar"],
             workspace_providers=WORKSPACE_PROVIDERS,
             yandex_browse_csrf=(
                 _yandex_browse_csrf(request)
@@ -628,9 +618,14 @@ async def settings_page(request: Request):
                     "details": details.get(spec.platform),
                 }
             )
-        from app.web.settings_connector_cards import expand_mail_cards
-
-        catalog_cards = expand_mail_cards(connection_cards, workspace_rows, can_configure)
+        catalog_cards = visible_connector_cards(
+            expand_mail_cards(connection_cards, workspace_rows, can_configure),
+            readiness=readiness,
+            superuser=getattr(user, "is_superuser", False) is True,
+            workspace_rows=workspace_rows,
+            calendars=calendar_data["items"],
+            vk_state=getattr(statuses.get("vk"), "state", ""),
+        )
 
         # Gmail API is a dedicated credential. Never mix its status into the
         # existing IMAP state or source routes that identify the IMAP method.
@@ -638,7 +633,6 @@ async def settings_page(request: Request):
         if gmail_card and can_configure and (not platform or settings_dialog and platform == "gmail"):
             from app.integrations.email.gmail_connection import METHOD as GMAIL_METHOD
             from app.integrations.email.gmail_connection import PROVIDER_ID as GMAIL_PROVIDER
-            from app.integrations.email.gmail_connection import gmail_configured
 
             gmail_row = next(
                 (
@@ -651,7 +645,7 @@ async def settings_page(request: Request):
                 None,
             )
             gmail_card.update(
-                gmail_oauth_offer=gmail_card["plan_allowed"] and gmail_configured(),
+                gmail_oauth_offer=gmail_card["plan_allowed"] and readiness["gmail"],
                 gmail_oauth_account=gmail_row.get("account_login", "") if gmail_row else "",
                 gmail_oauth_state=gmail_row.get("state", "") if gmail_row else "",
                 gmail_oauth_tenant=tenant_id,
@@ -663,10 +657,16 @@ async def settings_page(request: Request):
             # The original Sources dialog selects the whole email platform.
             choices = connection_cards if platform == "email" else catalog_cards
             card = next((item for item in choices if item.get("card_key", item["platform"]) == platform), None)
-            if card and "mail_accounts" in card:
-                context["workspace_connection_rows"] = card["mail_accounts"]
-            if not card:
+            if not card or (not readiness.get(platform, True) and not (settings_dialog and card["management_only"])):
                 return HTMLResponse("Сервис недоступен", status_code=404)
+            if platform == "email":
+                # The legacy aggregate must not restore a hidden provider via its password fallback.
+                card["provider_forms"] = tuple(p for p in card["provider_forms"] if readiness.get(p.id, True))
+                context["workspace_connection_rows"] = [
+                    row for row in workspace_rows if readiness.get(row.get("provider_id"), True)
+                ]
+            elif "mail_accounts" in card:
+                context["workspace_connection_rows"] = card["mail_accounts"]
             if (
                 settings_dialog
                 and platform == "gmail"
@@ -705,7 +705,7 @@ async def settings_page(request: Request):
             from app.web.source_connect import calendar_state, slack_state, vk_state, workspace_state
 
             service_state = "unavailable"
-            if card["plan_allowed"]:
+            if card["plan_allowed"] and not card.get("management_only"):
                 if platform == "vk":
                     service_state = vk_state(card["status"])
                     if (
@@ -719,14 +719,14 @@ async def settings_page(request: Request):
                         platform,
                         workspace_rows,
                         calendar_can_create,
-                        oauth_configured=gcal_oauth_ready,
+                        oauth_configured=readiness[platform],
                     )
                 elif platform == "slack":
                     service_state = slack_state(
                         slack_rows,
                         can_configure,
                         transport_enabled=slack_transport_enabled,
-                        oauth_configured=slack_oauth_ready,
+                        oauth_configured=readiness["slack"],
                     )
                 elif not settings_dialog or card["platform"] in {"email", "yandex_disk", "mailru_cloud", "max"}:
                     if platform == "gmail":

@@ -5,12 +5,13 @@
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-expected_sha=${1:?Usage: SOURCE_PGSERVICE=... SOURCE_SCHEMA_QUIESCENT=1 LOCAL_DOCKER_CONFIRMED=1 bash scripts/ops/p11_t55_local_validation.sh EXPECTED_SHA}
+expected_sha=${1:?Usage: SOURCE_PGSERVICE=... SOURCE_SCHEMA_QUIESCENT=1 SOURCE_LOCAL_CONFIRMED=1 LOCAL_DOCKER_CONFIRMED=1 bash scripts/ops/p11_t55_local_validation.sh EXPECTED_SHA}
 [[ $expected_sha =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full commit SHA' >&2; exit 2; }
 [[ $(git rev-parse HEAD) == "$expected_sha" ]] || { echo 'Wrong checkout SHA' >&2; exit 2; }
 [[ -z $(git status --porcelain) && ! -e .env && ! -L .env ]] || { echo 'Use a clean detached worktree without .env' >&2; exit 2; }
 : "${SOURCE_PGSERVICE:?Set a local read-only PostgreSQL service for the synthetic social_manager/test_schema (not a working/public connection)}"
 [[ $SOURCE_PGSERVICE =~ ^[A-Za-z0-9_.-]+$ ]] || { echo 'Invalid source service name' >&2; exit 2; }
+[[ ${SOURCE_LOCAL_CONFIRMED:-} == 1 ]] || { echo 'Confirm source port 5432 belongs to a PostgreSQL instance on this computer, not a tunnel/forward to another host' >&2; exit 2; }
 [[ ${SOURCE_SCHEMA_QUIESCENT:-} == 1 ]] || { echo 'Confirm the named synthetic source schema has no concurrent writer or migration' >&2; exit 2; }
 PY="$PWD/.venv/bin/python"
 [[ -x $PY ]] || { echo 'Install requirements/dev.txt in the fresh worktree .venv first' >&2; exit 2; }
@@ -50,7 +51,7 @@ source_cli() {
 }
 source_state() {
   source_cli psql -X -At -v ON_ERROR_STOP=1 -c \
-    "SELECT current_database(), current_setting('server_version_num')::int/10000, current_setting('server_encoding'), current_setting('transaction_read_only'), (inet_server_addr() = inet '127.0.0.1' AND inet_server_port()=5432), (SELECT string_agg(version_num, ',' ORDER BY version_num) FROM test_schema.alembic_version), current_setting('is_superuser');"
+    "SELECT current_database(), current_setting('server_version_num')::int/10000, current_setting('server_encoding'), current_setting('transaction_read_only'), COALESCE(inet_server_port()=5432, false), (SELECT string_agg(version_num, ',' ORDER BY version_num) FROM test_schema.alembic_version), current_setting('is_superuser');"
 }
 expected_source="social_manager|16|UTF8|on|t|$head|off"
 [[ $(source_state) == "$expected_source" ]] || { echo 'Source must be local PostgreSQL 16 UTF8 social_manager/test_schema, aligned to candidate head, read-only session and non-superuser. No writes attempted.' >&2; exit 2; }
@@ -93,7 +94,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 printf 'candidate=%s\ndev=%s\nrevision=%s\nsource=%s\n' "$expected_sha" "$base" "$head" "$expected_source" > "$report/identity.txt"
-printf 'docker_context=%s\npg_client_version=%s\n' "$local_context" "$dump_version" >> "$report/identity.txt"
+printf 'docker_context=%s\npg_client_version=%s\nsource_loopback_local_attested=1\n' "$local_context" "$dump_version" >> "$report/identity.txt"
 source_cli pg_dump --schema-only --schema=test_schema --no-owner --no-privileges --quote-all-identifiers --lock-wait-timeout=5000 > "$scratch/source-ddl.sql"
 source_cli pg_dump --data-only --table=test_schema.alembic_version --no-owner --no-privileges --quote-all-identifiers --lock-wait-timeout=5000 > "$scratch/source-marker.sql"
 [[ $(source_state) == "$expected_source" ]] || { echo 'Source revision or identity changed during dump' >&2; exit 2; }

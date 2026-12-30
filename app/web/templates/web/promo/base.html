@@ -2,6 +2,7 @@
 <!doctype html>
 <html lang="ru" class="dark" data-default-theme="dark">
 <head>
+    <link rel="icon" type="image/svg+xml" href="{{ static_v('img/ai-assistant.svg') }}">
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="AI Assistant: следите за рынком, анализируйте материалы и ведите задачи в одном рабочем пространстве.">
@@ -17,7 +18,7 @@
 <header class="promo-header">
     <div class="promo-wrap promo-header-layout">
         <a class="promo-brand" href="/">
-            <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false"><path fill="currentColor" d="m2 25 9-17h5L7 25zm9 3L23 5h5L16 28zm9 0 9-17h5l-9 17z"/></svg>
+            <img src="{{ static_v('img/ai-assistant.svg') }}" width="32" height="32" alt="">
             AI Assistant
         </a>
         <nav class="promo-nav" aria-label="Навигация сайта">
@@ -35,7 +36,7 @@
 <main id="main" tabindex="-1">{% block content %}{% endblock %}</main>
 <footer class="promo-footer">
     <div class="promo-wrap promo-footer-layout">
-        <a class="promo-brand" href="/">AI Assistant</a>
+        <a class="promo-brand" href="/"><img src="{{ static_v('img/ai-assistant.svg') }}" width="32" height="32" alt="">AI Assistant</a>
         <div class="ui-segments promo-theme" role="group" aria-label="Тема оформления">
             <button class="ui-segment" type="button" data-theme-choice="light" aria-pressed="false">Светлая</button>
             <button class="ui-segment" type="button" data-theme-choice="dark" aria-pressed="false">Тёмная</button>

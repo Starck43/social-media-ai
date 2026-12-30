@@ -12,7 +12,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from playwright.async_api import async_playwright, expect
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.database import async_session_maker
 from app.core.pii import encrypt_pii
@@ -23,6 +23,7 @@ from app.models import CollectedItem, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner import Task, TaskDependency, TaskRun
 from app.models.planner.task_run import TaskActivation
+from app.models.tenancy.service_plan import SearchDailyUsage
 from app.services.commands.task_decisions import task_decision_service
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, ResultPin, dependency_service
@@ -508,6 +509,18 @@ async def test_edit_from_card_keyboard_touch_and_remove_confirmation(workspace, 
             assert await db.scalar(select(TaskRun.id).where(TaskRun.tenant_id == tenant)) is None
 
 
+@pytest.fixture
+async def activation_usage(workspace):
+    # The usage ledger outlives the synthetic holder created for this test.
+    holder = workspace.user.id
+    try:
+        yield
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(SearchDailyUsage).where(SearchDailyUsage.holder_id == holder))
+
+
+@pytest.mark.usefixtures("activation_usage")
 @pytest.mark.parametrize("width", [1440, 390])
 async def test_live_activation_recovery_and_confirm_replay(workspace, vk_sources, width):
     tenant = workspace.tenants[0].id

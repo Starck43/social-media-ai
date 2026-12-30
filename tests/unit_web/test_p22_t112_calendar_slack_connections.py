@@ -60,7 +60,8 @@ def _load_source_connect_pure(monkeypatch):
         GOOGLE_CALENDAR_CLIENT_SECRET=NS(get_secret_value=lambda: ""),
         PUBLIC_BASE_URL="",
     )
-    ns = {"settings": fake_settings}
+    origin = load_isolated_source("_p22_t112_google_origin", ROOT / "app/integrations/oauth/google_origin.py", {})
+    ns = {"settings": fake_settings, "google_origin": origin.google_origin}
     exec(
         compile(
             ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
@@ -290,6 +291,10 @@ def test_source_connect_calendar_and_slack_states_fail_closed(monkeypatch):
     assert gcal_ready() is False
     fake_settings.GOOGLE_CALENDAR_CLIENT_ID = "cid"
     fake_settings.GOOGLE_CALENDAR_CLIENT_SECRET = NS(get_secret_value=lambda: "sec")
+    fake_settings.PUBLIC_BASE_URL = "http://localhost:8000"
+    assert gcal_ready() is True
+    fake_settings.PUBLIC_BASE_URL = "http://app.example.com"
+    assert gcal_ready() is False
     fake_settings.PUBLIC_BASE_URL = "https://app.example.com"
     assert gcal_ready() is True
 

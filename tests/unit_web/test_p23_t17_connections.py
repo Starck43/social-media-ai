@@ -55,7 +55,8 @@ def test_choose_without_opening():
     doc = BeautifulSoup(html, "html.parser")
     assert "Весь Яндекс Диск подключить нельзя" in doc.text
     assert len(doc.select('button[value="confirm"]')) == 1
-    lookup = doc.select_one('details form')
+    lookup = doc.select_one("details form")
+    assert lookup["action"] == "/web/settings/cloud-folders/pick?from_sources=1&lookup=1"
     assert lookup.select_one('input[name="folder"][type="text"][required]')
     assert lookup.select_one('button[name="action"]')["value"] == "list"
     assert lookup["method"] == "post" and lookup.select_one('[name="_csrf"]')["value"] == "token"
@@ -100,3 +101,74 @@ def test_yandex_connection_offers_only_oauth(configured):
     else:
         assert not forms
         assert "временно недоступно" in doc.select_one('[role="status"]').get_text()
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "retry"),
+    [("/Documents/", None, True), ("/Missing", 404, True), ("/Denied", 403, False), ("/Expired", 404, False)],
+)
+async def test_yandex_lookup_preserves_only_recoverable_handles(monkeypatch, path, status, retry):
+    from contextlib import asynccontextmanager
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace as NS
+    from unittest.mock import AsyncMock
+
+    import httpx
+    from starlette.requests import Request
+
+    from app.admin.csrf import SESSION_ID_KEY, CSRFTokenManager
+    from app.services.file_workspace import yandex_oauth, yandex_reader
+    from app.services.file_workspace.folder_picker import PendingFolder, PickerExpired, discard, get, issue
+    from app.web.settings import _show_folder_picker, _verify_yandex_browse_csrf
+
+    binding = "yandex-browse:session:1:2"
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/web/settings/cloud-folders/pick",
+            "query_string": b"from_sources=1&lookup=1",
+            "headers": [],
+            "session": {SESSION_ID_KEY: "session"},
+            "state": {"web_user": NS(id=1, is_active=True), "tenant_id": 2},
+            "app": NS(state=NS(csrf_manager=CSRFTokenManager("synthetic"))),
+        }
+    )
+    authorize = AsyncMock(return_value=None)
+    monkeypatch.setattr(yandex_oauth, "_authorize_setup", authorize)
+    pending = PendingFolder(binding, "yandex_disk", "synthetic-token", datetime.now(timezone.utc) + timedelta(minutes=1))
+    handle = issue(pending)
+    calls = []
+
+    @asynccontextmanager
+    async def stream(self, method, url, *, params, headers, **kwargs):
+        calls.append((method, params["path"]))
+        assert url == "https://cloud-api.yandex.net/v1/disk/resources"
+        assert headers["Authorization"] == f"OAuth {pending.credential}"
+        if path == "/Expired":
+            discard(handle)
+        yield httpx.Response(status)
+
+    monkeypatch.setattr(yandex_reader.YandexMetadataClient, "stream", stream)
+    try:
+        response = await _show_folder_picker(request, handle, path, 0, "list", from_sources=True)
+        authorize.assert_awaited_once_with(2, 1)
+        assert calls == ([("GET", "disk:" + path)] if status else [])
+        assert pending.credential.encode() not in response.body
+        if retry:
+            assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+            assert get(handle, binding) is pending
+            doc = BeautifulSoup(response.body.decode(), "html.parser")
+            assert doc.select_one('[role="alert"]') and not doc.select_one('button[value="confirm"]')
+            form = doc.select_one("details[open] form")
+            assert form["action"] == "/web/settings/cloud-folders/pick?from_sources=1&lookup=1"
+            assert form.select_one('[name="folder"]')["value"] == path
+            assert form.select_one('[name="handle"]')["value"] == handle
+            assert _verify_yandex_browse_csrf(request, form.select_one('[name="_csrf"]')["value"])
+            assert doc.select_one('nav [name="folder"]')["value"] == "/"
+            response = await _show_folder_picker(request, handle, "/", 0, "cancel", from_sources=True)
+        assert response.status_code == 303
+        with pytest.raises(PickerExpired):
+            get(handle, binding)
+    finally:
+        discard(handle)

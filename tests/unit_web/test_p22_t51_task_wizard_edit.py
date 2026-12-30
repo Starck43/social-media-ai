@@ -558,6 +558,7 @@ async def test_req4_prepare_plan_direct_publish_runs_preview_validation_before_p
     with (
         patch.object(task_editor.task_service, "action_actor", AsyncMock(return_value=(1, 1, "admin"))),
         patch.object(task_editor, "_sources", AsyncMock(return_value=fake_sources)),
+        patch.object(task_editor.execution_plan_service, "_revision", AsyncMock(return_value=None)),
         patch.object(
             task_editor.execution_plan_service,
             "preview",
@@ -573,6 +574,7 @@ async def test_req4_prepare_plan_direct_publish_runs_preview_validation_before_p
     with (
         patch.object(task_editor.task_service, "action_actor", AsyncMock(return_value=(1, 1, "admin"))),
         patch.object(task_editor, "_sources", AsyncMock(return_value=fake_sources)),
+        patch.object(task_editor.execution_plan_service, "_revision", AsyncMock(return_value=None)),
         patch.object(
             task_editor.execution_plan_service,
             "preview",

@@ -223,6 +223,19 @@ class ConnectedMessageParameters(ParameterBlock):
     max_items: Annotated[int, Field(ge=1, le=1000)] | None = None
 
 
+class ContactAdoptParameters(ParameterBlock):
+    """Only opaque explicit profile-grant references; never raw message IDs."""
+
+    grant_refs: tuple[str, ...] = Field(min_length=1, max_length=100)
+
+    @field_validator("grant_refs", mode="before")
+    @classmethod
+    def _grant_refs(cls, value):
+        from app.services.task_contact_evidence import validate_contact_grant_refs
+
+        return validate_contact_grant_refs(value)
+
+
 class MailGroupParameters(ParameterBlock):
     """Grouping by sender takes no parameters; the block is accepted empty."""
 
@@ -491,6 +504,7 @@ PARAMETER_MODELS = MappingProxyType(
         "mail.read_headers": MailReadParameters,
         "mail.group_by_sender": MailGroupParameters,
         "messages.store_groups": StoreGroupsParameters,
+        "contacts.adopt_profiles": ContactAdoptParameters,
         "messages.read_connected": ConnectedMessageParameters,
         "messages.group_by_sender": MailGroupParameters,
         "messages.triage": TriageParameters,

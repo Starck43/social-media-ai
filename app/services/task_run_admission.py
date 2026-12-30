@@ -189,12 +189,19 @@ async def _insert_run(
 
     plan = admitted.plan
     validate_admissible_plan(plan)
+    from app.services.task_contact_evidence import contact_reader_names
     from app.services.task_run_correspondence import account_scope
 
+    contact_readers = contact_reader_names(plan)
     accounts = {}
     for step in plan.steps:
         if step.operation == "messages.read_connected":
-            accounts[step.name] = await account_scope(session, task.tenant_id, principal_id, step)
+            if step.name in contact_readers:
+                accounts[step.name] = await account_scope(
+                    session, task.tenant_id, principal_id, step, direct_mail_only=True
+                )
+            else:
+                accounts[step.name] = await account_scope(session, task.tenant_id, principal_id, step)
         elif step.operation == "mail.read_headers":
             # The live header reader binds one mailbox: pin it under the same
             # snapshot key so result links and coverage are re-authorized per

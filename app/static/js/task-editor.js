@@ -185,6 +185,11 @@
             const controller = new AbortController();
             draftController = controller;
             const payload = new FormData(form);
+            // Profile grants are actor-specific and must not enter agent drafts.
+            payload.delete("mail_grant_refs");
+            payload.delete("mail_grants_present");
+            payload.delete("mail_grants_existing");
+            payload.delete("mail_grants_change_confirmed");
             payload.delete("pay_with_own_account");
             payload.delete("intent");
             payload.delete("confirmation");
@@ -820,6 +825,87 @@
             input?.addEventListener("input", () => time.setCustomValidity(""));
         }
         restoreSessionDraft();
+        const grants = form.querySelector("[data-contact-adoption]");
+        if (grants) {
+            const list = grants.querySelector("[data-contact-grant-list]");
+            const template = grants.querySelector("[data-contact-grant-template]");
+            const status = grants.querySelector("[data-contact-grant-status]");
+            const more = grants.querySelector("[data-contact-grant-more]");
+            let next = null;
+            let request = null;
+            const selectedSources = () => Array.from(
+                form.querySelectorAll('input[name="mail_connection_ids"]:checked'), input => input.value
+            ).sort();
+            const reset = () => {
+                request?.abort();
+                next = null;
+                more.hidden = true;
+                for (const row of list.querySelectorAll("label")) {
+                    if (!row.querySelector("input").checked) row.remove();
+                }
+            };
+            async function load(append) {
+                if (!append) reset();
+                const sources = selectedSources();
+                if (!sources.length || sources.length > 20) {
+                    status.textContent = "Выберите от одного до 20 почтовых аккаунтов.";
+                    return;
+                }
+                if (form.querySelector('input[name="mail_connection_ids"]:checked:not([data-contact-adoption-source])')) {
+                    status.textContent = "Для разрешений профилей выберите только почту с разрешённым журналом IMAP.";
+                    return;
+                }
+                request?.abort();
+                const current = request = new AbortController();
+                const body = new URLSearchParams({
+                    workspace_id: grants.dataset.workspaceId,
+                    _csrf: String(new FormData(form).get("_csrf") || ""),
+                });
+                for (const id of sources) body.append("connection_ids", id);
+                if (append && next !== null) body.set("before_id", String(next));
+                more.disabled = true;
+                try {
+                    const response = await fetch("/web/contacts/profiles/adoption-choices", {
+                        method: "POST", body, signal: current.signal, cache: "no-store", redirect: "error",
+                    });
+                    if (!response.ok) throw new Error();
+                    const result = await response.json();
+                    if (request !== current || selectedSources().join(",") !== sources.join(",")) return;
+                    const rows = new Map(Array.from(list.querySelectorAll("label"), row => [
+                        row.querySelector("input").value, row,
+                    ]));
+                    for (const item of result.items || []) {
+                        if (typeof item.ref !== "string" || typeof item.label !== "string") continue;
+                        let row = rows.get(item.ref);
+                        if (!row) {
+                            row = template.content.firstElementChild.cloneNode(true);
+                            row.querySelector("input").value = item.ref;
+                            list.append(row);
+                            rows.set(item.ref, row);
+                        }
+                        row.querySelector("[data-contact-grant-label]").textContent = item.label;
+                    }
+                    next = Number.isSafeInteger(result.next_before_id) && result.next_before_id > 0
+                        ? result.next_before_id : null;
+                    more.hidden = next === null;
+                    status.textContent = result.items?.length
+                        ? "Отметьте нужные разрешения. Невыбранные разрешения не будут использованы."
+                        : "Нет действующих разрешений для выбранных аккаунтов.";
+                } catch (error) {
+                    if (!current.signal.aborted) status.textContent = "Не удалось загрузить разрешения.";
+                } finally {
+                    if (request === current) more.disabled = false;
+                }
+            }
+            grants.querySelector("[data-contact-grant-refresh]").addEventListener("click", () => load(false));
+            more.addEventListener("click", () => load(true));
+            form.addEventListener("change", event => {
+                if (event.target.matches('input[name="mail_connection_ids"]')) {
+                    reset();
+                    status.textContent = "Аккаунты изменились. Загрузите разрешения заново и проверьте отмеченные.";
+                }
+            });
+        }
         for (const group of form.querySelectorAll("[data-service-accounts]")) {
             function move(input) {
                 const parent = group.querySelector(input.checked ? "[data-service-selected]" : "[data-service-available]");

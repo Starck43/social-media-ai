@@ -186,6 +186,7 @@ OPERATIONS = MappingProxyType(
         "mail.read_headers": Operation("mail", resource_kind=ResourceKind.MAIL_FOLDER, partial=True),
         "mail.group_by_sender": Operation("groups", "mail", partial=True),
         "messages.store_groups": Operation("threads", "groups"),
+        "contacts.adopt_profiles": Operation(None, "messages"),
         "messages.read_connected": Operation("messages", partial=True),
         "messages.group_by_sender": Operation("threads", "messages"),
         "messages.triage": Operation(None, "threads", llm=True, partial=True),
@@ -368,6 +369,13 @@ class ExecutionPlan(Contract):
                     producer_steps[name].operation != "web.fetch" for name in step.inputs["pages"]
                 ):
                     raise ExecutionPlanError("invalid_step_ports")
+            if step.operation == "contacts.adopt_profiles":
+                if not isinstance(step.parameters, Mapping) or any(
+                    producer_steps[name].operation != "messages.read_connected"
+                    or producer_steps[name].account_scope != "selected"
+                    for name in step.inputs["messages"]
+                ):
+                    raise ExecutionPlanError("invalid_step_parameters")
             if step.operation == "messages.read_connected":
                 if (step.account_scope == "selected") != bool(step.connection_ids):
                     raise ExecutionPlanError("invalid_account_scope")

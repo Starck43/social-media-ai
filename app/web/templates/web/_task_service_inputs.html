@@ -2,7 +2,7 @@
 
 {% macro account_row(connection, name, selected) %}
 <label class="ui-choice-control task-editor-source-item" {% if connection.entities %}data-crm-entities="{{ connection.entities | join(' ') }}"{% endif %}>
-    <input type="checkbox" name="{{ name }}" value="{{ connection.id }}" {% if selected %}checked{% endif %}>{{ choice_check() }}
+    <input type="checkbox" name="{{ name }}" value="{{ connection.id }}" {% if selected %}checked{% endif %}{% if name == 'mail_connection_ids' and connection.contact_adoption_source|default(false) %} data-contact-adoption-source{% endif %}>{{ choice_check() }}
     <span class="task-editor-source-name">{{ connection.label }}{% if connection.account_key %} · {{ connection.account_key }}{% endif %}
         {% if connection.correspondence_scope %}<span class="task-editor-meta">{{ connection.correspondence_scope }}</span>{% endif %}
     </span>

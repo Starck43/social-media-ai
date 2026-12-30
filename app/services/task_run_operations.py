@@ -527,6 +527,83 @@ async def read_planner_calendar(session, context, step, inputs, resources):
     return await read(session, context, step, inputs, resources)
 
 
+async def adopt_contact_profiles(session, context, step, inputs, resources):
+    from app.core.pii import decrypt_pii
+    from app.jobs.progress import current_claim
+    from app.services.contacts.shared_profiles import (
+        ShareUnavailable,
+        apply_shared_contact_profile,
+        resolve_shared_contact_profile,
+    )
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_contact_evidence import (
+        ContactEvidenceUnavailable,
+        apply_selected_contact_grants,
+        collect_contact_evidence,
+        validate_contact_reader_scopes,
+    )
+    from app.services.task_execution_plans import execution_plan_service
+    from app.services.task_run_admission import authorize_task_run
+    from app.services.task_run_worker import TaskRunStopped, _locked_run
+
+    if not getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False):
+        raise TaskRunStopped("contact_evidence_unavailable")
+    # The standard step authorization has already validated membership and
+    # upstream bindings. Recheck the current revision and acquired generation
+    # before the first share writer, and use the same worker transaction.
+    from app.models.planner import TaskRun
+
+    candidate = await session.scalar(
+        select(TaskRun).where(TaskRun.id == context.run_id, TaskRun.tenant_id == context.tenant_id)
+    )
+    if candidate is None or candidate.principal_id != context.principal_id:
+        raise TaskRunStopped("task_authorization_lost")
+    task = await authorize_task_run(session, candidate.task_id, lock=True, member_channel="web")
+    run = await _locked_run(session, current_claim())
+    if run.task_id != task.id or (run.id, run.tenant_id, run.principal_id, run.job_id) != (
+        context.run_id,
+        context.tenant_id,
+        context.principal_id,
+        context.job_id,
+    ):
+        raise TaskRunStopped("task_authorization_lost")
+    live = await execution_plan_service._revision(session, task)
+    if live is None or live.revision != run.revision or task.status in {"done", "cancelled"}:
+        raise TaskRunStopped("task_authorization_lost")
+    snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+    if snapshot.get("plan") != context.plan.model_dump(mode="json"):
+        raise TaskRunStopped("contact_evidence_unavailable")
+    try:
+        await validate_contact_reader_scopes(
+            session,
+            run.tenant_id,
+            run.principal_id,
+            context.plan,
+            step,
+            admitted=snapshot.get("correspondence_accounts") or {},
+        )
+        evidence = collect_contact_evidence(
+            run=run,
+            snapshot=snapshot,
+            step_name=step.name,
+            producer_names=context.input_producers["messages"],
+            outputs=inputs["messages"],
+        )
+        parameters = parse_step_parameters(step.operation, step.parameters)
+        count = await apply_selected_contact_grants(
+            session,
+            evidence=evidence,
+            refs=parameters.grant_refs,
+            resolve_grant=resolve_shared_contact_profile,
+            apply_grant=apply_shared_contact_profile,
+            tenant_id=run.tenant_id,
+            principal_id=run.principal_id,
+        )
+    except (ShareUnavailable, ContactEvidenceUnavailable, PermissionError, ExecutionPlanError):
+        raise TaskRunStopped("contact_evidence_unavailable") from None
+    return StepOutput([], count)
+
+
 OPERATIONS = MappingProxyType(
     {
         "web.search": web_search,
@@ -542,6 +619,7 @@ OPERATIONS = MappingProxyType(
         "mail.read_headers": read_headers,
         "mail.group_by_sender": group_by_sender,
         "messages.store_groups": store_groups,
+        "contacts.adopt_profiles": adopt_contact_profiles,
         "disk.list_folder": list_disk_folder,
         "crm.read": read_crm,
         "planner.read_calendar": read_planner_calendar,

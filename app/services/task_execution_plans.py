@@ -860,6 +860,19 @@ async def _validate_plan_resources(session, identity, plan):
         raise ExecutionPlanError("sink_unavailable")
     bindings_by_name = {binding.name: binding for binding in plan.bindings}
     for step in plan.steps:
+        if step.operation == "contacts.adopt_profiles":
+            from app.services.task_contact_evidence import validate_plan_contact_grants
+
+            if not all(
+                _permits(identity, model, action)
+                for model, action in (
+                    ("contact", ActionType.VIEW),
+                    ("contact", ActionType.UPDATE),
+                    ("unifiedmessage", ActionType.VIEW),
+                )
+            ):
+                raise ExecutionPlanError("sink_unavailable")
+            await validate_plan_contact_grants(session, identity, plan, step)
         if step.operation == "crm.read":
             from app.integrations.bitrix24.crm_read import READ_OPERATIONS
 

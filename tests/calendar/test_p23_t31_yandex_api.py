@@ -177,3 +177,35 @@ async def test_transport_does_not_grant_other_yandex_endpoints(monkeypatch, meth
     monkeypatch.setattr(transport, "acquire_outbound_target", lambda *_a, **_k: pytest.fail("unexpected egress"))
     with pytest.raises(CalendarError):
         await transport.CalendarTransport().request(method, url)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_denied_calendar_lookup_is_not_a_post_refusal(status):
+    network = AsyncMock()
+    network.request.return_value = httpx.Response(status, text=TOKEN)
+    with pytest.raises(ReauthRequired) as exc:
+        await creator(network).create(event())
+    assert not isinstance(exc.value, WriteRefused) and TOKEN not in str(exc.value)
+    assert network.request.await_count == 1
+    assert network.request.await_args.args == ("GET", f"{BASE}/user-calendars/{CALENDAR}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"event_id":"' + EVENT + '","event_id":"' + CALENDAR + '"}',
+        json.dumps({"event_id": EVENT}),
+    ],
+)
+async def test_duplicate_receipt_field_or_echoed_uuid_shaped_grant_is_never_a_receipt(body):
+    network = AsyncMock()
+    network.request.side_effect = [
+        httpx.Response(200, json=WRITABLE),
+        httpx.Response(201, content=body),
+    ]
+    with pytest.raises(CalendarError) as exc:
+        await creator(network, token=EVENT).create(event())
+    assert not isinstance(exc.value, WriteRefused) and EVENT not in str(exc.value)
+    assert network.request.await_count == 2

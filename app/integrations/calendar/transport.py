@@ -5,6 +5,7 @@ No proxy, redirect, retry, environment credentials or second DNS lookup.
 
 import asyncio
 import os
+import re
 import ssl
 from urllib.parse import urlsplit
 
@@ -17,12 +18,24 @@ from app.services.calendar.contracts import CalendarError
 
 HOSTS = ("www.googleapis.com", "caldav.yandex.ru")
 MAX_BODY = 8 * 1024 * 1024
+YANDEX_CALENDAR_API = "https://cloud-api.yandex.net/v1/calendar"
+# Restrict the initial REST integration to the documented UUID examples.
+YANDEX_REST_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _yandex_create_endpoint(method, url):
+    if method == "POST":
+        return url == YANDEX_CALENDAR_API + "/events"
+    prefix = YANDEX_CALENDAR_API + "/user-calendars/"
+    return method == "GET" and url.startswith(prefix) and YANDEX_REST_ID.fullmatch(url[len(prefix) :]) is not None
 
 
 class CalendarTransport:
     async def request(self, method, url, *, headers=None, content=None, params=None):
         parsed = urlsplit(url)
-        if parsed.scheme != "https" or parsed.hostname not in HOSTS or parsed.port not in (None, 443):
+        if parsed.scheme != "https" or parsed.port not in (None, 443):
+            raise CalendarError("invalid_calendar_url")
+        if parsed.hostname not in HOSTS and (params is not None or not _yandex_create_endpoint(method, url)):
             raise CalendarError("invalid_calendar_url")
         if parsed.username or parsed.password or parsed.fragment or "SSLKEYLOGFILE" in os.environ:
             raise CalendarError("invalid_calendar_url")

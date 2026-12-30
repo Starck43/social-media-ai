@@ -64,7 +64,7 @@ class Writer:
         pass
 
 
-def stream_client(payload=b"hello\nworld", *, link=None, second=None, body=None):
+def stream_client(payload=b"hello\nworld", *, link=None, second=None, body=None, storage=None, first=None):
     metadata = dict(
         path="disk:/root/file.txt",
         name="file.txt",
@@ -75,11 +75,13 @@ def stream_client(payload=b"hello\nworld", *, link=None, second=None, body=None)
     )
     link = link or dict(href="https://downloader.dst.yandex.ru/disk/opaque?x=1", method="GET", templated=False)
     raws = [
-        response(json.dumps(metadata).encode()),
+        first or response(json.dumps(metadata).encode()),
         response(json.dumps(link).encode()),
         body or response(payload),
         response(json.dumps(second or metadata).encode()),
     ]
+    if storage is not None:
+        raws.insert(3, storage)
     calls, writers = [], []
 
     async def open_(host):
@@ -122,6 +124,7 @@ def test_live_disk_host_matches_pinned_peer_and_request(authority):
 @pytest.mark.parametrize(
     "link",
     [
+        dict(href="https://mds.storage.yandex.net/disk/key", method="GET", templated=False),
         dict(href="https://evil.example/disk/key", method="GET", templated=False),
         dict(href="https://downloader.disk.yandex.ru.example/disk/key", method="GET", templated=False),
         dict(href="https://cloud-api.yandex.net/disk/key", method="GET", templated=False),
@@ -154,6 +157,96 @@ def test_http_failures_close_streams(body, host):
     with pytest.raises(FileDownloadUnavailable):
         run(client.download(path="disk:/root/file.txt", name="file.txt", token="SYNTHETIC"))
     assert len(calls) == 3 and all(w.closed for w in writers)
+
+
+_STORAGE_HOST = "mds.storage.yandex.net"
+_STORAGE_PATH = "/rdisk/" + "a" * 64 + "/12345678/" + "B" * 86 + "=="
+_STORAGE_TARGET = _STORAGE_PATH + "?sig=private%3D"
+_LOCATION = f"https://{_STORAGE_HOST}{_STORAGE_TARGET}"
+
+
+def location_header(url=_LOCATION):
+    return f"Location: {url}\r\n".encode()
+
+
+def test_metadata_redirect_cannot_open_storage():
+    client, calls, writers = stream_client(first=response(b"", 302, location_header()))
+    with pytest.raises(FileDownloadUnavailable):
+        run(client.download(path="disk:/root/file.txt", name="file.txt", token="SYNTHETIC"))
+    assert calls == ["cloud-api.yandex.net"] and writers[0].closed
+
+
+def test_storage_host_rejects_oauth_before_open():
+    client, calls, writers = stream_client()
+    with pytest.raises(ValueError):
+        run(client._get(_STORAGE_HOST, _STORAGE_TARGET, "SYNTHETIC", 1024))
+    assert not calls and not writers
+
+
+@pytest.mark.parametrize("authority", [_STORAGE_HOST, _STORAGE_HOST + ":443"])
+@pytest.mark.parametrize("host", ["downloader.dst.yandex.ru", "downloader.disk.yandex.ru"])
+def test_one_storage_hop_uses_fresh_request_without_credentials(host, authority):
+    link = dict(href=f"https://{host}/disk/opaque?hash=original", method="GET", templated=False)
+    headers = location_header(f"https://{authority}{_STORAGE_TARGET}") + b"Set-Cookie: id=secret\r\n"
+    client, calls, writers = stream_client(
+        link=link, body=response(b"unused", 302, headers), storage=response(b"hello\nworld")
+    )
+    result = run(client.download(path="disk:/root/file.txt", name="file.txt", token="SYNTHETIC"))
+    assert result.payload == b"hello\nworld" and result.provider_version is None
+    api = "cloud-api.yandex.net"
+    assert calls == [api, api, host, _STORAGE_HOST, api]
+    assert all(w.closed for w in writers)
+    assert all(b"Authorization: OAuth SYNTHETIC\r\n" in writers[i].request for i in (0, 1, 2, 4))
+    assert writers[3].request == (
+        f"GET {_STORAGE_TARGET} HTTP/1.1\r\nHost: {_STORAGE_HOST}\r\n"
+        "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        response(b"", 301, location_header()),
+        response(b"", 307, location_header()),
+        response(b"", 302),
+        response(b"", 302, location_header() * 2),
+        response(b"", 302, location_header(_LOCATION.replace("https:", "http:"))),
+        response(b"", 302, location_header(_STORAGE_TARGET)),
+        response(b"", 302, location_header(_LOCATION.replace(_STORAGE_HOST, _STORAGE_HOST + ".evil.example"))),
+        response(b"", 302, location_header(_LOCATION.replace(_STORAGE_HOST, _STORAGE_HOST + ":444"))),
+        response(b"", 302, location_header(_LOCATION.replace(_STORAGE_HOST, "user@" + _STORAGE_HOST))),
+        response(b"", 302, location_header(_LOCATION.replace(_STORAGE_HOST, "downloader.disk.yandex.ru"))),
+        response(b"", 302, location_header(_LOCATION.replace("/rdisk/", "/else/"))),
+        response(b"", 302, location_header(_LOCATION.replace("12345678", "%2e%2e"))),
+        response(b"", 302, location_header(_LOCATION + "#fragment")),
+        response(b"", 302, location_header(_LOCATION + "&%61ccess_token=secret")),
+        response(b"", 302, location_header(_LOCATION + "&sig=%53YNTHETIC")),
+        response(b"", 302, location_header(_LOCATION + "&x=%0D%0A")),
+    ],
+)
+def test_bad_storage_redirect_stops_at_downloader(body):
+    client, calls, writers = stream_client(body=body)
+    with pytest.raises(FileDownloadUnavailable, match="^file_download_unavailable$") as err:
+        run(client.download(path="disk:/root/file.txt", name="file.txt", token="SYNTHETIC"))
+    assert err.value.__context__ is None
+    assert len(calls) == 3 and all(w.closed for w in writers)
+
+
+@pytest.mark.parametrize(
+    "storage, expected_calls",
+    [
+        (response(b"", 302, location_header()), 4),
+        (response(b"", 200, b"Content-Encoding: gzip\r\n"), 4),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 9999999\r\n\r\n", 4),
+        (response(b"wrong bytes"), 5),
+    ],
+)
+def test_storage_rejects_chains_oversize_encoding_and_checksum_mismatch(storage, expected_calls):
+    client, calls, writers = stream_client(body=response(b"", 302, location_header()), storage=storage)
+    with pytest.raises(FileDownloadUnavailable):
+        run(client.download(path="disk:/root/file.txt", name="file.txt", token="SYNTHETIC"))
+    assert calls[3] == _STORAGE_HOST and len(calls) == expected_calls
+    assert all(w.closed for w in writers)
 
 
 def test_checksum_and_metadata_change_fail_closed():

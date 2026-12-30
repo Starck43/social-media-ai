@@ -2,14 +2,22 @@
 
 from graphlib import TopologicalSorter
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from app.core.database import async_session_maker
 from app.models.planner import Task, TaskDependency
 from app.services.planner.canonical_tasks import task_service
-from app.services.planner.dependencies import DECISIONS, DependencyChange, DependencyEdit, ResultPin, dependency_service
+from app.services.planner.dependencies import (
+    DECISIONS,
+    DependencyChange,
+    DependencyEdit,
+    RequirementStatus,
+    ResultPin,
+    dependency_service,
+)
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_run_prerequisites import activation_service
+from app.services.workspace.task_hub import authorized_card_row
 from app.services.workspace.task_results_view import selected_run_displayed
 from app.types import ActionType
 
@@ -39,6 +47,31 @@ CONDITIONS = {
 }
 
 
+def _card_scope(identity):
+    tenant, actor, role = identity
+    return and_(Task.tenant_id == tenant, Task.recurrence_source == "planner", task_service.visibility(actor, role))
+
+
+async def _card_report(session, identity, task_id):
+    """Keep opaque blockers when the planner can see a task outside the card scope."""
+    report = await dependency_service.inspect(task_id, session=session)
+    predecessors = {item.predecessor_id for item in report.requirements if item.predecessor_id is not None}
+    if not predecessors:
+        return report
+    allowed = set(await session.scalars(select(Task.id).where(_card_scope(identity), Task.id.in_(predecessors))))
+    if allowed != predecessors:
+        report.requirements = [
+            (
+                item
+                if item.predecessor_id in allowed
+                else RequirementStatus(state="unavailable", reason="prerequisite_unavailable")
+            )
+            for item in report.requirements
+        ]
+        report.state = "unavailable"
+    return report
+
+
 async def _incoming(session, tenant, task_id, limit):
     incoming = await session.scalars(
         select(TaskDependency.id)
@@ -64,7 +97,7 @@ async def _editor(session, identity, task, parents, editing, before, masked):
         return {}
     if not editing:
         return {"can_edit_process": True}
-    tenant, actor, role = identity
+    tenant = identity[0]
     # Page through authorized candidates by ID. Encrypted titles are filtered
     # locally by the shared searchable picker on each page.
     fields = (
@@ -75,7 +108,7 @@ async def _editor(session, identity, task, parents, editing, before, masked):
         Task.assignee_id,
         Task.visibility,
     )
-    query = select(*fields).where(Task.tenant_id == tenant, task_service.visibility(actor, role))
+    query = select(*fields).where(_card_scope(identity))
     existing = {}
     if parents:
         rows = await session.execute(query.where(Task.id.in_(parents)))
@@ -120,7 +153,7 @@ async def _editor(session, identity, task, parents, editing, before, masked):
 
 
 async def _component(session, identity, task_id, inspect, parents):
-    tenant, actor, role = identity
+    tenant = identity[0]
     component = set()
     frontier = {task_id}
     while frontier:
@@ -134,8 +167,7 @@ async def _component(session, identity, task_id, inspect, parents):
             .where(
                 TaskDependency.tenant_id == tenant,
                 TaskDependency.predecessor_id.in_(frontier),
-                Task.tenant_id == tenant,
-                task_service.visibility(actor, role),
+                _card_scope(identity),
             )
             .limit(MAX_REQUIREMENTS + 1)
         )
@@ -214,9 +246,10 @@ async def process_layout(task_id: int, *, editing=False, before=None, allow_resu
     parents = {}
 
     async with async_session_maker() as session:
-        identity = await task_service.action_actor(session, ActionType.VIEW)
-        tenant, actor, role = identity
-        task = await task_service._task(session, task_id, identity)
+        identity, task = await authorized_card_row(session, task_id, member_channel="web")
+        if task.recurrence_source != "planner":
+            raise PlannerUnavailable("task_unavailable")
+        tenant = identity[0]
         remaining = MAX_REQUIREMENTS
 
         async def inspect(node_id):
@@ -227,7 +260,7 @@ async def process_layout(task_id: int, *, editing=False, before=None, allow_resu
                 # Inspect resolves every incoming edge. Bound that work before
                 # reading any pins while the shared planner lock is held.
                 remaining -= await _incoming(session, tenant, node_id, remaining)
-                report = await dependency_service.inspect(node_id, session=session)
+                report = await _card_report(session, identity, node_id)
                 reports[node_id] = report
                 parents[node_id] = {r.predecessor_id for r in report.requirements if r.predecessor_id is not None}
             return parents[node_id]
@@ -248,16 +281,12 @@ async def process_layout(task_id: int, *, editing=False, before=None, allow_resu
                 return {"unavailable": True, **editor}
         tasks = {
             row.id: row
-            for row in await session.scalars(
-                select(Task).where(
-                    Task.tenant_id == tenant, Task.id.in_(component), task_service.visibility(actor, role)
-                )
-            )
+            for row in await session.scalars(select(Task).where(_card_scope(identity), Task.id.in_(component)))
         }
 
         runtime = {} if editor.get("editing") else await _runtime(session, identity, tasks, reports, allow_results)
         display = {
-            node: {"title": row.title_encrypted, "version": row.version, "status": row.status}
+            node: {"id": node, "title": row.title_encrypted, "version": row.version, "status": row.status}
             for node, row in tasks.items()
         }
 
@@ -298,10 +327,13 @@ async def save_process_edge(task_id, form):
     async with async_session_maker() as session, session.begin():
         # Take the planner writer lock before inspecting. Never upgrade a
         # shared lock after another editor has taken a shared lock too.
-        identity = await task_service.action_actor(session, ActionType.UPDATE)
-        await task_service._task(session, task_id, identity, lock=True)
+        identity, task = await authorized_card_row(session, task_id, member_channel="web", edit=True)
+        if task.recurrence_source != "planner" or not await session.scalar(
+            select(Task.id).where(_card_scope(identity), Task.id == predecessor_id)
+        ):
+            raise PlannerUnavailable("dependency_unavailable")
         await _incoming(session, identity[0], task_id, MAX_REQUIREMENTS)
-        report = await dependency_service.inspect(task_id, session=session)
+        report = await _card_report(session, identity, task_id)
         if operation == "add":
             if len(report.requirements) >= MAX_REQUIREMENTS or any(
                 item.predecessor_id is None for item in report.requirements

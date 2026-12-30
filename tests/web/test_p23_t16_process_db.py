@@ -176,6 +176,13 @@ async def chromium_page(client, width):
             content=request.post_data_buffer or b"",
             headers={k: v for k, v in request.headers.items() if k in headers},
         )
+        # Playwright does not intercept subsequent hops on a redirected
+        # request. Keep the activation POST and its real 303 GET inside ASGI.
+        if response.status_code == 303 and "/activation/" in request.url:
+            assert response.next_request.method == "GET" and str(response.next_request.url).startswith(
+                ROOT + "/web/tasks/"
+            )
+            response = await client.send(response.next_request)
         await route.fulfill(
             status=response.status_code,
             body=response.content,
@@ -366,10 +373,8 @@ async def test_edit_preserves_review_and_cannot_probe_redacted_links(workspace):
         assert (await task_service.get(child.id)).version == child.version
 
 
-async def test_saved_result_cannot_be_silently_replaced(workspace, vk_sources):
-    source = vk_sources[0]
-    tenant = workspace.tenants[0].id
-    plan = {
+def collection_plan(source):
+    return {
         "version": 1,
         "bindings": [
             {"name": "vk", "capability": "vk.posts.read", "resource_id": source, "vk_access": {"mode": "api"}}
@@ -383,6 +388,12 @@ async def test_saved_result_cannot_be_silently_replaced(workspace, vk_sources):
             }
         ],
     }
+
+
+async def test_saved_result_cannot_be_silently_replaced(workspace, vk_sources):
+    source = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    plan = collection_plan(source)
     with workspace.scope():
         parent, child = [await task_service.create(CreateTask(title=t)) for t in ("Материалы", "Проверка")]
         await execution_plan_service.publish(parent.id, parent.version, json.dumps(plan))
@@ -500,20 +511,7 @@ async def test_edit_from_card_keyboard_touch_and_remove_confirmation(workspace, 
 @pytest.mark.parametrize("width", [1440, 390])
 async def test_live_activation_recovery_and_confirm_replay(workspace, vk_sources, width):
     tenant = workspace.tenants[0].id
-    plan = {
-        "version": 1,
-        "bindings": [
-            {"name": "vk", "capability": "vk.posts.read", "resource_id": vk_sources[0], "vk_access": {"mode": "api"}}
-        ],
-        "steps": [
-            {
-                "name": "collect",
-                "operation": "social.collect",
-                "bindings": ["vk"],
-                "window": {"type": "rolling", "days": 7},
-            }
-        ],
-    }
+    plan = collection_plan(vk_sources[0])
     with workspace.scope():
         parent = await task_service.create(CreateTask(title="Проверка источника", visibility="workspace"))
         child = await task_service.create(CreateTask(title="Сбор", visibility="workspace"))
@@ -603,3 +601,60 @@ async def test_live_activation_recovery_and_confirm_replay(workspace, vk_sources
             assert (await activation_service.status(child.id))["operations"] == ()
         await tick()
         assert len(await runs()) == 2
+
+
+async def test_card_scope_covers_root_neighbors_picker_and_writes(workspace):
+    with workspace.scope():
+        source, hidden, target, separate = [
+            await task_service.create(CreateTask(title=name, visibility="workspace"))
+            for name in ("Начало", "Внешняя задача", "Следующая", "Независимая")
+        ]
+        await link((source, hidden, "success"), (hidden, target, "rejected"))
+        async with async_session_maker() as db, db.begin():
+            (await db.get(Task, hidden.id)).recurrence_source = "legacy_agent"
+        target = await task_service.get(target.id)
+    async with signed_in(workspace, viewer=True) as viewer:
+        # The viewer can see planner workspace tasks but not this card.
+        assert (await viewer.get(f"/web/tasks/{hidden.id}")).status_code == 403
+        denied = await viewer.get(f"/web/tasks/{hidden.id}/process")
+        assert denied.status_code == 403 and hidden.title not in denied.text
+        for task in source, target:
+            graph = await viewer.get(f"/web/tasks/{task.id}/process")
+            assert graph.status_code == 200
+            assert hidden.title not in graph.text and f"/web/tasks/{hidden.id}" not in graph.text
+            assert "Отказ в согласовании" not in graph.text and "data-process-status" not in graph.text
+    async with signed_in(workspace) as client:
+        assert (await client.get(f"/web/tasks/{hidden.id}/process")).status_code == 404
+        picker = await client.get(f"/web/tasks/{separate.id}/process?edit=1")
+        assert picker.status_code == 200 and source.title in picker.text and hidden.title not in picker.text
+        assert "Предыдущая задача недоступна" in (await client.get(f"/web/tasks/{target.id}/process")).text
+        for task, operation in [(target, "edit"), (target, "remove"), (separate, "add")]:
+            payload = await process_form(client, hidden, task, operation=operation)
+            payload["predecessor"] = f"{hidden.id}:{hidden.version + 1}"
+            denied = await client.post(f"/web/tasks/{task.id}/process", data=payload)
+            assert denied.status_code == 400 and hidden.title not in denied.text
+        payload = await process_form(client, source, separate)
+        payload["expected_version"] = str(hidden.version + 1)
+        assert (await client.post(f"/web/tasks/{hidden.id}/process", data=payload)).status_code == 400
+    with workspace.scope():
+        assert (await task_service.get(target.id)).version == target.version
+        assert not (await dependency_service.inspect(separate.id)).requirements
+
+
+async def test_cancelled_predecessor_blocks_activation_links(workspace, vk_sources):
+    with workspace.scope():
+        parent = await task_service.create(CreateTask(title="Проверить"))
+        child = await task_service.create(CreateTask(title="Загрузить"))
+        await execution_plan_service.publish(child.id, child.version, json.dumps(collection_plan(vk_sources[0])))
+        child = await task_service.get(child.id)
+        await link((parent, child, "success"))
+        await task_service.update(
+            parent.id, UpdateTask(scope="occurrence", expected_version=parent.version, status="cancelled")
+        )
+    async with signed_in(workspace) as client:
+        graph = await client.get(f"/web/tasks/{child.id}/process")
+        assert graph.status_code == 200 and "Предыдущая задача отменена" in graph.text
+        assert "data-process-activation" not in graph.text
+        card = await client.get(f"/web/tasks/{child.id}")
+        assert card.status_code == 200 and "Предыдущая задача отменена" in card.text
+        assert "/activation/activate/preview" not in card.text and "/activation/retry/preview" not in card.text

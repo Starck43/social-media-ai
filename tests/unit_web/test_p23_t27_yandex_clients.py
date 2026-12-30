@@ -49,10 +49,18 @@ async def test_incomplete_or_cross_registered_client_has_no_offer_start_or_excha
     with pytest.raises(oauth.ProviderOAuthError, match="not_configured"):
         await oauth.start_provider_oauth(provider_id=provider, tenant_id=1, actor_id=2, session_id="test-session")
     spec = oauth.SPECS[provider]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: pytest.fail("unexpected token request"))) as client:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: pytest.fail("unexpected token request"))
+    ) as client:
         with pytest.raises(oauth.ProviderOAuthError, match="not_configured"):
-            await oauth._exchange_code(spec, code="fixture-code", redirect_uri="https://app.example.test" + spec.callback_path,
-                                       code_verifier="fixture-verifier", http_client=client, resolver=dns_boundary)
+            await oauth._exchange_code(
+                spec,
+                code="fixture-code",
+                redirect_uri="https://app.example.test" + spec.callback_path,
+                code_verifier="fixture-verifier",
+                http_client=client,
+                resolver=dns_boundary,
+            )
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
@@ -63,10 +71,13 @@ async def test_only_provider_registration_is_used_at_token_endpoint(configured, 
     assert oauth.provider_oauth_configured(provider)
     assert not oauth.provider_oauth_configured(f"yandex_{sibling.lower()}")
     spec = oauth.SPECS[provider]
-    callback = "https://app.example.test" + {
-        "mail": "/web/settings/mail-connections/yandex_mail/oauth/callback",
-        "calendar": "/web/settings/calendar-connections/yandex/oauth/callback",
-    }[kind]
+    callback = (
+        "https://app.example.test"
+        + {
+            "mail": "/web/settings/mail-connections/yandex_mail/oauth/callback",
+            "calendar": "/web/settings/calendar-connections/yandex/oauth/callback",
+        }[kind]
+    )
     assert "https://app.example.test" + spec.callback_path == callback
     requests = []
 
@@ -76,12 +87,26 @@ async def test_only_provider_registration_is_used_at_token_endpoint(configured, 
         return httpx.Response(200, json={"access_token": "synthetic-access"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
-        result = await oauth._exchange_code(spec, code="fixture-code", redirect_uri=callback, code_verifier="fixture-verifier",
-                                            http_client=client, resolver=dns_boundary, expected_client_id=f"fixture-{kind}")
+        result = await oauth._exchange_code(
+            spec,
+            code="fixture-code",
+            redirect_uri=callback,
+            code_verifier="fixture-verifier",
+            http_client=client,
+            resolver=dns_boundary,
+            expected_client_id=f"fixture-{kind}",
+        )
     assert result["access_token"] == "synthetic-access"
-    assert requests == [dict(grant_type=["authorization_code"], client_id=[f"fixture-{kind}"],
-                             client_secret=[f"fixture-secret-{kind}"], redirect_uri=[callback],
-                             code_verifier=["fixture-verifier"], code=["fixture-code"])]
+    assert requests == [
+        dict(
+            grant_type=["authorization_code"],
+            client_id=[f"fixture-{kind}"],
+            client_secret=[f"fixture-secret-{kind}"],
+            redirect_uri=[callback],
+            code_verifier=["fixture-verifier"],
+            code=["fixture-code"],
+        )
+    ]
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
@@ -90,8 +115,12 @@ async def test_existing_account_refresh_uses_issuing_client_or_requests_reconnec
     kind = provider.removeprefix("yandex_")
     cid = f"fixture-{kind}"
     ttl = 600 if scenario == "unbound_unexpired" else 10
-    bundle = dict(access_token="previous-access", refresh_token="previous-refresh",
-                  scope=oauth.SPECS[provider].scope, expires_at=NOW + timedelta(seconds=ttl))
+    bundle = dict(
+        access_token="previous-access",
+        refresh_token="previous-refresh",
+        scope=oauth.SPECS[provider].scope,
+        expires_at=NOW + timedelta(seconds=ttl),
+    )
     if not scenario.startswith("unbound"):
         bundle["client_id"] = "previous-client" if scenario == "changed_client" else cid
     if scenario == "collision":
@@ -104,21 +133,32 @@ async def test_existing_account_refresh_uses_issuing_client_or_requests_reconnec
 
     def receive(req):
         calls.append(parse_qs(req.content.decode()))
-        return httpx.Response(200, json={"access_token": "renewed-access", "refresh_token": "renewed-refresh",
-                                         "expires_in": 7200})
+        return httpx.Response(
+            200, json={"access_token": "renewed-access", "refresh_token": "renewed-refresh", "expires_in": 7200}
+        )
 
     # Identity-map hit on an UNBOUND session. No engine, transaction on a database, or SQL possible.
     async with AsyncSession() as session, httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
         session.add(row)
         if scenario in {"changed_client", "unbound", "collision"}:
             with pytest.raises(oauth.ProviderOAuthError, match="reauth_required"):
-                await oauth.resolve_oauth_access_token(session, conn, http_client=client, resolver=dns_boundary, now=NOW)
+                await oauth.resolve_oauth_access_token(
+                    session, conn, http_client=client, resolver=dns_boundary, now=NOW
+                )
             assert conn.state == "reauth" and conn.is_active and row.secret_encrypted == ciphertext and not calls
         else:
-            token = await oauth.resolve_oauth_access_token(session, conn, http_client=client, resolver=dns_boundary, now=NOW)
+            token = await oauth.resolve_oauth_access_token(
+                session, conn, http_client=client, resolver=dns_boundary, now=NOW
+            )
             if scenario == "unbound_unexpired":
                 assert token == "previous-access" and not calls and row.secret_encrypted == ciphertext
             else:
                 assert token == "renewed-access" and decode_secret_bundle(row.secret_encrypted)["client_id"] == cid
-                assert calls == [dict(grant_type=["refresh_token"], client_id=[cid], client_secret=[f"fixture-secret-{kind}"],
-                                      refresh_token=["previous-refresh"])]
+                assert calls == [
+                    dict(
+                        grant_type=["refresh_token"],
+                        client_id=[cid],
+                        client_secret=[f"fixture-secret-{kind}"],
+                        refresh_token=["previous-refresh"],
+                    )
+                ]

@@ -45,9 +45,10 @@ MAILRU_MAIL_CALLBACK_PATH = "/web/settings/mail-connections/mailru_mail/oauth/ca
 YANDEX_CALENDAR_CALLBACK_PATH = "/web/settings/calendar-connections/yandex/oauth/callback"
 SLACK_CALLBACK_PATH = "/web/settings/slack-connections/oauth/callback"
 
-YANDEX_MAIL_SCOPE = "login:email login:info mail:imap_ro"
+YANDEX_MAIL_SCOPE = "login:email mail:imap_ro"
 MAILRU_MAIL_SCOPE = "userinfo mail.imap"
-YANDEX_CALENDAR_SCOPE = "login:info calendar:all"
+YANDEX_CALENDAR_SCOPE = "calendar:calendars.read calendar:events.read"
+YANDEX_CONNECTIONS = {"yandex_mail": "MAIL", "yandex_calendar": "CALENDAR"}
 SLACK_USER_SCOPE = "channels:read,groups:read,channels:history,groups:history,users:read"
 
 MAIL_OAUTH_PROVIDERS = frozenset({"yandex_mail", "mailru_mail"})
@@ -162,19 +163,36 @@ def _redirect_uri(callback_path: str, *, require_https: bool) -> str | None:
 
 
 def _client_credentials(provider_id: str) -> tuple[str, str]:
-    if provider_id == "yandex_mail":
-        cid = _str_value("YANDEX_MAIL_CLIENT_ID") or _str_value("YANDEX_DISK_CLIENT_ID")
-        csec = _secret_value("YANDEX_MAIL_CLIENT_SECRET") or _secret_value("YANDEX_DISK_CLIENT_SECRET")
-        return cid, csec
-    if provider_id == "yandex_calendar":
-        cid = _str_value("YANDEX_CALENDAR_CLIENT_ID") or _str_value("YANDEX_DISK_CLIENT_ID")
-        csec = _secret_value("YANDEX_CALENDAR_CLIENT_SECRET") or _secret_value("YANDEX_DISK_CLIENT_SECRET")
-        return cid, csec
+    if kind := YANDEX_CONNECTIONS.get(provider_id):
+        cid = _str_value(f"YANDEX_{kind}_CLIENT_ID")
+        secret = _secret_value(f"YANDEX_{kind}_CLIENT_SECRET")
+        # An ID is reserved even when its secret is missing. Disk write uses the same comparison.
+        reserved = {
+            _str_value(f"YANDEX_{other}_CLIENT_ID").casefold()
+            for other in ("AUTH", "DISK", "DISK_WRITE", "MAIL", "CALENDAR")
+            if other != kind
+        }
+        return (cid, secret) if cid and secret and cid.casefold() not in reserved else ("", "")
     if provider_id == "mailru_mail":
         return _str_value("MAILRU_OAUTH_CLIENT_ID"), _secret_value("MAILRU_OAUTH_CLIENT_SECRET")
     if provider_id == "slack":
         return _str_value("SLACK_OAUTH_CLIENT_ID"), _secret_value("SLACK_OAUTH_CLIENT_SECRET")
     return "", ""
+
+
+def _requested_scope(spec: ProviderOAuthSpec, setup: tuple[str, str] | None) -> str:
+    # Preserve only the existing, explicitly consented event-write mode; never grant calendar administration.
+    if spec.provider_id == "yandex_calendar" and setup == ("read_write", "on"):
+        return spec.scope + " calendar:events.write"
+    return spec.scope
+
+
+def _yandex_granted_scope(payload: dict, expected: str) -> str:
+    # Yandex may omit scope when it is identical to the request. Never silently accept broader permissions.
+    granted = payload.get("scope", expected)
+    if not isinstance(granted, str) or not expected or set(granted.split()) != set(expected.split()):
+        raise ProviderOAuthError("unexpected_scope")
+    return expected
 
 
 def provider_oauth_configured(provider_id: str) -> bool:
@@ -297,6 +315,7 @@ async def start_provider_oauth(
             use_pkce=spec.use_pkce,
             browser_session_id=session_id,
             setup=setup,
+            client_id=cid if provider_id in YANDEX_CONNECTIONS else None,
         )
     except OAuthStateError as exc:
         raise ProviderOAuthError(exc.code) from exc
@@ -310,7 +329,7 @@ async def start_provider_oauth(
     if provider_id == "slack":
         params["user_scope"] = spec.scope
     else:
-        params["scope"] = spec.scope
+        params["scope"] = _requested_scope(spec, setup)
     if provider_id in {"yandex_mail", "yandex_calendar"}:
         params["force_confirm"] = "yes"
     elif provider_id == "mailru_mail":
@@ -338,12 +357,15 @@ async def _exchange_code(
     code: str,
     redirect_uri: str,
     code_verifier: str | None,
+    expected_client_id: str | None = None,
     http_client: httpx.AsyncClient | None = None,
     resolver: ResolverCallable = default_dns_resolver,
 ) -> dict[str, Any]:
     cid, csec = _client_credentials(spec.provider_id)
     if not cid or not csec:
         raise ProviderOAuthError("not_configured")
+    if spec.provider_id in YANDEX_CONNECTIONS and cid != expected_client_id:
+        raise ProviderOAuthError("invalid_state")
     form: dict[str, str] = {
         "grant_type": "authorization_code",
         "code": code,
@@ -443,12 +465,16 @@ async def complete_mail_oauth(
         code=clean_code,
         redirect_uri=redirect_uri,
         code_verifier=pending.code_verifier,
+        expected_client_id=pending.client_id,
         http_client=http_client,
         resolver=resolver,
     )
     access_token = _validate_token(token_payload.get("access_token"))
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
-    scope = str(token_payload.get("scope") or spec.scope).strip()
+    scope = (
+        _yandex_granted_scope(token_payload, spec.scope)
+        if provider_id == "yandex_mail" else str(token_payload.get("scope") or spec.scope).strip()
+    )
     expires_at = _compute_expires_at(token_payload)
 
     email, display_name = await _resolve_mail_identity(
@@ -465,6 +491,7 @@ async def complete_mail_oauth(
         expires_at=expires_at,
         scope=scope,
         token_type="Bearer",
+        client_id=pending.client_id if provider_id == "yandex_mail" else None,
     )
     now = datetime.now(timezone.utc)
 
@@ -561,12 +588,13 @@ async def complete_yandex_calendar_oauth(
         code=clean_code,
         redirect_uri=redirect_uri,
         code_verifier=pending.code_verifier,
+        expected_client_id=pending.client_id,
         http_client=http_client,
         resolver=resolver,
     )
     access_token = _validate_token(token_payload.get("access_token"))
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
-    scope = str(token_payload.get("scope") or spec.scope).strip()
+    scope = _yandex_granted_scope(token_payload, _requested_scope(spec, pending.setup))
     expires_at = _compute_expires_at(token_payload)
 
     setup_mode, setup_consent = pending.setup or ("read_only", "")
@@ -595,6 +623,7 @@ async def complete_yandex_calendar_oauth(
         expires_at=expires_at,
         scope=scope,
         token_type="OAuth",
+        client_id=pending.client_id,
     )
 
     async with async_session_maker() as session, session.begin():
@@ -851,7 +880,8 @@ async def resolve_oauth_access_token(
     refresh_token = str(bundle.get("refresh_token") or "").strip()
     spec = SPECS.get(conn.provider_id)
     cid, csec = _client_credentials(conn.provider_id)
-    if not refresh_token or spec is None or not cid or not csec:
+    yandex = conn.provider_id in YANDEX_CONNECTIONS
+    if not refresh_token or spec is None or not cid or not csec or (yandex and bundle.get("client_id") != cid):
         conn.state = "reauth"
         raise ProviderOAuthError("reauth_required")
 
@@ -879,6 +909,12 @@ async def resolve_oauth_access_token(
     new_access = _validate_token(payload["access_token"])
     new_refresh = str(payload.get("refresh_token") or refresh_token).strip()
     new_scope = str(payload.get("scope") or bundle.get("scope") or spec.scope).strip()
+    if yandex:
+        try:
+            new_scope = _yandex_granted_scope(payload, bundle.get("scope") or "")
+        except ProviderOAuthError:
+            conn.state = "reauth"
+            raise ProviderOAuthError("reauth_required") from None
     new_expires = _compute_expires_at(payload, now=current)
     secret_row.secret_encrypted = encode_secret_bundle(
         access_token=new_access,
@@ -886,5 +922,6 @@ async def resolve_oauth_access_token(
         expires_at=new_expires,
         scope=new_scope,
         token_type=str(bundle.get("token_type") or "Bearer"),
+        client_id=cid if yandex else None,
     )
     return new_access

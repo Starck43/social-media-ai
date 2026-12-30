@@ -269,6 +269,25 @@ def access(revision="consent"):
     return SimpleNamespace(context=context, name="file.txt", token="SYNTHETIC", processing_revision=revision)
 
 
+def test_original_download_shares_one_budget_across_storage_hop(monkeypatch):
+    deadlines = []
+    timeout = asyncio.timeout
+
+    def record_timeout(seconds):
+        deadlines.append(seconds)
+        return timeout(seconds)
+
+    monkeypatch.setattr(asyncio, "timeout", record_timeout)
+    manager = SimpleNamespace(authorize=AsyncMock(return_value=access()))
+    client, calls, writers = stream_client(body=response(b"", 302, location_header()), storage=response(b"hello\nworld"))
+    result = run(FileContentService(manager, client=client).original(**SCOPE))
+    assert result.payload == b"hello\nworld" and calls[3] == _STORAGE_HOST
+    assert manager.authorize.await_count == 2 and all(w.closed for w in writers)
+    # Outer service and nested client budgets start once, before all five requests.
+    assert deadlines[:2] == [25.0, 25.0]
+    assert all(0 < seconds <= 1 for seconds in deadlines[2:])
+
+
 def test_content_reauthorizes_and_preview_uses_same_consent():
     a = access()
     manager = SimpleNamespace(authorize=AsyncMock(return_value=a))

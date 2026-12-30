@@ -144,6 +144,8 @@ The client closes the downloader connection and builds a fresh GET using
 only the validated Location path and query. It sends no Authorization,
 cookies or Referer to storage. Each request pins a validated public address
 and uses the approved host for TLS and HTTP. All other redirects fail closed.
+One 25-second download budget covers every exchange including the final metadata
+check. The 30-second authorization lifetime and 10-second queue cap still apply.
 Preview displays selected inert quotes, not model
 output. No automatic request, model call, source persistence, or save action is
 introduced. With no provider-backed exact-byte revision assertion, saving new

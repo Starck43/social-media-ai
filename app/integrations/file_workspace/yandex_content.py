@@ -31,7 +31,8 @@ from app.integrations.file_workspace.yandex_tls import _tls_context
 
 API_HOST = "cloud-api.yandex.net"
 _OAUTH_HOSTS = DOWNLOAD_HOSTS | {API_HOST}
-CONTENT_TIMEOUT = 10.0
+# Shared by the service and client, below the 30-second original access lifetime.
+CONTENT_TIMEOUT = 25.0
 MAX_HEADER_BYTES = 16384
 MAX_METADATA_BYTES = 16384
 _FILE_FIELDS = "path,name,type,size,md5,modified"

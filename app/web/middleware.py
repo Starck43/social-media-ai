@@ -90,6 +90,14 @@ PERSONAL_ACCOUNT_PATHS = frozenset(
         "/notifications/preferences/reset",
         "/billing/account",
         *ACCOUNT_SUMMARY_PATHS,
+        "/auth/oauth/google/start",
+        "/auth/oauth/google/callback",
+        "/auth/oauth/yandex/start",
+        "/auth/oauth/yandex/callback",
+        "/web/auth/oauth/google/start",
+        "/web/auth/oauth/google/callback",
+        "/web/auth/oauth/yandex/start",
+        "/web/auth/oauth/yandex/callback",
         "/billing/account/daily-limit",
     }
 )

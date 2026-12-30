@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from sqlalchemy import Boolean, ForeignKey, Integer, LargeBinary, String
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, LargeBinary, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.types import ActionType, PlatformRoleType
@@ -127,3 +127,7 @@ class User(Base, TimestampMixin):
 
     def __str__(self) -> str:
         return self.username
+
+
+# Applies to every writer, including API registration and profile edits.
+Index("uq_users_email_ci", func.lower(User.__table__.c.email), unique=True)

@@ -3,7 +3,7 @@
 Security invariants:
 - Single-use browser-session-bound `state` + PKCE S256 challenge stored server-side with short TTL.
 - Strict host allowlists, global DNS validation, and `follow_redirects=False` on token/userinfo calls.
-- Account matching requires verified email (`email_verified=True` on Google; `default_email` on Yandex ID).
+- Provider subject identifies the account; email is contact/registration data, never a binding key.
 - Inactive accounts are never signed in or reactivated through OAuth.
 """
 
@@ -90,12 +90,16 @@ class SocialAuthPendingState:
     next_target: str | None
     mode: str
     expires_at: datetime
+    client_id: str = ""
+    link_user_id: int | None = None
+    link_nonce: str | None = None
 
 
 @dataclass(frozen=True)
 class SocialAuthIdentity:
     provider_id: str
-    email: str
+    subject: str
+    email: str | None
     preferred_username: str
     display_name: str
 
@@ -130,9 +134,14 @@ class SocialAuthStateStore:
         redirect_uri: str,
         next_target: str | None = None,
         mode: str = "login",
+        client_id: str = "",
+        link_user_id: int | None = None,
+        link_nonce: str | None = None,
         now: datetime | None = None,
     ) -> SocialAuthPendingState:
         if provider_id not in SOCIAL_AUTH_SPECS or not browser_session_id:
+            raise SocialAuthError("invalid_state")
+        if mode not in {"login", "register", "link"} or (mode == "link") != bool(link_user_id and link_nonce):
             raise SocialAuthError("invalid_state")
         current = now or datetime.now(timezone.utc)
         self._prune(current)
@@ -146,11 +155,19 @@ class SocialAuthStateStore:
             code_challenge=challenge,
             redirect_uri=redirect_uri,
             next_target=next_target,
-            mode="register" if mode == "register" else "login",
+            mode=mode,
+            client_id=client_id,
+            link_user_id=link_user_id,
+            link_nonce=link_nonce,
             expires_at=current + timedelta(seconds=STATE_TTL_SECONDS),
         )
         self._records[token] = pending
         return pending
+
+    def invalidate_browser(self, browser_session_id: str) -> None:
+        for token, pending in tuple(self._records.items()):
+            if pending.browser_session_id == browser_session_id:
+                self._records.pop(token, None)
 
     def consume(
         self,
@@ -225,12 +242,8 @@ def _auth_client_credentials(provider_id: str) -> tuple[str, str]:
     if provider_id == "yandex":
         auth_id = _str_setting("YANDEX_AUTH_CLIENT_ID")
         auth_secret = _secret_setting("YANDEX_AUTH_CLIENT_SECRET")
-        if auth_id or auth_secret:
-            # Never mix a partial YANDEX_AUTH_* setting with YANDEX_DISK_* credentials.
-            return (auth_id, auth_secret) if (auth_id and auth_secret) else ("", "")
-        disk_id = _str_setting("YANDEX_DISK_CLIENT_ID")
-        disk_secret = _secret_setting("YANDEX_DISK_CLIENT_SECRET")
-        return (disk_id, disk_secret) if (disk_id and disk_secret) else ("", "")
+        # Sign-in needs its own registered callback and may not borrow Disk consent.
+        return (auth_id, auth_secret) if (auth_id and auth_secret) else ("", "")
     return "", ""
 
 
@@ -256,6 +269,8 @@ def start_social_auth(
     browser_session_id: str,
     next_target: str | None = None,
     mode: str = "login",
+    link_user_id: int | None = None,
+    link_nonce: str | None = None,
     store: SocialAuthStateStore = social_auth_state_store,
 ) -> str:
     spec = SOCIAL_AUTH_SPECS.get(provider_id)
@@ -271,6 +286,9 @@ def start_social_auth(
         redirect_uri=redirect_uri,
         next_target=next_target,
         mode=mode,
+        client_id=cid,
+        link_user_id=link_user_id,
+        link_nonce=link_nonce,
     )
     params = {
         "response_type": "code",
@@ -320,7 +338,7 @@ async def exchange_social_identity(
 
     cid, csec = _auth_client_credentials(provider_id)
     redirect_uri = _auth_redirect_uri(spec.callback_path)
-    if not cid or not csec or redirect_uri is None or pending.redirect_uri != redirect_uri:
+    if not cid or not csec or redirect_uri is None or pending.redirect_uri != redirect_uri or pending.client_id != cid:
         raise SocialAuthError("invalid_state")
 
     try:
@@ -374,25 +392,70 @@ async def exchange_social_identity(
         raise SocialAuthError("userinfo_failed")
 
     if provider_id == "google":
-        if profile.get("email_verified") is not True:
-            raise SocialAuthError("email_not_verified")
-        email = str(profile.get("email") or "").strip().lower()
-        display_name = str(profile.get("name") or profile.get("given_name") or email.split("@", 1)[0]).strip()[:80]
-        preferred = str(profile.get("given_name") or email.split("@", 1)[0]).strip()
+        subject = profile.get("sub")
+        email = profile.get("email") if profile.get("email_verified") is True else None
+        preferred = profile.get("given_name")
+        display_name = profile.get("name") or preferred
     else:
-        email = str(profile.get("default_email") or "").strip().lower()
-        display_name = str(profile.get("real_name") or profile.get("display_name") or email.split("@", 1)[0]).strip()[:80]
-        preferred = str(profile.get("login") or email.split("@", 1)[0]).strip()
+        # The user ID is stable across apps; psuid is client-specific.
+        if profile.get("client_id") != cid:
+            raise SocialAuthError("invalid_provider_identity")
+        subject = profile.get("id")
+        email = profile.get("default_email")
+        preferred = profile.get("login")
+        display_name = profile.get("real_name") or profile.get("display_name")
 
-    if not email or "@" not in email or len(email) > 100 or any(ord(ch) < 32 for ch in email):
-        raise SocialAuthError("email_unavailable")
+    if (
+        not isinstance(subject, str)
+        or not 1 <= len(subject) <= 255
+        or any(not 33 <= ord(ch) <= 126 for ch in subject)
+        or (provider_id == "yandex" and not subject.isdecimal())
+    ):
+        raise SocialAuthError("invalid_provider_identity")
 
+    email = email.strip().lower() if isinstance(email, str) else None
+    if email:
+        from email_validator import EmailNotValidError, validate_email
+
+        try:
+            email = validate_email(email, check_deliverability=False).normalized.lower()
+        except EmailNotValidError:
+            email = None
+        if email and len(email) > 100:
+            email = None
+    if pending.mode == "register" and not email:
+        raise SocialAuthError("email_not_verified" if provider_id == "google" else "email_unavailable")
+    name = preferred.strip() if isinstance(preferred, str) else ""
+    display = display_name.strip()[:80] if isinstance(display_name, str) else ""
     return (
         SocialAuthIdentity(
             provider_id=provider_id,
+            subject=subject,
             email=email,
-            preferred_username=sanitize_username_base(preferred, email),
-            display_name=display_name or email,
+            preferred_username=sanitize_username_base(name, email or "user@invalid"),
+            display_name=display or name or email or "Workspace",
         ),
         pending,
     )
+
+
+async def social_signin_profiles(user_id: int) -> list[dict[str, Any]]:
+    """Project only the caller's linked provider slots and public configuration flags."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import SocialAuthBinding
+
+    if type(user_id) is not int or user_id <= 0:
+        return []
+    async with async_session_maker() as session:
+        linked = set(
+            (
+                await session.scalars(select(SocialAuthBinding.provider_id).where(SocialAuthBinding.user_id == user_id))
+            ).all()
+        )
+    return [
+        {"id": provider, "label": label, "linked": provider in linked, "configured": configured}
+        for provider, label in (("google", "Google"), ("yandex", "Яндекс ID"))
+        if (configured := social_auth_configured(provider)) or provider in linked
+    ]

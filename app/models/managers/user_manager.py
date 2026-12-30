@@ -28,6 +28,13 @@ class UserManager(BaseManager):
     async def get_by_email(self, email: str) -> Optional["User"]:
         return await self.get(email=email)
 
+    async def email_exists_ci(self, email: str) -> bool:
+        from sqlalchemy import func
+
+        from app.models.identity.user import User
+
+        return await self.filter(func.lower(User.email) == func.lower(email)).exists()
+
     async def get_by_username_or_email(self, username_or_email: str) -> Optional["User"]:
         """Get user by a username or email (case-insensitive).
 

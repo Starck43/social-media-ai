@@ -3,6 +3,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
@@ -11,6 +12,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 from starlette.requests import Request
 
+from app.admin.csrf import CSRFTokenManager
 from app.api.v1.endpoints import social
 from app.integrations.oauth.source_return import remember_vk_reconnect
 from app.web import auth
@@ -39,14 +41,28 @@ async def test_expired_session_never_redirects_fragments(header):
 async def test_login_returns_to_page_only(monkeypatch):
     monkeypatch.setattr(auth, "render", lambda request, template, **kwargs: kwargs["next"])
     for target in ("/sources", "/web/tasks", "/web/sources/7/dialog", "//outside.invalid", "/sources/../logout"):
-        request = Request({"type": "http", "query_string": ("next=" + target).encode()})
+        request = Request(
+            {
+                "type": "http",
+                "query_string": ("next=" + target).encode(),
+                "session": {},
+                "app": NS(state=NS(csrf_manager=CSRFTokenManager("synthetic-only"))),
+            }
+        )
         assert await auth.login_page(request) == (target if target in ("/sources", "/web/tasks") else None)
 
 
 @pytest.mark.parametrize("target", ["/web/", "/app/sources/7/dialog", "/app%23fragment", "/app%3Fnext=bad", "/apple"])
 async def test_login_target_boundaries(monkeypatch, target):
     monkeypatch.setattr(auth, "render", lambda request, template, **kwargs: kwargs["next"])
-    request = Request({"type": "http", "query_string": ("next=" + target).encode()})
+    request = Request(
+        {
+            "type": "http",
+            "query_string": ("next=" + target).encode(),
+            "session": {},
+            "app": NS(state=NS(csrf_manager=CSRFTokenManager("synthetic-only"))),
+        }
+    )
     assert await auth.login_page(request) == ("/web/" if target == "/web/" else None)
 
 

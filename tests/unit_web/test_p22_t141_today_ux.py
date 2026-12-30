@@ -1242,7 +1242,7 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
     from starlette.routing import Route
     from starlette.staticfiles import StaticFiles
 
-    from app.admin.csrf import CSRFTokenManager
+    from app.admin.csrf import CSRFTokenManager, issue_token
     from app.main import create_application
     from app.web import auth as auth_mod
     from app.web.deps import render
@@ -1317,6 +1317,9 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
             }
         )
 
+    async def bound_login_csrf(request):
+        return JSONResponse({"csrf": issue_token(request)})
+
     async def rendered_home(request):
         return render(request, "web/login.html", next="")
 
@@ -1346,6 +1349,7 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
             Route("/web/", rendered_home, methods=["GET"]),
             Route("/workspaces/select", select_workspace_route, methods=["POST"]),
             Route("/web/logout", logout_route, methods=["POST"]),
+            Route("/web/login", bound_login_csrf, methods=["GET"]),
             Route("/web/login", login_route, methods=["POST"]),
         ]
     )
@@ -1389,9 +1393,10 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
         assert anon.status_code == 302 and anon.headers["cache-control"] == "private, no-store"
 
         # Expired CSRF login is refused with uncacheable rendered HTML and leaves the session signed out.
+        expired_login_csrf = (await client.get("/web/login")).json()["csrf"]
         mini.state.csrf_manager.expire_seconds = -1
         expired_login = await client.post(
-            "/web/login", data={"username": "starck", "password": "pw", "_csrf": csrf_tok, "next": "/web/"}
+            "/web/login", data={"username": "starck", "password": "pw", "_csrf": expired_login_csrf, "next": "/web/"}
         )
         assert expired_login.status_code == 403
         assert expired_login.headers["cache-control"] == "private, no-store"
@@ -1400,7 +1405,7 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
         mini.state.csrf_manager.expire_seconds = 60 * 60 * 24
 
         # Fresh login with the retained cookie restores workspace 202 ("work"), never 101 ("test"), no reselect.
-        csrf_login = mini.state.csrf_manager.generate_token()
+        csrf_login = (await client.get("/web/login")).json()["csrf"]
         logged_in = await client.post(
             "/web/login",
             data={"username": "starck", "password": "pw", "_csrf": csrf_login, "next": "/web/"},
@@ -1443,8 +1448,9 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
         # Account isolation: a second account keeps its remembered workspace in the shared cookie.
         second_csrf = mini.state.csrf_manager.generate_token()
         assert (await client.post("/web/logout", data={"_csrf": second_csrf})).status_code == 302
+        second_login_csrf = (await client.get("/web/login")).json()["csrf"]
         second_login = await client.post(
-            "/web/login", data={"username": "other", "password": "pw", "_csrf": second_csrf, "next": "/"}
+            "/web/login", data={"username": "other", "password": "pw", "_csrf": second_login_csrf, "next": "/"}
         )
         assert second_login.status_code == 302
         assert (await client.get("/login")).json()["ws"] == 303

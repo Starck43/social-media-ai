@@ -8,6 +8,9 @@ import ast
 import asyncio
 import base64
 import hashlib
+import io
+import socket
+import struct
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,20 +18,21 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
+from PIL import Image
 
 from app.services.account import avatar as avatar_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 
-REAL_PNG_1X1 = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
-    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
-)
-REAL_JPEG_MIN = (
-    b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
-    b"\xff\xdb\x00C\x00" + bytes([16] * 64) + b"\xff\xd9"
-)
+
+def _raster(fmt: str, size=(16, 16)) -> bytes:
+    data = io.BytesIO()
+    Image.new("RGB", size, "#579496").save(data, format=fmt)
+    return data.getvalue()
+
+
+REAL_PNG_1X1 = _raster("PNG", (1, 1))
+REAL_JPEG_MIN = _raster("JPEG")
 REAL_SVG_LOGO = (
     b"<!-- Exported from Figma -->\n"
     b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -47,11 +51,11 @@ REAL_SVG_LOGO = (
     [
         (REAL_PNG_1X1, "image/png"),
         (REAL_JPEG_MIN, "image/jpeg"),
-        (b"GIF89a\x01\x00\x01\x00", "image/gif"),
-        (b"RIFF\x18\x00\x00\x00WEBPVP8 ", "image/webp"),
-        (b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00", "image/avif"),
-        (b"BM\x36\x00\x00\x00", "image/bmp"),
-        (b"\x00\x00\x01\x00\x01\x00", "image/x-icon"),
+        (_raster("GIF"), "image/gif"),
+        (_raster("WEBP"), "image/webp"),
+        (_raster("AVIF"), "image/avif"),
+        (_raster("BMP"), "image/bmp"),
+        (_raster("ICO"), "image/x-icon"),
     ],
 )
 def test_validate_avatar_accepts_supported_raster_formats(payload: bytes, expected_mime: str):
@@ -59,6 +63,41 @@ def test_validate_avatar_accepts_supported_raster_formats(payload: bytes, expect
     assert result.content_type == expected_mime
     assert result.data == payload
     assert len(result.etag) == 16
+
+
+def test_ico_checks_each_embedded_variant(monkeypatch):
+    data = io.BytesIO()
+    Image.new("RGBA", (64, 64), "#579496").save(data, "ICO", sizes=[(16, 16), (32, 32), (64, 64)])
+    # An ordinary ICO can also have multiple directory entries for the same size.
+    second = io.BytesIO()
+    Image.new("RGBA", (16, 16), "#834791").save(second, "ICO", sizes=[(16, 16)])
+    entries, frames = [], []
+    for icon in (data.getvalue(), second.getvalue()):
+        for idx in range(struct.unpack_from("<H", icon, 4)[0]):
+            meta = struct.unpack_from("<BBBBHHII", icon, 6 + 16 * idx)
+            entries.append(meta[:6])
+            frames.append(icon[meta[7] : meta[7] + meta[6]])
+    start = 6 + 16 * len(frames)
+    directory = bytearray(struct.pack("<HHH", 0, 1, len(frames)))
+    for meta, frame in zip(entries, frames):
+        directory.extend(struct.pack("<BBBBHHII", *meta, len(frame), start))
+        start += len(frame)
+    payload = bytes(directory) + b"".join(frames)
+    real_open = avatar_mod.Image.open
+    decoded = []
+
+    def recording_open(*args, **kwargs):
+        image = real_open(*args, **kwargs)
+        decoded.append(image.size)
+        return image
+
+    monkeypatch.setattr(avatar_mod.Image, "open", recording_open)
+    result = avatar_mod.validate_and_sanitize_avatar(payload)
+    assert result.content_type == "image/x-icon"
+    assert result.data == payload
+    assert sorted(decoded) == [(16, 16), (16, 16), (32, 32), (64, 64)]
+    with pytest.raises(avatar_mod.AvatarValidationError, match="invalid_image"):
+        avatar_mod.validate_and_sanitize_avatar(payload[:-16])
 
 
 def test_validate_avatar_enforces_exact_512kib_boundary():
@@ -82,6 +121,9 @@ def test_validate_avatar_enforces_exact_512kib_boundary():
         (b"A" * (avatar_mod.MAX_AVATAR_BYTES + 1), "file_too_large"),
         (b"<html><body><script>alert(1)</script></body></html>", "unsupported_format"),
         (b"plain text file", "unsupported_format"),
+        (REAL_PNG_1X1[:8], "invalid_image"),
+        (REAL_JPEG_MIN[:20], "invalid_image"),
+        (_raster("PNG", (2049, 1)), "image_too_large"),
     ],
 )
 def test_validate_avatar_rejects_invalid_or_oversized_files(payload: bytes, expected_code: str):
@@ -116,10 +158,21 @@ def test_sanitize_svg_strips_xss_vectors_and_external_refs():
     )
     result = avatar_mod.validate_and_sanitize_avatar(raw)
     text = result.data.decode("utf-8")
-    for forbidden in ("<script", "onload", "onclick", "foreignobject", "iframe", "javascript:", "evil.example", "<style", "\\"):
+    for forbidden in (
+        "<script",
+        "onload",
+        "onclick",
+        "foreignobject",
+        "iframe",
+        "javascript:",
+        "evil.example",
+        "<style",
+        "\\",
+    ):
         assert forbidden not in text.lower()
     assert 'href="#safeIcon"' in text
-    assert "fill:#0ea5e9;opacity:0.9" in text
+    assert 'fill="#0ea5e9"' in text and 'opacity="0.9"' in text
+    assert "style=" not in text
 
 
 @pytest.mark.parametrize(
@@ -152,72 +205,64 @@ def test_avatar_response_headers_enforce_nosniff_and_svg_sandbox():
 
     png_headers = avatar_mod.avatar_response_headers("image/png", "1111222233334444")
     assert png_headers["X-Content-Type-Options"] == "nosniff"
-    assert png_headers["Content-Security-Policy"] == "default-src 'none'"
+    assert png_headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert png_headers["Cache-Control"] == "private, no-store"
+    assert png_headers["Vary"] == "Cookie"
 
 
 def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
     from jinja2 import Environment, FileSystemLoader, select_autoescape
+    from starlette.middleware.sessions import SessionMiddleware
 
+    from app.admin.csrf import CSRFTokenManager, issue_token
     from app.web import settings as web_settings
 
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="synthetic-portrait-session")
+    manager = CSRFTokenManager("synthetic-only-portrait-tests")
+    app.state.csrf_manager = manager
+    csrf = manager.generate_token()
+    app.include_router(web_settings.router, prefix="/web")
     stored = {"avatar_data": None, "avatar_content_type": None, "avatar_etag": None}
+    actor = 42
 
-    class _FakeUpload:
-        def __init__(self, payload: bytes):
-            self._payload = payload
-            self.closed = False
+    async def csrf_route(request):
+        return {"csrf": issue_token(request)}
 
-        async def read(self, n: int = -1) -> bytes:
-            return self._payload[:n] if n >= 0 else self._payload
+    csrf_route.__annotations__["request"] = Request
+    app.get("/test/csrf")(csrf_route)
 
-        async def close(self) -> None:
-            self.closed = True
+    @app.middleware("http")
+    async def actor_scope(request, call_next):
+        request.state.web_user = NS(id=actor, username="alex", is_active=True, **stored) if actor else None
+        return await call_next(request)
 
-    class _FakeSession:
+    class Session:
         @asynccontextmanager
         async def begin(self):
             yield
 
         async def execute(self, stmt):
             params = stmt.compile().params
-            stored["avatar_data"] = params["avatar_data"]
-            stored["avatar_content_type"] = params["avatar_content_type"]
-            stored["avatar_etag"] = params["avatar_etag"]
+            assert actor in params.values()
+            for name in stored:
+                stored[name] = params[name]
 
     @asynccontextmanager
-    async def _fake_session_maker():
-        yield _FakeSession()
+    async def session_maker():
+        yield Session()
 
-    monkeypatch.setattr("app.core.database.async_session_maker", _fake_session_maker)
-
-    def _make_request(*, form_data=None, headers=None):
-        user = NS(
-            id=42,
-            username="alex",
-            is_active=True,
-            avatar_data=stored["avatar_data"],
-            avatar_content_type=stored["avatar_content_type"],
-            avatar_etag=stored["avatar_etag"],
-        )
-        req = NS(
-            state=NS(web_user=user),
-            session={"_csrf": "csrf-tok", "_flashes": []},
-            headers=headers or {},
-        )
-
-        async def _form():
-            return form_data or {}
-
-        req.form = _form
-        return req
-
+    monkeypatch.setattr("app.core.database.async_session_maker", session_maker)
     env = Environment(
-        loader=FileSystemLoader(str(ROOT / "app/web/templates")),
-        autoescape=select_autoescape(["html", "xml"]),
+        loader=FileSystemLoader(str(ROOT / "app/web/templates")), autoescape=select_autoescape(["html", "xml"])
     )
-    env.globals["icon"] = lambda name, cls="": ""
-    env.globals["url_for"] = lambda name, path="": f"/static/{path}"
-    env.globals["static_v"] = lambda path="": f"/static/{path}"
+    env.globals.update(
+        icon=lambda name, cls="": "",
+        url_for=lambda name, path="": f"/static/{path}",
+        static_v=lambda path="": f"/static/{path}",
+    )
     shell_tpl = env.get_template("web/_shell_nav.html")
     base_ctx = dict(
         menu_id="desktop",
@@ -225,74 +270,65 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
         section="",
         workspaces=[],
         tenant=None,
-        csrf="csrf-tok",
+        csrf=csrf,
         perms=NS(can_open_chat=False, is_platform_admin=False),
     )
+    url = "/web/settings/account/avatar"
 
-    async def _run():
-        # 1. Existing user without avatar -> 404 on endpoint, initials in sidebar
-        r_missing = await web_settings.account_avatar_get(_make_request())
-        assert r_missing.status_code == 404
-        html_initial = shell_tpl.render(user=NS(username="alex", avatar_etag=stored["avatar_etag"], has_admin_access=lambda: False), **base_ctx)
-        assert "AL" in html_initial
-        assert "/web/settings/account/avatar" not in html_initial
-
-        # 2. Upload real PNG -> stored, served with nosniff + ETag, displayed in sidebar
-        up_png = _FakeUpload(REAL_PNG_1X1)
-        r_up1 = await web_settings.account_avatar_upload(
-            _make_request(form_data={"_csrf": "csrf-tok", "avatar": up_png})
+    def shell():
+        return shell_tpl.render(
+            user=NS(username="alex", avatar_etag=stored["avatar_etag"], has_admin_access=lambda: False), **base_ctx
         )
-        assert r_up1.status_code == 303
-        assert up_png.closed is True
-        etag_png = stored["avatar_etag"]
-        assert stored["avatar_content_type"] == "image/png" and etag_png
 
-        r_get1 = await web_settings.account_avatar_get(_make_request())
-        assert r_get1.status_code == 200
-        assert r_get1.body == REAL_PNG_1X1
-        assert r_get1.headers["x-content-type-options"] == "nosniff"
-        assert r_get1.headers["etag"] == f'"{etag_png}"'
+    with TestClient(app, base_url="http://localhost") as client:
+        csrf = client.get("/test/csrf").json()["csrf"]
+        with TestClient(app, base_url="http://localhost") as neighbor:
+            foreign_csrf = neighbor.get("/test/csrf").json()["csrf"]
+        assert client.get(url).status_code == 404
+        assert "AL" in shell() and url not in shell()
 
-        # Conditional GET returns 304 Not Modified
-        r_304 = await web_settings.account_avatar_get(_make_request(headers={"if-none-match": f'"{etag_png}"'}))
-        assert r_304.status_code == 304
+        def upload(payload, token=csrf):
+            return client.post(
+                url,
+                data={"_csrf": token},
+                files={"avatar": ("portrait", payload, "application/octet-stream")},
+                follow_redirects=False,
+            )
 
-        html_png = shell_tpl.render(user=NS(username="alex", avatar_etag=etag_png, has_admin_access=lambda: False), **base_ctx)
-        assert f'/web/settings/account/avatar?v={etag_png}' in html_png
+        assert upload(REAL_PNG_1X1, foreign_csrf).status_code == 403
+        assert upload(REAL_PNG_1X1, manager.generate_token()).status_code == 403
+        assert upload(REAL_PNG_1X1, "wrong").status_code == 403
+        assert stored["avatar_etag"] is None
+        assert upload(REAL_PNG_1X1).status_code == 303
+        first = stored["avatar_etag"]
+        assert stored["avatar_content_type"] == "image/png" and first
+        result = client.get(url)
+        assert result.content == REAL_PNG_1X1
+        assert result.headers["x-content-type-options"] == "nosniff"
+        assert result.headers["cache-control"] == "private, no-store"
+        assert client.get(url, headers={"if-none-match": result.headers["etag"]}).status_code == 304
+        assert f"{url}?v={first}" in shell()
 
-        # 3. Replace with SVG -> ETag changes (cache refresh) & SVG served with sandbox CSP
-        up_svg = _FakeUpload(REAL_SVG_LOGO)
-        r_up2 = await web_settings.account_avatar_upload(
-            _make_request(form_data={"_csrf": "csrf-tok", "avatar": up_svg})
+        assert upload(REAL_SVG_LOGO).status_code == 303
+        second = stored["avatar_etag"]
+        assert second != first and stored["avatar_content_type"] == "image/svg+xml"
+        assert client.get(url).headers["content-security-policy"] == "default-src 'none'; sandbox"
+        assert f"{url}?v={second}" in shell()
+        assert upload(REAL_PNG_1X1[:8]).headers["location"].endswith("#account-avatar-error")
+        assert (
+            upload(b" " * (avatar_mod.MAX_AVATAR_BYTES + 20_000)).headers["location"].endswith("#account-avatar-error")
         )
-        assert r_up2.status_code == 303
-        etag_svg = stored["avatar_etag"]
-        assert etag_svg != etag_png
-        assert stored["avatar_content_type"] == "image/svg+xml"
+        assert stored["avatar_etag"] == second
 
-        r_get2 = await web_settings.account_avatar_get(_make_request())
-        assert r_get2.status_code == 200
-        assert "sandbox" in r_get2.headers["content-security-policy"]
-        html_svg = shell_tpl.render(user=NS(username="alex", avatar_etag=etag_svg, has_admin_access=lambda: False), **base_ctx)
-        assert f'/web/settings/account/avatar?v={etag_svg}' in html_svg
-
-        # 4. Unsafe SVG rejected without overwriting existing avatar
-        up_bad = _FakeUpload(b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>')
-        r_bad = await web_settings.account_avatar_upload(
-            _make_request(form_data={"_csrf": "csrf-tok", "avatar": up_bad})
-        )
-        assert r_bad.status_code == 303
-        assert stored["avatar_etag"] == etag_svg
-
-        # 5. Reset back to initials
-        r_del = await web_settings.account_avatar_delete(_make_request(), token="csrf-tok")
-        assert r_del.status_code == 303
+        actor = None
+        assert client.get(url).status_code == 403
+        assert upload(REAL_PNG_1X1).status_code == 403
+        actor = 42
+        assert client.post(url + "/delete", data={"_csrf": foreign_csrf}, follow_redirects=False).status_code == 403
+        assert stored["avatar_etag"] == second
+        assert client.post(url + "/delete", data={"_csrf": csrf}, follow_redirects=False).status_code == 303
         assert stored["avatar_data"] is None and stored["avatar_etag"] is None
-        html_reset = shell_tpl.render(user=NS(username="alex", avatar_etag=stored["avatar_etag"], has_admin_access=lambda: False), **base_ctx)
-        assert "AL" in html_reset
-        assert "/web/settings/account/avatar" not in html_reset
-
-    asyncio.run(_run())
+        assert "AL" in shell() and url not in shell()
 
 
 # ------------------------------------------------------------ social auth ----
@@ -311,8 +347,8 @@ def test_social_auth_credential_pair_selection_and_minimal_yandex_scope(monkeypa
     monkeypatch.setattr(social_login.settings, "YANDEX_DISK_CLIENT_ID", "disk-id")
     monkeypatch.setattr(social_login.settings, "YANDEX_DISK_CLIENT_SECRET", "disk-secret")
 
-    # Both YANDEX_AUTH_* blank -> falls back to Disk pair
-    assert social_login.yandex_auth_configured() is True
+    # A Disk registration does not configure sign-in.
+    assert social_login.yandex_auth_configured() is False
     assert social_login.google_auth_configured() is False
 
     # Partial YANDEX_AUTH_CLIENT_ID without secret -> MUST NOT mix with Disk secret!
@@ -409,13 +445,13 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
     monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "g-client")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "g-secret")
-    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_ID", "")
-    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_SECRET", "")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_ID", "y-auth-client")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_SECRET", "y-auth-secret")
     monkeypatch.setattr(social_login.settings, "YANDEX_DISK_CLIENT_ID", "y-disk-client")
     monkeypatch.setattr(social_login.settings, "YANDEX_DISK_CLIENT_SECRET", "y-disk-secret")
 
     store = social_login.SocialAuthStateStore()
-    resolver = lambda _host: ["93.184.216.34"]
+    resolver = lambda _host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
     async def _run():
         # 1. Google with email_verified=False must be rejected
@@ -423,7 +459,7 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
             provider_id="google",
             browser_session_id="sess-1",
             next_target="/web/settings",
-            mode="login",
+            mode="register",
             store=store,
         )
         assert "accounts.google.com" in auth_url
@@ -432,7 +468,9 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
         def _google_unverified(request: httpx.Request) -> httpx.Response:
             if request.url.host == "oauth2.googleapis.com":
                 return httpx.Response(200, json={"access_token": "tok-google"})
-            return httpx.Response(200, json={"email": "u@gmail.com", "email_verified": False, "name": "Unverified"})
+            return httpx.Response(
+                200, json={"sub": "google-sub-1", "email": "u@gmail.com", "email_verified": False, "name": "Unverified"}
+            )
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_google_unverified)) as client:
             with pytest.raises(social_login.SocialAuthError) as exc:
@@ -461,7 +499,10 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
         def _google_verified(request: httpx.Request) -> httpx.Response:
             if request.url.host == "oauth2.googleapis.com":
                 return httpx.Response(200, json={"access_token": "tok-google-2"})
-            return httpx.Response(200, json={"email": "User@Gmail.com", "email_verified": True, "given_name": "Alex"})
+            return httpx.Response(
+                200,
+                json={"sub": "google-sub-2", "email": "User@Gmail.com", "email_verified": True, "given_name": "Alex"},
+            )
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_google_verified)) as client:
             identity, pending = await social_login.exchange_social_identity(
@@ -474,6 +515,7 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
                 http_client=client,
                 resolver=resolver,
             )
+            assert identity.subject == "google-sub-2"
             assert identity.email == "user@gmail.com"
             assert identity.preferred_username == "alex"
             assert pending.next_target == "/web/settings"
@@ -494,7 +536,10 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
             if request.url.host == "oauth.yandex.ru":
                 return httpx.Response(200, json={"access_token": "tok-ya"})
             assert request.headers.get("Authorization") == "OAuth tok-ya"
-            return httpx.Response(200, json={"default_email": "ivan@yandex.ru", "login": "ivan"})
+            return httpx.Response(
+                200,
+                json={"id": "101", "client_id": "y-auth-client", "default_email": "ivan@yandex.ru", "login": "ivan"},
+            )
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_yandex_ok)) as client:
             identity, pending = await social_login.exchange_social_identity(
@@ -507,6 +552,7 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
                 http_client=client,
                 resolver=resolver,
             )
+            assert identity.subject == "101"
             assert identity.email == "ivan@yandex.ru"
             assert identity.preferred_username == "ivan"
             assert pending.mode == "register"
@@ -515,7 +561,7 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
         y_url2 = social_login.start_social_auth(
             provider_id="yandex",
             browser_session_id="sess-2",
-            mode="login",
+            mode="register",
             store=store,
         )
         y_state2 = y_url2.split("state=")[1].split("&")[0]
@@ -523,7 +569,7 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
         def _yandex_no_email(request: httpx.Request) -> httpx.Response:
             if request.url.host == "oauth.yandex.ru":
                 return httpx.Response(200, json={"access_token": "tok-ya-2"})
-            return httpx.Response(200, json={"login": "phone_only_user"})
+            return httpx.Response(200, json={"id": "102", "client_id": "y-auth-client", "login": "phone_only_user"})
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_yandex_no_email)) as client:
             with pytest.raises(social_login.SocialAuthError) as exc:
@@ -543,115 +589,218 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
 
 
 def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypatch):
-    from app.services.auth.social_login import SocialAuthIdentity, SocialAuthPendingState
+    """Actual HTTP start and callback; only provider and persistence boundaries are doubled."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from fastapi import FastAPI, Request
+    from fastapi.responses import HTMLResponse
+    from fastapi.testclient import TestClient
+    from starlette.middleware.sessions import SessionMiddleware
+
+    from app.admin.csrf import CSRFTokenManager, issue_token
+    from app.services.auth import social_login
     from app.web import auth as web_auth
 
-    class _QueryParams:
-        def getlist(self, _k: str):
-            return ["v"]
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="synthetic-only-session")
+    app.state.csrf_manager = CSRFTokenManager("synthetic-only-oauth-tests")
+    app.include_router(web_auth.router, prefix="/web")
+    active = NS(id=9, is_active=True)
+    actor = None
+    rows = []
+    sql = []
+    inserted = []
+    workspaces = []
+    subject = "provider-subject"
+    identity = social_login.SocialAuthIdentity("google", subject, "alice@example.com", "alice", "Alice")
+    store = social_login.social_auth_state_store
 
-    def _make_req(session: dict | None = None):
-        return NS(
-            session=session if session is not None else {"_auth_oauth_browser": "browser-token-123456789012345678901234"},
-            query_params=_QueryParams(),
-            state=NS(web_user=None),
-            url=NS(scheme="http"),
+    @app.middleware("http")
+    async def actor_scope(request, call_next):
+        request.state.web_user = actor
+        return await call_next(request)
+
+    async def get_session_route(request):
+        return {
+            "signed_in": request.session.get("token"),
+            "recent": bool(web_auth.recent_auth_nonce(request)),
+            "csrf": issue_token(request),
+        }
+
+    get_session_route.__annotations__["request"] = Request
+    app.get("/test/session")(get_session_route)
+
+    class Session:
+        async def scalar(self, stmt):
+            sql.append(str(stmt))
+            return rows.pop(0)
+
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        def add(self, binding):
+            inserted.append((binding.user_id, binding.provider_id, binding.provider_subject))
+
+        async def flush(self):
+            pass
+
+    @asynccontextmanager
+    async def session_maker():
+        yield Session()
+
+    async def exchange(**kwargs):
+        pending = store.consume(
+            kwargs["state"], provider_id=kwargs["provider_id"], browser_session_id=kwargs["browser_session_id"]
+        )
+        return identity, pending
+
+    async def create_user(**kwargs):
+        assert kwargs["email"] == identity.email
+        return NS(id=55, username=kwargs["username"], is_active=True)
+
+    async def create_workspace(user, name, *, session=None):
+        workspaces.append((user.id, name))
+        return 301
+
+    monkeypatch.setattr("app.core.database.async_session_maker", session_maker)
+    monkeypatch.setattr(social_login, "exchange_social_identity", exchange)
+    monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
+    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "synthetic-secret")
+    monkeypatch.setattr(web_auth, "create_tokens_pair", lambda subject: {"access_token": f"jwt-{subject}"})
+    monkeypatch.setattr(web_auth.Role.objects, "get", AsyncMock(return_value=NS(id=2)))
+    monkeypatch.setattr(web_auth, "_unique_username", AsyncMock(return_value="alice"))
+    monkeypatch.setattr(web_auth.User.objects, "create_user", create_user)
+    monkeypatch.setattr(web_auth, "_create_workspace", create_workspace)
+    monkeypatch.setattr(web_auth, "remember_workspace", lambda req, resp, uid, tid: resp)
+    monkeypatch.setattr(web_auth, "guard_login", AsyncMock())
+    monkeypatch.setattr(web_auth, "authenticate", AsyncMock(return_value=active))
+    monkeypatch.setattr(web_auth, "clear_login_failures", AsyncMock())
+    monkeypatch.setattr(
+        web_auth, "render", lambda *args, **kwargs: HTMLResponse("", status_code=kwargs.get("status_code", 200))
+    )
+
+    def token(client):
+        return client.get("/test/session").json()["csrf"]
+
+    def start(client, mode):
+        response = client.post(
+            "/web/auth/oauth/google/start",
+            data={"_csrf": token(client), "mode": mode, "next": "/web/settings"},
+            follow_redirects=False,
+        )
+        return parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
+
+    def callback(client, state):
+        return client.get(
+            "/web/auth/oauth/google/callback", params={"state": state, "code": "synthetic-code"}, follow_redirects=False
         )
 
-    pending = SocialAuthPendingState(
-        state_token="st-1",
-        provider_id="google",
-        browser_session_id="browser-token-123456789012345678901234",
-        code_verifier="ver",
-        code_challenge="chal",
-        redirect_uri="http://localhost/web/auth/oauth/google/callback",
-        next_target="/web/settings",
-        mode="login",
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
-    )
-    identity = SocialAuthIdentity(
-        provider_id="google",
-        email="alice@example.com",
-        preferred_username="alice",
-        display_name="Alice",
-    )
+    with (
+        TestClient(app, base_url="http://localhost") as client,
+        TestClient(app, base_url="http://localhost") as neighbor,
+    ):
+        own_csrf = token(client)
+        foreign_csrf = token(neighbor)
+        assert own_csrf != foreign_csrf
+        for mode in ("login", "register"):
+            response = client.post(
+                "/web/auth/oauth/google/start", data={"_csrf": foreign_csrf, "mode": mode}, follow_redirects=False
+            )
+            assert response.headers["location"] == ("/web/login" if mode == "login" else "/web/register")
+        password = {"username": "alex", "password": "synthetic", "_csrf": foreign_csrf}
+        assert client.post("/web/login", data=password, follow_redirects=False).status_code == 403
+        assert (
+            client.post(
+                "/web/register", data={**password, "email": "a@example.com"}, follow_redirects=False
+            ).status_code
+            == 403
+        )
+        assert client.get("/test/session").json()["signed_in"] is None
 
-    monkeypatch.setattr(
-        "app.services.auth.social_login.exchange_social_identity",
-        AsyncMock(return_value=(identity, pending)),
-    )
-    monkeypatch.setattr(web_auth, "create_tokens_pair", lambda subject: {"access_token": f"jwt-{subject}"})
+    with TestClient(app, base_url="http://localhost") as client:
+        # Unknown identity, including an unbound local email: no account creation or session.
+        rows[:] = [None]
+        assert callback(client, start(client, "login")).status_code == 303
+        assert client.get("/test/session").json()["signed_in"] is None
+        assert "provider_subject" in sql[-1] and "lower(" not in sql[-1]
+        assert not inserted and not workspaces
 
-    async def _run():
-        # 1. Existing inactive user is rejected and never gets a session token
-        class _InactiveSession:
-            async def scalar(self, _stmt):
-                return NS(id=7, is_active=False)
+        rows[:] = [None, 42]
+        assert callback(client, start(client, "register")).headers["location"] == "/web/login"
+        assert client.get("/test/session").json()["signed_in"] is None
+        assert not inserted and not workspaces
 
-        @asynccontextmanager
-        async def _inactive_maker():
-            yield _InactiveSession()
+        rows[:] = [None, None]
+        state = start(client, "register")
+        assert callback(client, state).status_code == 303
+        assert client.get("/test/session").json()["signed_in"] == "jwt-55"
+        assert inserted == [(55, "google", subject)]
+        assert workspaces == [(55, "Alice")]
+        assert callback(client, state).status_code == 303
+        assert len(inserted) == len(workspaces) == 1
 
-        monkeypatch.setattr("app.core.database.async_session_maker", _inactive_maker)
-        req_inactive = _make_req()
-        resp_inactive = await web_auth.social_oauth_callback(req_inactive, "google", state="st-1", code="c1")
-        assert resp_inactive.status_code == 303
-        assert resp_inactive.headers["location"] == "/web/login"
-        assert "token" not in req_inactive.session
+    with TestClient(app, base_url="http://localhost") as client:
+        # Bound active account signs in only by subject (email can change).
+        rows[:] = [active]
+        assert callback(client, start(client, "login")).status_code == 303
+        assert client.get("/test/session").json()["signed_in"] == "jwt-9"
+        assert "provider_subject" in sql[-1] and "is_active" in sql[-1]
 
-        # 2. Existing active user with confirmed email signs in cleanly
-        class _ActiveSession:
-            async def scalar(self, _stmt):
-                return NS(id=9, is_active=True)
+    with TestClient(app, base_url="http://localhost") as client:
+        rows[:] = [NS(id=7, is_active=False)]
+        assert callback(client, start(client, "login")).status_code == 303
+        assert client.get("/test/session").json()["signed_in"] is None
 
-        @asynccontextmanager
-        async def _active_maker():
-            yield _ActiveSession()
-
-        monkeypatch.setattr("app.core.database.async_session_maker", _active_maker)
-        req_active = _make_req()
-        resp_active = await web_auth.social_oauth_callback(req_active, "google", state="st-1", code="c1")
-        assert resp_active.status_code == 303
-        assert resp_active.headers["location"] == "/web/settings"
-        assert req_active.session["token"] == "jwt-9"
-        assert "_auth_oauth_browser" not in req_active.session
-
-        # 3. First sign-in creates one user + one personal workspace
-        created_workspaces: list[tuple[int, str]] = []
-
-        class _NewUserSession:
-            async def scalar(self, _stmt):
-                return None
-
-            @asynccontextmanager
-            async def begin(self):
-                yield
-
-        @asynccontextmanager
-        async def _new_maker():
-            yield _NewUserSession()
-
-        async def _fake_create_user(**kwargs):
-            return NS(id=55, username=kwargs["username"], email=kwargs["email"], is_active=True)
-
-        async def _fake_create_workspace(user, name, *, session=None):
-            created_workspaces.append((user.id, name))
-            return 301
-
-        monkeypatch.setattr("app.core.database.async_session_maker", _new_maker)
-        monkeypatch.setattr(web_auth.Role.objects, "get", AsyncMock(return_value=NS(id=2)))
-        monkeypatch.setattr(web_auth, "_unique_username", AsyncMock(return_value="alice"))
-        monkeypatch.setattr(web_auth.User.objects, "create_user", _fake_create_user)
-        monkeypatch.setattr(web_auth, "_create_workspace", _fake_create_workspace)
-        monkeypatch.setattr(web_auth, "remember_workspace", lambda req, resp, uid, tid: resp)
-
-        req_new = _make_req()
-        resp_new = await web_auth.social_oauth_callback(req_new, "google", state="st-1", code="c1")
-        assert resp_new.status_code == 303
-        assert req_new.session["token"] == "jwt-55"
-        assert created_workspaces == [(55, "Alice")]
-
-    asyncio.run(_run())
+    with TestClient(app, base_url="http://localhost") as client:
+        # Personal link requires both recent sign-in and explicit CSRF-protected intent.
+        actor = active
+        before_login = token(client)
+        response = client.post(
+            "/web/auth/oauth/google/start", data={"_csrf": before_login, "mode": "link"}, follow_redirects=False
+        )
+        assert response.headers["location"].endswith("#account-security")
+        actor = None
+        response = client.post(
+            "/web/login",
+            data={"username": "alex", "password": "synthetic", "_csrf": before_login},
+            follow_redirects=False,
+        )
+        assert response.status_code == 302
+        actor = active
+        assert token(client) != before_login
+        with TestClient(app, base_url="http://localhost") as neighbor:
+            foreign = token(neighbor)
+        for invalid in (before_login, foreign, app.state.csrf_manager.generate_token()):
+            denied = client.post(
+                "/web/auth/oauth/google/start", data={"_csrf": invalid, "mode": "link"}, follow_redirects=False
+            )
+            assert denied.headers["location"].endswith("#account-security")
+        assert not any(row[0] == active.id for row in inserted)
+        rows[:] = [active, None]
+        state = start(client, "link")
+        assert callback(client, state).headers["location"].endswith("#account-security")
+        assert inserted[-1] == (9, "google", subject)
+        assert client.get("/test/session").json()["signed_in"] == "jwt-9"
+        assert callback(client, state).status_code == 303
+        assert inserted.count((9, "google", subject)) == 1
+        rows[:] = [active, NS(user_id=101)]
+        assert callback(client, start(client, "link")).status_code == 303
+        assert inserted.count((9, "google", subject)) == 1
+        # Switching actors between start and callback cannot attach a binding.
+        state = start(client, "link")
+        actor = NS(id=10, is_active=True)
+        assert callback(client, state).status_code == 303
+        assert inserted.count((9, "google", subject)) == 1
+        actor = active
+        state = start(client, "link")
+        logged_out = client.post("/web/logout", data={"_csrf": token(client)}, follow_redirects=False)
+        assert logged_out.status_code == 302
+        actor = None
+        assert callback(client, state).status_code == 303
+        assert client.get("/test/session").json()["signed_in"] is None
+        assert inserted.count((9, "google", subject)) == 1
 
 
 # ----------------------------------------- middleware & template contracts ----
@@ -715,7 +864,14 @@ def test_login_and_register_routes_and_templates_provider_matrix(monkeypatch, go
     rendered: list[tuple[str, dict]] = []
     monkeypatch.setattr(web_auth, "render", lambda req, tpl, **ctx: rendered.append((tpl, ctx)) or NS(status_code=200))
 
-    req = NS(state=NS(web_user=None), query_params={}, session={})
+    from app.admin.csrf import CSRFTokenManager
+
+    req = NS(
+        state=NS(web_user=None),
+        query_params={},
+        session={},
+        app=NS(state=NS(csrf_manager=CSRFTokenManager("synthetic"))),
+    )
     asyncio.run(web_auth.login_page(req))
     asyncio.run(web_auth.register_page(req))
     assert rendered[0][0] == "web/login.html"
@@ -763,6 +919,7 @@ def test_account_security_template_renders_portrait_upload_and_delete():
     acc_html = acc_tpl.render(
         user=NS(username="alex", email="alex@example.com", avatar_etag="abc123def4567890"),
         csrf="tok-csrf",
+        account_csrf="bound-account-csrf",
         can_change_password=True,
         can_delete_account=False,
         account_delete_blockers=[],
@@ -771,3 +928,4 @@ def test_account_security_template_renders_portrait_upload_and_delete():
     assert 'enctype="multipart/form-data"' in acc_html
     assert "image/svg+xml" in acc_html
     assert 'action="/web/settings/account/avatar/delete"' in acc_html
+    assert acc_html.count('value="bound-account-csrf"') == 2

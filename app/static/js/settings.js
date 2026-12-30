@@ -35,6 +35,54 @@
     event.target.querySelector('[name="current_password"]').removeAttribute("aria-describedby");
   });
 
+  const avatarDialog = document.getElementById("account-avatar-dialog");
+  if (avatarDialog) {
+    const file = avatarDialog.querySelector("#account-avatar-file");
+    const picker = avatarDialog.querySelector("[data-avatar-choose]");
+    const save = avatarDialog.querySelector('[form="account-avatar-upload"]');
+    const status = avatarDialog.querySelector("#account-avatar-status");
+    const error = avatarDialog.querySelector("#account-avatar-file-error");
+    const currentAvatar = avatarDialog.querySelector("[data-avatar-current]");
+    const pendingFile = avatarDialog.querySelector("[data-avatar-pending]");
+    const reset = avatarDialog.querySelector("[data-avatar-reset]");
+    if (reset && typeof window.uiConfirm === "function" && document.querySelector("#ui-confirm")?.showModal) {
+      reset.disabled = false;
+    }
+    const hint = status.textContent;
+    const limit = Number(file.dataset.maxBytes);
+    const refresh = () => {
+      const selected = file.files[0];
+      const message = !selected ? "" : !selected.size ? "Файл пуст. Выберите другой."
+        : selected.size > limit ? `Файл больше ${limit / 1024} КБ. Выберите другой.` : "";
+      if (message) file.value = "";
+      const ready = !!file.files.length;
+      status.textContent = ready ? file.files[0].name : hint;
+      error.textContent = message;
+      error.hidden = !message;
+      picker.setAttribute("aria-describedby", message ? error.id : status.id);
+      save.disabled = !ready;
+      // Never display unvalidated local bytes (including SVG). Only the stored
+      // portrait uses an image URL; a pending selection is identified by name.
+      currentAvatar.hidden = ready;
+      pendingFile.hidden = !ready;
+    };
+    picker.addEventListener("click", () => file.click());
+    file.addEventListener("change", refresh);
+    avatarDialog.addEventListener("close", () => {
+      if (avatarDialog.open) return;
+      file.value = "";
+      refresh();
+    });
+    if (avatarDialog.hasAttribute("data-avatar-retry") && location.hash === "#account-avatar-error") {
+      // Wait until the browser has finished restoring fragment navigation;
+      // otherwise it can take focus back from the reopened editor.
+      window.addEventListener("pageshow", () => {
+        history.replaceState(history.state, "", location.pathname + location.search);
+        document.querySelector('[data-dialog-open="account-avatar-dialog"]')?.click();
+      }, {once: true});
+    }
+  }
+
   if (menu) {
     const desktop = window.matchMedia("(min-width: 1024px)");
     const syncMenu = () => { menu.open = desktop.matches; };

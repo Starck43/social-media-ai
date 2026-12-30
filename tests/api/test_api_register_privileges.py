@@ -37,7 +37,7 @@ def stubs(monkeypatch):
     create_user = AsyncMock(return_value=created)
     role_get = AsyncMock(return_value=VIEWER)
     monkeypatch.setattr(auth.User.objects, "get_by_username_or_email", AsyncMock(return_value=None))
-    monkeypatch.setattr(auth.User.objects, "exists", AsyncMock(return_value=False))
+    monkeypatch.setattr(auth.User.objects, "email_exists_ci", AsyncMock(return_value=False))
     monkeypatch.setattr(auth.User.objects, "create_user", create_user)
     monkeypatch.setattr(auth.PlatformRole.objects, "get_by_codename", role_get)
     monkeypatch.setattr(auth, "create_tokens_pair", _tokens)
@@ -83,3 +83,22 @@ def test_register_http_body_cannot_grant_superuser(stubs):
     kwargs = stubs.create_user.await_args.kwargs
     assert kwargs["is_active"] is True
     assert kwargs["role_id"] == VIEWER.id
+
+
+async def test_registration_case_collision_refuses_without_insert(stubs, monkeypatch):
+    check = AsyncMock(return_value=True)
+    monkeypatch.setattr(auth.User.objects, "email_exists_ci", check)
+    with pytest.raises(auth.HTTPException) as error:
+        await auth.create_user(UserCreate(**{**PAYLOAD, "email": "Newcomer@example.com"}))
+    assert error.value.status_code == 400
+    stubs.create_user.assert_not_awaited()
+
+
+async def test_registration_concurrent_unique_conflict_is_safe(stubs):
+    from sqlalchemy.exc import IntegrityError
+
+    stubs.create_user.side_effect = IntegrityError("insert", {}, Exception("synthetic duplicate"))
+    with pytest.raises(auth.HTTPException) as error:
+        await auth.create_user(UserCreate(**PAYLOAD))
+    assert error.value.status_code == 400
+    assert "synthetic duplicate" not in error.value.detail

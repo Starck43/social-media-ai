@@ -37,6 +37,37 @@
 
   const avatarDialog = document.getElementById("account-avatar-dialog");
   if (avatarDialog) {
+    // Uppercasing two characters may produce four or more glyphs; even two
+    // CJK glyphs can be wider than ordinary Latin initials. Observe intrinsic
+    // text size as well as the tile, so loaded fonts, text zoom and reopening a
+    // previously hidden preview all refit without changing the initials.
+    const initials = [...document.querySelectorAll("[data-avatar-initials]")];
+    const fitInitials = () => {
+      for (const text of initials) {
+        const tile = text.parentElement;
+        const width = text.offsetWidth, height = text.offsetHeight;
+        if (!tile.clientWidth || !tile.clientHeight || !width || !height) continue;
+        // Transform preserves the measured layout size, preventing a resize
+        // feedback loop, and the parent's clip keeps overflow out of the page.
+        const scale = Math.min(1, tile.clientWidth * .9 / width,
+          tile.clientHeight * .85 / height);
+        text.style.setProperty("--avatar-initials-fit", scale);
+      }
+    };
+    if (initials.length) {
+      if (typeof ResizeObserver === "function") {
+        const observer = new ResizeObserver(fitInitials);
+        for (const text of initials) {
+          observer.observe(text);
+          observer.observe(text.parentElement);
+        }
+      } else {
+        window.addEventListener("resize", fitInitials);
+        avatarDialog.addEventListener("toggle", fitInitials);
+      }
+      document.fonts?.ready.then(fitInitials);
+      fitInitials();
+    }
     const file = avatarDialog.querySelector("#account-avatar-file");
     const picker = avatarDialog.querySelector("[data-avatar-choose]");
     const save = avatarDialog.querySelector('[form="account-avatar-upload"]');

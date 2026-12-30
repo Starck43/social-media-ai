@@ -170,6 +170,15 @@
   cursor: pointer;
 }
 .settings-avatar-trigger > .shell-avatar { width: 4.375rem; height: 4.375rem; font-size: 2.94rem; line-height: 1; }
+.settings-avatar-initial-box { overflow: hidden; }
+.settings-avatar-initial-box > [data-avatar-initials] {
+  flex: none;
+  width: max-content;
+  white-space: nowrap;
+  /* A modest fallback before JS; normal initials reach the approved size
+     once their actual rendered width can be measured. */
+  transform: scale(var(--avatar-initials-fit, .4));
+}
 .settings-avatar-mark {
   position: absolute;
   inset: 0;

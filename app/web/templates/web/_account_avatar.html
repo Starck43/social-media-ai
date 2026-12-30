@@ -1,11 +1,11 @@
 {% set portrait_etag = user.avatar_etag|default('') %}
 {% set limit = avatar_max_bytes|default(512 * 1024) %}
 {% macro portrait() -%}
-<span class="shell-avatar shell-avatar--lg{% if portrait_etag %} shell-avatar--img{% endif %}" aria-hidden="true">
+<span class="shell-avatar shell-avatar--lg{% if portrait_etag %} shell-avatar--img{% else %} settings-avatar-initial-box{% endif %}" aria-hidden="true">
     {%- if portrait_etag -%}
     <img class="shell-avatar-img" src="/web/settings/account/avatar?v={{ portrait_etag }}" alt="">
     {%- else -%}
-    {{ (user.display_name|default(user.username, true) or '?')[:2]|upper }}
+    <span data-avatar-initials>{{ (user.display_name|default(user.username, true) or '?')[:2]|upper }}</span>
     {%- endif -%}
 </span>
 {%- endmacro %}

@@ -19,10 +19,12 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 
 
 @pytest.fixture
-def account_server():
+def account_server(request):
     # A real loopback 303 exercises native multipart navigation without a
     # database or user account. Playwright routing alone skips redirect hops.
     ctx = context("account")
+    if name := getattr(request, "param", None):
+        ctx["user"].display_name = name
     ctx["account_csrf"] = "fixture-bound-account-csrf"
     env = environment()
     env.globals.update(static_v=lambda path: "/static/" + path, url_for=lambda name, path: "/static/" + path)
@@ -314,4 +316,80 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         expect(opener).to_be_visible()
         assert len(posts) == 4 and posts[-1][0] == AVATAR + "/delete"
         assert parse_qs(posts[-1][1].decode()) == {"_csrf": ["fixture-bound-account-csrf"]}
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    ("account_server", "initials"),
+    [("ßß-example", "SSSS"), ("李明明", "李明"), ("Sergey", "SE")],
+    indirect=["account_server"],
+)
+def test_avatar_initials_fit_rendered_width_after_resize_and_font_change(account_server, initials):
+    account_url, posts, previews = account_server
+
+    def intercept(route):
+        url = urlsplit(route.request.url)
+        if url.netloc != urlsplit(account_url).netloc:
+            return route.abort()
+        if url.path.startswith("/static/") and (asset := ROOT / "app" / url.path[1:]).is_file():
+            return route.fulfill(path=asset)
+        if route.request.is_navigation_request():
+            return route.continue_()
+        return route.fulfill(json={})
+
+    # Measure the actual rendered text rectangle rather than the font-size
+    # declaration or the fixed-size avatar box. The original markup falls
+    # back to its bare text node, so the same assertion exposes old clipping.
+    fit = """selector => {
+        const avatar = document.querySelector(selector);
+        if (!avatar) return false;
+        const tile = avatar.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(avatar.querySelector("[data-avatar-initials]") || avatar);
+        const glyph = text.getBoundingClientRect();
+        return tile.width > 0 && glyph.width >= tile.width * .68 &&
+            glyph.left >= tile.left + 1 && glyph.right <= tile.right - 1 &&
+            glyph.top >= tile.top && glyph.bottom <= tile.bottom &&
+            Math.abs((glyph.left + glyph.right) - (tile.left + tile.right)) <= 3;
+    }"""
+    tile = ".settings-avatar-trigger .shell-avatar"
+    preview = "#account-avatar-dialog [data-avatar-current] .shell-avatar"
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.set_default_timeout(3500)
+        page.route("**/*", intercept)
+        page.goto(account_url)
+        opener = page.get_by_role("button", name="Добавить аватар")
+        dialog = page.get_by_role("dialog", name="Аватар профиля")
+        expect(opener).to_have_text(initials)
+        for shell_avatar in page.locator(".shell-account-trigger .shell-avatar").all():
+            assert shell_avatar.text_content().strip() == initials
+        page.wait_for_function(fit, arg=tile)
+        assert avatar_mark_fits(opener)
+        opener.press("Enter")
+        expect(dialog.locator("[data-avatar-current]")).to_have_text(initials)
+        page.wait_for_function(fit, arg=preview)
+        # Switch font metrics after the first paint. The fitter must observe
+        # the changed intrinsic width even when the tile size is unchanged.
+        page.evaluate("""() => {
+            document.querySelectorAll("[data-avatar-initials]").forEach(el => {
+                el.style.fontFamily = "sans-serif";
+                el.style.letterSpacing = "12px";
+            });
+        }""")
+        page.wait_for_function(fit, arg=tile)
+        page.wait_for_function(fit, arg=preview)
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.wait_for_function(fit, arg=preview)
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        page.keyboard.press("Escape")
+        expect(opener).to_be_focused()
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_function(fit, arg=tile)
+        opener.click()
+        page.wait_for_function(fit, arg=preview)
+        expect(dialog.locator("[data-avatar-current]")).to_have_text(initials)
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        assert posts == [] and previews == []
         browser.close()

@@ -670,12 +670,17 @@ async def settings_page(request: Request):
                         oauth_configured=slack_oauth_ready,
                     )
                 elif not settings_dialog or card["platform"] in {"email", "yandex_disk", "mailru_cloud", "max"}:
-                    service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
-                    if settings_dialog and platform == "gmail" and card.get("gmail_oauth_offer"):
-                        if card.get("gmail_oauth_state") == "verified" and card.get("gmail_oauth_account"):
+                    if platform == "gmail":
+                        if settings_dialog and card.get("gmail_oauth_state") == "verified" and card.get("gmail_oauth_account"):
                             service_state = "connected"
-                        elif card.get("gmail_oauth_state") == "reauth" and service_state != "connected":
+                        elif settings_dialog and card.get("gmail_oauth_state") == "reauth":
                             service_state = "renew"
+                        elif settings_dialog and card.get("gmail_oauth_offer"):
+                            service_state = "add"
+                        else:
+                            service_state = "unavailable"
+                    else:
+                        service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
             response = render(
                 request,
                 "web/_source_connect_card.html",

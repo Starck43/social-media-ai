@@ -1,93 +1,109 @@
 {% set source_connect = "onec" if request is defined and (request.headers|default({})).get('X-Source-Connect') == 'onec' else '' %}
 {% set settings_dialog = source_connect and request.headers.get('X-Connector-Surface') == 'settings' %}
 {% extends "web/_source_connect_step.html" if source_connect else "web/base.html" %}
+{% from "web/_pickers.html" import work_picker %}
+{% from "web/_icons.html" import icon %}
 {% block title %}Подключение 1С — AI Monitor{% endblock %}
 {% block page_heading %}Подключение 1С{% endblock %}
 {% block page_context %}Активное пространство{% endblock %}
 {% block content %}
-{% if not source_connect %}
-<a href="/web/settings?tab=connections">← К подключениям</a>
-{% if perms.can('onecdata', 'view') and perms.can('actionauditevent', 'view') %}
-<a href="/web/settings/onec/audit" class="ml-4">Аудит 1С</a>
+{% if not source_connect %}<a href="/web/settings?tab=connections">← К подключениям</a>{% if perms.can('onecdata', 'view') and perms.can('actionauditevent', 'view') %}<a href="/web/settings/onec/audit" class="ml-4">Аудит 1С</a>{% endif %}{% endif %}
+{% if rows %}
+<div class="connector-items">
+  <p class="text-xs ui-muted">Подключения 1С · {{ rows|length }}</p>
+  {% for row in rows %}
+  <article class="connector-row" data-onec-connection="{{ row.id }}">
+    <div class="connector-row-head">
+      <span class="connector-row-title">{{ icon('database') }} <bdi>{{ row.label }}</bdi></span>
+      <span class="connector-row-meta">{{ row.host }} · {{ row.interface }}</span>
+    </div>
+    <p class="text-xs ui-muted">{{ row.state }}{% if row.check_code %} · {{ row.check_code }}{% endif %}</p>
+    {% if not source_connect or source_can_write|default(false) %}
+    {% if row.is_active %}
+    <div class="connector-row-actions">
+      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/health" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-button ui-button-quiet">Проверить доступ</button></form>
+    </div>
+    {% endif %}
+    <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if source_connect and row.state == "reauth" %} open{% endif %}>
+      <summary class="settings-connector-summary">Заменить учётные данные{% if not row.is_active %} и восстановить подключение{% endif %}</summary>
+      <p class="text-xs ui-muted">Заново укажите логин и пароль. Предыдущий результат проверки будет сброшен.</p>
+      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/credentials" class="mt-2 space-y-2.5">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <label class="connector-field" for="onec-relogin-{{ row.id }}">Логин
+          <input class="ui-control w-full" id="onec-relogin-{{ row.id }}" name="login" maxlength="320" autocomplete="username" required>
+        </label>
+        <label class="connector-field" for="onec-repassword-{{ row.id }}">Новый пароль
+          <input class="ui-control w-full" id="onec-repassword-{{ row.id }}" name="password" type="password" maxlength="4096" autocomplete="new-password" required>
+        </label>
+        <button class="ui-button ui-button-soft">Сохранить учётные данные</button>
+      </form>
+    </details>
+    {% if row.is_active and (not source_connect or settings_dialog) %}
+    <div class="connector-row-danger">
+      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/disable" class="inline"
+            data-confirm-title="Отключить подключение 1С?" data-confirm-label="Отключить"
+            data-confirm="Задачи потеряют доступ к «{{ row.label }}». Данные в 1С не изменятся.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="ui-button ui-button-danger-quiet">Отключить</button>
+      </form>
+    </div>
+    {% endif %}
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
 {% endif %}
+{% if not source_connect or source_can_write|default(false) %}
+<div class="connector-items">
+  <p class="text-xs ui-muted">Добавить подключение</p>
+  <p class="text-xs ui-muted">Рекомендуется отдельная учётная запись 1С только для чтения. Пароль сохраняется зашифрованным и не отображается повторно.</p>
+  <form method="post" action="/web/settings/onec/connect" class="space-y-2.5">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <label class="connector-field" for="onec-label">Название
+      <input class="ui-control w-full" id="onec-label" name="label" maxlength="100" required>
+    </label>
+    <label class="connector-field" for="onec-url">HTTPS-адрес базы или службы
+      <input class="ui-control w-full" id="onec-url" type="url" name="base_url" maxlength="2048" required>
+    </label>
+    <div class="connector-field">
+      <label for="onec-interface-trigger">Интерфейс</label>
+      {{ work_picker('interface', 'onec-interface', [('odata_standard','Стандартный OData'), ('http_service','HTTP-служба')], 'odata_standard', 'Интерфейс') }}
+    </div>
+    <label class="connector-field" for="onec-login">Логин
+      <input class="ui-control w-full" id="onec-login" name="login" autocomplete="username" required>
+    </label>
+    <label class="connector-field" for="onec-password">Пароль
+      <input class="ui-control w-full" id="onec-password" type="password" name="password" autocomplete="new-password" required>
+    </label>
+    <button class="ui-button {{ 'ui-button-soft' if rows else 'ui-button-primary' }}">Сохранить</button>
+  </form>
+</div>
+{% else %}
+<p class="text-xs ui-muted">Чтобы добавить или проверить подключение, нужны права на создание источников.</p>
 {% endif %}
 {% if settings_dialog %}<details class="settings-connector-drawer"><summary class="settings-connector-summary">Разрешённые хосты</summary>{% endif %}
-<section class="ui-card mt-4">
-  <h2>Хосты пространства</h2>
-  <p class="ui-muted">Хост разрешает владелец или администратор пространства. Только публичный HTTPS: локальные и внутренние IP-адреса запрещены. Для приватной сети нужен отдельный локальный коннектор.</p>
+<div class="connector-items">
+  <p class="text-xs ui-muted">Хосты пространства</p>
+  <p class="text-xs ui-muted">Хост разрешает владелец или администратор пространства. Только публичный HTTPS: локальные и внутренние IP-адреса запрещены.</p>
   {% if can_manage_hosts %}
     {% if not source_connect or settings_dialog %}
     {% for host in hosts %}
-    <form method="post" action="/web/settings/onec/hosts/{{ host.id }}/revoke" class="mt-2">
+    <form method="post" action="/web/settings/onec/hosts/{{ host.id }}/revoke" class="connector-row-head">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <span>{{ host.host }}</span> <button class="ui-control">Отозвать разрешение</button>
+      <span class="font-mono text-xs">{{ host.host }}</span>
+      <button class="ui-button ui-button-danger-quiet">Отозвать разрешение</button>
     </form>
     {% endfor %}
     {% endif %}
-    <form method="post" action="/web/settings/onec/hosts" class="mt-3">
+    <form method="post" action="/web/settings/onec/hosts" class="space-y-2">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <label for="onec-host">Домен без схемы и порта</label>
-      <input class="ui-control" id="onec-host" name="host" maxlength="253" placeholder="erp.example.com" required>
-      <button class="ui-control">Разрешить хост</button>
+      <label class="connector-field" for="onec-host">Домен без схемы и порта
+        <input class="ui-control w-full" id="onec-host" name="host" maxlength="253" placeholder="erp.example.com" required>
+      </label>
+      <button class="ui-button ui-button-soft">Разрешить хост</button>
     </form>
-  {% else %}<p>За разрешением хоста обратитесь к владельцу или администратору пространства.</p>{% endif %}
-</section>
+  {% else %}<p class="text-xs ui-muted">За разрешением хоста обратитесь к владельцу или администратору пространства.</p>{% endif %}
+</div>
 {% if settings_dialog %}</details>{% endif %}
-<section class="ui-card mt-4">
-  <h2>Мои подключения</h2>
-  {% for row in rows %}
-  <article class="mt-3" data-onec-connection="{{ row.id }}">
-    <h3>{{ row.label }}</h3><p>{{ row.host }} · {{ row.interface }} · {{ row.state }}{% if row.check_code %} · {{ row.check_code }}{% endif %}</p>
-    {% if not source_connect or source_can_write|default(false) %}
-    {% if row.is_active %}
-    <form method="post" action="/web/settings/onec/connections/{{ row.id }}/health" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">Проверить доступ</button></form>
-    {% if not source_connect or settings_dialog %}
-    <form method="post" action="/web/settings/onec/connections/{{ row.id }}/disable" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">Отключить</button></form>
-    {% endif %}
-    {% endif %}
-    <details class="mt-3"{% if source_connect and row.state == "reauth" %} open{% endif %}>
-      <summary>Заменить учётные данные{% if not row.is_active %} и восстановить подключение{% endif %}</summary>
-      <p class="ui-muted">Заново укажите логин и пароль. Предыдущий результат проверки будет сброшен.</p>
-      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/credentials" class="mt-2 space-y-2">
-        <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <label for="onec-relogin-{{ row.id }}">Логин</label>
-        <input class="ui-control" id="onec-relogin-{{ row.id }}" name="login" maxlength="320" autocomplete="username" required>
-        <label for="onec-repassword-{{ row.id }}">Новый пароль</label>
-        <input class="ui-control" id="onec-repassword-{{ row.id }}" name="password" type="password" maxlength="4096" autocomplete="new-password" required>
-        <button class="ui-control">Сохранить учётные данные</button>
-      </form>
-    </details>
-    {% endif %}
-  </article>
-  {% else %}<p>Подключения пока не сохранены.</p>{% endfor %}
-</section>
-{% if not source_connect or source_can_write|default(false) %}
-<section class="ui-card mt-4">
-  <h2>Добавить подключение</h2>
-  <p class="ui-muted">Рекомендуется отдельная учётная запись 1С только для чтения. Пароль сохраняется зашифрованным и не отображается повторно.</p>
-  <form method="post" action="/web/settings/onec/connect" class="mt-3 space-y-3">
-    <input type="hidden" name="_csrf" value="{{ csrf }}">
-    <label class="block" for="onec-label">Название</label><input class="ui-control w-full" id="onec-label" name="label" maxlength="100" required>
-    <label class="block" for="onec-url">HTTPS-адрес базы или службы</label><input class="ui-control w-full" id="onec-url" type="url" name="base_url" maxlength="2048" required>
-    {% if source_connect %}
-    {% from "web/_pickers.html" import work_picker %}
-    <label for="onec-interface-trigger">Интерфейс</label>
-    {{ work_picker('interface', 'onec-interface', [('odata_standard','Стандартный OData'), ('http_service','HTTP-служба')], 'odata_standard', 'Интерфейс') }}
-    {% else %}
-    <label class="block" for="onec-interface">Интерфейс</label><select class="ui-control w-full" id="onec-interface" name="interface"><option value="odata_standard">Стандартный OData</option><option value="http_service">HTTP-служба</option></select>
-    {% endif %}
-    <label class="block" for="onec-login">Логин</label><input class="ui-control w-full" id="onec-login" name="login" autocomplete="username" required>
-    <label class="block" for="onec-password">Пароль</label><input class="ui-control w-full" id="onec-password" type="password" name="password" autocomplete="new-password" required>
-    <button class="ui-control">Сохранить</button>
-  </form>
-</section>
-{% else %}
-<p class="ui-muted">Чтобы добавить или проверить подключение, нужны права на создание источников.</p>
-{% endif %}
 {% endblock %}
-
-{% block settings_actions %}
-{% if settings_dialog and perms and perms.can('onecdata', 'view') and perms.can('actionauditevent', 'view') %}
-<a href="/web/settings/onec/audit" class="ui-button ui-button-quiet">Аудит 1С</a>
-{% endif %}
-{% endblock %}
+{% block settings_actions %}{% if settings_dialog and perms and perms.can('onecdata', 'view') and perms.can('actionauditevent', 'view') %}<a href="/web/settings/onec/audit" class="ui-button ui-button-quiet">Аудит 1С</a>{% endif %}{% endblock %}

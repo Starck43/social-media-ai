@@ -1,31 +1,27 @@
 {% set source_connect = "telegram" if request is defined and (request.headers|default({})).get('X-Source-Connect') == 'telegram' else '' %}
 {% set settings_dialog = source_connect and request.headers.get('X-Connector-Surface') == 'settings' %}
 {% extends "web/_source_connect_step.html" if source_connect else "web/base.html" %}
+{% from "web/_macros.html" import choice_check %}
 {% block title %}Вход в Telegram — AI Monitor{% endblock %}
 {% block page_heading %}Личный аккаунт Telegram{% endblock %}
 {% block page_context %}Вход и восстановление · текущее пространство{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endblock %}
-{% block primary %}
-{% if settings_dialog and service_state|default('') == 'connected' %}
-<a href="/web/settings/telegram-accounts/workspace" class="ui-button ui-button-quiet">Отключить доступ в этом пространстве…</a>
-{% endif %}
-{% endblock %}
 {% block content %}
 <div class="telegram-accounts">
     {% if not source_connect %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">← Разрешения пространства</a>{% endif %}
     {% for account in reusable|default([]) %}
-    <form class="ui-card telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/accounts/{{ account.authorization_id }}/attach">
+    <form class="connector-row telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/accounts/{{ account.authorization_id }}/attach">
         <input type="hidden" name="_csrf" value="{{ login_tokens.attach }}">
         <input type="hidden" name="expected_revision" value="{{ account.revision }}">
-        <label class="telegram-account-confirm">
-            <input type="checkbox" name="confirm" value="attach-workspace" required>
+        <label class="ui-choice-control telegram-account-confirm">
+            <input type="checkbox" name="confirm" value="attach-workspace" required>{{ choice_check() }}
             <span>Разрешаю использовать Telegram · ID {{ account.subject_key }} в этом пространстве</span>
         </label>
         <button class="ui-button ui-button-soft">Подключить без повторного входа</button>
     </form>
     {% endfor %}
     {% if settings_dialog and not recovery_target %}
-    <p class="ui-muted">Войдите по номеру телефона и коду Telegram.</p>
+    <p class="settings-connector-hint">Войдите по номеру телефона и коду Telegram.</p>
     {% else %}
     <section class="ui-card telegram-accounts-intro">
         <h2>{% if recovery_target %}Восстановление записи № {{ recovery_target }}{% else %}Безопасный вход{% endif %}</h2>
@@ -37,58 +33,71 @@
     {% if login_error %}
     <section class="ui-card" role="alert"><h2>Действие не подтверждено</h2><p>{{ login_error }}</p>{% if lookup_key %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace/login/request/{{ lookup_key }}">Проверить статус по ключу запроса</a>{% endif %}<p>Вернитесь к статусу текущей попытки или к списку. Автоматического повторения нет.</p></section>
     {% elif not attempt %}
-    <section class="ui-card"><h2>Запросить код</h2>
-        <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login">
-            <input type="hidden" name="_csrf" value="{{ login_tokens.start }}">
-            <input type="hidden" name="request_id" value="{{ request_key }}">
-            <input type="hidden" name="authorization_id" value="{{ recovery_target or '' }}">
-            <input type="hidden" name="expected_revision" value="{{ recovery_revision or '' }}">
+    <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login">
+        <input type="hidden" name="_csrf" value="{{ login_tokens.start }}">
+        <input type="hidden" name="request_id" value="{{ request_key }}">
+        <input type="hidden" name="authorization_id" value="{{ recovery_target or '' }}">
+        <input type="hidden" name="expected_revision" value="{{ recovery_revision or '' }}">
+        <div class="connector-field">
             <label for="telegram-phone">Номер телефона в международном формате</label>
-            <input class="telegram-account-select" id="telegram-phone" name="phone" type="tel" autocomplete="tel" pattern="\+[1-9][0-9]{6,14}" maxlength="16" placeholder="+79990000000" required>
-            <label class="telegram-account-confirm"><input type="checkbox" name="confirm" value="begin-login" required><span>{% if recovery_target %}Подтверждаю новый вход в тот же профиль, замену локальной сессии и отключение всех старых разрешений.{% else %}Разрешаю вход и создание авторизации для текущего пространства. Другие пространства не подключаются.{% endif %}</span></label>
-            <button class="telegram-account-allow-button" type="submit">Запросить код один раз</button>
-        </form>
-    </section>
+            <input class="ui-control w-full" id="telegram-phone" name="phone" type="tel" autocomplete="tel" pattern="\+[1-9][0-9]{6,14}" maxlength="16" placeholder="+79990000000" required>
+        </div>
+        <label class="ui-choice-control telegram-account-confirm">
+            <input type="checkbox" name="confirm" value="begin-login" required>{{ choice_check() }}
+            <span>{% if recovery_target %}Подтверждаю новый вход в тот же профиль, замену локальной сессии и отключение всех старых разрешений.{% else %}Разрешаю вход и создание авторизации для текущего пространства. Другие пространства не подключаются.{% endif %}</span>
+        </label>
+        <button class="ui-button ui-button-primary" type="submit">Запросить код один раз</button>
+    </form>
     {% else %}
-    <section class="ui-card" aria-live="polite"><h2>Статус попытки</h2>
+    <section class="connector-items" aria-live="polite">
+        <p class="text-xs ui-muted">Статус попытки</p>
         <p>{{ {'processing':'Шаг выполняется или его исход неизвестен. Не повторяйте отправку.', 'code':'Ожидается код Telegram.', 'password':'Нужен пароль двухэтапной проверки.', 'completed':'Вход завершён локально.', 'failed':'Попытка завершилась без подключения.', 'expired':'Попытка истекла.', 'cancelled':'Попытка отменена локально.'}[attempt.state] }}</p>
-        <p class="ui-muted">Ревизия {{ attempt.revision }} · истекает {{ attempt.expires_at }}</p>
-        {% if attempt.failure_code %}<p>Шаг не подтверждён или данные не приняты. Учитывайте оставшиеся попытки; повторяйте только после обновления статуса.</p>{% endif %}
-        <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}">Обновить только статус</a>
+        <p class="text-xs ui-muted">Ревизия {{ attempt.revision }} · истекает {{ attempt.expires_at }}</p>
+        {% if attempt.failure_code %}<p class="text-xs ui-muted">Шаг не подтверждён или данные не приняты. Учитывайте оставшиеся попытки; повторяйте только после обновления статуса.</p>{% endif %}
+        <a class="ui-button ui-button-quiet" href="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}">Обновить только статус</a>
         {% if attempt.state == 'completed' %}
         {% if attempt.recovery_authorization_id %}<p><strong>Новая ревизия сохранена, все старые grants отключены.</strong> Подтвердите разрешение отдельно в каждом пространстве и заново выберите аккаунт для источников. Старые задания не переиспользуются.</p>{% else %}<p>Подключено только текущее пространство. Теперь явно выберите аккаунт для источника.</p>{% endif %}
-        {% if not source_connect %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">К разрешениям и источникам</a>{% endif %}
+        {% if not source_connect %}<a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace">К разрешениям и источникам</a>{% endif %}
         {% endif %}
     </section>
     {% if attempt.state in ['code', 'password'] %}
-    <section class="ui-card"><h2>{% if attempt.state == 'code' %}Код Telegram{% else %}Пароль двухэтапной проверки{% endif %}</h2>
-        <p>Осталось попыток: {{ attempt.code_attempts_remaining if attempt.state == 'code' else attempt.password_attempts_remaining }}.</p>
-        <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}/{{ attempt.state }}">
-            <input type="hidden" name="_csrf" value="{{ login_tokens[attempt.state] }}">
-            <input type="hidden" name="expected_revision" value="{{ attempt.revision }}">
+    <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}/{{ attempt.state }}">
+        <input type="hidden" name="_csrf" value="{{ login_tokens[attempt.state] }}">
+        <input type="hidden" name="expected_revision" value="{{ attempt.revision }}">
+        <p class="text-xs ui-muted">Осталось попыток: {{ attempt.code_attempts_remaining if attempt.state == 'code' else attempt.password_attempts_remaining }}.</p>
+        <div class="connector-field">
             <label for="telegram-login-secret">{% if attempt.state == 'code' %}Код из Telegram{% else %}Пароль Telegram{% endif %}</label>
-            <input class="telegram-account-select" id="telegram-login-secret" type="password" name="secret" autocomplete="{{ 'one-time-code' if attempt.state == 'code' else 'current-password' }}" maxlength="256" required {% if attempt.state == 'code' %}inputmode="numeric" pattern="[0-9]{5,8}"{% endif %}>
-            <button class="telegram-account-allow-button" type="submit" name="confirm" value="{{ attempt.state }}">Передать один раз</button>
-        </form>
-    </section>
+            <input class="ui-control w-full" id="telegram-login-secret" type="password" name="secret" autocomplete="{{ 'one-time-code' if attempt.state == 'code' else 'current-password' }}" maxlength="256" required {% if attempt.state == 'code' %}inputmode="numeric" pattern="[0-9]{5,8}"{% endif %}>
+        </div>
+        <button class="ui-button ui-button-primary" type="submit" name="confirm" value="{{ attempt.state }}">Передать один раз</button>
+    </form>
     {% endif %}
     {% if attempt.state in ['processing','code','password'] %}
-    <section class="ui-card"><h2>Остановить попытку</h2><p>Уже отправленный запрос отозвать нельзя. Его поздний результат не создаст авторизацию после отмены.</p>
+    <div class="connector-danger-footer">
         <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}/cancel">
             <input type="hidden" name="_csrf" value="{{ login_tokens.cancel }}">
             <input type="hidden" name="expected_revision" value="{{ attempt.revision }}">
-            <button class="telegram-account-revoke-button" type="submit" name="confirm" value="cancel">Отменить локально</button>
+            <button class="ui-button ui-button-danger-quiet" type="submit" name="confirm" value="cancel">Отменить локально</button>
         </form>
-    </section>
+    </div>
     {% endif %}
     {% endif %}
 </div>
 {% endblock %}
-
 {% block settings_actions %}
-{% if settings_dialog %}<details class="settings-connector-drawer">
-    <summary class="settings-connector-summary">Управление доступом Telegram</summary>
+{% if settings_dialog %}
+<div class="connector-actions-inline">
     <a href="/web/settings/telegram-accounts" class="ui-button ui-button-quiet">Мои аккаунты</a>
+    {% if service_state|default('') != 'connected' %}
     <a href="/web/settings/telegram-accounts/workspace" class="ui-button ui-button-quiet">Доступ в пространстве</a>
-</details>{% endif %}
+    {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+{% block disconnect %}
+{% if settings_dialog and service_state|default('') == 'connected' %}
+<div class="connector-danger-footer">
+    <a href="/web/settings/telegram-accounts/workspace" class="ui-button ui-button-danger-quiet">Отключить доступ в этом пространстве…</a>
+</div>
+{% endif %}
 {% endblock %}

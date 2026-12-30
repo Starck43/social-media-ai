@@ -88,7 +88,7 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
         return result, doc
 
     for key, state, accounts in [
-        ("gmail", "saved", {"1", "3"}),
+        ("gmail", "unavailable", {"1", "3"} if settings_surface else set()),
         ("mailru_mail", "renew", {"2"}),
         ("custom_mail", "add", set()),
         ("email", "renew", {"1", "2", "3"}),
@@ -98,11 +98,12 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
         assert doc.section["data-connector-platform"] == key and doc.section["data-service-state"] == state
         assert {r["data-workspace-connection"] for r in doc.select("[data-workspace-connection]")} == accounts
         forms = {f["value"] for f in doc.select("form [name=provider_id]")}
-        assert forms == ({key} if key != "email" else {"gmail", "yandex_mail", "mailru_mail", "custom_mail"})
+        expected_forms = set() if key == "gmail" else ({key} if key != "email" else {"yandex_mail", "mailru_mail", "custom_mail"})
+        assert forms == expected_forms
         if key == "gmail":
-            assert not doc.select('a[href*="accounts.google.com/o/oauth2"]')
+            assert not doc.select('input[type="password"], a[href*="accounts.google.com/o/oauth2"]')
     rows[2]["state"] = "verified"
-    assert fetch("gmail")[1].section["data-service-state"] == "connected"
+    assert fetch("gmail")[1].section["data-service-state"] == "unavailable"
     assert fetch("email")[1].section["data-service-state"] == "renew"
     read.return_value = rows, False
     _, reader = fetch("mailru_mail")
@@ -126,7 +127,9 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
     read.return_value = [*rows, google_account], True
     _, gmail_card = fetch("gmail")
     _, aggregate_card = fetch("email")
-    assert {r["data-workspace-connection"] for r in gmail_card.select("[data-workspace-connection]")} == {"1", "3"}
+    assert {r["data-workspace-connection"] for r in gmail_card.select("[data-workspace-connection]")} == (
+        {"1", "3"} if settings_surface else set()
+    )
     assert "fixture-4@example.test" not in aggregate_card.get_text()
     assert aggregate_card.section["data-service-state"] == "renew"
     if settings_surface:
@@ -138,7 +141,7 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
         )
         assert issued_to == [11]
     else:
-        assert gmail_card.section["data-service-state"] == "saved"
+        assert gmail_card.section["data-service-state"] == "unavailable"
         assert "fixture-4@example.test" not in gmail_card.get_text()
         assert not gmail_card.select('form[action^="/settings/oauth/gmail/"]')
         assert not issued_to

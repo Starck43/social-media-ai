@@ -1,27 +1,14 @@
 {% extends "web/_source_connect_step.html" %}
 {% from "web/_macros.html" import connection_badge %}
+{% from "web/_icons.html" import icon %}
 {% block projection %}{% if card.card_key|default('') and card.platform == 'email' %}
 <template data-settings-mail-projection>{% include "web/_settings_mail_card.html" %}</template>
 {% endif %}{% endblock %}
 {% block primary %}
-{% if settings_dialog|default(false) and card.platform == 'vk' and card.is_oauth %}
-    {% set personal = card.rows|default([])|selectattr('is_active')|selectattr('kind', 'equalto', 'user_token')|list %}
-    {% if personal or card.vk_personal_access|default(card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified', 'reauth')) %}
-    <form method="post" action="/connections/vk/disconnect"
-          data-confirm-title="Отключить ВКонтакте?" data-confirm-label="Отключить"
-          data-confirm="Личный доступ к VK будет удалён во всех пространствах. Задачи, которым он нужен, не смогут собирать данные до повторного входа. Уже собранные данные сохранятся.">
-        <input type="hidden" name="_csrf" value="{{ card.vk_disconnect_csrf|default(csrf) }}">
-        <button type="submit" class="ui-button ui-button-danger-quiet">Отключить ВКонтакте</button>
-    </form>
-    {% endif %}
-{% endif %}
 {% if settings_dialog|default(false) and card.plan_allowed and workspace_connection_write|default(false) %}
     {% if card.platform == 'local_gateway' %}
     <button type="button" class="ui-button ui-button-primary" data-folder-open="device">Разрешённые папки</button>
     {% endif %}
-{% endif %}
-{% if source_connect == 'gmail' and settings_dialog|default(false) %}
-    {% include 'web/_gmail_oauth_actions.html' %}
 {% endif %}
 {% endblock %}
 {% block content %}
@@ -31,14 +18,12 @@
 {% elif card.platform == 'vk' %}
     {% if service_state == 'saved' %}
     <p role="status">{{ 'Для следующего запуска проверим продление доступа.' if settings_dialog|default(false) and card.status.state == 'renewal_unverified' else 'Личный токен сохранён. Доступ к VK ещё не проверен.' }}</p>
-    {% else %}
-    {% if not settings_dialog|default(false) or service_state != 'connected' %}
+    {% elif not settings_dialog|default(false) or service_state != 'connected' %}
     {{ connection_badge(card.status) }}
     <p class="settings-connector-hint">{{ card.status.detail if card.status else card.purpose }}</p>
     {% endif %}
-    {% endif %}
     {% if card.status and card.status.can_connect and card.status.state != 'unconfigured' %}
-    <a class="ui-button {{ 'ui-button-quiet' if service_state in ('connected', 'saved') else 'ui-button-primary' }}" data-vk-connect target="_blank" rel="noopener noreferrer"
+    <a class="ui-button {{ 'ui-button-soft' if service_state in ('connected', 'saved') else 'ui-button-primary' }}" data-vk-connect target="_blank" rel="noopener noreferrer"
        href="/connections/vk/authorize?next=/web/sources%23connect-vk">{{ 'Войти в VK заново' if service_state in ('renew', 'connected') else 'Войти через VK ID' }}</a>
     {% endif %}
 {% elif card.platform == 'max' %}
@@ -49,33 +34,70 @@
     </template>
     {% endif %}
     {% if workspace_connection_write %}
-    {% for row in workspace_connection_rows if row.provider_id == 'max' and row.is_active %}
-    <form method="post" action="/web/sources/max/connect">
-        <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
-        <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <input type="hidden" name="disable_id" value="{{ row.id }}">
-        <input type="hidden" name="chat_id" value="{{ row.chat_id }}">
-        <span>{{ row.label }} · {{ row.chat_id }}</span>
-        <button class="ui-button ui-button-quiet">Отключить</button>
-    </form>
-    {% endfor %}
+    {% set max_rows = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'max')|selectattr('is_active')|list %}
+    {% if max_rows %}
+    <div class="connector-items">
+        <p class="text-xs ui-muted">Подключённые чаты · {{ max_rows|length }}</p>
+        {% for row in max_rows %}
+        <div class="connector-row">
+            <div class="connector-row-head">
+                <span class="connector-row-title">{{ icon('message-circle') }} <bdi>{{ row.label }}</bdi></span>
+                <span class="connector-row-meta font-mono">{{ row.chat_id }}</span>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
     <form method="post" action="/web/sources/max/connect" autocomplete="off">
         <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <p class="settings-connector-hint">Добавьте бота администратором. Проверим доступ к истории и добавим чат или канал в источники. Для обновления токена укажите тот же ID.</p>
-        <label>ID чата или канала MAX<input class="ui-control" name="chat_id" required maxlength="20" pattern="-?[0-9]+"></label>
-        <label>Токен бота MAX<input class="ui-control" name="bot_token" type="password" required maxlength="2048" autocomplete="new-password"></label>
-        <button class="ui-button ui-button-primary">Проверить и подключить</button>
+        <label class="connector-field">ID чата или канала MAX<input class="ui-control" name="chat_id" required maxlength="20" pattern="-?[0-9]+"></label>
+        <label class="connector-field">Токен бота MAX<input class="ui-control" name="bot_token" type="password" required maxlength="2048" autocomplete="new-password"></label>
+        <button class="ui-button {{ 'ui-button-soft' if max_rows else 'ui-button-primary' }}">Проверить и подключить</button>
     </form>
+    {% if max_rows %}
+    <div class="connector-danger-footer">
+        {% for row in max_rows %}
+        <form method="post" action="/web/sources/max/connect"
+              data-confirm-title="Отключить чат MAX?" data-confirm-label="Отключить"
+              data-confirm="Бот перестанет читать сообщения из «{{ row.label }}». Собранные данные сохранятся.">
+            <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="disable_id" value="{{ row.id }}">
+            <input type="hidden" name="chat_id" value="{{ row.chat_id }}">
+            <button class="ui-button ui-button-danger-quiet">Отключить {{ row.label }}</button>
+        </form>
+        {% endfor %}
+    </div>
+    {% endif %}
     {% else %}
-    <p role="status">Для подключения нужны права на создание источников.</p>
+    <p class="text-xs ui-muted" role="status">Для подключения нужны права на создание источников.</p>
     {% endif %}
 {% elif card.platform == 'email' %}
-    {% if source_connect == 'gmail' and settings_dialog|default(false) and card.gmail_oauth_offer|default(false) %}
-    <details class="settings-connector-drawer"{% if workspace_connection_rows|default([])|selectattr('is_active')|list %} open{% endif %}>
-        <summary class="settings-connector-summary">Подключение через пароль приложения</summary>
-        {% include "web/_mail_connections.html" %}
-    </details>
+    {% if source_connect == 'gmail' %}
+        {% if not workspace_connection_write|default(false) %}
+        <p class="text-xs ui-muted" role="status">Создавать и проверять свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>
+        {% elif settings_dialog|default(false) %}
+        {% include 'web/_gmail_oauth_actions.html' %}
+        {% set legacy_gmail_rows = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'gmail')|selectattr('is_active')|list %}
+        {% if legacy_gmail_rows %}
+        <div class="connector-danger-footer">
+            {% for row in legacy_gmail_rows %}
+            <form method="post" action="/web/settings/workspace-connections/{{ row.id }}/disable"
+                  data-workspace-connection="{{ row.id }}"
+                  data-confirm-title="Отключить устаревшее IMAP-подключение Gmail?" data-confirm-label="Отключить"
+                  data-confirm="Подключение «{{ row.label }}» будет отключено. Для работы с Gmail используйте вход через Google.">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="ui-button ui-button-danger-quiet">Отключить устаревший IMAP ({{ row.account_login }})</button>
+            </form>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% else %}
+        <p class="settings-connector-hint">Gmail подключается только через аккаунт Google в разделе «Настройки → Подключения».</p>
+        <a href="/web/settings?tab=connections#conn-ws-gmail" class="ui-button ui-button-soft">Открыть настройки Gmail</a>
+        {% endif %}
     {% else %}
         {% include "web/_mail_connections.html" %}
     {% endif %}
@@ -90,17 +112,28 @@
 {% elif card.platform == 'slack' %}
     {% include "web/_slack_connections.html" %}
 {% elif card.platform == 'local_gateway' %}
-    <p>Поиск по тексту работает только в этом браузере, пока открыта страница.</p>
+    <p class="settings-connector-hint">Поиск по тексту работает только в этом браузере, пока открыта страница.</p>
     <button type="button" class="ui-button ui-button-soft" data-browser-folder>Поиск в личной папке</button>
-    <details class="settings-connector-drawer">
-        <summary class="settings-connector-summary">Через приложение</summary>
-        <p class="settings-connector-hint">Локальный шлюз для фоновой работы с компьютера пока недоступен.</p>
-    </details>
+    <p class="text-xs ui-muted">Через приложение: вход в настольное приложение для фоновой работы пока недоступен.</p>
 {% else %}
-    <p role="status">{{ card.title }} пока нельзя подключить в браузере.</p>
+    <p class="text-xs ui-muted" role="status">{{ card.title }} пока нельзя подключить в браузере.</p>
 {% endif %}
 {% endblock %}
-
 {% block settings_actions %}
 {% if settings_dialog|default(false) %}{% include 'web/_settings_connector_management.html' %}{% endif %}
+{% endblock %}
+{% block disconnect %}
+{% if settings_dialog|default(false) and card.platform == 'vk' and card.is_oauth %}
+    {% set personal = card.rows|default([])|selectattr('is_active')|selectattr('kind', 'equalto', 'user_token')|list %}
+    {% if personal or card.vk_personal_access|default(card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified', 'reauth')) %}
+    <div class="connector-danger-footer">
+        <form method="post" action="/connections/vk/disconnect"
+              data-confirm-title="Отключить ВКонтакте?" data-confirm-label="Отключить"
+              data-confirm="Личный доступ к VK будет удалён во всех пространствах. Задачи, которым он нужен, не смогут собирать данные до повторного входа. Уже собранные данные сохранятся.">
+            <input type="hidden" name="_csrf" value="{{ card.vk_disconnect_csrf|default(csrf) }}">
+            <button type="submit" class="ui-button ui-button-danger-quiet">Отключить ВКонтакте</button>
+        </form>
+    </div>
+    {% endif %}
+{% endif %}
 {% endblock %}

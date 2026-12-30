@@ -1,35 +1,42 @@
+{% from "web/_icons.html" import icon %}
 {% set yandex = card.platform == 'yandex_disk' %}
 {% set route = 'yandex-connections' if yandex else 'mailru-cloud-connections' %}
 {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and (not yandex or row.is_active) %}
 {% if yandex and settings_dialog|default(false) %}
 {% include 'web/_disk_folder_row.html' %}
 {% else %}
-<article class="settings-connector-subcard mt-3"{% if yandex %} data-yandex-connection="{{ row.id }}"{% endif %}>
-    <h3 class="text-sm font-semibold break-words"><bdi>{{ row.label }}</bdi>{% if not yandex and settings_dialog|default(false) %} · №{{ row.id }}{% endif %}</h3>
-    <p class="mt-1.5 text-xs ui-muted" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Только чтение{% elif yandex and row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</p>
-    {% if yandex and row.is_active and row.state|default('') == 'unverified' and workspace_connection_write|default(false) %}
-    <form class="settings-connector-actions mt-2.5" method="post" action="/web/settings/yandex-connections/{{ row.id }}/verify">
-        <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
-        <button class="ui-control settings-connector-btn">Проверить папку для задач</button>
-    </form>
-    {% endif %}
+<article class="connector-row"{% if yandex %} data-yandex-connection="{{ row.id }}"{% endif %}>
+    <div class="connector-row-head">
+        <span class="connector-row-title">{{ icon('folder' if yandex else 'cloud') }} <bdi>{{ row.label }}</bdi>{% if not yandex and settings_dialog|default(false) %} · №{{ row.id }}{% endif %}</span>
+        <span class="connector-row-meta" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Только чтение{% elif yandex and row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</span>
+    </div>
     {% if row.is_active and (settings_dialog|default(false) or not source_connect|default(false)) %}
-    <div class="settings-connector-actions mt-2.5">
-        <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/browse"{% if settings_dialog|default(false) %} data-connect-navigate{% endif %}>
+    <div class="connector-row-actions">
+        {% if yandex and row.state|default('') == 'unverified' and workspace_connection_write|default(false) %}
+        <form class="inline" method="post" action="/web/settings/yandex-connections/{{ row.id }}/verify">
             <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
-            <button class="ui-control settings-connector-btn">Просмотреть папку</button>
+            <button class="ui-button ui-button-quiet">Проверить папку для задач</button>
         </form>
-        {% if workspace_connection_write|default(false) %}
-        {% if yandex and file_catalog_enabled and not (settings_dialog|default(false) and row.state|default('') == 'verified') %}<a class="ui-control settings-connector-btn" href="/web/knowledge/folders/{{ row.id }}/permissions">Доступ к папкам</a>{% endif %}
-        <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/disable"
+        {% endif %}
+        <form class="inline" method="post" action="/web/settings/{{ route }}/{{ row.id }}/browse"{% if settings_dialog|default(false) %} data-connect-navigate{% endif %}>
+            <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
+            <button class="ui-button ui-button-quiet">Просмотреть папку</button>
+        </form>
+        {% if workspace_connection_write|default(false) and yandex and file_catalog_enabled and not (settings_dialog|default(false) and row.state|default('') == 'verified') %}
+        <a class="ui-button ui-button-quiet" href="/web/knowledge/folders/{{ row.id }}/permissions">Доступ к папкам</a>
+        {% endif %}
+    </div>
+    {% if workspace_connection_write|default(false) %}
+    <div class="connector-row-danger">
+        <form class="inline" method="post" action="/web/settings/{{ route }}/{{ row.id }}/disable"
               data-confirm-title="Отключить «{{ row.label }}» №{{ row.id }}?"
               data-confirm="Задачи потеряют доступ к этой папке через выбранное подключение. Файлы останутся на диске. Для повторного подключения потребуется авторизация."
               data-confirm-label="Отключить">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
+            <button class="ui-button ui-button-danger-quiet">Отключить</button>
         </form>
-        {% endif %}
     </div>
+    {% endif %}
     {% endif %}
 </article>
 {% endif %}

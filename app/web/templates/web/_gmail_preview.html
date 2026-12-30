@@ -2,9 +2,9 @@
 <section class="settings-page" data-connector-platform="gmail" data-service-state="connected">
     <h3 class="text-sm font-semibold">Заголовки последних писем</h3>
     {% if messages %}
-    <ul class="space-y-2">
+    <ul class="connector-items">
         {% for item in messages %}
-        <li class="settings-connector-subcard">
+        <li class="connector-row">
             <p class="font-semibold">{{ item.subject or 'Без темы' }}</p>
             {% if item.from_header %}<p class="ui-muted">{{ item.from_header }}</p>{% endif %}
             {% if item.date %}<p class="text-xs ui-muted">{{ item.date }}</p>{% endif %}

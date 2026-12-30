@@ -10,39 +10,43 @@
 <a class="ui-button ui-button-quiet" href="/web/settings/telegram-accounts">Управление доступом Telegram</a>
 {% endif %}
 {% set offer_history = card.plan_allowed and vk_linked and vk_history and workspace_connection_write|default(false) %}
-{% set secondary = not management or card.platform == 'vk' %}
-{% if offer_history or (card.plan_allowed and old_keys) or (vk_history and vk_history_active) %}
-{% if secondary %}<details class="settings-connector-drawer">
-    <summary class="settings-connector-summary">Дополнительные действия</summary>{% endif %}
+{% set has_disable_history = vk_history and vk_history_active %}
+{% set has_old_keys = card.plan_allowed and old_keys %}
+{% set section_count = (1 if offer_history else 0) + (1 if has_disable_history else 0) + (1 if has_old_keys else 0) %}
+{% if section_count > 0 %}
     {% if offer_history %}
-    <details>
-        <summary class="settings-connector-summary">Переписка ВКонтакте</summary>
-        <p class="ui-muted">Разрешает задачам читать даты, участников и статус прочтения ваших сообщений. Тексты и вложения не сохраняются.</p>
+    <div class="connector-items">
+        <p class="text-xs ui-muted">Переписка ВКонтакте</p>
+        <p class="text-xs ui-muted">Разрешает задачам читать даты, участников и статус прочтения ваших сообщений. Тексты и вложения не сохраняются.</p>
         <form method="post" action="/settings/vk-history/enable">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="tenant_id" value="{{ vk_history_workspace }}">
             <button class="ui-button ui-button-soft">{{ 'Проверить и обновить доступ' if vk_history_active else 'Подключить переписку' }}</button>
         </form>
-    </details>
+    </div>
     {% endif %}
-    {% if vk_history and vk_history_active %}
+    {% if has_disable_history %}
     <form method="post" action="/settings/vk-history/disable"
           data-confirm-title="Отключить переписку ВКонтакте?" data-confirm-label="Отключить"
           data-confirm="Задачи в этом пространстве потеряют доступ к переписке. Личное подключение VK сохранится.">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="tenant_id" value="{{ vk_history_workspace }}">
-        <button class="ui-button ui-button-quiet">Отключить переписку в этом пространстве</button>
+        <button class="ui-button ui-button-danger-quiet">Отключить переписку в этом пространстве</button>
     </form>
     {% endif %}
-    {% if card.plan_allowed %}
+    {% if has_old_keys %}
+    {% if old_keys|length > 1 %}
+    <details class="settings-connector-drawer">
+        <summary class="settings-connector-summary">Личные ключи ({{ old_keys|length }})</summary>
+    {% endif %}
     {% for row in old_keys %}
     <form method="post" action="/web/settings/credentials/{{ row.id }}/disable"
           {% if card.platform == 'vk' %}data-confirm-title="Отключить личный ключ VK?" data-confirm-label="Отключить"
           data-confirm="Задачи во всех пространствах больше не смогут использовать этот ключ. Собранные данные сохранятся."{% endif %}>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <button class="ui-button ui-button-quiet">Отключить личный ключ №{{ row.id }}</button>
+        <button class="ui-button ui-button-danger-quiet">Отключить личный ключ №{{ row.id }}</button>
     </form>
     {% endfor %}
+    {% if old_keys|length > 1 %}</details>{% endif %}
     {% endif %}
-{% if secondary %}</details>{% endif %}
 {% endif %}

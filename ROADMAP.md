@@ -19,12 +19,6 @@ No open items.
 
 ### Priority P1
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T14 are accepted. Follow the dependencies in each open row.
-W = earliest wave, one worker per row. Within P23, claim when all IDs after “needs” are accepted in dev and any extra gate is met.
-Independent rows may overlap across waves. Take the next eligible Agent row first. Roles indicate expertise, not assignments.
-
-#### Other P1 work
-
 - [P22-T183-F2](docs/tasks/p22-t183-f2.md) Explicit connector evidence sharing and safe profile linkage — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t183-f2.md#owner-request) · `P1` · `C4` · needs T183-F1
 - [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **READY** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack · local review only, no PR
 - [P22-T184](docs/tasks/p22-t184.md) Contact-scoped task adoption from authorized evidence — **IN_PROGRESS** · Dot (remote) · [owner request](docs/tasks/p22-t184.md#owner-request) · `P1` · `C4` · needs T183
@@ -34,13 +28,11 @@ Independent rows may overlap across waves. Take the next eligible Agent row firs
 
 ### Priority P2
 
+**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T14 and T16 are accepted. T15 awaits live read validation and provider safeguards.
+
 - [P23-T15](docs/tasks/p23-t15.md) Approved file and business writes — **TODO** · unassigned · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4` · W5 · Actions · needs T13 + owner/provider gate
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
-
-### Priority P3
-
-- [P23-T16](docs/tasks/p23-t16.md) Visual process editor — **READY** · Codex + Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P3` · `C5` · W6 · UI · needs T14
 
 ## Deferred by explicit owner decision
 

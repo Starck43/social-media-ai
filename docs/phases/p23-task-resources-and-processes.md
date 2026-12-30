@@ -23,7 +23,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
    - [P23-T10-F1](../audit/p23/p23-t10-f1.md) — DONE 2026-12-30. Verified disk state and bounded Documents notice. (d40b79a92).
 14. [P23-T14](../audit/p23/p23-t14.md) — DONE 2026-12-30. Single-task and linked journeys through chat, resource selection and recovery. (1e992816b).
 15. [P23-T15](../tasks/p23-t15.md) — Approved file and business writes.
-16. [P23-T16](../tasks/p23-t16.md) — Visual process editor.
+16. [P23-T16](../audit/p23/p23-t16.md) — DONE 2026-12-30. Visual dependency editor, chat revisions and authorized recovery. (25a66b227).
 
 ## First wave handoff
 

@@ -10,6 +10,7 @@ from pydantic import SecretStr
 from starlette.requests import Request
 
 from app.admin.csrf import SESSION_ID_KEY
+from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.integrations.oauth.state import OAuthStateStore
 from app.services.file_workspace import folder_picker, yandex_oauth
 from app.web.settings import yandex_oauth_callback
@@ -104,3 +105,34 @@ def test_uvicorn_logs_status_and_path_only():
     assert _access_path_only(record)
     assert record.getMessage() == f'localhost - "GET {target} HTTP/1.1" 303'
     assert "private-" not in repr(record.args)
+
+
+@pytest.mark.parametrize(
+    "query,message,exchanges",
+    [
+        ("error=unauthorized_client", "проверить регистрацию и права", 0),
+        ("error=invalid_scope", "проверить регистрацию и права", 0),
+        ("error=access_denied", "Подключение отменено", 0),
+        ("error=private-marker", "ошибке авторизации", 0),
+        ("code=", "не выдал код входа", 0),
+        ("code=private-marker", "получить токен Диска", 1),
+    ],
+)
+async def test_provider_failure_consumes_bound_state_without_disclosing_errors(consent, query, message, exchanges):
+    consent.side_effect = MetadataError("oauth_exchange_failed")
+    state = (await _start())["state"]
+    request = Request(
+        {
+            "type": "http",
+            "query_string": f"state={state}&{query}&error_description=private-marker".encode(),
+            "session": {SESSION_ID_KEY: "browser"},
+            "state": {"web_user": SimpleNamespace(id=12, is_active=True), "tenant_id": 8},
+        }
+    )
+    response = await yandex_oauth_callback(request)
+    assert response.status_code == 303 and not folder_picker._pending
+    assert message in request.session["_flashes"][-1]["text"]
+    assert "private-marker" not in str(request.session) + str(response.headers)
+    await yandex_oauth_callback(request)
+    assert "Сеанс подключения истёк" in request.session["_flashes"][-1]["text"]
+    assert consent.await_count == exchanges

@@ -1697,10 +1697,20 @@ async def yandex_oauth_callback(request: Request):
             ),
             "invalid_scope": "Не удалось проверить права на Диск в ответе Яндекса. Обратитесь к администратору.",
         }
-        add_flash(request, "error", messages.get(str(exc), "Ошибка входа через Яндекс ID. Повторите подключение."))
+        # Interpret provider errors only after the service has validated and consumed the state.
+        if str(exc) == "invalid_code" and errors:
+            if errors[0] in {"unauthorized_client", "invalid_client", "invalid_scope", "invalid_request"}:
+                message = "Яндекс отклонил запрос приложения. Попросите администратора проверить регистрацию и права."
+            else:
+                message = "Яндекс сообщил об ошибке авторизации. Попробуйте позже."
+        else:
+            message = messages.get(str(exc), "Ошибка входа через Яндекс ID. Повторите подключение.")
+        add_flash(request, "error", message)
     except ConnectionDenied:
         add_flash(request, "error", "Подключение недоступно в этом пространстве.")
-    except (MetadataError, FolderConnectionInputError, PickerExpired, RuntimeError):
+    except MetadataError:
+        add_flash(request, "error", "Не удалось получить токен Диска от Яндекса. Попробуйте войти позже.")
+    except (FolderConnectionInputError, PickerExpired, RuntimeError):
         add_flash(request, "error", "Не удалось сохранить подключение к Яндекс.Диску. Повторите подключение.")
     else:
         return await _show_folder_picker(request, handle, "/", 0, "list", from_sources=from_sources)

@@ -349,6 +349,14 @@ def render(request: Request, name: str, status_code: int = 200, **extra: Any):
     # scripts and the explicitly pinned shell libraries can run alongside it.
     nonce = secrets.token_urlsafe(24) if context.get("user") and context.get("tenant") else None
     context["shell_nonce"] = nonce
+    frame_policy = ""
+    if name in {"web/login.html", "web/register.html", "web/social_reauth.html", "web/settings.html"}:
+        from app.services.auth.social_login import widget_origins
+
+        origins = widget_origins()
+        if origins and str(request.base_url).rstrip("/") == origins[0]:
+            context["social_widget_origin"] = origins[1]
+            frame_policy = f"; frame-src 'self' {origins[1]}"
     response = templates.TemplateResponse(request=request, name=name, context=context, status_code=status_code)
     if nonce:
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -358,7 +366,7 @@ def render(request: Request, name: str, status_code: int = 200, **extra: Any):
             "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; "
             f"script-src 'self' 'nonce-{nonce}' 'unsafe-eval'; script-src-attr 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
-            "media-src 'self' blob: https:; connect-src 'self'"
+            f"media-src 'self' blob: https:; connect-src 'self'{frame_policy}"
         )
     response.headers["Cache-Control"] = "private, no-store"
     return response

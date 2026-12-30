@@ -1,12 +1,13 @@
 // Each SDK runs in its own document with a narrow resource policy.
 (() => {
     'use strict';
-    if (parent === window) return;
-    const send = (type, credential) => parent.postMessage({type, credential}, location.origin);
+    const {appOrigin, widgetOrigin} = document.body.dataset;
+    if (parent === window || location.origin !== widgetOrigin || widgetOrigin === appOrigin) return;
+    const send = (type, credential) => parent.postMessage({type, credential}, appOrigin);
     const fail = () => send('unavailable');
     const button = document.getElementById('button');
     function init(event) {
-        if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'init') return;
+        if (event.origin !== appOrigin || event.source !== parent || event.data?.type !== 'init') return;
         window.removeEventListener('message', init);
         const {config, compact, dark, mode} = event.data;
         const google = config.provider_id === 'google';
@@ -43,7 +44,7 @@
                     locale: 'ru', width: Math.min(400, window.innerWidth)
                 });
             } else {
-                window.YaAuthSuggest.init(config.params, location.origin, {
+                window.YaAuthSuggest.init(config.params, appOrigin, {
                     view: 'button', parentId: 'button', buttonTheme: dark ? 'dark' : 'light',
                     buttonView: compact ? 'icon' : 'main', buttonSize: 'm', buttonBorderRadius: 6
                 }).then(result => result.handler()).catch(fail);

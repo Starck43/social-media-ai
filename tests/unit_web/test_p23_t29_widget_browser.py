@@ -22,7 +22,7 @@ window.google = {accounts:{id:{
 """
 YANDEX = """
 window.YaAuthSuggest = {async init(params, origin, options) {
-    if(params.response_type !== 'code' || !params.code_challenge || origin !== location.origin) throw Error();
+    if(params.response_type !== 'code' || !params.code_challenge || origin !== 'http://fixture.test') throw Error();
     const root = document.getElementById(options.parentId);
     const frame = document.createElement('iframe');
     frame.style.display = 'none';
@@ -41,6 +41,7 @@ def test_widget_fallback_and_completion(mode):
     providers = [dict(id=p, label=p, linked=False, configured=True) for p in ("google", "yandex")]
     template = {"link": "_account_social_signin", "reauth": "social_reauth"}.get(mode, mode)
     content = env.get_template(f"web/{template}.html").render(
+        social_widget_origin="http://sdk.test",
         csrf="bound-csrf",
         account_csrf="bound-csrf",
         flashes=[],
@@ -59,6 +60,15 @@ def test_widget_fallback_and_completion(mode):
     def intercept(route):
         req = route.request
         url = urlsplit(req.url)
+        if url.hostname == "sdk.test":
+            if url.path == "/web/auth/widget-frame":
+                frame = env.get_template("web/social_widget_frame.html").render(
+                    app_origin="http://fixture.test", widget_origin="http://sdk.test"
+                )
+                return route.fulfill(content_type="text/html", body=frame)
+            if url.path == "/static/js/social-provider.js":
+                return route.fulfill(path=ROOT / "app/static/js/social-provider.js")
+            return route.abort()
         if url.hostname != "fixture.test":
             if not blocked and url.hostname in ("accounts.google.com", "yastatic.net"):
                 return route.fulfill(
@@ -98,6 +108,16 @@ def test_widget_fallback_and_completion(mode):
         expect(forms).to_have_count(1 if mode == "reauth" else 2)
         expect(forms.first.locator("iframe")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        frame = forms.first.locator("iframe").element_handle().content_frame()
+        assert frame.evaluate("""() => {
+            try { return parent.document.querySelector('input[name="_csrf"]').value; }
+            catch (error) { return error.name; }
+        }""") == "SecurityError"
+        page.evaluate(
+            """() => window.postMessage({type:'google-credential', credential:'untrusted'}, location.origin)"""
+        )
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(resolve))")
+        assert not posted
         if mode == "link":
             expect(forms.first.locator("button")).to_be_visible()
         else:

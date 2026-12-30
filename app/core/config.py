@@ -128,6 +128,7 @@ class Settings(BaseSettings):
     MAILRU_OAUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     SLACK_OAUTH_CLIENT_ID: str = ""
     SLACK_OAUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    SOCIAL_WIDGET_ORIGIN: str = ""
     GOOGLE_AUTH_CLIENT_ID: str = ""
     GOOGLE_AUTH_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     YANDEX_AUTH_CLIENT_ID: str = ""

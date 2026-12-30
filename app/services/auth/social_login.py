@@ -270,6 +270,30 @@ def _auth_redirect_uri(callback_path: str) -> str | None:
     return base + callback_path
 
 
+def widget_origins() -> tuple[str, str] | None:
+    """Keep third-party SDKs off the application host, including its cookies."""
+    base = _auth_redirect_uri("")
+    if not base:
+        return None
+    frame = _str_setting("SOCIAL_WIDGET_ORIGIN").rstrip("/")
+    if not frame and base == "http://localhost":
+        frame = "http://127.0.0.1"
+    # Only canonical host origins may be embedded in a CSP directive.
+    if not all(re.fullmatch(r"https?://[a-z0-9.-]+(?::[0-9]{1,5})?", url) for url in (base, frame)):
+        return None
+    app_url, sdk_url = urlsplit(base), urlsplit(frame)
+    try:
+        if not sdk_url.port and ":" in sdk_url.netloc:
+            return None
+    except ValueError:
+        return None
+    if app_url.hostname.rstrip(".") == sdk_url.hostname.rstrip("."):
+        return None
+    if sdk_url.scheme != "https" and (base, frame) != ("http://localhost", "http://127.0.0.1"):
+        return None
+    return base, frame
+
+
 def _auth_client_credentials(provider_id: str) -> tuple[str, str]:
     """Resolve (client_id, client_secret) strictly as a matched pair."""
     if provider_id == "google":

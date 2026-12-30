@@ -1,6 +1,8 @@
 (() => {
     'use strict';
     const origin = location.origin;
+    const widgetOrigin = document.currentScript.dataset.widgetOrigin;
+    if (!widgetOrigin || new URL(widgetOrigin).hostname === location.hostname) return;
     const forms = document.querySelectorAll('form[data-social-widget]');
     const alternate = document.createElement('button');
     alternate.hidden = true;
@@ -30,6 +32,7 @@
         frame.width = compact ? frame.height : '100%';
         frame.style.cssText = 'display:block;border:0;height:0;visibility:hidden;max-width:100%';
         frame.referrerPolicy = 'no-referrer';
+        frame.sandbox = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
         frame.allow = 'identity-credentials-get';
         const channel = config.provider_id === 'yandex' && 'BroadcastChannel' in window
             ? new BroadcastChannel('social-' + config.state) : null;
@@ -67,10 +70,9 @@
         }
         if (channel) channel.onmessage = event => complete(event.data);
         window.addEventListener('message', event => {
-            if (event.origin !== origin) return;
             const data = event.data;
-            if (data?.type === 'yandex-complete') return complete(data);
-            if (event.source !== frame.contentWindow) return;
+            if (event.origin === origin && data?.type === 'yandex-complete') return complete(data);
+            if (event.origin !== widgetOrigin || event.source !== frame.contentWindow) return;
             if (data?.type === 'rendered') {
                 clearTimeout(timeout);
                 frame.style.cssText = 'display:block;border:0;max-width:100%';
@@ -88,9 +90,9 @@
             clearTimeout(timeout);
             timeout = setTimeout(reset, 12000);
             frame.onload = () => frame.contentWindow.postMessage(
-                {type: 'init', config, dark: frameDark, compact, mode}, origin
+                {type: 'init', config, dark: frameDark, compact, mode}, widgetOrigin
             );
-            frame.src = '/static/social-widget.html';
+            frame.src = widgetOrigin + '/web/auth/widget-frame';
         }
         load();
         fallback.before(frame);

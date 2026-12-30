@@ -161,3 +161,40 @@ async def test_google_credential_stops_oversized_body_before_parsing(declared):
     assert response.status_code == 413 and not response.content
     assert response.headers["cache-control"] == "private, no-store"
     assert response.headers["referrer-policy"] == "no-referrer"
+
+
+@pytest.mark.parametrize(
+    "site, sdk, expected",
+    [
+        ("http://localhost", "", "http://127.0.0.1"),
+        ("https://app.test", "https://id.test", "https://id.test"),
+        ("https://app.test", "https://app.test:8443", None),
+        ("https://app.test", "http://id.test", None),
+        ("https://app.test", "https://id.test/path", None),
+        ("https://app.test", "https://evil.test; script-src *", None),
+        ("https://app.test", "", None),
+    ],
+)
+def test_widget_requires_a_separate_host(monkeypatch, site, sdk, expected):
+    monkeypatch.setattr(login.settings, "PUBLIC_BASE_URL", site)
+    monkeypatch.setattr(login.settings, "SOCIAL_WIDGET_ORIGIN", sdk)
+    assert login.widget_origins() == ((site, expected) if expected else None)
+
+
+async def test_sdk_document_only_on_widget_host(monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+
+    from app.web.auth import router
+
+    monkeypatch.setattr(login.settings, "PUBLIC_BASE_URL", "http://localhost")
+    monkeypatch.setattr(login.settings, "SOCIAL_WIDGET_ORIGIN", "")
+    app = FastAPI()
+    app.include_router(router, prefix="/web")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
+        assert (await client.get("http://localhost/web/auth/widget-frame")).status_code == 404
+        response = await client.get("http://127.0.0.1/web/auth/widget-frame")
+        assert response.status_code == 200
+        assert "frame-ancestors http://localhost;" in response.headers["content-security-policy"]
+        assert 'data-app-origin="http://localhost"' in response.text
+        assert 'data-widget-origin="http://127.0.0.1"' in response.text

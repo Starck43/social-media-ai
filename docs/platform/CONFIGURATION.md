@@ -360,12 +360,18 @@ the Disk client configuration.
 
 ### Google and Yandex ID sign-in buttons
 
-Use the dedicated sign-in clients. For `http://localhost`, set the Yandex ID button host
-to `localhost` and Google's **Authorized JavaScript origins** to `http://localhost`.
-Include the port in the Google origin if the browser uses a non-default port.
-On HTTP localhost, Yandex may restrict its personalized iframe to HTTPS.
-The SDK can then render its standard button instead. Use the corresponding
-public HTTPS origin and hostname in production. Keep the
+Use the dedicated sign-in clients. Host the SDK frame on a separate hostname.
+For the default local app at `http://localhost`, the frame loads from `http://127.0.0.1`.
+Register the frame host `127.0.0.1` for the Yandex ID button and add `http://127.0.0.1`
+to Google's **Authorized JavaScript origins**. Keep any existing app origins.
+The proxy must preserve Host. An HTTP deployment can use the SDK's standard
+Yandex button if the personalized frame requires HTTPS.
+
+For production, set `SOCIAL_WIDGET_ORIGIN` to a dedicated HTTPS origin outside
+the app's cookie scope. Only serve `/web/auth/widget-frame` and
+`/static/js/social-provider.js` there. Register that hostname with Yandex ID
+and that origin with Google. Never grant this host credentialed CORS access.
+Without a separate origin the ordinary OAuth forms work on their own. Keep the
 two registered redirect URIs under `PUBLIC_BASE_URL` at
 `/web/auth/oauth/google/callback` and `/web/auth/oauth/yandex/callback`.
 

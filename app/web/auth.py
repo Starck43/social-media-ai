@@ -547,6 +547,26 @@ def _yandex_link_hint(request):
     )
 
 
+@router.get("/auth/widget-frame")
+async def social_widget_frame(request: Request):
+    from app.services.auth.social_login import widget_origins
+
+    from .deps import templates
+
+    origins = widget_origins()
+    if not origins or str(request.base_url).rstrip("/") != origins[1]:
+        return Response(status_code=404, headers=_OAUTH_HEADERS)
+    return templates.TemplateResponse(
+        request=request,
+        name="web/social_widget_frame.html",
+        context={"app_origin": origins[0], "widget_origin": origins[1]},
+        headers={
+            **_OAUTH_HEADERS,
+            "Content-Security-Policy": f"frame-ancestors {origins[0]}; object-src 'none'; base-uri 'none'",
+        },
+    )
+
+
 @router.post("/auth/oauth/{provider_id}/widget")
 async def social_widget(
     request: Request,

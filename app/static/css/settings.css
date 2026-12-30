@@ -158,67 +158,86 @@
   width: min(29rem, calc(100vw - 2rem));
   overflow: hidden;
 }
-/* The full portrait is the only editor trigger; the corner mark is decorative. */
-.settings-avatar-choice {
-  display: grid;
-  justify-items: center;
-  gap: .625rem;
-}
-.settings-avatar-choice > [data-avatar-current],
-.settings-avatar-choice > [data-avatar-pending],
-.settings-avatar-file { width: 100%; max-width: 10rem; }
-.settings-avatar-choice .shell-avatar {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1;
-  font-size: 2rem;
-}
+/* The whole portrait opens the editor. The glyphs never take a separate tab stop. */
 .settings-avatar-trigger {
   position: relative;
-  display: inline-flex;
+  display: inline-grid;
   justify-self: start;
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius-control);
   background: transparent;
   cursor: pointer;
-  overflow: visible;
+}
+.settings-avatar-trigger > .shell-avatar { width: 4.375rem; height: 4.375rem; font-size: 2.94rem; line-height: 1; }
+.settings-avatar-initial-box { overflow: hidden; }
+.settings-avatar-initial-box > [data-avatar-initials] {
+  flex: none;
+  width: max-content;
+  white-space: nowrap;
+  /* A modest fallback before JS; normal initials reach the approved size
+     once their actual rendered width can be measured. */
+  transform: scale(var(--avatar-initials-fit, .4));
 }
 .settings-avatar-mark {
-  --avatar-mark-size: 1.25rem;
   position: absolute;
-  inset-block-start: calc(var(--avatar-mark-size) / -2);
-  inset-inline-end: calc(var(--avatar-mark-size) / -2);
+  inset: 0;
   display: grid;
   place-items: center;
-  width: var(--avatar-mark-size);
-  height: var(--avatar-mark-size);
-  border-radius: var(--ui-radius-circle);
-  background: var(--color-cyan-700);
+  border-radius: inherit;
+  background: rgb(2 6 23 / 14%);
   color: var(--color-slate-50);
-  box-shadow: 0 0 0 1px var(--color-surface);
+  pointer-events: none;
 }
-.settings-avatar-mark .ui-icon { width: .875rem; height: .875rem; }
-.settings-avatar-trigger:hover .settings-avatar-mark { background: var(--color-slate-700); }
-.settings-page .settings-avatar-dialog { box-sizing: border-box; width: min(25rem, calc(100vw - 2rem)); }
-.settings-avatar-dialog .settings-dialog-body {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: end;
+.settings-avatar-mark .ui-icon { grid-area: 1 / 1; width: 2.25rem; height: 2.25rem; stroke-width: 2.2; opacity: .65; }
+.settings-avatar-mark--add::before {
+  content: "";
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 1.625rem;
+  height: 1.625rem;
+  border: .15rem solid currentColor;
+  border-radius: var(--ui-radius-circle);
+  background: rgb(2 6 23 / 20%);
+  opacity: .47;
+}
+.settings-avatar-mark--add .ui-icon { width: 1.625rem; height: 1.625rem; stroke-width: 3.2; }
+.settings-avatar-trigger:is(:hover, :focus-visible) .ui-icon,
+.settings-avatar-trigger:is(:hover, :focus-visible) .settings-avatar-mark--add::before { opacity: 1; }
+.settings-page .settings-avatar-dialog { box-sizing: border-box; width: min(27rem, calc(100vw - 2rem)); }
+.settings-avatar-choice {
+  --avatar-preview-size: clamp(7rem, 29dvh, 12.625rem);
+  display: grid;
+  justify-items: center;
   gap: .875rem;
 }
-.settings-avatar-file { display: grid; gap: .375rem; min-width: 0; }
+.settings-avatar-choice > :is([data-avatar-current], [data-avatar-pending]) {
+  width: min(100%, var(--avatar-preview-size));
+  aspect-ratio: 1;
+  border-radius: var(--ui-radius-control);
+  overflow: hidden;
+}
+.settings-avatar-choice .shell-avatar {
+  width: 100%;
+  height: 100%;
+  font-size: calc(var(--avatar-preview-size) * .67);
+  line-height: 1;
+}
+.settings-avatar-choice img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.settings-avatar-choice :is(.shell-avatar--img, [data-avatar-pending]) {
+  background: repeating-conic-gradient(var(--color-surface) 0 25%, var(--color-border) 0 50%) 0 0 / 1.25rem 1.25rem;
+}
+.settings-avatar-file { display: grid; justify-items: center; gap: .375rem; min-width: 0; max-width: 100%; }
 .settings-avatar-file [role="status"] { margin: 0; overflow-wrap: anywhere; text-align: center; }
 .settings-avatar-dialog [hidden] { display: none; }
 .settings-avatar-dialog [role="alert"]:not([hidden]) { margin: .75rem 0 0; overflow-wrap: anywhere; }
 .settings-avatar-dialog .settings-dialog-actions {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: .5rem;
+  border-top: 1px solid var(--color-border);
+  padding-top: .75rem;
 }
-.settings-avatar-dialog .settings-dialog-actions form,
-.settings-avatar-dialog .settings-dialog-actions button { width: 100%; }
-.settings-avatar-save { border-color: var(--ui-accent); color: var(--ui-accent); font-weight: 600; }
+.settings-avatar-save:not(:disabled) { border-color: var(--ui-accent); color: var(--ui-accent); font-weight: 600; }
 
 .settings-page .settings-plans { width: min(48rem, calc(100vw - 2rem)); }
 .settings-dialog[open] { display: flex; flex-direction: column; }

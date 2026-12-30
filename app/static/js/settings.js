@@ -37,6 +37,37 @@
 
   const avatarDialog = document.getElementById("account-avatar-dialog");
   if (avatarDialog) {
+    // Uppercasing two characters may produce four or more glyphs; even two
+    // CJK glyphs can be wider than ordinary Latin initials. Observe intrinsic
+    // text size as well as the tile, so loaded fonts, text zoom and reopening a
+    // previously hidden preview all refit without changing the initials.
+    const initials = [...document.querySelectorAll("[data-avatar-initials]")];
+    const fitInitials = () => {
+      for (const text of initials) {
+        const tile = text.parentElement;
+        const width = text.offsetWidth, height = text.offsetHeight;
+        if (!tile.clientWidth || !tile.clientHeight || !width || !height) continue;
+        // Transform preserves the measured layout size, preventing a resize
+        // feedback loop, and the parent's clip keeps overflow out of the page.
+        const scale = Math.min(1, tile.clientWidth * .9 / width,
+          tile.clientHeight * .85 / height);
+        text.style.setProperty("--avatar-initials-fit", scale);
+      }
+    };
+    if (initials.length) {
+      if (typeof ResizeObserver === "function") {
+        const observer = new ResizeObserver(fitInitials);
+        for (const text of initials) {
+          observer.observe(text);
+          observer.observe(text.parentElement);
+        }
+      } else {
+        window.addEventListener("resize", fitInitials);
+        avatarDialog.addEventListener("toggle", fitInitials);
+      }
+      document.fonts?.ready.then(fitInitials);
+      fitInitials();
+    }
     const file = avatarDialog.querySelector("#account-avatar-file");
     const picker = avatarDialog.querySelector("[data-avatar-choose]");
     const save = avatarDialog.querySelector('[form="account-avatar-upload"]');
@@ -49,30 +80,89 @@
       reset.disabled = false;
     }
     const hint = status.textContent;
+    const choiceLabel = picker.querySelector("[data-avatar-choice-label]");
+    const originalLabel = choiceLabel.textContent;
     const limit = Number(file.dataset.maxBytes);
-    const refresh = () => {
-      const selected = file.files[0];
-      const message = !selected ? "" : !selected.size ? "Файл пуст. Выберите другой."
-        : selected.size > limit ? `Файл больше ${limit / 1024} КБ. Выберите другой.` : "";
-      if (message) file.value = "";
-      const ready = !!file.files.length;
-      status.textContent = ready ? file.files[0].name : hint;
+    const types = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif",
+      "image/bmp", "image/x-icon", "image/vnd.microsoft.icon", "image/svg+xml"]);
+    let pending = null, imageUrl = null;
+    const clear = () => {
+      pending?.abort();
+      pending = null;
+      pendingFile.replaceChildren();
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = null;
+      currentAvatar.hidden = false;
+      pendingFile.hidden = true;
+      save.disabled = true;
+      status.textContent = hint;
+      choiceLabel.textContent = originalLabel;
+      error.hidden = true;
+      error.textContent = "";
+      picker.setAttribute("aria-describedby", status.id);
+    };
+    const reject = message => {
+      clear();
+      file.value = "";
       error.textContent = message;
-      error.hidden = !message;
-      picker.setAttribute("aria-describedby", message ? error.id : status.id);
-      save.disabled = !ready;
-      // Never display unvalidated local bytes (including SVG). Only the stored
-      // portrait uses an image URL; a pending selection is identified by name.
-      currentAvatar.hidden = ready;
-      pendingFile.hidden = !ready;
+      error.hidden = false;
+      picker.setAttribute("aria-describedby", error.id);
+    };
+    const refresh = async () => {
+      clear();
+      const selected = file.files[0];
+      if (!selected) return;
+      if (!selected.size) return reject("Файл пуст. Выберите другой.");
+      if (selected.size > limit) return reject(`Файл больше ${limit / 1024} КБ. Выберите другой.`);
+
+      // Never create an image from local bytes. The preview route applies the
+      // same bounds and sanitization as Save, but never writes the portrait.
+      const job = new AbortController();
+      pending = job;
+      const active = () => pending === job && avatarDialog.open && selected === file.files[0];
+      status.textContent = "Проверяем файл…";
+      try {
+        const response = await fetch(file.form.dataset.previewUrl, {
+          method: "POST", body: new FormData(file.form), credentials: "same-origin",
+          signal: job.signal, redirect: "error", cache: "no-store",
+        });
+        if (!response.ok) {
+          const reason = await response.json().catch(() => ({}));
+          const fallback = response.status === 401 || response.status === 403
+            ? "Сессия истекла. Обновите страницу." : "Не удалось проверить файл. Выберите его ещё раз.";
+          if (active()) reject(reason.detail || fallback);
+          return;
+        }
+        const blob = await response.blob();
+        if (!active()) return;
+        if (!types.has(blob.type) || !blob.size) return reject("Не удалось открыть предпросмотр.");
+        const img = new Image();
+        img.alt = "Предпросмотр аватара";
+        imageUrl = URL.createObjectURL(blob);
+        img.src = imageUrl;
+        await img.decode();
+        if (!active()) return;
+        pendingFile.replaceChildren(img);
+        pendingFile.hidden = false;
+        currentAvatar.hidden = true;
+        const name = document.createElement("span");
+        name.textContent = selected.name;
+        status.replaceChildren(name, ` · ${Math.max(1, Math.ceil(selected.size / 1024))} КБ`);
+        choiceLabel.textContent = "Заменить файл";
+        picker.setAttribute("aria-describedby", status.id);
+        save.disabled = false;
+      } catch {
+        if (active()) reject("Не удалось открыть предпросмотр. Выберите файл ещё раз.");
+      }
     };
     picker.addEventListener("click", () => file.click());
     file.addEventListener("change", refresh);
     avatarDialog.addEventListener("close", () => {
       if (avatarDialog.open) return;
       file.value = "";
-      refresh();
+      clear();
     });
+    window.addEventListener("pagehide", () => { file.value = ""; clear(); });
     if (avatarDialog.hasAttribute("data-avatar-retry") && location.hash === "#account-avatar-error") {
       // Wait until the browser has finished restoring fragment navigation;
       // otherwise it can take focus back from the reopened editor.

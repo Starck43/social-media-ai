@@ -97,8 +97,8 @@ class RotationHeadTests(unittest.TestCase):
         self.assertEqual(revisions["0016"], "0015")
         self.assertEqual(revisions["0017"], "0016")
         generations, versioned = rotation_layouts()
-        self.assertEqual(revisions["p23t26_yandex_profile"], "0017")
-        for revision in ("0015", "0016", "0017", "p23t26_yandex_profile"):
+        self.assertEqual(revisions["0018"], "0017")
+        for revision in ("0015", "0016", "0017", "0018"):
             with self.subTest(revision=revision):
                 self.assertEqual(generations[revision], (True, True, True))
                 self.assertIn(revision, versioned)

@@ -105,7 +105,7 @@ GENERATIONS = {
             "0015",
             "0016",
             "0017",
-            "p23t26_yandex_profile",
+            "0018",
         ),
         (True, True, True),
     ),
@@ -150,7 +150,7 @@ VERSIONED_GENERATIONS = frozenset(
         "0015",
         "0016",
         "0017",
-        "p23t26_yandex_profile",
+        "0018",
     )
 )
 
@@ -171,12 +171,12 @@ NOTE_ATTACHMENT_GENERATIONS = frozenset(
         "0015",
         "0016",
         "0017",
-        "p23t26_yandex_profile",
+        "0018",
     }
 )
 
 
-T22_GENERATIONS = frozenset({"0015", "0016", "0017", "p23t26_yandex_profile"})
+T22_GENERATIONS = frozenset({"0015", "0016", "0017", "0018"})
 
 
 class RotationError(RuntimeError):

@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p23t26_yandex_profile"
+revision = "0018"
 down_revision = "0017"
 branch_labels = None
 depends_on = None

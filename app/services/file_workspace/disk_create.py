@@ -157,10 +157,12 @@ class DiskCreateService:
                 raise ConnectionDenied()
             ciphertext = secret.secret_encrypted
             folder = await self._client.folder(_live_token(ciphertext), root)
-            # Fence an uncertain destination even across fresh previews or another run.
-            key = effect_identity("disk-create-v1", tenant, actor, folder[0], path)
+            # A mount key is not a stable provider account ID. Fence this path
+            # across remounts and folder replacements, even for another run.
+            key = effect_identity("disk-create-v1", tenant, actor, path)
             intent = effect_identity(
                 key,
+                folder[0],
                 task.id,
                 run.id,
                 run.revision,

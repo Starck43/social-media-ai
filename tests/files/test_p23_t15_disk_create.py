@@ -92,7 +92,7 @@ async def _never():
 
 @pytest.mark.asyncio
 async def test_ticket_conflict_and_late_revocation():
-    wire = Wire((409, {}), (200, TICKET))
+    wire = Wire((409, {}), (200, TICKET), (201, {}))
     client = YandexCreateClient(_opener=wire.open)
     assert await client.create(TOKEN, PATH, PAYLOAD, before_put=_never) == "conflict"
 
@@ -102,6 +102,7 @@ async def test_ticket_conflict_and_late_revocation():
     with pytest.raises(PermissionError, match="revoked"):
         await client.create(TOKEN, PATH, PAYLOAD, before_put=revoked)
     assert [item[0] for item in wire.calls] == ["GET", "GET"]
+    assert wire.host == HOST and wire.closed
 
 
 @pytest.mark.parametrize(

@@ -5,15 +5,15 @@ import json
 import re
 from functools import partial
 from hashlib import sha256
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import h11
 import httpx
 
 from app.integrations.file_workspace.policy import _components
 from app.integrations.file_workspace.yandex_disk import _METADATA_URL, MetadataError
-from app.integrations.file_workspace.yandex_http import _encode_request, _request_once, _unique_fields
-from app.integrations.file_workspace.yandex_network import _connect_pinned, _resolve
+from app.integrations.file_workspace.yandex_http import _encode_request, _exchange, _request_once, _unique_fields
+from app.integrations.file_workspace.yandex_network import NetworkUnavailable, _connect_pinned, _resolve
 from app.integrations.file_workspace.yandex_tls import _open_tls_to_ip, open_yandex_tls
 
 MAX_CREATE_BYTES = 8192
@@ -21,9 +21,11 @@ _FIELDS = "path,type,resource_id,revision,sha256,size"
 _UPLOAD_HOST = re.compile(r"(uploader[a-z0-9]+\.(?:dst|disk)\.yandex\.net)(?::443)?")
 
 
-def _upload_host(href):
+def _upload_host(href, token):
     # Same authority and opaque path contract exercised by the isolated P23-T19 probe.
     if not isinstance(href, str) or not re.fullmatch(r"[!-~]{1,8192}", href) or "#" in href or "\\" in href:
+        raise ValueError
+    if token in href or token in unquote(href):
         raise ValueError
     url = urlsplit(href)
     match = _UPLOAD_HOST.fullmatch(url.netloc)
@@ -116,7 +118,7 @@ class YandexCreateClient:
             if ticket.get("method") != "PUT" or ticket.get("templated") is not False:
                 raise ValueError
             href = ticket.get("href")
-            host = _upload_host(href)
+            host = _upload_host(href, token)
             request = httpx.Request(
                 "PUT",
                 href,
@@ -132,10 +134,24 @@ class YandexCreateClient:
             protocol, wire = _encode_request(request)
         except (ValueError, h11.ProtocolError, httpx.HTTPError, httpx.InvalidURL):
             raise MetadataError("disk_create_unavailable") from None
-        await before_put()
+        writer = None
         try:
             async with asyncio.timeout(10):
-                response = await _request_once(protocol, wire, partial(self._opener, host), 16384, success_status=201)
-        except (TimeoutError, MetadataError, httpx.HTTPError):
+                reader, writer = await self._opener(host)
+                # DNS and TLS can outlive consent. _exchange writes synchronously
+                # before its first await, leaving no suspension after this guard.
+                await before_put()
+                response = await _exchange(protocol, reader, writer, wire, 16384, success_status=201)
+        except PermissionError:
+            raise
+        except (OSError, ValueError, NetworkUnavailable, MetadataError, h11.ProtocolError, httpx.HTTPError):
             return "unknown"
+        finally:
+            if writer is not None:
+                writer.close()
+                try:
+                    async with asyncio.timeout(1):
+                        await writer.wait_closed()
+                except OSError:
+                    pass
         return {201: "created", 409: "conflict", 202: "pending"}.get(response.status_code, "unknown")

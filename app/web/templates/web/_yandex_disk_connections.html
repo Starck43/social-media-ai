@@ -1,5 +1,5 @@
 {% from "web/_icons.html" import icon %}
-{% from "web/_disk_access.html" import limits %}
+{% from "web/_disk_access.html" import limits with context %}
 {% set active_folders = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_disk')|selectattr('is_active')|list if settings_dialog|default(false) else [] %}
 {% set reauth = active_folders|selectattr('state', 'equalto', 'reauth')|list %}
 {% set writable = workspace_connection_write|default(false) %}

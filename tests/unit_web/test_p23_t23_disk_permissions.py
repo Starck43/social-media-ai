@@ -63,6 +63,8 @@ def test_settings_browse_and_selection_use_same_consent_choice(width, theme):
         page.locator("#conn-ws-yandex_disk [data-source-connect]").click()
         dialog = page.locator("#source-connect-dialog")
         expect(dialog).to_contain_text("редактирование документов")
+        expect(dialog).to_contain_text("Разрешение на запись действует на весь Диск")
+        expect(dialog).not_to_contain_text("Для записи нужно отдельное подключение Яндекса")
         trigger = dialog.locator("[data-disk-access] [data-popover-trigger]")
         trigger.click()
         page.get_by_role("option", name="Чтение и запись").click()

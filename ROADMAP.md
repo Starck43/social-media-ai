@@ -27,7 +27,6 @@ No open items.
 
 **[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T16 are accepted. T15 delivered the disabled service.
 
-- [P23-T26](docs/tasks/p23-t26.md) Yandex ID account name and portrait — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
 - [P23-T27](docs/tasks/p23-t27.md) Separate OAuth clients for Yandex Mail and Calendar — **IN_PROGRESS** · Astra (remote) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · [remote task branch](https://github.com/Starck43/social-media-ai/tree/codex/p23-t27-yandex-mail-calendar)
 
 

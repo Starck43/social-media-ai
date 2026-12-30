@@ -26,7 +26,7 @@ from app.services.communications.commitments import (
     CommitmentSourceUnavailable,
     commitment_service,
 )
-from app.services.communications.contact_timeline import personal_contact_page
+from app.services.communications.contact_timeline import personal_contact_page, timeline_start
 from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
@@ -80,6 +80,7 @@ async def contact_timeline_page(
         "web/_contact_timeline.html",
         section="communications",
         timeline=page,
+        timeline_start=timeline_start(cursor),
         timeline_channel=channel or "",
         channel_badges=CHANNEL_BADGES,
     )
@@ -106,9 +107,9 @@ async def communications_page(
     # usable; an explicitly supplied archive filter must constrain selection.
     archive_filter = False if is_archived is None else is_archived
     contact_page = {"items": [], "next_cursor": None}
-    if tab in {"outbox", "contacts", "contacts_merge"} and not perms_can(request, "unifiedmessage", "view"):
-        raise HTTPException(403, "Message access denied")
     if tab == "contacts":
+        if not perms_can(request, "unifiedmessage", "view"):
+            raise HTTPException(403, "Message access denied")
         if not perms_can(request, "contact", "view"):
             raise HTTPException(403, "Contact access denied")
         try:

@@ -323,3 +323,31 @@ async def test_concurrent_export_waits_workspace_before_contact_while_confirmati
         tasks = [confirm_task] + ([export_task] if export_task is not None else [])
         results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=15)
     assert results[0] == "applied" and results[1]["shared_profiles"][0]["value"] == PEER
+
+
+async def test_membership_restoration_does_not_restore_grant(personal_world):
+    from app.models import TenantUser
+
+    world = personal_world
+    seed = await _seed(world)
+    preview = await _call(world, preview_shared_profile, message_id=seed.mid, contact_id=seed.target)
+    ref = await _grant(world, seed, preview["snapshot"])
+    assert await _confirm(world, seed, ref) == "applied"
+    assert await _call(world, projected_shared_profiles, seed.target, actor=1)
+    for active in (False, True):
+        async with async_session_maker.begin() as session:
+            row = await session.scalar(
+                select(TenantUser).where(TenantUser.tenant_id == seed.tenant, TenantUser.user_id == world.users[0].id)
+            )
+            row.is_active = active
+        assert await _call(world, projected_shared_profiles, seed.target, actor=1) == []
+    with pytest.raises(ShareUnavailable):
+        await _grant(world, seed, preview["snapshot"])
+    with pytest.raises(ShareUnavailable):
+        await _call(
+            world,
+            shares.resolve_shared_contact_profile,
+            grant_id=ref,
+            expected_workspace_id=seed.tenant,
+            expected_principal_id=world.users[0].id,
+        )

@@ -2553,6 +2553,59 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 
 
+@router.get("/tasks/{task_id:int}/process")
+async def task_process(
+    request: Request, task_id: int = Path(gt=0, le=2**31 - 1), before: int | None = Query(None, gt=0, le=2**31 - 1)
+):
+    from app.web.nav import allows, section_of
+    from app.web.task_process import ProcessUnavailable, process_layout
+
+    results_section = section_of(f"/web/tasks/{task_id}/results")
+    try:
+        layout = await process_layout(
+            task_id,
+            editing=request.query_params.get("edit") == "1",
+            before=before,
+            allow_results=bool(results_section and allows(results_section, getattr(request.state, "web_perms", None))),
+        )
+    except ProcessUnavailable:
+        layout = {"unavailable": True}
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    response = render(
+        request,
+        "web/_task_process.html",
+        activation_reason=_activation_reason,
+        embedded_editor=request.query_params.get("embedded") == "1",
+        **layout,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@router.post("/tasks/{task_id:int}/process")
+async def update_task_process(request: Request, task_id: int = Path(gt=0, le=2**31 - 1)):
+    from app.web.task_process import ProcessUnavailable, save_process_edge
+
+    form = await request.form()
+    _form_checked(request, form)
+    try:
+        await save_process_edge(task_id, form)
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except PlannerConflict as error:
+        if str(error) == "stale_version":
+            return JSONResponse({"error": "Задача изменилась. Обновите схему и повторите правку."}, status_code=409)
+        return JSONResponse(
+            {"error": "Связь не сохранена. Проверьте, нет ли повтора или цикла в зависимостях."}, status_code=409
+        )
+    except (PlannerUnavailable, ProcessUnavailable, ValueError):
+        return JSONResponse({"error": "Связь недоступна. Проверьте задачи и условие."}, status_code=400)
+    return JSONResponse({"saved": True})
+
+
 _NOTE_HEADERS = {"Cache-Control": "private, no-store"}
 
 

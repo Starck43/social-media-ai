@@ -32,6 +32,8 @@
     if (window.marked) marked.setOptions({ breaks: true, gfm: true })
 </script>
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/chat-proposal.css') }}">
+<script src="{{ static_v('js/chat-proposal.js') }}"></script>
 <script src="{{ static_v('js/chat.js') }}"></script>
 {% if request.query_params.get('embedded') == '1' %}
 <style>
@@ -330,6 +332,7 @@
                         <!-- Quick replies: only for the latest answer, one tap sends the label -->
                         <div x-show="!pending && message.role !== 'user' && message.options?.length && isLast(message)"
                              class="chat-quick-replies" role="group" aria-label="Варианты ответа">
+                            {% include "web/_chat_proposal.html" %}
                             <template x-for="option in (message.options || [])" :key="option">
                                 <button type="button" class="chat-quick-reply" @click="sendMessage(option)"
                                         :disabled="pending" x-text="option"></button>

@@ -80,7 +80,8 @@ async def test_keyset_sql_bound_and_filtered_continuation(monkeypatch):
 
         async def execute(self, query):
             if query.column_descriptions[0]["entity"] is Contact:
-                return SimpleNamespace(scalar_one_or_none=lambda: object())
+                assert list(query.selected_columns.keys()) == ["id"]
+                return SimpleNamespace(scalar_one_or_none=lambda: 8)
             sql = str(query.compile(dialect=postgresql.dialect()))
             assert "ORDER BY" in sql and "sent_at DESC" in sql and "id DESC" in sql and "LIMIT" in sql
             assert "owner_user_id =" in sql and "is_hidden IS false" in sql and "is_active IS true" in sql
@@ -279,3 +280,89 @@ async def test_personal_contact_directory_exact_identity_and_actor_cursor(monkey
     assert [item["id"] for item in (await timeline.personal_contact_page(session))["items"]] == [20]
     actor, active = 11, False
     assert await timeline.personal_contact_page(session) == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_personal_directory_bounds_identity_parameters_across_filtered_batches(monkeypatch):
+    from sqlalchemy.dialects.postgresql import asyncpg
+
+    from app.types import ActionType
+
+    async def actor_identity(session, resource):
+        assert resource == "unifiedmessage"
+        return 7, 11, "owner"
+
+    def granted(action):
+        assert action == ActionType.VIEW
+
+    monkeypatch.setattr(timeline, "actor_identity", actor_identity)
+    monkeypatch.setattr(timeline, "require_contact_permission", granted)
+    monkeypatch.setattr(timeline, "require_message_permission", granted)
+    account = SimpleNamespace(id=42, provider_id="telegram", auth_method="bot_token", config={}, label="Own account")
+    # Simulate a busy legacy directory. Most peers have lost their binding.
+    ids = list(range(70, 0, -1))
+    verified = {(account.id, "telegram_id", identity_index("telegram_id", str(cid * 100))): cid for cid in (70, 35, 1)}
+    sizes = []
+
+    class Directory:
+        async def scalars(self, stmt):
+            assert "SELECT DISTINCT" in str(stmt)
+            return SimpleNamespace(all=lambda: ids)
+
+        async def execute(self, stmt):
+            params = stmt.compile().params
+            keys = next(value for value in params.values() if isinstance(value, list))
+            if "witness_rank" in str(stmt):
+                if "id < CASE" in str(stmt):
+                    # All 100 messages per unbound contact were already examined.
+                    assert not {70, 1}.intersection(keys)
+                    assert all(cid * 100 in params.values() for cid in keys)
+                    return SimpleNamespace(all=lambda: [])
+                rows = []
+                for cid in keys:
+                    for mid in range(cid * 100 + 99, cid * 100 - 1, -1):
+                        msg = SimpleNamespace(id=mid, contact_id=cid, channel="telegram", original_id=f"{mid}:1")
+                        rows.append((msg, SimpleNamespace(thread_key=f"telegram:chat:{mid}"), account))
+                return SimpleNamespace(all=lambda: rows)
+            assert "contact_identities" in str(stmt)
+            compiled = stmt.compile(dialect=asyncpg.dialect(), compile_kwargs={"render_postcompile": True})
+            sizes.append(len(compiled.params))
+            assert sizes[-1] <= 32767
+            matches = [(*key, verified[key]) for key in keys if key in verified]
+            if any(match[-1] == 35 for match in matches):
+                matches.append((None, "telegram_id", identity_index("telegram_id", "3500"), 999))
+            return SimpleNamespace(all=lambda: matches)
+
+    page = await timeline.personal_contact_page(Directory())
+    assert [item["id"] for item in page["items"]] == [70, 1]
+    assert page["next_cursor"] is None
+    assert len(sizes) > 1
+
+
+def test_deep_directory_links_keep_locator_when_changing_channels():
+    from pathlib import Path
+
+    from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, StrictUndefined
+
+    env = Environment(
+        autoescape=True,
+        undefined=StrictUndefined,
+        loader=ChoiceLoader(
+            [
+                DictLoader({"web/base.html": "{% block content %}{% endblock %}"}),
+                FileSystemLoader(Path(__file__).resolve().parents[2] / "app/web/templates"),
+            ]
+        ),
+    )
+    item = dict(id=7, display_name="Peer", channel="email", account_label="My account", timeline_cursor="w.locator")
+    directory = env.get_template("web/_contact_directory.html").module.contact_directory
+    assert '/contacts/7?cursor=w.locator"' in directory({"items": [item]}, compact=True)
+    html = env.get_template("web/_contact_timeline.html").render(
+        timeline={"contact_id": 7, "items": [], "next_cursor": "w.locator.older"},
+        timeline_start=timeline.timeline_start("w.locator.current"),
+        timeline_channel="telegram",
+    )
+    assert '/contacts/7?cursor=w.locator&amp;channel=email"' in html
+    assert 'href="?cursor=w.locator.older&amp;channel=telegram"' in html
+    assert '/contacts/7?cursor=w.locator"' in html
+    assert "w.locator.current" not in html

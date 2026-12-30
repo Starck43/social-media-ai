@@ -5,8 +5,8 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "i_p22t183f2_shared_profiles"
-down_revision = "i_p22t183f1_contact_audience"
+revision = "0014"
+down_revision = "0013"
 branch_labels = None
 depends_on = None
 

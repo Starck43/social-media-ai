@@ -53,7 +53,9 @@ _NEW_TASK_PAGE_PREFIX = (
     "[Контекст страницы: Новая задача — подбор типа задачи, источников и расписания. "
     "Если пользователь просит совета «одна задача или цепочка», сначала используй task_plan_advice "
     "и не сохраняй и не запускай ничего без отдельной просьбы; пока не запускай выполнение без подтверждения. "
-    "Для создания связанных черновиков по отдельной просьбе предложи task_plan_drafts с подтверждением.]\n"
+    "Для создания связанных черновиков по отдельной просьбе предложи task_plan_drafts с подтверждением. "
+    "Для проверки недостающих ресурсов и ссылки на диалог подключения используй task_resource_handoff; "
+    "перед запуском связанной задачи отдельно проверь task_launch_preview и подтверди через task_launch_confirm.]\n"
 )
 
 
@@ -471,6 +473,145 @@ def _chat_denied(request: Request, is_ajax: bool):
     return render_section_denied(request, section_of("/chat"))
 
 
+async def _draft_review_context(request: Request, session_id: int | None):
+    """Only the registered, actor-bound session intent supplies editable steps."""
+    from app.agent.confirmation import pending_rejection
+    from app.agent.identity import resolve_runtime_identity
+    from app.agent.tools import TOOL_REGISTRY
+    from app.models.managers.agent_session_manager import agent_sessions
+    from app.services.tenancy.resolver import Resolution
+
+    actor = _valid_chat_actor(request)
+    if not actor or session_id is None:
+        raise HTTPException(403, "Нет доступа к предложению.")
+    user, tenant_id = actor
+    identity = await resolve_runtime_identity(
+        Resolution(tenant_id=tenant_id, channel="web", chat_id=str(user.id), user_id=str(user.id))
+    )
+    session = await agent_sessions.get(id=session_id)
+    state = session.state if session and isinstance(session.state, dict) else {}
+    pending = state.get("pending_confirmation")
+    spec = TOOL_REGISTRY["task_plan_drafts"]
+    if not identity or pending_rejection(pending, identity, session, spec):
+        raise HTTPException(409, "Предложение изменилось или недоступно. Обновите чат.")
+    return session, identity, spec, pending
+
+
+async def _prepare_revision(identity, spec, pending, steps, *, db=None):
+    from app.agent.toolset.linked_drafts import prepare_linked_drafts
+    from app.core.permissions import has_permission_by_codename, permission_scope
+    from app.services.planner.tasks import PlannerUnavailable
+
+    with permission_scope(identity.user, is_owner=identity.is_owner, member_grants=identity.member_grants):
+        if not has_permission_by_codename(identity.user, spec.required_permission):
+            raise HTTPException(403, "Нет прав на создание задач.")
+        try:
+            checked = spec.contract.arguments({"steps": steps}, spec.budget)
+            original = pending["args"]
+            roots = {s["key"]: s["reuse_task_id"] for s in original["steps"] if "reuse_task_id" in s}
+            if roots != {s["key"]: s["reuse_task_id"] for s in checked["steps"] if "reuse_task_id" in s}:
+                raise ValueError("changed_draft_roots")
+            args = await prepare_linked_drafts(checked["steps"], session=db)
+            spec.contract.arguments(args, spec.budget)
+            if args["review"]["versions"] != original["review"]["versions"]:
+                raise HTTPException(409, "Исходная задача изменилась. Попросите агента обновить предложение.")
+            return args
+        except (PermissionError, PlannerUnavailable):
+            raise HTTPException(403, "Нет доступа к исходным задачам.") from None
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(422, "Проверьте названия и связи. Соедините все шаги без циклов.") from None
+
+
+async def _attach_draft_editor(request: Request, session_id: int | None, messages: list[dict]) -> None:
+    last = messages[-1] if messages else None
+    if not isinstance(last, dict) or not last.get("confirmation") or "создать черновики №" not in last["confirmation"]:
+        return
+    from app.agent.toolset.linked_drafts import RESULT_KINDS, draft_review
+    from app.agent.toolset.work_tasks import _ADVICE_MAX_STEPS
+
+    try:
+        _, identity, spec, pending = await _draft_review_context(request, session_id)
+        args = pending["args"]
+        if not last["content"].endswith(draft_review(**args)):
+            return
+        await _prepare_revision(identity, spec, pending, args["steps"])
+    except (HTTPException, KeyError, TypeError, ValueError):
+        return
+    last["proposal"] = {
+        "id": pending["intent_id"],
+        "steps": args["steps"],
+        "conditions": RESULT_KINDS,
+        "limit": _ADVICE_MAX_STEPS,
+    }
+
+
+@router.post("/draft-proposal")
+async def revise_draft_proposal(
+    request: Request,
+    conversation: str = Form(...),
+    intent: str = Form(...),
+    steps: str = Form(...),
+    token: str = Form("", alias="_csrf"),
+):
+    """Replace the review, leaving execution exclusively to the chat confirmation path."""
+    from sqlalchemy import select
+
+    from app.agent.confirmation import make_pending_intent
+    from app.agent.toolset.linked_drafts import draft_review
+    from app.core.database import async_session_maker
+    from app.models import TenantUser, User, WorkspaceRole
+    from app.models.managers.agent_session_manager import agent_sessions
+
+    if _chat_denied(request, True) is not None or not ensure_csrf(request, token):
+        raise HTTPException(403, "Нет доступа. Обновите чат.")
+    try:
+        scope = await _scope_for(conversation, allocate=False)
+    except TaskChatDenied:
+        raise HTTPException(403, "Разговор недоступен.") from None
+    session, identity, spec, pending = await _draft_review_context(request, scope.session_id)
+    if pending["intent_id"] != intent:
+        raise HTTPException(409, "Предложение изменилось. Обновите чат.")
+    if len(steps) > spec.budget.max_argument_bytes:
+        raise HTTPException(413, "Слишком большое предложение.")
+    try:
+        parsed = json_mod.loads(steps)
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "Не удалось прочитать шаги.") from None
+    async with async_session_maker() as db, db.begin():
+        # T07 acquires User -> Tenant -> membership -> role -> existing tasks. Keep those
+        # locks until the session swap commits, and compare the locked web identity with
+        # the actor and authority checked by pending_rejection before entering the queue.
+        args = await _prepare_revision(identity, spec, pending, parsed, db=db)
+        authorized = await db.scalar(
+            select(TenantUser.id)
+            .join(User, User.id == TenantUser.user_id)
+            .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
+            .where(
+                TenantUser.id == identity.membership_id,
+                TenantUser.tenant_id == identity.tenant_id,
+                TenantUser.channel == "web",
+                TenantUser.external_user_id == identity.external_user_id,
+                TenantUser.user_id == identity.user_id,
+                TenantUser.is_active.is_(True),
+                TenantUser.role_id == identity.membership_role_id,
+                WorkspaceRole.codename == identity.workspace_role_codename,
+                User.role_id == identity.user_role_id,
+                (WorkspaceRole.codename == "owner") | TenantUser.ai_chat_enabled.is_(True),
+            )
+        )
+        if authorized is None:
+            raise HTTPException(403, "Доступ к предложению изменился.")
+        replacement = make_pending_intent(identity, session, spec, args, pending["tool_call_id"])
+        if not replacement:
+            raise HTTPException(422, "В чате задачи все шаги должны зависеть от текущей задачи.")
+        replacement["no_launch"] = True
+        if not await agent_sessions.revise_draft_confirmation(
+            db, session.id, session.chat_id, pending, replacement, draft_review(**args)
+        ):
+            raise HTTPException(409, "Предложение изменилось или срок истёк. Обновите чат.")
+    return {"revised": True}
+
+
 @router.get("")
 @router.get("/")
 async def chat_page(
@@ -570,6 +711,7 @@ async def chat_page(
 
     # Enrich messages with formatted fields
     enriched = _display_transcript(messages)
+    await _attach_draft_editor(request, scope.session_id, enriched)
     from app.services.chat_attachments import resolve_workspace_attachment_policy
 
     att_policy = await resolve_workspace_attachment_policy(
@@ -1017,6 +1159,9 @@ async def chat_send(
                 + "не ставь подтверждение и не запускай выполнение в этом совещательном ходе. "
                 + "Для создания связанных черновиков по отдельной просьбе вызови task_plan_drafts, "
                 + "указав в reuse_task_id номер этой карточки как начало цепочки. "
+                + "Если не хватает ресурсов или нужно открыть диалог подключения, используй task_resource_handoff "
+                + "без выдачи прав и без запуска; перед запуском связанной задачи отдельно проверь "
+                + "task_launch_preview и запроси одноразовое подтверждение через task_launch_confirm. "
                 + "Не создавай дубликат через work_task_create; подключения требуют отдельного разрешения. "
                 + "При запросе запуска не требуй слов «с оплатой» и не предупреждай о цене модели. "
                 + "Если план уже опубликован и не меняется, не публикуй план повторно. Проверь work_task_runs "
@@ -1129,6 +1274,7 @@ async def chat_send(
             transcript_session_id = await web_session_id(user.id)
         raw_messages = await _transcript(transcript_session_id)
         enriched = _display_transcript(raw_messages)
+        await _attach_draft_editor(request, transcript_session_id, enriched)
 
         if limit_reached:
             add_flash(request, "error", reply)

@@ -1,7 +1,7 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon, brand_icon %}
 {% from "web/_macros.html" import choice_check, switch_toggle %}
-{% from "web/_ui_components.html" import sidebar_close_button %}
+{% from "web/_ui_components.html" import sidebar_close_button, disclosure %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_task_source_list.html" import task_source_list %}
 {% from "web/_pickers.html" import popover_select, member_picker, task_assignees_picker %}
@@ -119,6 +119,10 @@
 <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
 <script defer src="{{ static_v('js/source-connect.js') }}"></script>
 <script defer src="{{ static_v('js/task-event.js') }}"></script>
+{% endif %}
+{% if not is_new_assist %}
+<link rel="stylesheet" href="{{ static_v('css/task-process.css') }}">
+<script defer src="{{ static_v('js/task-process.js') }}"></script>
 {% endif %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
@@ -312,6 +316,10 @@
                     {% endif %}
                 </dl>
             </div>
+
+            {% call disclosure('Связанные задачи', data_attrs={'data-task-process': '/web/tasks/' ~ task.id ~ '/process' ~ _emb_q}) %}
+                <div data-process-body aria-live="polite"></div>
+            {% endcall %}
 
             {% if task.get('activation') %}{% include "web/_task_activation.html" %}{% endif %}
             {% if can_plan_event %}{% include "web/_task_event.html" %}{% endif %}

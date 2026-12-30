@@ -1,0 +1,34 @@
+{% from "web/_ui_components.html" import status_chip %}
+{% if too_large|default(false) %}
+<p class="task-editor-meta">Слишком много связанных задач или условий для просмотра всей схемы.</p>
+{% elif tasks|length == 1 and not reports[task_id].requirements %}
+<p class="task-editor-meta">У этой задачи пока нет доступных связей.</p>
+{% else %}
+<ol class="task-process" aria-label="Этапы выполнения">
+    {% for stage in stages %}
+    <li>
+        <h3 class="task-drawer-section-label" id="process-stage-{{ loop.index }}">
+            Этап {{ loop.index }}{% if stage|length > 1 %} · Параллельно{% endif %}
+        </h3>
+        <ul class="task-process-branches" aria-labelledby="process-stage-{{ loop.index }}">
+            {% for node in stage %}
+            <li class="ui-card ui-surface-subtle" data-process-node="{{ node }}">
+                {% if node == task_id %}{{ status_chip("Текущая задача", tone="accent") }}{% endif %}
+                <a href="/web/tasks/{{ node }}?tab=manage{% if embedded_editor %}&amp;embedded=1{% endif %}"
+                   data-process-link {% if node == task_id %}aria-current="page"{% endif %}>№{{ node }} · {{ tasks[node].title }}</a>
+                {% for edge in reports[node].requirements %}
+                <p class="task-editor-meta">
+                    {% if edge.predecessor_id %}
+                    {{ conditions[edge.requires] }} · №{{ edge.predecessor_id }} {{ tasks[edge.predecessor_id].title }}
+                    {% else %}
+                    Предыдущая задача недоступна
+                    {% endif %}
+                </p>
+                {% endfor %}
+            </li>
+            {% endfor %}
+        </ul>
+    </li>
+    {% endfor %}
+</ol>
+{% endif %}

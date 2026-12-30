@@ -2553,6 +2553,28 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 
 
+@router.get("/tasks/{task_id:int}/process")
+async def task_process(request: Request, task_id: int = Path(gt=0)):
+    from app.web.task_process import ProcessTooLarge, process_layout
+
+    try:
+        layout = await process_layout(task_id)
+    except ProcessTooLarge:
+        layout = {"too_large": True}
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    response = render(
+        request,
+        "web/_task_process.html",
+        embedded_editor=request.query_params.get("embedded") == "1",
+        **layout,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 _NOTE_HEADERS = {"Cache-Control": "private, no-store"}
 
 

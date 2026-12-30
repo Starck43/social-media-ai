@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
 from app.web import settings as web
-from tests.shared.settings_layout_fixtures import context, environment
+from tests.shared.settings_layout_fixtures import ROOT, context, environment
 
 __source_only__ = True
 
@@ -164,9 +164,6 @@ def test_connector_visibility_in_browser(settings_request):
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
-
-    from app.web import settings as web
-from tests.shared.settings_layout_fixtures import ROOT
 
     pages = {str(admin): str(settings_request(superuser=admin)) for admin in (True, False)}
 

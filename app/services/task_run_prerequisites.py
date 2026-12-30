@@ -27,6 +27,8 @@ from app.types import ActionType
 
 SKIPS = {"branch_not_taken", "approval_denied"}
 WAITING = {"approval_pending", "prerequisite_pending", "result_required", "predecessor_failed", "predecessor_partial"}
+_LAUNCH_OPERATIONS = {"activate", "retry"}
+_LAUNCH_REASONS = {"ready", *WAITING, *SKIPS}
 
 
 async def linked(session, task):
@@ -183,6 +185,10 @@ async def assess(session, task, *, assessments=None):
         inputs.append(entry)
     if not inputs:
         return Assessment("branch_not_taken", [])
+    # A pending sibling cannot hide a cancelled or unavailable ancestor.
+    for reason in waiting:
+        if reason not in _LAUNCH_REASONS:
+            return Assessment(reason, [])
     return Assessment(next(iter(waiting), "ready"), inputs)
 
 
@@ -280,6 +286,13 @@ async def _status(session, task, active):
     return active.reason, ()
 
 
+async def _check_operation(session, task, operation):
+    decision = await assess(session, task)
+    if operation in _LAUNCH_OPERATIONS and decision.reason not in _LAUNCH_REASONS:
+        raise PlannerConflict(decision.reason)
+    return decision
+
+
 def _signer():
     return URLSafeTimedSerializer(settings.SECRET_KEY, salt="linked-task-activation-v1")
 
@@ -302,7 +315,12 @@ class TaskActivationService:
         if not await execution_plan_service._revision(session, task):
             return {"reason": "plan_required", "operations": ()}
         reason, operations = await _status(session, task, active)
-        if active and active.scheduled and "pause" in operations and active.principal_id == identity[1]:
+        if _LAUNCH_OPERATIONS.intersection(operations):
+            decision = await assess(session, task)
+            if decision.reason not in _LAUNCH_REASONS:
+                reason = decision.reason
+                operations = tuple(op for op in operations if op not in _LAUNCH_OPERATIONS)
+        elif active and active.scheduled and "pause" in operations and active.principal_id == identity[1]:
             # Show a decision made since the last poll even if cron is months away.
             reason = (await assess(session, task)).reason
             if reason in SKIPS:
@@ -334,7 +352,7 @@ class TaskActivationService:
     @with_db_session
     async def preview(self, task_id, operation, *, session=None):
         task, stored, _, claims = await self._context(session, task_id, operation, lock=False)
-        decision = await assess(session, task)
+        decision = await _check_operation(session, task, operation)
         return {
             "confirmation": _signer().dumps(claims),
             "revision": stored.revision,
@@ -353,6 +371,9 @@ class TaskActivationService:
         task, stored, active, claims = await self._context(session, task_id, operation, lock=True)
         if claims != supplied:
             raise PlannerConflict("activation_changed")
+        # Recheck under the planner lock before changing even an existing schedule.
+        if operation in _LAUNCH_OPERATIONS:
+            decision = await _check_operation(session, task, operation)
         trigger = await session.scalar(
             select(TaskTrigger)
             .where(TaskTrigger.tenant_id == task.tenant_id, TaskTrigger.task_id == task.id)
@@ -379,9 +400,6 @@ class TaskActivationService:
                 raise PlannerConflict("active_run")
             admitted = await execution_plan_service.load_for_admission(task.id, stored.revision, session=session)
             validate_admissible_plan(admitted.plan)
-            decision = await assess(session, task)
-            if decision.reason == "prerequisite_unavailable":
-                raise PlannerConflict(decision.reason)
             scheduled = admitted.plan.trigger.type == "schedule"
             if scheduled and decision.reason not in SKIPS:
                 identity = await task_service.action_actor(session, ActionType.UPDATE, member_channel="web")

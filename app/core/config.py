@@ -117,6 +117,7 @@ class Settings(BaseSettings):
     GOOGLE_CALENDAR_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     YANDEX_DISK_CLIENT_ID: str = ""
     YANDEX_DISK_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    YANDEX_DISK_CREATE_ENABLED: bool = False
     YANDEX_DISK_WRITE_CLIENT_ID: str = ""
     YANDEX_DISK_WRITE_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     YANDEX_MAIL_CLIENT_ID: str = ""

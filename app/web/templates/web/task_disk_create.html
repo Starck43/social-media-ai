@@ -1,0 +1,7 @@
+{% extends "web/base.html" %}
+{% block title %}Файл на Яндекс Диске{% endblock %}
+{% block page_heading %}Файл на Яндекс Диске{% endblock %}
+{% block page_context %}Задача №{{ task_id }} · Запуск №{{ run_id }}{% endblock %}
+{% block content %}
+{% include "web/_task_disk_create.html" %}
+{% endblock %}

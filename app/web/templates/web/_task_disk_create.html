@@ -1,0 +1,81 @@
+{% from "web/_macros.html" import choice_check %}
+{% from "web/_pickers.html" import popover_select %}
+{% from "web/_ui_components.html" import section_banner %}
+{% set base = "/web/tasks/" ~ task_id ~ "/runs/" ~ run_id ~ "/disk-create" %}
+{% set results = {
+    'created': 'Файл создан на Яндекс Диске.',
+    'content_verified': 'Файл найден. Размер и содержимое совпадают. Кто создал файл, установить нельзя.',
+    'conflict': 'В этой папке уже есть файл с таким именем. Он сохранён без изменений.',
+    'pending': 'Яндекс Диск ещё обрабатывает загрузку. Проверьте результат позже.',
+    'unknown': 'Результат загрузки не подтверждён. Повторная отправка заблокирована.'
+} %}
+<div class="max-w-2xl space-y-4" data-disk-create="{{ status }}">
+{% if status == 'edit' and folders %}
+    {% call section_banner('Новый текстовый файл', 'Введите текст вручную. Результаты запуска не добавляются автоматически.') %}
+    <form method="post" action="{{ base }}/preview" autocomplete="off" class="mt-4 space-y-4">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <div class="space-y-1">
+            <label for="disk-folder-trigger">Папка с правом записи</label>
+            {{ popover_select('connection_id', 'disk-folder', folders, folders[0][0] if folders|length == 1 else '',
+                              'Выберите папку', false, 'Папка с правом записи', work=true) }}
+        </div>
+        <label class="block space-y-1">
+            <span>Имя файла с расширением .txt</span>
+            <input class="ui-control w-full" name="name" placeholder="Заметки.txt" required maxlength="255" pattern=".+\.txt">
+        </label>
+        <label class="block space-y-1">
+            <span>Текст файла</span>
+            <textarea class="ui-control w-full" name="text" rows="7" required maxlength="8192" aria-describedby="disk-size"></textarea>
+        </label>
+        <p class="ui-muted text-sm" id="disk-size">До 8192 байт в UTF-8. Перед отправкой вы увидите полный путь и текст.</p>
+        <div class="flex flex-wrap gap-2">
+            <button type="submit" class="ui-button ui-button-primary">Предпросмотр</button>
+            <button type="submit" class="ui-button" formaction="{{ base }}/reconcile">Проверить прошлую загрузку</button>
+        </div>
+        <p class="ui-muted text-sm">Для проверки укажите ту же папку, имя и исходный текст. Проверка не отправляет файл.</p>
+    </form>
+    {% endcall %}
+{% elif status == 'edit' %}
+    <p class="ui-card" role="status">Нет доступных папок с правом записи. Проверьте доступ к Яндекс Диску в подключениях.</p>
+{% elif status in ('preview', 'pending', 'unknown') %}
+    {% call section_banner('Подтвердите создание файла' if preview else 'Проверка загрузки') %}
+    <form method="post" action="{{ base }}/{{ 'confirm' if preview else 'reconcile' }}" autocomplete="off" class="mt-4 space-y-4">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="connection_id" value="{{ draft.connection_id }}">
+        <input type="hidden" name="name" value="{{ draft.name }}">
+        {% if preview %}
+        <input type="hidden" name="confirmation" value="{{ preview.confirmation }}">
+        <p>Создать <strong><bdi>{{ preview.target }}</bdi></strong> без замены существующего файла.</p>
+        <p class="ui-muted text-sm">Подключение №{{ draft.connection_id }} · Версия папки {{ preview.folder_revision }} · Версия плана {{ preview.revision }}</p>
+        <p class="ui-muted text-sm">Яндекс разрешает приложению читать и записывать данные на всём Диске. Это подтверждение действует только для указанного файла в выбранной папке.</p>
+        {% else %}
+        <p role="status">{{ results[status] }}</p>
+        <p>Подключение №{{ draft.connection_id }} · <bdi>{{ draft.name }}</bdi></p>
+        {% endif %}
+        <label class="block space-y-1">
+            <span>Текст файла{% if preview %} · {{ preview.size }} байт{% endif %}</span>
+            <textarea class="ui-control w-full" name="text" rows="7" readonly>
+{{ draft.text }}</textarea>
+        </label>
+        {% if preview %}
+        <p class="ui-muted text-sm">SHA-256 · {{ preview.sha256 }}</p>
+        <label class="ui-choice-control">
+            <input type="checkbox" name="approved" value="yes" required>{{ choice_check() }}
+            <span>Я проверил папку, имя и текст файла</span>
+        </label>
+        <div class="flex flex-wrap gap-2">
+            <button type="submit" class="ui-button ui-button-primary">Создать файл</button>
+            <a class="ui-button" href="{{ base }}">Начать заново</a>
+        </div>
+        {% else %}
+        <button type="submit" class="ui-button ui-button-primary">Проверить результат</button>
+        {% endif %}
+    </form>
+    {% endcall %}
+{% elif error %}
+    <div class="ui-card space-y-3"><p role="alert">{{ error }}</p><a class="ui-button" href="{{ base }}">Вернуться к форме</a></div>
+{% else %}
+    <p class="ui-card" role="status">{{ results[status] }}</p>
+{% endif %}
+<a class="ui-button ui-button-quiet" href="/web/tasks/{{ task_id }}#run-{{ run_id }}">Вернуться к задаче</a>
+</div>

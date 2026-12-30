@@ -972,6 +972,7 @@ async def run_history(task_id):
     """The polling endpoint and initial card use exactly the same task visibility gate."""
     from app.core.config import settings
     from app.models import Job
+    from app.services.file_workspace.disk_create import disk_create_runs
     from app.services.task_run_results import visible_effect_decision
     from app.web.task_progress import canonical_run_progress
 
@@ -1005,10 +1006,13 @@ async def run_history(task_id):
         from app.services.task_search_summary import run_search_summaries
 
         batches = await run_search_summaries(session, row, identity, runs)
+        creatable = await disk_create_runs(session, row, identity, runs, jobs)
         receipts = []
         for run in runs:
             receipt = canonical_run_progress(run, jobs.get(run.job_id))
             receipt["task_id"] = row.id
+            if run.id in creatable:
+                receipt["can_create_disk_file"] = True
             receipt["search"] = batches.get(run.id)
             receipt["search_report"] = (receipt["search"] or {}).get("report")
             receipt["can_cancel"] = can_cancel and run.status in {"pending", "running"}

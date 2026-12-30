@@ -8,26 +8,129 @@ from hashlib import sha256
 
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
+from app.core.pii import PIIError
 from app.core.tenant_context import is_bypass
 from app.integrations.file_workspace.policy import FileOperation, _components
 from app.integrations.file_workspace.yandex_create import MAX_CREATE_BYTES, YandexCreateClient
 from app.integrations.file_workspace.yandex_disk import MetadataError
-from app.models import Job, WorkspaceConnectionSecret
+from app.models import Job, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.file_catalog_manager import _cloud_policy, _path, _policy_key
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
 from app.models.managers.yandex_disk_grant import _decode, access_token, disk_client, write_granted
 from app.models.planner import TaskRun
+from app.services.file_workspace.yandex_oauth import write_configured
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import authorize_task_run
 from app.services.task_run_effect_claim import disk_create_receipt, effect_identity, settle_disk_create
 from app.services.task_run_effect_preview import disk_create_confirmation
 from app.utils.crypto import decrypt_secret
 
-# No configuration switch or request flag. Live dual-client verification and
-# independent activation review must precede wiring the production transport.
-DISK_CREATE_ENABLED = False
+
+def disk_create_enabled():
+    return settings.YANDEX_DISK_CREATE_ENABLED and write_configured() and not is_bypass()
+
+
+def _eligible_run(task, actor, current, run, job):
+    if (
+        not current
+        or not run
+        or not job
+        or actor != task.owner_user_id
+        or task.status in {"done", "cancelled"}
+        or task.paused_at
+        or run.tenant_id != task.tenant_id
+        or run.task_id != task.id
+        or run.status != "done"
+        or run.manual_actor_id != actor
+        or run.principal_id != actor
+        or run.revision != current.revision
+        or not run.admitted_inputs_encrypted
+        or job.id != run.job_id
+        or job.tenant_id != task.tenant_id
+        or job.task_run_id != run.id
+        or job.job_type != "task.execute"
+        or job.status != "done"
+        or job.initiated_by_user_id != actor
+        or not job.started_at
+        or job.attempts < 1
+    ):
+        return False
+    from app.services.task_run_worker import _snapshot
+
+    try:
+        plan, _ = _snapshot(run)
+    except (PIIError, ValueError, KeyError, TypeError):
+        return False
+    return not plan.dry_run and plan.effect_preview is None and plan.effect_rehearsal is None
+
+
+def _write_root(connection):
+    policy, root = _cloud_policy(connection)
+    if (
+        not _components(root)
+        or connection.state != "verified"
+        or connection.config["file_policy"].get("write_consent") is not True
+        or not all(policy.permits(root, op) for op in (FileOperation.LIST, FileOperation.READ))
+    ):
+        raise ConnectionDenied()
+    return policy, root
+
+
+async def _folder_choices(session, task, actor):
+    await _authorize(session, task.tenant_id, actor, write=True, require_source_view=True)
+    rows = await session.execute(
+        select(WorkspaceConnection, WorkspaceConnectionSecret.secret_encrypted)
+        .join(WorkspaceConnectionSecret, WorkspaceConnectionSecret.connection_id == WorkspaceConnection.id)
+        .filter(
+            WorkspaceConnection.tenant_id == task.tenant_id,
+            WorkspaceConnection.owner_user_id == actor,
+            WorkspaceConnection.provider_id == "yandex_disk",
+            WorkspaceConnection.is_active.is_(True),
+            WorkspaceConnection.state == "verified",
+        )
+        .order_by(WorkspaceConnection.id)
+    )
+    options = []
+    for connection, ciphertext in rows:
+        try:
+            _, root = _write_root(connection)
+            _live_token(ciphertext)
+        except ConnectionDenied:
+            continue
+        options.append((connection.id, root, f"Подключение №{connection.id}"))
+    return options
+
+
+async def disk_create_runs(session, task, identity, runs, jobs):
+    """Read-only history hint. Never fetch provider metadata during polling."""
+    if not disk_create_enabled() or task.owner_user_id != identity[1] or not runs:
+        return set()
+    try:
+        await authorize_task_run(session, task.id, member_channel="web")
+        current = await execution_plan_service._revision(session, task)
+        eligible = {run.id for run in runs if _eligible_run(task, identity[1], current, run, jobs.get(run.job_id))}
+        if eligible and await _folder_choices(session, task, identity[1]):
+            return eligible
+    except PermissionError:
+        pass
+    return set()
+
+
+async def disk_create_folders(task_id, run_id):
+    if not disk_create_enabled():
+        raise ConnectionDenied()
+    async with async_session_maker() as session, session.begin():
+        task = await authorize_task_run(session, task_id, member_channel="web")
+        actor = get_current_user().id
+        current = await execution_plan_service._revision(session, task)
+        run = await session.scalar(select(TaskRun).filter_by(id=run_id, tenant_id=task.tenant_id, task_id=task_id))
+        job = await session.scalar(select(Job).filter_by(id=run.job_id, tenant_id=task.tenant_id)) if run else None
+        if not _eligible_run(task, actor, current, run, job):
+            raise ConnectionDenied()
+        return await _folder_choices(session, task, actor)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -94,7 +197,7 @@ class DiskCreateService:
 
     @asynccontextmanager
     async def _scope(self, request):
-        if not DISK_CREATE_ENABLED or is_bypass() or type(request) is not DiskCreateRequest:
+        if not disk_create_enabled() or type(request) is not DiskCreateRequest:
             raise PermissionError("disk_create_disabled")
         payload = request.payload()
         async with asyncio.timeout(25), async_session_maker() as session, session.begin():
@@ -131,26 +234,12 @@ class DiskCreateService:
                 )
                 .with_for_update()
             )
-            if not current or not run or current.revision != run.revision:
-                raise ConnectionDenied()
-            from app.services.task_run_worker import _snapshot
-
-            plan, _ = _snapshot(run)
-            if plan.dry_run or plan.effect_preview is not None or plan.effect_rehearsal is not None:
+            if not _eligible_run(task, actor, current, run, job):
                 raise ConnectionDenied()
             connection = await _connection(session, tenant, actor, request.connection_id)
-            policy, root = _cloud_policy(connection)
+            policy, root = _write_root(connection)
             path = _path(root + "/" + request.name)
-            if (
-                not _components(root)
-                or connection.state != "verified"
-                or connection.config["file_policy"].get("write_consent") is not True
-                or not all(
-                    policy.permits(target, op)
-                    for target in (root, path)
-                    for op in (FileOperation.LIST, FileOperation.READ)
-                )
-            ):
+            if not all(policy.permits(path, op) for op in (FileOperation.LIST, FileOperation.READ)):
                 raise ConnectionDenied()
             secret = await session.get(WorkspaceConnectionSecret, connection.id, with_for_update=True)
             if not secret or not secret.secret_encrypted:
@@ -212,6 +301,8 @@ class DiskCreateService:
                 if await self._client.folder(token, scope.root) != scope.folder:
                     raise PermissionError("disk_create_folder_changed")
                 # Membership, policy, task, input and credential rows are still locked.
+                if not disk_create_enabled():
+                    raise ConnectionDenied()
                 _live_token(scope.ciphertext)
                 disk_create_confirmation(scope.approval, supplied=confirmation)
 

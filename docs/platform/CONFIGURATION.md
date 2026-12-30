@@ -323,6 +323,19 @@ selected root. Complete the OAuth callback within ten minutes. Folder choice
 then has up to one hour, bounded by token lifetime. Both steps must use the same
 process and browser session. Restarting the process interrupts unfinished setup.
 
+The browser requests a separate read-only device grant for each workspace
+and owner on this deployment. The opaque identifier is stable across retries
+as long as the callback origin and server signing key stay the same. Yandex
+limits device tokens to 30 per user and client and can retire the oldest.
+If the consent screen also offers write access, cancel it. Configure a separate
+read-only Yandex client in `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`.
+Before switching, preserve the existing sign-in client in `YANDEX_AUTH_CLIENT_ID`
+and `YANDEX_AUTH_CLIENT_SECRET` if sign-in uses the Disk fallback. Check other
+connectors using the same fallback. Existing grants bound to a different client
+need fresh consent. Changing a client's permissions can revoke its existing
+tokens. See [Yandex OAuth](https://yandex.ru/dev/id/doc/ru/codes/code-url)
+and [revocation](https://yandex.ru/dev/id/doc/ru/tokens/token-invalidate).
+
 New grants store access, expiry and any refresh token encrypted together.
 The next authorized read renews a refreshable grant after 75% of its lifetime
 or 90 days, whichever comes first. There is no background keepalive. Yandex

@@ -357,3 +357,28 @@ async def test_disk_refresh_fixed_token_endpoint(monkeypatch, caplog, status, bo
     assert b"Authorization: Basic " in writer.written
     assert writer.written.endswith(b"grant_type=refresh_token&refresh_token=opaque%3Arenewal")
     assert all(value not in caplog.text for value in ("private-marker", "hidden-client-secret", "opaque", "rotated"))
+
+
+@pytest.mark.asyncio
+async def test_disk_device_only_in_code_exchange_body(monkeypatch):
+    from urllib.parse import parse_qs
+
+    reader = FakeReader(http_response(b'{"access_token":"synthetic-token"}'))
+    writer = FakeWriter()
+
+    async def opener():
+        return reader, writer
+
+    monkeypatch.setattr(yandex_http, "open_yandex_oauth_tls", opener)
+    await yandex_http.exchange_yandex_code(
+        code="mock", verifier="verifier", client_id="client", client_secret="secret", device_id="test-device"
+    )
+    headers, body = writer.written.split(b"\r\n\r\n", 1)
+    assert b"test-device" not in headers
+    assert parse_qs(body.decode()) == {
+        "grant_type": ["authorization_code"],
+        "code": ["mock"],
+        "code_verifier": ["verifier"],
+        "device_id": ["test-device"],
+        "device_name": [yandex_http.DISK_READ_DEVICE_NAME],
+    }

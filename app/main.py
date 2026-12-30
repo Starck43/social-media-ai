@@ -82,9 +82,19 @@ async def _job_maintenance_loop() -> None:
         await asyncio.sleep(300)
 
 
+def _access_path_only(record: logging.LogRecord) -> bool:
+    """Keep Uvicorn request paths and status codes without OAuth codes or other query data."""
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5 or not isinstance(args[2], str):
+        return False
+    record.args = (*args[:2], args[2].partition("?")[0], *args[3:])
+    return True
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # Startup
+    # Install after Uvicorn has configured its loggers, before accepting requests.
+    logging.getLogger("uvicorn.access").addFilter(_access_path_only)
     await init_db()
     maintenance = asyncio.create_task(_job_maintenance_loop(), name="job-maintenance")
     try:

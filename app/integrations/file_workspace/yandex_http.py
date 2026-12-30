@@ -201,9 +201,16 @@ async def _request_once(
                 pass
 
 
-async def exchange_yandex_code(*, code: str, verifier: str, client_id: str, client_secret: str) -> dict:
+DISK_READ_DEVICE_NAME = "AI Assistant - Yandex Disk (read only)"
+
+
+async def exchange_yandex_code(
+    *, code: str, verifier: str, client_id: str, client_secret: str, device_id: str | None = None
+) -> dict:
     """Exchange a grant at the fixed Yandex ID endpoint with a bounded response."""
     data = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier}
+    if device_id is not None:
+        data.update(device_id=device_id, device_name=DISK_READ_DEVICE_NAME)
     return await _exchange_grant(data, client_id, client_secret)
 
 

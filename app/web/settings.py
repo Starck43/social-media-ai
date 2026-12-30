@@ -237,8 +237,8 @@ async def account_avatar_upload(request: Request):
         return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
     upload = form.get("avatar")
     if upload is None or not hasattr(upload, "read"):
-        add_flash(request, "error", "Выберите файл изображения или SVG.")
-        return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
+        request.session["_avatar_error"] = "Выберите файл изображения или SVG."
+        return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
     try:
         raw = await upload.read(MAX_AVATAR_BYTES + 1)
     finally:
@@ -254,13 +254,13 @@ async def account_avatar_upload(request: Request):
             "unsafe_svg": "SVG содержит небезопасные конструкции (скрипты или внешние сущности).",
             "invalid_svg": "Не удалось прочитать SVG. Проверьте корректность файла.",
             "svg_too_complex": "SVG слишком сложный для аватара. Упростите векторное изображение.",
+            "image_too_large": "Слишком большие размеры или слишком много кадров изображения.",
+            "invalid_image": "Не удалось прочитать изображение. Проверьте формат файла.",
         }
-        add_flash(
-            request,
-            "error",
-            messages.get(exc.code, "Неподдерживаемый формат. Поддерживаются PNG, JPEG, WebP, GIF, AVIF, BMP, ICO и SVG."),
+        request.session["_avatar_error"] = messages.get(
+            exc.code, "Неподдерживаемый формат. Поддерживаются PNG, JPEG, WebP, GIF, AVIF, BMP, ICO и SVG."
         )
-        return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
+        return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
 
     user = request.state.web_user
     async with async_session_maker() as session, session.begin():
@@ -273,6 +273,7 @@ async def account_avatar_upload(request: Request):
                 avatar_etag=validated.etag,
             )
         )
+    request.session.pop("_avatar_error", None)
     add_flash(request, "success", "Портрет аккаунта обновлён.")
     return RedirectResponse("/web/settings?tab=account#account-profile", status_code=303)
 
@@ -343,6 +344,7 @@ async def settings_page(request: Request):
     }
 
     if tab == "account":
+        context["avatar_error"] = request.session.pop("_avatar_error", None)
         context["password_error"] = request.session.pop("_password_error", None)
     elif tab == "tariff":
         from .account_limits import account_limits

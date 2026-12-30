@@ -12,14 +12,21 @@ Security invariants:
 from __future__ import annotations
 
 import hashlib
+import io
 import re
+import warnings
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
+
+from PIL import Image, UnidentifiedImageError
 
 MAX_AVATAR_BYTES = 512 * 1024  # 512 KiB
 MAX_SVG_ELEMENTS = 1000
 MAX_SVG_DEPTH = 32
 MAX_SVG_USE_ELEMENTS = 20
+MAX_RASTER_DIMENSION = 2048
+MAX_RASTER_TOTAL_PIXELS = 8_000_000
+MAX_RASTER_FRAMES = 64
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
@@ -111,6 +118,7 @@ _ALLOWED_SVG_ATTRS = frozenset(
         "rotate",
         "version",
         "style",
+        "display",
         "href",
     }
 )
@@ -181,6 +189,53 @@ def _detect_raster_mime(raw: bytes) -> str | None:
     if len(raw) >= 4 and raw[:4] == b"\x00\x00\x01\x00":
         return "image/x-icon"
     return None
+
+
+_RASTER_FORMATS = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "GIF": "image/gif",
+    "WEBP": "image/webp",
+    "AVIF": "image/avif",
+    "BMP": "image/bmp",
+    "ICO": "image/x-icon",
+}
+
+
+def _validate_raster(payload: bytes, mime: str) -> None:
+    """Bound actual decoding, not just the compressed byte count or magic bytes."""
+
+    def check_dimensions(image: Image.Image) -> int:
+        width, height = image.size
+        if not (1 <= width <= MAX_RASTER_DIMENSION and 1 <= height <= MAX_RASTER_DIMENSION):
+            raise AvatarValidationError("image_too_large")
+        return width * height
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(payload), formats=list(_RASTER_FORMATS)) as image:
+                if _RASTER_FORMATS.get(image.format or "") != mime:
+                    raise AvatarValidationError("invalid_image")
+                check_dimensions(image)
+                image.verify()
+            with Image.open(io.BytesIO(payload), formats=list(_RASTER_FORMATS)) as image:
+                pixels = 0
+                for frame in range(MAX_RASTER_FRAMES + 1):
+                    try:
+                        image.seek(frame)
+                    except EOFError:
+                        break
+                    pixels += check_dimensions(image)
+                    if frame == MAX_RASTER_FRAMES or pixels > MAX_RASTER_TOTAL_PIXELS:
+                        raise AvatarValidationError("image_too_large")
+                    image.load()
+    except AvatarValidationError:
+        raise
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise AvatarValidationError("image_too_large") from None
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError, OverflowError):
+        raise AvatarValidationError("invalid_image") from None
 
 
 def _local_name(tag: str) -> tuple[str | None, str]:
@@ -286,6 +341,12 @@ def sanitize_svg(raw: bytes) -> bytes:
                 continue
             out_attr = _CANONICAL_ATTR_CASE.get(attr_lower, attr_lower)
             out.set(out_attr, safe_val)
+        # Flatten allowed CSS declarations to presentation attributes, retaining priority.
+        style = out.attrib.pop("style", "")
+        for declaration in style.split(";"):
+            if ":" in declaration:
+                name, value = declaration.split(":", 1)
+                out.set(name, value)
         if local_lower in {"text", "tspan", "title", "desc"} and node.text:
             out.text = node.text[:500]
         for child in node:
@@ -316,6 +377,7 @@ def validate_and_sanitize_avatar(raw: bytes) -> ValidatedAvatar:
 
     mime = _detect_raster_mime(payload)
     if mime is not None:
+        _validate_raster(payload, mime)
         etag = hashlib.sha256(payload).hexdigest()[:16]
         return ValidatedAvatar(data=payload, content_type=mime, etag=etag)
 
@@ -331,11 +393,12 @@ def validate_and_sanitize_avatar(raw: bytes) -> ValidatedAvatar:
 
 def avatar_response_headers(content_type: str, etag: str) -> dict[str, str]:
     """Security headers preventing script execution or MIME sniffing on served avatars."""
-    csp = "default-src 'none'; style-src 'unsafe-inline'; sandbox" if content_type == "image/svg+xml" else "default-src 'none'"
+    csp = "default-src 'none'; sandbox"
     return {
         "Content-Type": content_type,
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": csp,
-        "Cache-Control": "private, max-age=300",
+        "Cache-Control": "private, no-store",
+        "Vary": "Cookie",
         "ETag": f'"{etag}"',
     }

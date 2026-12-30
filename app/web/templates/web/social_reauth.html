@@ -3,8 +3,9 @@
 {% block heading %}Подключение {{ target.label }}{% endblock %}
 {% block lead %}Подтвердите вход в аккаунт {{ user.username }}{% endblock %}
 {% block card %}
+    {% if providers %}{% include "web/_social_widget_script.html" %}{% endif %}
     {% for provider in providers %}
-    <form method="post" action="/web/auth/oauth/{{ target.id }}/reauth" class="mt-4">
+    <form method="post" action="/web/auth/oauth/{{ target.id }}/reauth" data-social-widget="{{ provider.id }}" class="mt-4">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="challenge" value="{{ challenge }}">
         <input type="hidden" name="method" value="{{ provider.id }}">

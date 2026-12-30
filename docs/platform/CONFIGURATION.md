@@ -357,6 +357,24 @@ as long as the callback origin and server signing key stay the same. Yandex
 limits device tokens to 30 per user and client and can retire the oldest.
 If an initial read-only request also offers write access, cancel it and check
 the Disk client configuration.
+
+### Google and Yandex ID sign-in buttons
+
+Use the dedicated sign-in clients. For `http://localhost`, set the Yandex ID button host
+to `localhost` and Google's **Authorized JavaScript origins** to `http://localhost`.
+Include the port in the Google origin if the browser uses a non-default port.
+Use the corresponding public HTTPS origin and hostname in production. Keep the
+two registered redirect URIs under `PUBLIC_BASE_URL` at
+`/web/auth/oauth/google/callback` and `/web/auth/oauth/yandex/callback`.
+
+The [Google Identity Services button](https://developers.google.com/identity/gsi/web/guides/display-button)
+returns a signed ID token with a one-time nonce. The [Yandex ID button](https://yandex.ru/dev/id/doc/ru/suggest/script-sdk-suggest)
+requests a code with PKCE and uses the server callback. No implicit token receiver or
+Google One Tap prompt is required. Each SDK loads in a separate document. If a browser
+or provider blocks embedding, the original redirect forms remain available.
+Check both buttons and redirects with a dedicated test account after configuring
+each origin. A simulated provider does not prove that a particular host supports the SDK.
+
 Sign-in requires a dedicated registered Yandex ID client (`YANDEX_AUTH_CLIENT_ID`,
 `YANDEX_AUTH_CLIENT_SECRET`) with `/web/auth/oauth/yandex/callback` and `login:email`, `login:info`, `login:avatar`.
 Registration, sign-in and explicit linking request all three. For both Google

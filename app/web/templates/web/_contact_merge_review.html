@@ -1,0 +1,49 @@
+{% if contact_merge_review|default([]) %}
+<section id="contact-merge-review" class="ui-card" aria-labelledby="contact-merge-review-title">
+  <h2 id="contact-merge-review-title">Предложения по контактам</h2>
+  {% for row in contact_merge_review %}
+  <article class="ui-card space-y-3 min-w-0" data-contact-merge-decision="{{ row.id }}">
+    <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div class="min-w-0 break-words">
+        <dt class="font-semibold">Присоединить</dt>
+        <dd data-merge-source="{{ row.source.id }}">{{ row.source.name }} · №{{ row.source.id }}{% if row.source.created_on %}<span class="block ui-muted text-xs">Создан {{ row.source.created_on }}</span>{% endif %}</dd>
+      </div>
+      <div class="min-w-0 break-words">
+        <dt class="font-semibold">Оставить</dt>
+        <dd data-merge-target="{{ row.target.id }}">{{ row.target.name }} · №{{ row.target.id }}{% if row.target.created_on %}<span class="block ui-muted text-xs">Создан {{ row.target.created_on }}</span>{% endif %}</dd>
+      </div>
+    </dl>
+    <p class="text-sm">Карточка №{{ row.source.id }} исчезнет из списка, её способы связи будут перенесены в №{{ row.target.id }}. Название и заполненные поля карточки №{{ row.target.id }} сохранятся; пустые могут дополниться.</p>
+    <div class="flex flex-wrap gap-2">
+      <form method="post" action="/web/contacts/review/{{ row.id }}"
+            data-confirm-title="Объединить контакты?"
+            data-confirm-label="Объединить, оставить №{{ row.target.id }}"
+            data-confirm="Присоединить карточку №{{ row.source.id }} к №{{ row.target.id }}? Останется карточка №{{ row.target.id }}.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="workspace_id" value="{{ contact_merge_workspace }}">
+        <input type="hidden" name="origin" value="{{ 'today' if request.url.path == '/web/' else 'contacts' }}">
+        <input type="hidden" name="decision" value="approve">
+        <button type="submit" class="ui-button ui-button--primary">Объединить, оставить №{{ row.target.id }}</button>
+      </form>
+      <form method="post" action="/web/contacts/review/{{ row.id }}">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="workspace_id" value="{{ contact_merge_workspace }}">
+        <input type="hidden" name="origin" value="{{ 'today' if request.url.path == '/web/' else 'contacts' }}">
+        <input type="hidden" name="decision" value="reject">
+        <button type="submit" class="ui-button">Отклонить</button>
+      </form>
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if contact_merge_outcomes|default([]) %}
+<section class="ui-card space-y-2" aria-label="Результаты решений по контактам">
+  <h2>Последние решения по контактам</h2>
+  {% set labels = {'approved': 'Объединение подтверждено', 'rejected': 'Объединение отклонено', 'stale': 'Предложение устарело'} %}
+  {% for row in contact_merge_outcomes %}
+    <p data-contact-merge-outcome="{{ row.id }}">Предложение №{{ row.id }}: {{ labels[row.state] }}</p>
+  {% endfor %}
+</section>
+{% endif %}

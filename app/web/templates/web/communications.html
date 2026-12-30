@@ -1,15 +1,17 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import empty_state_card, work_picker %}
+{% from "web/_contact_directory.html" import contact_directory %}
+{% from "web/_ui_components.html" import status_chip %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 
-{% block title %}Входящие — AI Assistant{% endblock %}
+{% block title %}Переписка — AI Assistant{% endblock %}
 {% block extra_head %}<script defer src="{{ static_v('js/inbox-reply-draft.js') }}"></script>{% endblock %}
-{% block page_heading %}Входящие{% endblock %}
+{% block page_heading %}Переписка{% endblock %}
 
 {% block page_actions %}
 <a href="/web/chat" class="ui-button">← К чату</a>
-<a href="/web/contacts" class="ui-button">Контакты</a>
-{% if perms | default(none) and perms.can('agenttask', 'view') and perms.can('plannertask', 'view') %}
+{% if perms | default(none) and perms.can('contact', 'view') %}<a href="/web/contacts" class="ui-button">Адресная книга</a>{% endif %}
+{% if perms | default(none) and perms.can('plannertask', 'view') %}
 <a href="/tasks?filter=commitments&amp;boundary={{ boundary | default('cloud') | urlencode }}" class="ui-button">Договорённости</a>
 {% else %}
 <a href="/knowledge/followups?boundary={{ boundary | default('cloud') | urlencode }}" class="ui-button">Сохранённые договорённости</a>
@@ -21,7 +23,7 @@
 <div class="space-y-3 text-sm">
     <h2 class="font-semibold">О переписке</h2>
 
-    <p class="text-xs ui-muted">Единый реестр метаданных переписки (Email, Telegram, MAX, Телефон, Битрикс24). Хранятся только метаданные (тема, участники, даты, канал, направление, хеш и ссылка на оригинал) — тексты сообщений и вложения не сохраняются.</p>
+    <p class="text-xs ui-muted">В цепочках видны метаданные и источник сообщения. История контакта объединяет только подтверждённые личные сообщения из доступных подключений.</p>
 </div>
     {% include "web/_evidence_details.html" %}
 {% endblock %}
@@ -54,17 +56,24 @@
            class="ui-segment text-xs {% if (active_tab | default('inbox')) == 'inbox' %}font-semibold{% endif %}"
            {% if (active_tab | default('inbox')) == 'inbox' %}aria-current="page"{% endif %}
            data-tab="inbox">Входящие цепочки</a>
+        {% if perms | default(none) and perms.can('contact', 'view') and perms.can('unifiedmessage', 'view') %}
+        <a href="/web/communications?tab=contacts" class="ui-segment"
+           {% if active_tab == 'contacts' %}aria-current="page"{% endif %} data-tab="contacts">По контактам</a>
+        {% endif %}
         <a href="/web/communications?tab=outbox&boundary={{ boundary | default('cloud') | urlencode }}"
            class="ui-segment text-xs {% if (active_tab | default('inbox')) == 'outbox' %}font-semibold{% endif %}"
            {% if (active_tab | default('inbox')) == 'outbox' %}aria-current="page"{% endif %}
            data-tab="outbox">Сохранённые записи</a>
-        <a href="/web/contacts/merge"
-           class="ui-segment text-xs {% if (active_tab | default('inbox')) == 'contacts_merge' %}font-semibold{% endif %}"
-           {% if (active_tab | default('inbox')) == 'contacts_merge' %}aria-current="page"{% endif %}
-           data-tab="contacts_merge">Сверка контактов</a>
+        {% if active_tab == 'contacts_merge' %}
+        <a href="/web/contacts/merge" class="ui-segment" aria-current="page" data-tab="contacts_merge">Сверка контактов</a>
+        {% endif %}
     </nav>
 
-    {% if (active_tab | default('inbox')) != 'contacts_merge' %}
+    {% if active_tab == 'contacts' %}
+    {{ contact_directory(contact_page | default({}), compact=true) }}
+    {% endif %}
+
+    {% if active_tab == 'inbox' %}
     <details class="ui-filter-panel" data-inbox-search-panel {% if communications_data or inbox_filter_active | default(false) %}open{% endif %}><summary>Поиск и фильтры</summary>
         <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -137,15 +146,15 @@
     <div class="empty-services-layout" data-empty-services-layout>
         <div class="empty-services-main">
             {{ empty_state_card(
-                "Сообщения ещё не подключены",
+                "Входящих цепочек пока нет",
                 eyebrow="Первый шаг · Переписка",
                 hint="Подключите почту или мессенджер в панели сервисов, чтобы здесь появились входящие цепочки, категории разбора и черновики ответов." if (can_connect_messages | default(false)) else "Подключение каналов доступно владельцу или менеджеру пространства.",
                 cta_label="Подключить сообщения" if (can_connect_messages | default(false)) else "",
                 cta_href="/web/settings?tab=connections",
                 mobile_services_label="Подключить каналы" if can_connect_messages|default(false) else "Посмотреть каналы",
                 steps=(
-                    ("Подключите каналы", "Выберите почту, Telegram, ВКонтакте или Slack в панели сервисов."),
-                    ("Получайте входящие", "Цепочки автоматически раскладываются по срочности и каналам."),
+                    ("Подключите каналы", "Проверьте доступные подключения в настройках. Подключение само по себе не загружает историю."),
+                    ("Получайте входящие", "Здесь появляются сообщения, собранные из разрешённых источников."),
                     ("Отвечайте и ставьте задачи", "Готовьте черновики ответов и фиксируйте договорённости."),
                 ) if can_connect_messages|default(false) else (),
                 welcome=true,
@@ -201,9 +210,9 @@
             <h2 class="text-sm font-semibold">Цепочки сообщений</h2>
             <div class="space-y-2">
                 {% for th in inbox_threads %}
-                <article class="rounded border border-slate-800 p-3 text-xs space-y-1" data-inbox-thread-item="{{ th.id }}" {% if selected_thread_detail and selected_thread_detail.thread.id == th.id %}data-selected="true"{% endif %}>
+                <article class="ui-card ui-surface-subtle min-w-0 break-words text-sm space-y-2" data-inbox-thread-item="{{ th.id }}" {% if selected_thread_detail and selected_thread_detail.thread.id == th.id %}data-selected="true"{% endif %}>
                     <div class="flex items-center justify-between gap-2">
-                        <span class="px-2 py-0.5 rounded border border-slate-700 font-medium {{ th.channel_badge }}" data-channel-badge="{{ th.channel }}">{{ th.channel_label }}</span>
+                        {{ status_chip(th.channel_label, 'muted', extra_class=th.channel_badge, data_attrs={'data-channel-badge': th.channel}) }}
                         <span class="ui-muted">{{ th.message_count }} сообщ.{% if th.unread_count %} · непрочитано: {{ th.unread_count }}{% endif %}</span>
                     </div>
                     <h3 class="text-sm font-semibold">
@@ -211,7 +220,7 @@
                     </h3>
                     {% if th.contact_display_name %}
                     <p class="ui-muted">Контакт: {{ th.contact_display_name }}
-                        {% if th.contact_id and perms and perms.can('contact', 'view') %}
+                        {% if th.contact_id and perms and perms.can('contact', 'view') and perms.can('unifiedmessage', 'view') %}
                         <a class="underline" href="/web/communications/contacts/{{ th.contact_id }}">Переписка контакта</a>
                         {% endif %}
                     </p>

@@ -100,10 +100,31 @@ def test_download_is_pinned_bounded_and_has_no_version():
     assert "SYNTHETIC" not in repr(result)
 
 
+@pytest.mark.parametrize("authority", ["downloader.disk.yandex.ru", "downloader.disk.yandex.ru:443"])
+def test_live_disk_host_matches_pinned_peer_and_request(authority):
+    link = dict(href=f"https://{authority}/disk/opaque%3D?hash=private-value", method="GET", templated=False)
+    client, calls, writers = stream_client(link=link)
+    result = run(client.download(path="disk:/root/file.txt", name="file.txt", token="SYNTHETIC"))
+    assert result.payload == b"hello\nworld" and result.provider_version is None
+    assert calls == [
+        "cloud-api.yandex.net",
+        "cloud-api.yandex.net",
+        "downloader.disk.yandex.ru",
+        "cloud-api.yandex.net",
+    ]
+    assert writers[2].request.startswith(
+        b"GET /disk/opaque%3D?hash=private-value HTTP/1.1\r\nHost: downloader.disk.yandex.ru\r\n"
+    )
+    assert all(w.closed and b"Authorization: OAuth SYNTHETIC" in w.request for w in writers)
+    assert "private-value" not in repr(result)
+
+
 @pytest.mark.parametrize(
     "link",
     [
         dict(href="https://evil.example/disk/key", method="GET", templated=False),
+        dict(href="https://downloader.disk.yandex.ru.example/disk/key", method="GET", templated=False),
+        dict(href="https://cloud-api.yandex.net/disk/key", method="GET", templated=False),
         dict(href="https://downloader.dst.yandex.ru/disk/%2e%2e/a", method="GET", templated=False),
         dict(href="https://downloader.dst.yandex.ru/disk/a?token=secret", method="GET", templated=False),
         dict(href="https://downloader.dst.yandex.ru/disk/a", method="POST", templated=False),
@@ -126,8 +147,10 @@ def test_download_rejects_untrusted_link_without_opening_it(link):
         b"HTTP/1.1 200 OK\r\nContent-Length: 9999999\r\n\r\n",
     ],
 )
-def test_http_failures_close_streams(body):
-    client, calls, writers = stream_client(body=body)
+@pytest.mark.parametrize("host", ["downloader.dst.yandex.ru", "downloader.disk.yandex.ru"])
+def test_http_failures_close_streams(body, host):
+    link = dict(href=f"https://{host}/disk/opaque", method="GET", templated=False)
+    client, calls, writers = stream_client(body=body, link=link)
     with pytest.raises(FileDownloadUnavailable):
         run(client.download(path="disk:/root/file.txt", name="file.txt", token="SYNTHETIC"))
     assert len(calls) == 3 and all(w.closed for w in writers)

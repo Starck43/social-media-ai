@@ -1,11 +1,9 @@
 """Validate a Yandex download-link response without opening or exposing it.
 
-This is an unconnected foundation, not a downloader or authorization check.
-The returned URL is sensitive even if it contains no OAuth token. A future
-consumer must reauthorize the actor and file, apply network/DNS/TLS and byte
-limits to each hop, never log or redirect the URL to a browser, and securely
-handle the provider token. Only the documented example host is admitted here;
-other legitimate hosts are denied until reviewed with provider evidence.
+The caller must authorize access and enforce network, TLS and byte limits.
+Never log the private URL or redirect to it. The only admitted hosts are
+the documented example and the exact host returned during the owner pilot.
+Other hosts need independent provider evidence.
 """
 
 from __future__ import annotations
@@ -17,7 +15,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 _MAX_RESPONSE = 16 * 1024
 _MAX_URL = 12 * 1024
-_HOST = "downloader.dst.yandex.ru"
+DOWNLOAD_HOSTS = frozenset({"downloader.dst.yandex.ru", "downloader.disk.yandex.ru"})
 _SENSITIVE_QUERY_NAMES = frozenset({"access_token", "oauth_token", "authorization", "token"})
 
 
@@ -48,7 +46,11 @@ def _validated_url(url: object) -> str:
     if re.search(r"%(?![0-9a-fA-F]{2})", url):
         raise ValueError
     parts = urlsplit(url)
-    if parts.scheme != "https" or parts.netloc not in (_HOST, f"{_HOST}:443"):
+    if (
+        parts.scheme != "https"
+        or parts.hostname not in DOWNLOAD_HOSTS
+        or parts.netloc not in (parts.hostname, f"{parts.hostname}:443")
+    ):
         raise ValueError
     if parts.username is not None or parts.password is not None or parts.fragment:
         raise ValueError

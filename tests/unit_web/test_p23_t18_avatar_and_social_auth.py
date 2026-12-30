@@ -334,10 +334,10 @@ def test_avatar_route_lifecycle_upload_display_replace_and_reset(monkeypatch):
 # ------------------------------------------------------------ social auth ----
 
 
-def test_social_auth_credential_pair_selection_and_minimal_yandex_scope(monkeypatch):
+def test_social_auth_credential_pair_selection_and_yandex_profile_scope(monkeypatch):
     from app.services.auth import social_login
 
-    assert social_login.SOCIAL_AUTH_SPECS["yandex"].scope == "login:email"
+    assert social_login.SOCIAL_AUTH_SPECS["yandex"].scope == "login:email login:info login:avatar"
 
     monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "")
@@ -520,7 +520,7 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
             assert identity.preferred_username == "alex"
             assert pending.next_target == "/web/settings"
 
-        # 3. Yandex ID requests only login:email and accepts default_email
+        # 3. Yandex ID requests profile scopes and accepts default_email
         y_url = social_login.start_social_auth(
             provider_id="yandex",
             browser_session_id="sess-2",
@@ -528,8 +528,7 @@ def test_exchange_social_identity_google_and_yandex(monkeypatch):
             store=store,
         )
         assert "oauth.yandex.ru/authorize" in y_url
-        assert "scope=login%3Aemail" in y_url
-        assert "login%3Ainfo" not in y_url
+        assert "scope=login%3Aemail+login%3Ainfo+login%3Aavatar" in y_url
         y_state = y_url.split("state=")[1].split("&")[0]
 
         def _yandex_ok(request: httpx.Request) -> httpx.Response:
@@ -605,7 +604,7 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     app.add_middleware(SessionMiddleware, secret_key="synthetic-only-session")
     app.state.csrf_manager = CSRFTokenManager("synthetic-only-oauth-tests")
     app.include_router(web_auth.router, prefix="/web")
-    active = NS(id=9, is_active=True)
+    active = NS(id=9, is_active=True, display_name="Local name")
     actor = None
     rows = []
     sql = []
@@ -631,6 +630,10 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     app.get("/test/session")(get_session_route)
 
     class Session:
+        async def scalars(self, stmt):
+            sql.append(str(stmt))
+            return NS(all=lambda: [])
+
         async def scalar(self, stmt):
             sql.append(str(stmt))
             return rows.pop(0)
@@ -657,13 +660,14 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
 
     async def create_user(**kwargs):
         assert kwargs["email"] == identity.email
-        return NS(id=55, username=kwargs["username"], is_active=True)
+        return NS(id=55, username=kwargs["username"], is_active=True, display_name=None)
 
     async def create_workspace(user, name, *, session=None):
         workspaces.append((user.id, name))
         return 301
 
     monkeypatch.setattr("app.core.database.async_session_maker", session_maker)
+    monkeypatch.setattr("app.services.auth.yandex_profile.async_session_maker", session_maker)
     monkeypatch.setattr(social_login, "exchange_social_identity", exchange)
     monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-client")
@@ -732,12 +736,14 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         assert client.get("/test/session").json()["signed_in"] is None
         assert not inserted and not workspaces
 
-        rows[:] = [None, None]
+        created = NS(id=55, is_active=True, display_name=None)
+        rows[:] = [None, None, created]
         state = start(client, "register")
         assert callback(client, state).status_code == 303
         assert client.get("/test/session").json()["signed_in"] == "jwt-55"
         assert inserted == [(55, "google", subject)]
         assert workspaces == [(55, "Alice")]
+        assert created.display_name == "Alice"
         assert callback(client, state).status_code == 303
         assert len(inserted) == len(workspaces) == 1
 
@@ -760,7 +766,8 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         response = client.post(
             "/web/auth/oauth/google/start", data={"_csrf": before_login, "mode": "link"}, follow_redirects=False
         )
-        assert response.headers["location"].endswith("#account-security")
+        assert response.status_code == 200 and "location" not in response.headers
+        assert not client.get("/test/session").json()["recent"]
         actor = None
         response = client.post(
             "/web/login",

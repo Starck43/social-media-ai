@@ -1,0 +1,24 @@
+{% extends "web/auth_base.html" %}
+{% block title %}Подключение {{ target.label }}{% endblock %}
+{% block heading %}Подключение {{ target.label }}{% endblock %}
+{% block lead %}Подтвердите вход в аккаунт {{ user.username }}{% endblock %}
+{% block card %}
+    {% for provider in providers %}
+    <form method="post" action="/web/auth/oauth/{{ target.id }}/reauth" class="mt-4">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="challenge" value="{{ challenge }}">
+        <input type="hidden" name="method" value="{{ provider.id }}">
+        <button type="submit" class="ui-button w-full">Войти через {{ provider.label }}</button>
+    </form>
+    {% endfor %}
+    <form method="post" action="/web/auth/oauth/{{ target.id }}/reauth" class="mt-4 space-y-4">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="challenge" value="{{ challenge }}">
+        <input type="hidden" name="method" value="password">
+        <input type="hidden" name="username" autocomplete="username" value="{{ user.username }}">
+        <label class="block text-sm" for="password">Пароль аккаунта</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required class="ui-control w-full">
+        <button type="submit" class="ui-button ui-button-primary w-full">Продолжить</button>
+    </form>
+{% endblock %}
+{% block footnote %}<a class="ui-button ui-button-quiet" href="/web/settings?tab=account#account-security">Отмена</a>{% endblock %}

@@ -12,7 +12,7 @@ import re
 import secrets
 import time
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from app.admin.csrf import issue_token, rotate_session_id, verify_request_token
@@ -398,46 +398,133 @@ async def _unique_username(base: str) -> str:
     return candidate
 
 
+def _auth_browser(request: Request) -> str:
+    browser_id = request.session.get(_AUTH_BROWSER_KEY)
+    if not isinstance(browser_id, str) or len(browser_id) < 32:
+        browser_id = secrets.token_urlsafe(32)
+        request.session[_AUTH_BROWSER_KEY] = browser_id
+    return browser_id
+
+
+def _begin_social_auth(request, provider_id, mode, *, next_target=None, resume_provider_id=None):
+    from app.services.auth.social_login import SocialAuthError, start_social_auth
+
+    try:
+        authorize_url = start_social_auth(
+            provider_id=provider_id,
+            browser_session_id=_auth_browser(request),
+            next_target=next_target,
+            mode=mode,
+            link_user_id=request.state.web_user.id if mode in {"link", "reauth"} else None,
+            link_nonce=recent_auth_nonce(request) if mode == "link" else None,
+            resume_provider_id=resume_provider_id,
+        )
+    except SocialAuthError:
+        fallback = _ACCOUNT_SECURITY if mode in {"link", "reauth"} else f"/web/{mode}"
+        return _oauth_error(request, "Вход через внешний сервис пока недоступен.", fallback)
+    return RedirectResponse(authorize_url, status_code=303, headers=_OAUTH_HEADERS)
+
+
+async def _confirm_link(request, provider_id, *, error=None):
+    from app.services.auth.social_login import social_auth_state_store, social_signin_profiles
+
+    user = request.state.web_user
+    profiles = await social_signin_profiles(user.id)
+    target = next((p for p in profiles if p["id"] == provider_id and p["configured"] and not p["linked"]), None)
+    if not target:
+        return _oauth_error(request, "Этот способ входа уже подключён или недоступен.", _ACCOUNT_SECURITY)
+    challenge = social_auth_state_store.issue(
+        browser_session_id=_auth_browser(request),
+        provider_id=provider_id,
+        mode="challenge",
+        redirect_uri="",
+        link_user_id=user.id,
+    )
+    response = render(
+        request,
+        "web/social_reauth.html",
+        target=target,
+        providers=[p for p in profiles if p["linked"] and p["configured"]],
+        csrf=issue_token(request),
+        challenge=challenge.state_token,
+        error=error,
+        status_code=400 if error else 200,
+    )
+    response.headers.update(_OAUTH_HEADERS)
+    return response
+
+
 @router.post("/auth/oauth/{provider_id}/start")
 async def social_oauth_start(
     request: Request,
     provider_id: str,
     next: str = Form(""),
     mode: str = Form("login"),
-    import_profile: str = Form(""),
     token: str = Form("", alias="_csrf"),
 ):
-    from app.services.auth.social_login import SocialAuthError, start_social_auth
-
     user = getattr(request.state, "web_user", None)
     fallback = _ACCOUNT_SECURITY if mode == "link" else "/web/register" if mode == "register" else "/web/login"
     if not verify_request_token(request, token) or mode not in {"login", "register", "link"}:
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз.")
-        return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
-    nonce = recent_auth_nonce(request) if mode == "link" else None
-    if mode == "link" and not nonce:
-        add_flash(request, "error", "Для подключения профиля снова войдите в свой аккаунт.")
-        return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
-    if user is not None and mode != "link":
+        return _oauth_error(request, "Сессия истекла, попробуйте ещё раз.", fallback)
+    if mode == "link":
+        if not getattr(user, "is_active", False):
+            return _oauth_error(request, "Сначала войдите в аккаунт.", "/web/login")
+        if not recent_auth_nonce(request):
+            return await _confirm_link(request, provider_id)
+    elif user is not None:
         return RedirectResponse(_APP_HOME, status_code=303, headers=_OAUTH_HEADERS)
-    browser_id = request.session.get(_AUTH_BROWSER_KEY)
-    if not isinstance(browser_id, str) or len(browser_id) < 32:
-        browser_id = secrets.token_urlsafe(32)
-        request.session[_AUTH_BROWSER_KEY] = browser_id
+    return _begin_social_auth(request, provider_id, mode, next_target=_login_target(next))
+
+
+def _resume_link(request, provider_id):
+    user = request.state.web_user
+    _remember_recent_auth(request, user.id)
+    return _begin_social_auth(request, provider_id, "link")
+
+
+@router.post("/auth/oauth/{provider_id}/reauth")
+async def social_link_reauth(
+    request: Request,
+    provider_id: str,
+    challenge: str = Form(""),
+    method: str = Form(""),
+    password: str = Form(""),
+    token: str = Form("", alias="_csrf"),
+):
+    from app.services.auth.social_login import SocialAuthError, social_auth_state_store, social_signin_profiles
+
+    user = getattr(request.state, "web_user", None)
+    expired = "Подтверждение истекло. Начните подключение заново."
+    if not verify_request_token(request, token) or not getattr(user, "is_active", False):
+        return _oauth_error(request, expired, _ACCOUNT_SECURITY)
     try:
-        authorize_url = start_social_auth(
-            provider_id=provider_id,
-            browser_session_id=browser_id,
-            next_target=_login_target(next),
-            mode=mode,
-            link_user_id=user.id if mode == "link" else None,
-            link_nonce=nonce,
-            import_profile=provider_id == "yandex" and (mode == "register" or import_profile == "yes"),
+        pending = social_auth_state_store.consume(
+            challenge, provider_id=provider_id, browser_session_id=request.session.get(_AUTH_BROWSER_KEY)
         )
     except SocialAuthError:
-        add_flash(request, "error", "Вход через внешний сервис пока не настроен.")
-        return RedirectResponse(fallback, status_code=303, headers=_OAUTH_HEADERS)
-    return RedirectResponse(authorize_url, status_code=303, headers=_OAUTH_HEADERS)
+        return _oauth_error(request, expired, _ACCOUNT_SECURITY)
+    if pending.mode != "challenge" or pending.link_user_id != user.id:
+        return _oauth_error(request, expired, _ACCOUNT_SECURITY)
+
+    if method != "password":
+        profiles = await social_signin_profiles(user.id)
+        if not any(p["id"] == method and p["configured"] and p["linked"] for p in profiles):
+            return _oauth_error(request, "Выберите подключённый способ входа.", _ACCOUNT_SECURITY)
+        return _begin_social_auth(request, method, "reauth", resume_provider_id=provider_id)
+
+    address = client_address(request)
+    try:
+        await guard_login(user.username, address)
+        verified = await authenticate(user.username, password, verify_password)
+    except LoginLocked:
+        return await _confirm_link(request, provider_id, error="Не удалось подтвердить пароль.")
+    except HTTPException:
+        await record_login_failure(user.username, address)
+        return await _confirm_link(request, provider_id, error="Не удалось подтвердить пароль.")
+    if verified.id != user.id:
+        return _oauth_error(request, expired, _ACCOUNT_SECURITY)
+    await clear_login_failures(user.username)
+    return _resume_link(request, provider_id)
 
 
 def _oauth_error(request: Request, text: str, target: str) -> RedirectResponse:
@@ -468,7 +555,7 @@ async def social_oauth_callback(
     from app.models import SocialAuthBinding
     from app.models.managers.tenant_manager import PlanLimitError
     from app.services.auth.social_login import SocialAuthError, exchange_social_identity
-    from app.services.auth.yandex_profile import fill_yandex_profile
+    from app.services.auth.yandex_profile import fill_social_profile
 
     user = getattr(request.state, "web_user", None)
     fallback = _ACCOUNT_SECURITY if user is not None else "/web/login"
@@ -496,6 +583,21 @@ async def social_oauth_callback(
         SocialAuthBinding.provider_id == identity.provider_id,
         SocialAuthBinding.provider_subject == identity.subject,
     )
+    if pending.mode == "reauth":
+        # An existing binding, never an email or the target provider, proves
+        # this is still the actor that requested the additional login method.
+        if not getattr(user, "is_active", False) or user.id != pending.link_user_id:
+            return _oauth_error(request, "Аккаунт изменился. Начните подключение заново.", fallback)
+        async with async_session_maker() as session:
+            existing = await session.scalar(
+                bound.join(User, User.id == SocialAuthBinding.user_id).where(
+                    User.id == user.id, User.is_active.is_(True)
+                )
+            )
+        if existing is None:
+            return _oauth_error(request, "Этот профиль не подключён к текущему аккаунту.", fallback)
+        return _resume_link(request, pending.resume_provider_id)
+
     if pending.mode == "link":
         if (
             user is None
@@ -503,7 +605,7 @@ async def social_oauth_callback(
             or recent_auth_nonce(request) != pending.link_nonce
             or user.id != pending.link_user_id
         ):
-            return _oauth_error(request, "Для подключения профиля снова войдите в свой аккаунт.", fallback)
+            return _oauth_error(request, "Подтверждение истекло. Начните подключение заново.", fallback)
         try:
             async with async_session_maker() as session, session.begin():
                 current = await session.scalar(select(User).where(User.id == user.id).with_for_update())
@@ -522,7 +624,7 @@ async def social_oauth_callback(
                     await session.flush()
         except IntegrityError:
             return _oauth_error(request, "Не удалось подключить этот профиль.", fallback)
-        if not await fill_yandex_profile(current, identity, pending):
+        if not await fill_social_profile(current, identity):
             return _oauth_error(request, "Не удалось подтвердить подключение.", fallback)
         add_flash(request, "success", "Внешний профиль подключён для входа в аккаунт.")
         return RedirectResponse(_ACCOUNT_SECURITY, status_code=303, headers=_OAUTH_HEADERS)
@@ -548,7 +650,7 @@ async def social_oauth_callback(
                 "Не удалось войти. Зарегистрируйтесь или войдите привычным способом и подключите профиль в настройках.",
                 fallback,
             )
-        if not await fill_yandex_profile(existing_user, identity, pending):
+        if not await fill_social_profile(existing_user, identity):
             return _oauth_error(request, "Не удалось подтвердить вход в аккаунт.", fallback)
         request.session["token"] = create_tokens_pair(subject=str(existing_user.id))["access_token"]
         _remember_recent_auth(request, existing_user.id)
@@ -599,7 +701,7 @@ async def social_oauth_callback(
             "/web/register",
         )
 
-    if not await fill_yandex_profile(user, identity, pending):
+    if not await fill_social_profile(user, identity):
         return _oauth_error(request, "Не удалось подтвердить вход в аккаунт.", fallback)
     request.session["token"] = create_tokens_pair(subject=str(user.id))["access_token"]
     _remember_recent_auth(request, user.id)

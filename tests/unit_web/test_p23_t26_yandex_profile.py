@@ -12,17 +12,15 @@ from app.services.account.avatar import MAX_AVATAR_BYTES
 from app.services.auth import social_login, yandex_profile
 
 
-@pytest.mark.parametrize("consent,echo", [(False, False), (True, False), (True, True)])
-async def test_authorization_consent_controls_request_and_projection(monkeypatch, consent, echo):
+@pytest.mark.parametrize("echo", [False, True])
+async def test_full_profile_request_and_safe_projection(monkeypatch, echo):
     monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "https://testserver")
     monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_ID", "test-client")
     monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_SECRET", "test-secret")
     store = social_login.SocialAuthStateStore()
-    start = social_login.start_social_auth(
-        provider_id="yandex", browser_session_id="browser", store=store, import_profile=consent
-    )
+    start = social_login.start_social_auth(provider_id="yandex", browser_session_id="browser", store=store)
     query = parse_qs(urlsplit(start).query)
-    assert query["scope"] == ["login:email login:info login:avatar" if consent else "login:email"]
+    assert query["scope"] == ["login:email login:info login:avatar"]
 
     def respond(request):
         if request.url.host == "oauth.yandex.ru":
@@ -52,9 +50,9 @@ async def test_authorization_consent_controls_request_and_projection(monkeypatch
             http_client=client,
             resolver=lambda _, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))],
         )
-    assert pending.import_profile is consent
-    assert identity.display_name == ("Иван Яковлев" if consent and not echo else "")
-    assert identity.avatar_id == ("789/portrait_1" if consent and not echo else None)
+    assert pending.mode == "login"
+    assert identity.display_name == ("Иван Яковлев" if not echo else "")
+    assert identity.avatar_id == ("789/portrait_1" if not echo else None)
     assert "portrait_1" not in repr(identity) and "Яковлев" not in repr(identity)
 
 

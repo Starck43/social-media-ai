@@ -73,7 +73,7 @@ SOCIAL_AUTH_SPECS: dict[str, SocialAuthProviderSpec] = {
         token_url="https://oauth.yandex.ru/token",
         userinfo_url="https://login.yandex.ru/info?format=json",
         callback_path=YANDEX_AUTH_CALLBACK_PATH,
-        scope="login:email",
+        scope="login:email login:info login:avatar",
         allowed_hosts=("oauth.yandex.ru", "login.yandex.ru"),
     ),
 }
@@ -93,7 +93,7 @@ class SocialAuthPendingState:
     client_id: str = ""
     link_user_id: int | None = None
     link_nonce: str | None = None
-    import_profile: bool = False
+    resume_provider_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,7 @@ class SocialAuthIdentity:
     preferred_username: str
     display_name: str = field(repr=False)
     avatar_id: str | None = field(default=None, repr=False)
+    google_photo_url: str | None = field(default=None, repr=False)
 
 
 def _generate_pkce_pair() -> tuple[str, str]:
@@ -114,7 +115,7 @@ def _generate_pkce_pair() -> tuple[str, str]:
 
 
 class SocialAuthStateStore:
-    """Bounded in-memory single-use state store for unauthenticated OAuth login/registration."""
+    """Bounded single-use states for sign-in, registration, linking and local challenges."""
 
     def __init__(self, *, max_entries: int = MAX_PENDING_STATES) -> None:
         self._records: dict[str, SocialAuthPendingState] = {}
@@ -139,12 +140,21 @@ class SocialAuthStateStore:
         client_id: str = "",
         link_user_id: int | None = None,
         link_nonce: str | None = None,
-        import_profile: bool = False,
+        resume_provider_id: str | None = None,
         now: datetime | None = None,
     ) -> SocialAuthPendingState:
         if provider_id not in SOCIAL_AUTH_SPECS or not browser_session_id:
             raise SocialAuthError("invalid_state")
-        if mode not in {"login", "register", "link"} or (mode == "link") != bool(link_user_id and link_nonce):
+        if (
+            mode not in {"login", "register", "link", "challenge", "reauth"}
+            or (mode in {"link", "challenge", "reauth"}) != bool(link_user_id)
+            or (mode == "link") != bool(link_nonce)
+            or (mode == "reauth") != bool(resume_provider_id)
+            or (
+                resume_provider_id
+                and (resume_provider_id not in SOCIAL_AUTH_SPECS or resume_provider_id == provider_id)
+            )
+        ):
             raise SocialAuthError("invalid_state")
         current = now or datetime.now(timezone.utc)
         self._prune(current)
@@ -162,7 +172,7 @@ class SocialAuthStateStore:
             client_id=client_id,
             link_user_id=link_user_id,
             link_nonce=link_nonce,
-            import_profile=provider_id == "yandex" and import_profile is True,
+            resume_provider_id=resume_provider_id,
             expires_at=current + timedelta(seconds=STATE_TTL_SECONDS),
         )
         self._records[token] = pending
@@ -275,11 +285,11 @@ def start_social_auth(
     mode: str = "login",
     link_user_id: int | None = None,
     link_nonce: str | None = None,
-    import_profile: bool = False,
+    resume_provider_id: str | None = None,
     store: SocialAuthStateStore = social_auth_state_store,
 ) -> str:
     spec = SOCIAL_AUTH_SPECS.get(provider_id)
-    if spec is None:
+    if spec is None or mode == "challenge":
         raise SocialAuthError("unsupported_provider")
     cid, csec = _auth_client_credentials(provider_id)
     redirect_uri = _auth_redirect_uri(spec.callback_path)
@@ -294,13 +304,13 @@ def start_social_auth(
         client_id=cid,
         link_user_id=link_user_id,
         link_nonce=link_nonce,
-        import_profile=import_profile,
+        resume_provider_id=resume_provider_id,
     )
     params = {
         "response_type": "code",
         "client_id": cid,
         "redirect_uri": redirect_uri,
-        "scope": "login:email login:info login:avatar" if pending.import_profile else spec.scope,
+        "scope": spec.scope,
         "state": pending.state_token,
         "code_challenge": pending.code_challenge,
         "code_challenge_method": "S256",
@@ -336,6 +346,8 @@ async def exchange_social_identity(
     if spec is None:
         raise SocialAuthError("unsupported_provider")
     pending = store.consume(state, provider_id=provider_id, browser_session_id=browser_session_id)
+    if pending.mode == "challenge":
+        raise SocialAuthError("invalid_state")
     if cancelled:
         raise SocialAuthError("cancelled")
     clean_code = (code or "").strip()
@@ -397,12 +409,26 @@ async def exchange_social_identity(
     if not isinstance(profile, dict):
         raise SocialAuthError("userinfo_failed")
 
-    portrait = None
+    from app.services.auth.google_portrait import google_photo_url
+    from app.services.auth.yandex_profile import avatar_id, profile_name
+
+    # Drop reflected credentials before truncating, normalizing or deriving any
+    # persistent account field, including the username and workspace title.
+    private = (access_token, clean_code, csec)
+    profile = {
+        key: value
+        for key, value in profile.items()
+        if not isinstance(value, str) or not any(secret in value for secret in private)
+    }
+    portrait = google_photo = None
     if provider_id == "google":
         subject = profile.get("sub")
         email = profile.get("email") if profile.get("email_verified") is True else None
         preferred = profile.get("given_name")
-        display_name = profile.get("name") or preferred
+        display_name = profile_name(
+            {"display_name": profile.get("name"), "first_name": preferred, "last_name": profile.get("family_name")}
+        )
+        google_photo = google_photo_url(profile)
     else:
         # The user ID is stable across apps; psuid is client-specific.
         if profile.get("client_id") != cid:
@@ -410,17 +436,8 @@ async def exchange_social_identity(
         subject = profile.get("id")
         email = profile.get("default_email")
         preferred = profile.get("login")
-        display_name = ""
-        if pending.import_profile:
-            from app.services.auth.yandex_profile import avatar_id, profile_name
-
-            display_name = profile_name(profile)
-            portrait = avatar_id(profile)
-            for private in (access_token, clean_code, csec):
-                if private in display_name:
-                    display_name = ""
-                if portrait and private in portrait:
-                    portrait = None
+        display_name = profile_name(profile)
+        portrait = avatar_id(profile)
 
     if (
         not isinstance(subject, str)
@@ -450,8 +467,9 @@ async def exchange_social_identity(
             subject=subject,
             email=email,
             preferred_username=sanitize_username_base(name, email or "user@invalid"),
-            display_name=display if provider_id == "yandex" else display or name or email or "Workspace",
+            display_name=display if not any(secret in display for secret in private) else "",
             avatar_id=portrait,
+            google_photo_url=google_photo,
         ),
         pending,
     )

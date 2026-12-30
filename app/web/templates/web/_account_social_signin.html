@@ -7,15 +7,12 @@
         <span>{{ profile.label }}</span>
         {% if profile.linked %}
         <span class="ui-muted">Подключён{% if not profile.configured %} · вход недоступен{% endif %}</span>
-        {% elif social_link_recent %}
+        {% else %}
         <form method="post" action="/web/auth/oauth/{{ profile.id }}/start">
             <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
             <input type="hidden" name="mode" value="link">
-            {% if profile.id == 'yandex' %}{% include "web/_yandex_profile_choice.html" %}{% endif %}
             <button type="submit" class="ui-button ui-button-quiet">Подключить</button>
         </form>
-        {% else %}
-        <span class="ui-muted">Войдите заново для подключения</span>
         {% endif %}
     </div>
     {% endif %}

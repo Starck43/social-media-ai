@@ -364,13 +364,10 @@ async def settings_page(request: Request):
         from app.services.account.avatar import MAX_AVATAR_BYTES
         from app.services.auth.social_login import social_signin_profiles
 
-        from .auth import recent_auth_nonce
-
         context["account_csrf"] = issue_token(request)
         context["avatar_max_bytes"] = MAX_AVATAR_BYTES
         context["avatar_error"] = request.session.pop("_avatar_error", None)
         context["social_signin_profiles"] = await social_signin_profiles(user.id)
-        context["social_link_recent"] = recent_auth_nonce(request) is not None
         context["password_error"] = request.session.pop("_password_error", None)
     elif tab == "tariff":
         from .account_limits import account_limits

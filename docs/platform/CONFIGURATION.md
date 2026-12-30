@@ -359,12 +359,14 @@ If an initial read-only request also offers write access, cancel it and check
 the Disk client configuration.
 Sign-in requires a dedicated registered Yandex ID client (`YANDEX_AUTH_CLIENT_ID`,
 `YANDEX_AUTH_CLIENT_SECRET`) with `/web/auth/oauth/yandex/callback` and `login:email`, `login:info`, `login:avatar`.
-Registration requests all three. Linking and sign-in request only email unless
-the user explicitly selects profile import. The app fills empty personal name
-and portrait fields only after confirming the provider subject. Existing local
-values and avatar reset decisions are preserved. The avatar uses the [fixed
-Yandex portrait endpoint](https://yandex.ru/dev/id/doc/ru/user-information)
-without credentials or redirects. No profile URL is served to the browser.
+Registration, sign-in and explicit linking request all three. For both Google
+and Yandex ID, the app fills missing account names and portraits only after
+confirming the provider subject. Existing local values and portrait reset
+decisions are preserved. If recent authentication expired, linking requires
+the current account password or an existing bound sign-in provider. Portraits
+are fetched from the [fixed Yandex endpoint](https://yandex.ru/dev/id/doc/ru/user-information)
+or Google profile paths on `lh3.googleusercontent.com`, without credentials
+or redirects. No provider photo URL is served to the browser.
 The Disk client is never a sign-in fallback. Check other connectors before switching clients. Existing grants bound to a different client
 need fresh consent. Changing a client's permissions can revoke its existing
 tokens. See [Yandex OAuth](https://yandex.ru/dev/id/doc/ru/codes/code-url)

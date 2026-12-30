@@ -80,16 +80,14 @@ def provider(monkeypatch):
     return external
 
 
-async def _oauth(client, mode, *, opt_in=False):
+async def _oauth(client, mode):
     path = _ACCOUNT if mode == "link" else f"/web/{mode}"
     csrf = await _form_csrf(client, path, _START)
     data = {"mode": mode, "_csrf": csrf}
-    if opt_in:
-        data["import_profile"] = "yes"
     start = await client.post(_START, data=data, follow_redirects=False)
     assert start.status_code == 303
     query = parse_qs(urlsplit(start.headers["location"]).query)
-    assert query["scope"] == ["login:email login:info login:avatar" if opt_in or mode == "register" else "login:email"]
+    assert query["scope"] == ["login:email login:info login:avatar"]
     callback = await client.get(
         "/web/auth/oauth/yandex/callback",
         params={"state": query["state"][0], "code": "test-code"},
@@ -131,7 +129,7 @@ async def test_register_account_and_keep_local_portrait_reset(provider):
     subject = provider.profile["id"]
     try:
         async with await _client() as client:
-            assert "При регистрации сохраним почту, имя и аватар" in (await client.get("/web/register")).text
+            assert "При регистрации сохраним почту, имя и аватар" not in (await client.get("/web/register")).text
             await _oauth(client, "register")
             user = await User.objects.get(email=email)
             assert user.username == provider.profile["login"] and user.display_name == "Иван Яковлев"
@@ -156,7 +154,7 @@ async def test_register_account_and_keep_local_portrait_reset(provider):
             assert (await client.get(_AVATAR)).status_code == 404
         provider.profile.update(default_email="different@example.com", display_name="Новое имя")
         async with await _client() as fresh:
-            await _oauth(fresh, "login", opt_in=True)
+            await _oauth(fresh, "login")
             assert (await fresh.get(_ACCOUNT, follow_redirects=False)).status_code == 200
             current = await User.objects.get(id=user.id)
             assert current.email == email and current.display_name == user.display_name
@@ -167,8 +165,8 @@ async def test_register_account_and_keep_local_portrait_reset(provider):
         assert await _binding(subject) is None
 
 
-@pytest.mark.parametrize("link_opt_in", [True, False])
-async def test_password_account_needs_explicit_link_and_keeps_local_data(provider, link_opt_in):
+@pytest.mark.parametrize("uploaded", [True, False])
+async def test_password_account_needs_explicit_link_and_keeps_local_data(provider, uploaded):
     subject = provider.profile["id"]
     owner = None
     try:
@@ -176,23 +174,23 @@ async def test_password_account_needs_explicit_link_and_keeps_local_data(provide
             owner, _ = await _register(client, "T26Owner")
             provider.profile["default_email"] = owner.email.lower()
             for mode in ("login", "register"):
-                target = await _oauth(anonymous, mode, opt_in=mode == "login")
+                target = await _oauth(anonymous, mode)
                 assert target == "/web/login?next=/web/settings"
                 assert "подключите Яндекс ID" in (await anonymous.get(target)).text
                 assert (await anonymous.get(_ACCOUNT, follow_redirects=False)).status_code != 200
                 assert not provider.requests and await _binding(subject) is None
-            if link_opt_in:
+            if uploaded:
                 csrf = await _form_csrf(client, _ACCOUNT, _AVATAR)
                 await client.post(
                     _AVATAR, data={"_csrf": csrf}, files={"avatar": ("account.png", _png("red"), "image/png")}
                 )
-            assert (await _oauth(client, "link", opt_in=link_opt_in)).endswith("#account-security")
+            assert (await _oauth(client, "link")).endswith("#account-security")
             assert await _binding(subject) == owner.id
             linked = await User.objects.get(id=owner.id)
-            assert linked.display_name == ("Иван Яковлев" if link_opt_in else None)
-            assert not provider.requests
+            assert linked.display_name == "Иван Яковлев"
+            assert len(provider.requests) == (0 if uploaded else 1)
         async with await _client() as fresh:
-            await _oauth(fresh, "login", opt_in=True)
+            await _oauth(fresh, "login")
             current = await User.objects.get(id=owner.id)
             assert (
                 current.display_name == "Иван Яковлев"
@@ -200,8 +198,8 @@ async def test_password_account_needs_explicit_link_and_keeps_local_data(provide
                 and current.email == owner.email
             )
             assert (await fresh.get(_AVATAR)).content == current.avatar_data
-            assert len(provider.requests) == (0 if link_opt_in else 1)
-            if link_opt_in:
+            assert len(provider.requests) == (0 if uploaded else 1)
+            if uploaded:
                 assert current.avatar_data == _png("red")
     finally:
         await _cleanup(owner)
@@ -223,7 +221,8 @@ async def test_optional_fields_can_fail_without_blocking_registration_or_login(p
         async with await _client() as fresh:
             await _oauth(fresh, "login")
             assert (await fresh.get(_ACCOUNT, follow_redirects=False)).status_code == 200
-            assert (await User.objects.get(id=user.id)).display_name is None and len(provider.requests) == 1
+            current = await User.objects.get(id=user.id)
+            assert current.display_name == "Новое имя" and current.avatar_data is None and len(provider.requests) == 2
     finally:
         await _cleanup(await User.objects.get(email=email))
         assert await _binding(provider.profile["id"]) is None
@@ -234,10 +233,13 @@ async def test_deactivation_during_portrait_fetch_prevents_new_session(provider)
     try:
         async with await _client() as client:
             owner, _ = await _register(client, "T26Race")
+            provider.profile.pop("display_name")
+            provider.profile["is_avatar_empty"] = True
             await _oauth(client, "link")
+        provider.profile.update(display_name="Иван", is_avatar_empty=False)
         provider.deactivate_user = owner.id
         async with await _client() as fresh:
-            assert await _oauth(fresh, "login", opt_in=True) == "/web/login"
+            assert await _oauth(fresh, "login") == "/web/login"
             current = await User.objects.get(id=owner.id)
             assert not current.is_active and current.display_name is None and current.avatar_data is None
             async with async_session_maker() as session, session.begin():

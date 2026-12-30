@@ -18,6 +18,12 @@ class PendingFolder:
     expires_at: datetime
     root: str = "/"
     disk_grant: str | None = field(default=None, repr=False)
+    # A second, single-use handle binds the confirmed batch or existing mount
+    # to OAuth state. Never put folder paths or credentials in that URL.
+    choices: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    connection_id: int | None = None
+    revision: str = ""
+    generation: str = field(default="", repr=False)
 
 
 _pending: dict[str, tuple[PendingFolder, asyncio.TimerHandle]] = {}

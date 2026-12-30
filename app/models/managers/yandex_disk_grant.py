@@ -20,7 +20,8 @@ from app.utils.crypto import encrypt_secret
 
 # A manual token must contain only printable non-space ASCII.
 _PREFIX = "yandex-disk-v1\n"
-_SCOPE = "cloud_api:disk.read"
+READ_SCOPE = "cloud_api:disk.read"
+WRITE_SCOPE = "cloud_api:disk.write"
 _RENEW_AFTER = 90 * 86400
 _PENDING_SECONDS = 60
 
@@ -31,16 +32,17 @@ def _token(value: object) -> str:
     return value
 
 
-def make_grant(payload: dict, client_id: str) -> str:
+def make_grant(payload: dict, client_id: str, *, write: bool = False) -> str:
     """Return plaintext for encryption. Omitted scope means the exact requested grant."""
     if not isinstance(payload, dict):
         raise MetadataError("invalid_credentials")
-    scope = payload.get("scope", _SCOPE)
-    if not isinstance(scope, str) or set(scope.split()) != {_SCOPE}:
+    expected = {READ_SCOPE, WRITE_SCOPE} if write else {READ_SCOPE}
+    scope = payload.get("scope", " ".join(expected))
+    if not isinstance(scope, str) or set(scope.split()) != expected:
         raise MetadataError("unexpected_scope")
     access = _token(payload.get("access_token"))
     refresh = _token(payload["refresh_token"]) if "refresh_token" in payload else None
-    if "expires_in" not in payload and refresh is None:
+    if "expires_in" not in payload and refresh is None and not write:
         return access
     ttl = payload.get("expires_in")
     if type(ttl) is not int or not 1 <= ttl <= 2**31 - 1:
@@ -48,6 +50,7 @@ def make_grant(payload: dict, client_id: str) -> str:
     now = time()
     return _PREFIX + json.dumps(
         dict(
+            **({"write": True} if write else {}),
             access=access,
             refresh=refresh,
             client_id=_token(client_id),
@@ -64,7 +67,8 @@ def _decode(secret: str) -> dict:
             if set(data) == {"pending"} and type(data["pending"]) in (int, float):
                 return data
             if (
-                set(data) == {"access", "refresh", "client_id", "expires", "renew"}
+                set(data) - {"write"} == {"access", "refresh", "client_id", "expires", "renew"}
+                and data.get("write", True) is True
                 and type(data["renew"]) in (int, float)
                 and type(data["expires"]) in (int, float)
                 and 0 < data["renew"] < data["expires"] < float("inf")
@@ -77,6 +81,10 @@ def _decode(secret: str) -> dict:
     except (ValueError, RecursionError):
         pass
     raise MetadataError("invalid_credentials")
+
+
+def write_granted(secret: str) -> bool:
+    return secret.startswith(_PREFIX) and _decode(secret).get("write") is True
 
 
 def access_token(secret: str) -> str:
@@ -188,6 +196,8 @@ async def authorized_read(locked, *, renew=True):
                 if 0 <= now - data["pending"] < _PENDING_SECONDS:
                     raise MetadataError("provider_unavailable")
                 current.replace(group, "")
+            elif data.get("write", False) != current.connection.config["file_policy"].get("write_consent", False):
+                raise ConnectionDenied()
             elif data["client_id"] != settings.YANDEX_DISK_CLIENT_ID:
                 raise MetadataError("reauthorization_required")
             elif renew and data["refresh"] and now >= data["renew"]:
@@ -218,7 +228,7 @@ async def authorized_read(locked, *, renew=True):
             refresh_token=data["refresh"], client_id=data["client_id"], client_secret=client_secret
         )
         if isinstance(payload, dict) and "expires_in" in payload:
-            rotated = encrypt_secret(make_grant(payload, data["client_id"]))
+            rotated = encrypt_secret(make_grant(payload, data["client_id"], write=data.get("write", False)))
     except MetadataError as error:
         if str(error) == "provider_unavailable":
             failure = "provider_unavailable"

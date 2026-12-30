@@ -1,10 +1,7 @@
 {% from 'web/_icons.html' import icon %}
-{% from 'web/_pickers.html' import work_picker %}
+{% from 'web/_disk_access.html' import permission, limits %}
 {% set mailru = provider|default('yandex_disk') == 'mailru_cloud' %}
 {% set cloud = 'Облако Mail.ru' if mailru else 'Яндекс Диск' %}
-{% macro permission(id, name='', current='list', label='Права доступа') -%}
-    {{ work_picker(name, id, [('list', 'Только названия'), ('read', 'Чтение')], current, label) }}
-{%- endmacro %}
 <!doctype html>
 <html lang="ru">
 <head>

@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.integrations.file_workspace.yandex_http import DISK_READ_DEVICE_NAME, exchange_yandex_code
+from app.integrations.file_workspace.yandex_http import (
+    DISK_READ_DEVICE_NAME,
+    DISK_WRITE_DEVICE_NAME,
+    exchange_yandex_code,
+    yandex_account_id,
+)
 from app.integrations.file_workspace.yandex_tls import OAUTH_HOST
 from app.integrations.oauth.state import OAuthStateError, oauth_state_store
+from app.models.managers.yandex_disk_grant import READ_SCOPE, WRITE_SCOPE
+
+from .folder_picker import PendingFolder, get, issue
 
 CALLBACK_PATH = "/settings/yandex-connections/oauth/callback"
-_DISK_SCOPE = "cloud_api:disk.read"
 _PROVIDER = "yandex_disk"
 
 
@@ -51,9 +59,10 @@ def oauth_configured() -> bool:
     )
 
 
-def _read_device(tenant_id: int, actor_id: int) -> str:
+def _device(tenant_id: int, actor_id: int, write: bool) -> str:
     """Reuse one opaque device per deployment and owner, separate from ordinary login grants."""
-    context = f"yandex-disk-read-v1:{_redirect_uri()}:{tenant_id}:{actor_id}"
+    mode = "write" if write else "read"
+    context = f"yandex-disk-{mode}-v1:{_redirect_uri()}:{tenant_id}:{actor_id}"
     return hmac.digest(settings.SECRET_KEY.encode(), context.encode(), "sha256")[:16].hex()
 
 
@@ -64,11 +73,18 @@ async def _authorize_setup(tenant_id: int, actor_id: int) -> None:
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
 
 
-async def start_yandex_oauth(*, tenant_id: int, actor_id: int, session_id: str) -> str:
+def _needs_write(change: PendingFolder | None) -> bool:
+    return bool(change and any(access == "read_write" for _, access in change.choices))
+
+
+async def start_yandex_oauth(
+    *, tenant_id: int, actor_id: int, session_id: str, change: PendingFolder | None = None
+) -> str:
     redirect_uri = _redirect_uri()
     if not oauth_configured() or redirect_uri is None:
         raise YandexOAuthError("not_configured")
     await _authorize_setup(tenant_id, actor_id)
+    write = _needs_write(change)
     pending = oauth_state_store.issue(
         tenant_id=tenant_id,
         actor_user_id=actor_id,
@@ -76,16 +92,16 @@ async def start_yandex_oauth(*, tenant_id: int, actor_id: int, session_id: str) 
         connection_id=None,
         redirect_uri=redirect_uri,
         browser_session_id=session_id,
-        setup=("", "/"),
+        setup=("change", issue(change)) if change else ("", "/"),
     )
     query = urlencode(
         {
             "response_type": "code",
             "client_id": settings.YANDEX_DISK_CLIENT_ID,
             "redirect_uri": redirect_uri,
-            "scope": _DISK_SCOPE,
-            "device_id": _read_device(tenant_id, actor_id),
-            "device_name": DISK_READ_DEVICE_NAME,
+            "scope": f"{READ_SCOPE} {WRITE_SCOPE}" if write else READ_SCOPE,
+            "device_id": _device(tenant_id, actor_id, write),
+            "device_name": DISK_WRITE_DEVICE_NAME if write else DISK_READ_DEVICE_NAME,
             "force_confirm": "yes",
             "state": pending.state_token,
             "code_challenge": pending.code_challenge,
@@ -97,10 +113,8 @@ async def start_yandex_oauth(*, tenant_id: int, actor_id: int, session_id: str) 
 
 async def complete_yandex_oauth(
     *, tenant_id: int, actor_id: int, session_id: str, state: str, code: str, cancelled: bool
-) -> str:
+) -> str | None:
     from app.models.managers.yandex_disk_grant import access_token, make_grant
-
-    from .folder_picker import PendingFolder, issue
 
     try:
         pending = oauth_state_store.consume(
@@ -108,6 +122,10 @@ async def complete_yandex_oauth(
         )
     except OAuthStateError:
         raise YandexOAuthError("invalid_state") from None
+    change = None
+    if pending.setup and pending.setup[0] == "change":
+        change = get(pending.setup[1], f"yandex-browse:{session_id}:{actor_id}:{tenant_id}", consume=True)
+    write = _needs_write(change)
     if cancelled:
         raise YandexOAuthError("cancelled")
     if (
@@ -124,20 +142,31 @@ async def complete_yandex_oauth(
     response = await exchange_yandex_code(
         code=code,
         verifier=pending.code_verifier,
-        device_id=_read_device(tenant_id, actor_id),
+        **({"write": True} if write else {}),
+        device_id=_device(tenant_id, actor_id, write),
         client_id=settings.YANDEX_DISK_CLIENT_ID,
         client_secret=settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value(),
     )
     # Yandex omits scope when the full requested set was granted.
-    scope = response.get("scope", _DISK_SCOPE)
+    expected = {READ_SCOPE, WRITE_SCOPE} if write else {READ_SCOPE}
+    scope = response.get("scope", " ".join(expected))
     if not isinstance(scope, str):
         raise YandexOAuthError("invalid_scope")
     rights = set(scope.split())
-    if _DISK_SCOPE not in rights:
+    if READ_SCOPE not in rights:
         raise YandexOAuthError("missing_read")
-    if rights != {_DISK_SCOPE}:
-        raise YandexOAuthError("extra_write" if "cloud_api:disk.write" in rights else "extra_scope")
-    grant = make_grant(response, settings.YANDEX_DISK_CLIENT_ID)
+    if write and rights != expected:
+        raise YandexOAuthError("write_scope")
+    if rights != expected:
+        raise YandexOAuthError("extra_write" if WRITE_SCOPE in rights else "extra_scope")
+    grant = make_grant(response, settings.YANDEX_DISK_CLIENT_ID, write=write)
+    if change:
+        try:
+            async with asyncio.timeout(35):
+                await _apply_change(change, grant, tenant_id, actor_id)
+        except TimeoutError:
+            raise YandexOAuthError("verification_failed") from None
+        return None
     # The one-time OAuth state has already been consumed. Give the user a
     # separate hour to choose a folder, bounded by the actual access lifetime.
     lifetime = response.get("expires_in", 3600)
@@ -151,4 +180,56 @@ async def complete_yandex_oauth(
             datetime.now(timezone.utc) + timedelta(seconds=min(lifetime, 3600)),
             disk_grant=grant,
         )
+    )
+
+
+async def _apply_change(change, grant, tenant_id, actor_id):
+    from app.integrations.file_workspace.policy import ReadOnlyFolderPolicy
+    from app.integrations.file_workspace.yandex_disk import list_folder
+    from app.integrations.file_workspace.yandex_http import YandexMetadataClient
+    from app.models.managers.yandex_disk_grant import access_token
+
+    from .connections import create_yandex_connections
+    from .folder_permissions import replace_root_grant
+
+    async def same_account(old, new):
+        client = settings.YANDEX_DISK_CLIENT_ID
+        if await yandex_account_id(old, client) != await yandex_account_id(new, client):
+            raise YandexOAuthError("account_changed")
+
+    async def check(token, root):
+        await list_folder(
+            YandexMetadataClient(), token=token, folder=root, policy=ReadOnlyFolderPolicy(root), offset=0, limit=1
+        )
+
+    if change.connection_id is not None:
+
+        async def verify(old, new, path):
+            await same_account(old, new)
+            await check(new, path)
+
+        await replace_root_grant(tenant_id=tenant_id, actor_id=actor_id, pending=change, grant=grant, verify=verify)
+        return
+
+    token = access_token(grant)
+    await same_account(change.credential, token)
+    slots = asyncio.Semaphore(3)
+
+    async def verify_choice(path, access):
+        async with slots:
+            await check(token if access == "read_write" else change.credential, path)
+
+    results = await asyncio.gather(*(verify_choice(*choice) for choice in change.choices), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    if change.expires_at <= datetime.now(timezone.utc):
+        raise YandexOAuthError("invalid_state")
+    await create_yandex_connections(
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        folders=list(change.choices),
+        oauth_token=change.credential,
+        disk_grant=change.disk_grant,
+        write_grant=grant,
     )

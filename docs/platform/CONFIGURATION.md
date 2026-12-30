@@ -314,26 +314,38 @@ and reports the source unavailable when it cannot verify the provider.
 
 Yandex Disk browser authorization is available in Settings → My connections when
 the deployment supplies `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`
-for a Yandex OAuth application registered for `cloud_api:disk.read` only.
+for a Yandex OAuth application registered for `cloud_api:disk.read`. To support
+explicit write consent, the application must also have `cloud_api:disk.write`.
+A read-only registration continues to support names and reads.
 Register the exact callback `<PUBLIC_BASE_URL>/settings/yandex-connections/oauth/callback`.
 Use an HTTPS origin, or a registered loopback HTTP origin for local development.
-The app requests read-only access. A single quick selection allows reads.
+The initial request is always read-only. A single quick selection allows reads.
 Alternatively, select up to ten non-overlapping folders per authorization and
-choose names only (default) or read access for each. The app verifies every
+choose names only (default), read, or read and write consent for each. The app verifies every
 folder before saving the batch in one transaction. Although Yandex can grant
 access to the entire Disk, each connection is limited to its selected root.
-Changing read access preserves exclusions on nested folders. Changes apply
-immediately in Settings and after saving in the browser for a connected folder.
+Changing read access preserves exclusions on nested folders. Switching between
+names and reads is local. Adding or removing write consent requires a separate
+confirmation and new OAuth grant in the original account. A mixed selection
+uses the original read grant for names and reads and a separate grant for the
+selected read/write folders. The provider grant covers the whole Disk. The app
+compares [Yandex user and client IDs](https://yandex.ru/dev/id/doc/ru/user-information)
+without profile permissions and verifies the folders before saving. Cancellation,
+a different account or a stale mount leaves the saved selection unchanged.
+
+Consent does not enable file operations. The runtime still denies creation,
+modification and deletion. There is no verified document editor integration
+or additional editor scope requested here. Keep the separate P23-T15 gate.
 Complete the OAuth callback within ten minutes. Folder choice
 then has up to one hour, bounded by token lifetime. Both steps must use the same
 process and browser session. Restarting the process interrupts unfinished setup.
 
-The browser requests a separate read-only device grant for each workspace
+The browser separates read and read/write device grants per workspace
 and owner on this deployment. The opaque identifier is stable across retries
 as long as the callback origin and server signing key stay the same. Yandex
 limits device tokens to 30 per user and client and can retire the oldest.
-If the consent screen also offers write access, cancel it. Configure a separate
-read-only Yandex client in `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`.
+If an initial read-only request also offers write access, cancel it and check
+the Disk client configuration.
 Before switching, preserve the existing sign-in client in `YANDEX_AUTH_CLIENT_ID`
 and `YANDEX_AUTH_CLIENT_SECRET` if sign-in uses the Disk fallback. Check other
 connectors using the same fallback. Existing grants bound to a different client
@@ -348,7 +360,7 @@ can expire both tokens during inactivity. An interrupted or rejected rotation
 may require a new sign-in. Older token-only connections require a fresh OAuth
 grant to gain automatic renewal. Choose the same folder, update task bindings
 to the new connection, then disconnect the old one. Disconnecting deletes local
-credentials. Folders selected together share a single token rotation. Removing
+credentials. Folders selected together with the same grant share a single token rotation. Removing
 one leaves the others connected. If the initiating folder is removed during
 renewal the other folders may need fresh consent. Disconnecting Disk in Settings
 removes all of the owner's Disk credentials for the current workspace. The
@@ -383,10 +395,10 @@ button appears only after the application exists:
    host, port and path must match; query and fragment are ignored. Add a separate
    local-development URI if needed — the console may reject plain loopback HTTP, and
    in that case test locally with a manually issued token instead.
-4. Доступ к данным: tick only **«Чтение всего Диска»** (`cloud_api:disk.read`).
-   The application compares the granted scope to that exact single value and
-   refuses any additional permission, so `cloud_api:disk.info`, `write` or
-   `app_folder` break the connection with «Яндекс не подтвердил доступ на чтение».
+4. Under «Доступ к данным» select **«Чтение всего Диска»** (`cloud_api:disk.read`).
+   Enable `cloud_api:disk.write` only for deployments offering explicit write consent.
+   The callback and refresh check the exact requested set, excluding `disk.info`,
+   `app_folder` and unrelated scopes. Yandex can omit the scope on a full grant.
 5. Create the application and copy **ClientID** and **ClientSecret** into
    `YANDEX_DISK_CLIENT_ID` / `YANDEX_DISK_CLIENT_SECRET`, with `PUBLIC_BASE_URL` set
    to the bare origin (scheme + host + optional port, no path — a path silently
@@ -395,9 +407,7 @@ button appears only after the application exists:
    verification requirements; check the application's status in the console before
    promising the one-button experience to real users.
 
-The access token is not refreshed: when it expires, the user connects again and
-disables the previous entry. Rotating the application secret requires no user
-action; existing tokens stay valid until the user revokes the grant.
+See the Disk renewal and reconnection procedure above for token expiry.
 
 Planner-to-calendar writes use the existing `calendar.event_write.v1` business
 capability, which is disabled by default. Set

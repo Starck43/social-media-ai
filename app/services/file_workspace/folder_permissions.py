@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
+from datetime import datetime, timedelta, timezone
 
 from app.core.database import async_session_maker
 from app.integrations.file_workspace.policy import FileOperation, _components
-from app.models import ActionAuditEvent
+from app.models import ActionAuditEvent, WorkspaceConnectionSecret
 from app.models.managers.file_catalog_manager import _cloud_policy, _policy_key
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
+from app.services.file_workspace.folder_picker import PendingFolder
+from app.utils.crypto import decrypt_secret, encrypt_secret
 
 
 class FolderPolicyInputError(ValueError):
@@ -40,7 +44,9 @@ def policy_view(connection, path=None):
         if target[: len(folder)] == folder:
             for operation in rule["deny"]:
                 denied_by[operation].append(_path(rule["path"]))
+    root_access = "read_write" if connection.config["file_policy"].get("write_consent") else "read"
     return {
+        "root_access": root_access if policy.permits(root, FileOperation.READ) else "list",
         "connection_id": connection.id,
         "label": connection.label,
         "root": _path(root),
@@ -76,9 +82,9 @@ async def set_folder_permissions(*, tenant_id, actor_id, connection_id, path, ac
         )
 
 
-async def set_root_access(*, tenant_id, actor_id, connection_id, access, expected_revision):
-    """Change only the verified mount's read permission. Never lift a listing denial."""
-    if access not in ("list", "read"):
+async def set_root_access(*, tenant_id, actor_id, connection_id, access, expected_revision, binding=None):
+    """Never lift a listing denial. Crossing the write boundary requires new consent."""
+    if access not in ("list", "read", "read_write"):
         raise FolderPolicyInputError("invalid_access")
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
@@ -88,7 +94,23 @@ async def set_root_access(*, tenant_id, actor_id, connection_id, access, expecte
             raise ConnectionDenied()
         if view["revision"] != expected_revision:
             raise FolderPolicyConflict("policy_changed")
-        if view["read_allowed"] == (access == "read"):
+        if (access == "read_write") != (view["root_access"] == "read_write"):
+            if not binding or not _components(view["root"]):
+                raise ConnectionDenied()
+            secret = await session.get(WorkspaceConnectionSecret, connection.id)
+            if not secret or not secret.secret_encrypted:
+                raise ConnectionDenied()
+            return PendingFolder(
+                binding,
+                "yandex_disk",
+                "",
+                datetime.now(timezone.utc) + timedelta(minutes=10),
+                choices=((view["root"], access),),
+                connection_id=connection.id,
+                revision=expected_revision,
+                generation=hashlib.sha256(secret.secret_encrypted.encode()).hexdigest(),
+            )
+        if view["root_access"] == access:
             return view
         return await _set_locked_permissions(
             session,
@@ -101,7 +123,50 @@ async def set_root_access(*, tenant_id, actor_id, connection_id, access, expecte
         )
 
 
-async def _set_locked_permissions(session, connection, *, actor_id, path, access, expected_revision, names_only=False):
+async def replace_root_grant(*, tenant_id, actor_id, pending, grant, verify):
+    """Serialize the bounded account and folder checks with revocation and rotation."""
+    from app.models.managers.yandex_disk_grant import access_token, write_granted
+
+    ((path, access),) = pending.choices
+    async with async_session_maker() as session, session.begin():
+        await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+        connection = await _connection(session, tenant_id, actor_id, pending.connection_id)
+        view = policy_view(connection)
+        if connection.state != "verified" or not view["list_allowed"] or view["root"] != path:
+            raise ConnectionDenied()
+        secret = await session.get(WorkspaceConnectionSecret, connection.id)
+        if (
+            view["revision"] != pending.revision
+            or not secret
+            or not secret.secret_encrypted
+            or hashlib.sha256(secret.secret_encrypted.encode()).hexdigest() != pending.generation
+        ):
+            raise FolderPolicyConflict("policy_changed")
+        try:
+            previous = decrypt_secret(secret.secret_encrypted)
+        except (ValueError, RuntimeError, TypeError, AttributeError):
+            raise ConnectionDenied() from None
+        write = access == "read_write"
+        if write_granted(grant) != write or write_granted(previous) == write:
+            raise ConnectionDenied()
+        await verify(access_token(previous), access_token(grant), path)
+        access_token(grant)  # Reject expiry during verification.
+        secret.secret_encrypted = encrypt_secret(grant)
+        await _set_locked_permissions(
+            session,
+            connection,
+            actor_id=actor_id,
+            path=path,
+            access="read_only",
+            expected_revision=pending.revision,
+            names_only=access == "list",
+            write_consent=write,
+        )
+
+
+async def _set_locked_permissions(
+    session, connection, *, actor_id, path, access, expected_revision, names_only=False, write_consent=None
+):
     """Internal mutation for an already authorized and exclusively locked connection."""
     if access not in {"none", "read_only"}:
         raise FolderPolicyInputError("invalid_access")
@@ -119,6 +184,10 @@ async def _set_locked_permissions(session, connection, *, actor_id, path, access
         raise FolderPolicyInputError("too_many_restrictions")
     config = {"file_policy": {"version": 1, "root": view["root"], "restrictions": rules}}
     old_policy = connection.config["file_policy"]
+    if write_consent is None:
+        write_consent = old_policy.get("write_consent")
+    if write_consent:
+        config["file_policy"]["write_consent"] = True
     previous = {k: v for k, v in old_policy.items() if k != "epoch"}
     if config["file_policy"] != previous:
         config["file_policy"]["epoch"] = secrets.token_hex(16)

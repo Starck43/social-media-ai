@@ -1,0 +1,23 @@
+{% extends 'web/_cloud_folders.html' %}
+{% block exit %}
+<a class="ui-button ui-button-quiet" href="{{ '/web/sources#connect-yandex_disk' if from_sources else '/web/settings?tab=connections#conn-ws-yandex_disk' }}">Отменить</a>
+{% endblock %}
+{% block heading %}Подтвердите доступ к папкам{% endblock %}
+{% block hint %}
+{% if write %}
+<p>Яндекс запросит чтение и запись на всём Диске. В приложении право записи сохранится только для папок с пометкой «Чтение и запись».</p>
+{% else %}
+<p>Яндекс запросит только чтение Диска. После подтверждения приложение уберёт право записи для этой папки. Другие папки сохранят свои права.</p>
+{% endif %}
+{% endblock %}
+{% block folders %}
+<ul>
+    {% for path, access in choices %}
+    <li class="cloud-line cloud-item"><bdi>{{ path }}</bdi><strong>{{ {'list': 'Только названия', 'read': 'Чтение', 'read_write': 'Чтение и запись'}[access] }}</strong></li>
+    {% endfor %}
+</ul>
+{% endblock %}
+{% block footer %}
+<p>Войдите в тот же аккаунт Яндекса. Создание файлов, редактирование документов и удаление пока недоступны. До подтверждения права не изменятся.</p>
+<p class="ui-inline-form-row"><a class="ui-button ui-button-primary" href="{{ authorize_url }}" rel="noreferrer">Продолжить в Яндексе</a></p>
+{% endblock %}

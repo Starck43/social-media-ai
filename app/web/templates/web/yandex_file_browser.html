@@ -23,10 +23,11 @@
 {% if not error %}<p>Здесь видны только названия файлов и папок. Запись и удаление отключены.</p>{% endif %}
 {% endblock %}
 {% block permissions %}
-{% if not error and not mailru and policy_revision|default(none) is not none and root_access|default('') in ('read', 'list') %}
+{% if not error and not mailru and policy_revision|default(none) is not none and root_access|default('') in ('read', 'list', 'read_write') %}
 <section class="ui-card cloud-card" aria-label="Права доступа">
     <h2>Доступ к папке <bdi>{{ page.root_path }}</bdi></h2>
     <p>Чтение разрешает доступ к содержимому файлов в этой папке и вложенных папках с учётом ограничений.</p>
+    {{ limits() }}
     <form class="ui-inline-form-row" method="post" action="/web/settings/yandex-connections/{{ connection_id }}/access">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="revision" value="{{ policy_revision }}">

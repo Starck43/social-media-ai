@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -26,7 +27,13 @@ from app.integrations.file_workspace.yandex_disk import (
     MetadataError,
 )
 from app.integrations.file_workspace.yandex_network import NetworkUnavailable
-from app.integrations.file_workspace.yandex_tls import OAUTH_HOST, open_yandex_oauth_tls, open_yandex_tls
+from app.integrations.file_workspace.yandex_tls import (
+    ID_HOST,
+    OAUTH_HOST,
+    open_yandex_id_tls,
+    open_yandex_oauth_tls,
+    open_yandex_tls,
+)
 
 _MAX_HEADER_BYTES = 16 * 1024
 _MAX_REQUEST_BYTES = 16 * 1024
@@ -204,13 +211,44 @@ async def _request_once(
 DISK_READ_DEVICE_NAME = "AI Assistant - Yandex Disk (read only)"
 
 
+DISK_WRITE_DEVICE_NAME = "AI Assistant - Yandex Disk (read and write)"
+
+
+async def yandex_account_id(token: str, client_id: str) -> str:
+    """Use the Disk token itself. No profile, email or login scopes are needed."""
+    try:
+        if not re.fullmatch(r"[!-~]{1,2048}", token):
+            raise ValueError
+        request = httpx.Request(
+            "GET",
+            f"https://{ID_HOST}/info?format=json",
+            headers={
+                "Authorization": f"OAuth {token}",
+                "Accept": "application/json",
+                "Accept-Encoding": "identity",
+                "Connection": "close",
+            },
+        )
+        protocol, wire = _encode_request(request)
+        async with asyncio.timeout(15):
+            response = await _request_once(protocol, wire, open_yandex_id_tls, 16 * 1024)
+        info = json.loads(response._body, object_pairs_hook=_unique_fields)
+        if isinstance(info, dict) and info.get("client_id") == client_id:
+            account = info.get("id")
+            if isinstance(account, str) and re.fullmatch(r"[0-9]{1,32}", account):
+                return account
+    except (httpx.HTTPError, MetadataError, ValueError, UnicodeError, TimeoutError, h11.ProtocolError, RecursionError):
+        pass
+    raise MetadataError("account_unavailable")
+
+
 async def exchange_yandex_code(
-    *, code: str, verifier: str, client_id: str, client_secret: str, device_id: str | None = None
+    *, code: str, verifier: str, client_id: str, client_secret: str, device_id: str | None = None, write: bool = False
 ) -> dict:
     """Exchange a grant at the fixed Yandex ID endpoint with a bounded response."""
     data = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier}
     if device_id is not None:
-        data.update(device_id=device_id, device_name=DISK_READ_DEVICE_NAME)
+        data.update(device_id=device_id, device_name=DISK_WRITE_DEVICE_NAME if write else DISK_READ_DEVICE_NAME)
     return await _exchange_grant(data, client_id, client_secret)
 
 

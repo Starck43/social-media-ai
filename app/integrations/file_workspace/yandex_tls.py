@@ -101,3 +101,13 @@ async def open_yandex_oauth_tls() -> tuple[asyncio.StreamReader, asyncio.StreamW
     return await _connect_pinned(
         partial(_open_tls_to_ip, _server_hostname=OAUTH_HOST), resolver=partial(_resolve, OAUTH_HOST)
     )
+
+
+ID_HOST = "login.yandex.ru"
+
+
+async def open_yandex_id_tls() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """The account check has its own fixed name for DNS and certificate validation."""
+    return await _connect_pinned(
+        partial(_open_tls_to_ip, _server_hostname=ID_HOST), resolver=partial(_resolve, ID_HOST)
+    )

@@ -1,4 +1,4 @@
-{% from 'web/_pickers.html' import work_picker %}
+{% from 'web/_disk_access.html' import permission %}
 {% from 'web/_icons.html' import icon %}
 {% set folder = row.working_folder|default('') or row.label %}
 {% set verified = row.state|default('') == 'verified' %}
@@ -8,10 +8,10 @@
     <form method="post" class="inline" data-disk-access="{{ row.root_access }}" action="/web/settings/yandex-connections/{{ row.id }}/access">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
         <input type="hidden" name="revision" value="{{ row.policy_revision }}">
-        {{ work_picker('access', 'disk-access-' ~ row.id, [('list', 'Только названия'), ('read', 'Чтение')], row.root_access, 'Доступ к папке ' ~ folder) }}
+        {{ permission('disk-access-' ~ row.id, 'access', row.root_access, 'Доступ к папке ' ~ folder) }}
     </form>
     {% else %}
-    <span class="text-xs ui-muted">{% if row.root_access|default('') == 'none' %}Доступ ограничен{% elif verified %}{{ 'Только названия' if row.root_access|default('') == 'list' else 'Только чтение' }}{% elif row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</span>
+    <span class="text-xs ui-muted">{% if row.root_access|default('') == 'none' %}Доступ ограничен{% elif verified and row.root_access|default('') == 'read_write' %}Чтение и запись{% elif verified %}{{ 'Только названия' if row.root_access|default('') == 'list' else 'Только чтение' }}{% elif row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</span>
     {% endif %}
     <div class="disk-actions">
         {% if writable and row.state|default('') == 'unverified' %}

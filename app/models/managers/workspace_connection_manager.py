@@ -135,7 +135,7 @@ def _projection(row, *, include_yandex_folder=False):
                     if not view["list_allowed"]:
                         projection["root_access"] = "none"
                     else:
-                        projection["root_access"] = "read" if view["read_allowed"] else "list"
+                        projection["root_access"] = view["root_access"]
                         projection["policy_revision"] = view["revision"]
     return projection
 

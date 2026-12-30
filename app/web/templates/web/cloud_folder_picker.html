@@ -47,7 +47,8 @@
 {% if batch %}
 <section class="ui-card cloud-card" data-selection hidden aria-labelledby="selection-title">
     <h2 id="selection-title" tabindex="-1">Доступ к выбранным папкам</h2>
-    <p>По умолчанию видны только названия. Чтение разрешает доступ к содержимому файлов. Запись отключена.</p>
+    <p>По умолчанию видны только названия. Чтение разрешает доступ к содержимому файлов.</p>
+    {{ limits() }}
     <div data-folders></div>
     <template id="selected-folder">
         <div class="cloud-line cloud-selected">

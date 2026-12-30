@@ -1679,6 +1679,7 @@ async def yandex_oauth_callback(request: Request):
     from app.integrations.oauth.source_return import SOURCES, consume_source_return
     from app.models.managers.workspace_connection_manager import ConnectionDenied
     from app.services.file_workspace.connections import FolderConnectionInputError
+    from app.services.file_workspace.folder_permissions import FolderPolicyConflict, FolderPolicyInputError
     from app.services.file_workspace.folder_picker import PickerExpired
     from app.services.file_workspace.yandex_oauth import YandexOAuthError, complete_yandex_oauth
 
@@ -1711,6 +1712,9 @@ async def yandex_oauth_callback(request: Request):
             "invalid_state": "Сеанс подключения истёк. Начните подключение заново.",
             "invalid_code": "Яндекс не выдал код входа. Начните подключение заново.",
             "missing_read": "Яндекс не выдал право чтения Диска. Выберите аккаунт и разрешите чтение.",
+            "write_scope": "Яндекс не подтвердил запрошенные права чтения и записи. Проверьте настройки приложения.",
+            "account_changed": "Выбран другой аккаунт Яндекса. Повторите настройку с исходным аккаунтом.",
+            "verification_failed": "Не удалось проверить аккаунт и папки. Повторите настройку.",
             "extra_write": (
                 "Яндекс выдал также право записи. Для этой папки нужно только чтение. "
                 "Попросите администратора настроить отдельное приложение Яндекса для чтения Диска."
@@ -1732,12 +1736,21 @@ async def yandex_oauth_callback(request: Request):
         add_flash(request, "error", message)
     except ConnectionDenied:
         add_flash(request, "error", "Подключение недоступно в этом пространстве.")
-    except MetadataError:
-        add_flash(request, "error", "Не удалось получить токен Диска от Яндекса. Попробуйте войти позже.")
+    except MetadataError as exc:
+        if str(exc) == "oauth_exchange_failed":
+            add_flash(request, "error", "Не удалось получить токен Диска от Яндекса. Попробуйте войти позже.")
+        else:
+            add_flash(
+                request, "error", "Не удалось подтвердить доступ к папке и аккаунту. Проверьте исходное подключение."
+            )
+    except (FolderPolicyInputError, FolderPolicyConflict):
+        add_flash(request, "error", "Подключение изменилось. Обновите список папок и повторите настройку.")
     except (FolderConnectionInputError, PickerExpired, RuntimeError):
         add_flash(request, "error", "Не удалось сохранить подключение к Яндекс.Диску. Повторите подключение.")
     else:
-        return await _show_folder_picker(request, handle, "/", 0, "list", from_sources=from_sources)
+        if handle is not None:
+            return await _show_folder_picker(request, handle, "/", 0, "list", from_sources=from_sources)
+        add_flash(request, "success", "Доступ к папкам обновлён. Задачи пока могут только читать данные.")
     return _yandex_oauth_redirect(SOURCES + "yandex_disk" if from_sources else _YANDEX_SETTINGS)
 
 
@@ -1942,9 +1955,7 @@ async def _cloud_connection_browse(request: Request, connection_id: int, provide
         if connection.state == "verified" and perms_can(request, "source", "create"):
             view = policy_view(connection)
             if view["list_allowed"]:
-                access_view.update(
-                    policy_revision=view["revision"], root_access="read" if view["read_allowed"] else "list"
-                )
+                access_view.update(policy_revision=view["revision"], root_access=view["root_access"])
 
     try:
         page = await list_owned_folder(
@@ -2043,6 +2054,35 @@ async def yandex_service_disconnect(request: Request):
     return _yandex_oauth_redirect()
 
 
+async def _start_disk_change(request, change, *, from_sources=False):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.integrations.oauth.source_return import remember_source_return
+    from app.services.file_workspace.yandex_oauth import YandexOAuthError, start_yandex_oauth
+
+    try:
+        url = await start_yandex_oauth(
+            tenant_id=request.state.tenant_id,
+            actor_id=request.state.web_user.id,
+            session_id=request.session[SESSION_ID_KEY],
+            change=change,
+        )
+    except YandexOAuthError:
+        add_flash(request, "error", "Вход через Яндекс пока не настроен. Права не изменены.")
+        return _yandex_oauth_redirect()
+    if from_sources:
+        remember_source_return(request, "yandex_disk", url)
+    # Keep form-action 'self' on the private picker. Only this explicit link
+    # leaves the site, with a fixed OAuth authority and no folder names.
+    return _cloud_page(
+        request,
+        "web/yandex_permission_consent.html",
+        authorize_url=url,
+        choices=change.choices,
+        from_sources=from_sources,
+        write=any(access == "read_write" for _, access in change.choices),
+    )
+
+
 @router.post("/yandex-connections/{connection_id}/access")
 async def yandex_folder_access(request: Request, connection_id: int):
     from app.models.managers.workspace_connection_manager import ConnectionDenied
@@ -2061,13 +2101,18 @@ async def yandex_folder_access(request: Request, connection_id: int):
     if not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
         return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
     try:
-        await set_root_access(
+        from app.services.file_workspace.folder_picker import PendingFolder
+
+        change = await set_root_access(
+            binding=_yandex_browse_session_id(request, create=False),
             tenant_id=request.state.tenant_id,
             actor_id=request.state.web_user.id,
             connection_id=connection_id,
             access=form["access"],
             expected_revision=form["revision"],
         )
+        if isinstance(change, PendingFolder):
+            return await _start_disk_change(request, change)
     except ConnectionDenied:
         return _private_file_response(HTMLResponse("Подключение недоступно", status_code=403))
     except FolderPolicyConflict:
@@ -2186,8 +2231,14 @@ async def _show_folder_picker(
     try:
         await _authorize_setup(tenant, actor)
         if action == "save":
+            from dataclasses import replace
+
             from app.services.file_workspace.connections import create_yandex_connections
 
+            if any(access == "read_write" for _, access in choices):
+                return await _start_disk_change(
+                    request, replace(pending, choices=tuple(choices)), from_sources=from_sources
+                )
             policy = ReadOnlyFolderPolicy(pending.root)
             slots = asyncio.Semaphore(3)
 

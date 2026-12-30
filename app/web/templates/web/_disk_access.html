@@ -1,0 +1,7 @@
+{% from 'web/_pickers.html' import work_picker %}
+{% macro permission(id, name='', current='list', label='Права доступа') -%}
+    {{ work_picker(name, id, [('list', 'Только названия'), ('read', 'Чтение'), ('read_write', 'Чтение и запись')], current, label) }}
+{%- endmacro %}
+{% macro limits() -%}
+    <p class="text-xs ui-muted">Чтобы разрешить или убрать запись, подтвердите права в том же аккаунте Яндекса. Разрешение на запись действует на весь Диск. Приложение учитывает его только для выбранных папок. Создание файлов, редактирование документов и удаление пока недоступны.</p>
+{%- endmacro %}

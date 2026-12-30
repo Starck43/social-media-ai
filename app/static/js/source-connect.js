@@ -230,7 +230,11 @@
     });
     dialog.addEventListener('change', event => {
         const field = event.target.closest('[data-disk-access] [data-popover-value]');
-        if (field && field.value !== field.form.dataset.diskAccess) field.form.requestSubmit();
+        if (field && field.value !== field.form.dataset.diskAccess) {
+            const consent = [field.value, field.form.dataset.diskAccess].includes('read_write');
+            field.form.toggleAttribute('data-connect-navigate', consent);
+            field.form.requestSubmit();
+        }
     });
     dialog.addEventListener('submit', event => {
         const form = event.target;

@@ -1,4 +1,4 @@
-"""Setup and encrypted storage for a personal read-only Yandex Disk connection."""
+"""Setup and encrypted storage for a personal Yandex Disk connection."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def validate_yandex_folders(folders: list[tuple[str, str]]) -> list[tuple[str, s
     selected = []
     paths = []
     for item in folders:
-        if not isinstance(item, tuple) or len(item) != 2 or item[1] not in ("list", "read"):
+        if not isinstance(item, tuple) or len(item) != 2 or item[1] not in ("list", "read", "read_write"):
             raise FolderConnectionInputError("invalid_folders")
         path, access = item
         try:
@@ -70,15 +70,22 @@ async def create_yandex_connections(
     folders: list[tuple[str, str]],
     oauth_token: str,
     disk_grant: str | None,
+    write_grant: str | None = None,
 ) -> list[dict]:
-    """Persist a single consumed picker grant after the caller verified every root."""
-    from app.models.managers.yandex_disk_grant import access_token
+    """Persist the consumed picker grants after the caller verified every root."""
+    from app.models.managers.yandex_disk_grant import access_token, write_granted
 
     selected = validate_yandex_folders(folders)
     token = validate_yandex_token(oauth_token)
-    if disk_grant is not None and (not isinstance(disk_grant, str) or access_token(disk_grant) != token):
+    if disk_grant is not None and (
+        not isinstance(disk_grant, str) or write_granted(disk_grant) or access_token(disk_grant) != token
+    ):
         raise FolderConnectionInputError("invalid_token")
+    if any(access == "read_write" for _, access in selected):
+        if not write_grant or not write_granted(write_grant) or not access_token(write_grant):
+            raise FolderConnectionInputError("missing_write_consent")
     return await _create_folder_connections(
+        write_grant=write_grant,
         tenant_id=tenant_id,
         actor_id=actor_id,
         label="Яндекс.Диск",
@@ -109,9 +116,9 @@ async def create_yandex_connection(
     label, root = validate_yandex_folder(label, root)
     token = validate_yandex_token(oauth_token)
     if disk_grant is not None:
-        from app.models.managers.yandex_disk_grant import access_token
+        from app.models.managers.yandex_disk_grant import access_token, write_granted
 
-        if not folder_verified or access_token(disk_grant) != token:
+        if not folder_verified or write_granted(disk_grant) or access_token(disk_grant) != token:
             raise FolderConnectionInputError("invalid_token")
     rows = await _create_folder_connections(
         tenant_id=tenant_id,
@@ -151,6 +158,7 @@ async def _create_folder_connections(
     provider: str,
     method: str,
     verified: bool,
+    write_grant: str | None = None,
 ) -> list[dict]:
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=verified)
@@ -158,6 +166,9 @@ async def _create_folder_connections(
         rows = []
         for index, (root, access) in enumerate(folders):
             restrictions = [{"path": root, "deny": ["read"]}] if access == "list" else []
+            policy = {"version": 1, "root": root, "restrictions": restrictions}
+            if access == "read_write":
+                policy["write_consent"] = True
             connection = WorkspaceConnection(
                 tenant_id=tenant_id,
                 owner_user_id=actor_id,
@@ -167,7 +178,7 @@ async def _create_folder_connections(
                 schema_version=CATALOG_VERSION,
                 label=label,
                 account_key=key if len(folders) == 1 else f"{key}:{index}",
-                config={"file_policy": {"version": 1, "root": root, "restrictions": restrictions}},
+                config={"file_policy": policy},
                 is_active=True,
                 state="verified" if verified else "unverified",
                 checked_at=datetime.now(timezone.utc) if verified else None,
@@ -177,9 +188,12 @@ async def _create_folder_connections(
         await session.flush()
         # Each root has its own revocable secret row. Equal ciphertext identifies
         # the exact grant generation when rotating this batch atomically.
-        ciphertext = encrypt_secret(secret)
-        for row in rows:
-            session.add(WorkspaceConnectionSecret(connection_id=row.id, secret_encrypted=ciphertext))
+        encrypted = {}
+        for row, (_, access) in zip(rows, folders):
+            write = access == "read_write"
+            if write not in encrypted:
+                encrypted[write] = encrypt_secret(write_grant if write else secret)
+            session.add(WorkspaceConnectionSecret(connection_id=row.id, secret_encrypted=encrypted[write]))
         await session.flush()
         return [
             {"id": row.id, "label": row.label, "root": root, "state": row.state}

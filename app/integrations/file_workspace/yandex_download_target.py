@@ -1,9 +1,8 @@
 """Validate a Yandex download-link response without opening or exposing it.
 
 The caller must authorize access and enforce network, TLS and byte limits.
-Never log the private URL or redirect to it. The only admitted hosts are
-the documented example and the exact host returned during the owner pilot.
-Other hosts need independent provider evidence.
+Never expose private URLs to browsers or logs. The API link and the optional
+storage redirect have separate fixed authorities and path formats.
 """
 
 from __future__ import annotations
@@ -16,6 +15,8 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 _MAX_RESPONSE = 16 * 1024
 _MAX_URL = 12 * 1024
 DOWNLOAD_HOSTS = frozenset({"downloader.dst.yandex.ru", "downloader.disk.yandex.ru"})
+STORAGE_HOST = "mds.storage.yandex.net"
+_STORAGE_PATH = re.compile(r"/rdisk/[0-9a-f]{64}/[0-9a-f]{8}/[A-Za-z0-9_-]{86}==")
 _SENSITIVE_QUERY_NAMES = frozenset({"access_token", "oauth_token", "authorization", "token"})
 
 
@@ -38,7 +39,7 @@ def _unique_object(pairs):
     return result
 
 
-def _validated_url(url: object) -> str:
+def _validated_url(url: object, *, storage: bool = False) -> str:
     if not isinstance(url, str) or not 1 <= len(url) <= _MAX_URL or not url.isascii():
         raise ValueError
     if any(ord(char) < 33 or ord(char) == 127 for char in url) or "\\" in url or "#" in url:
@@ -48,13 +49,16 @@ def _validated_url(url: object) -> str:
     parts = urlsplit(url)
     if (
         parts.scheme != "https"
-        or parts.hostname not in DOWNLOAD_HOSTS
+        or parts.hostname not in ({STORAGE_HOST} if storage else DOWNLOAD_HOSTS)
         or parts.netloc not in (parts.hostname, f"{parts.hostname}:443")
     ):
         raise ValueError
     if parts.username is not None or parts.password is not None or parts.fragment:
         raise ValueError
-    if not parts.path.startswith("/disk/") or len(parts.path) <= len("/disk/"):
+    if storage:
+        if not _STORAGE_PATH.fullmatch(parts.path) or not parts.query:
+            raise ValueError
+    elif not parts.path.startswith("/disk/") or len(parts.path) <= len("/disk/"):
         raise ValueError
     # Decode once only for checks. Encoded separators, traversal, controls,
     # double-encoded percent, and ambiguous backslashes are not accepted.
@@ -75,6 +79,14 @@ def _validated_url(url: object) -> str:
     ):
         raise ValueError
     return url
+
+
+def parse_storage_target(location: bytes) -> DownloadTarget:
+    """Only for a single Location from an authenticated downloader response."""
+    try:
+        return DownloadTarget(_validated_url(location.decode("ascii"), storage=True))
+    except ValueError:
+        raise DownloadTargetError("download_unavailable") from None
 
 
 def parse_download_target(body: bytes) -> DownloadTarget:

@@ -133,12 +133,18 @@ attachment does not require processing consent; selected-line preview does.
 
 A POST requests an isolated attachment, not a native provider-open link. The
 Yandex client accepts only bounded .txt bytes and fixed reviewed HTTPS hosts,
-validates DNS answers and TLS, rejects redirects/compression and limits response
+validates DNS answers and TLS, rejects compression and limits response
 sizes and time; it reauthorizes before and after I/O. It compares metadata and
 MD5 as error checks, **not** exact version, snapshot, identity or ABA proof.
-The client accepts only the documented example `downloader.dst.yandex.ru`
-and the owner pilot's `downloader.disk.yandex.ru` on HTTPS port 443.
-The validated host must match the request and TLS peer. Other hosts fail closed. Preview displays selected inert quotes, not model
+The API link must use `downloader.dst.yandex.ru` or `downloader.disk.yandex.ru`
+on HTTPS port 443. Only these downloaders may issue one HTTP 302 with one
+absolute HTTPS Location on `mds.storage.yandex.net` port 443. The storage
+path must match the observed `/rdisk/` format and include a private query.
+The client closes the downloader connection and builds a fresh GET using
+only the validated Location path and query. It sends no Authorization,
+cookies or Referer to storage. Each request pins a validated public address
+and uses the approved host for TLS and HTTP. All other redirects fail closed.
+Preview displays selected inert quotes, not model
 output. No automatic request, model call, source persistence, or save action is
 introduced. With no provider-backed exact-byte revision assertion, saving new
 Yandex results remains unavailable. Historical results remain unverified.

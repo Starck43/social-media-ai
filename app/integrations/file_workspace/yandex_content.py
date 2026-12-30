@@ -1,6 +1,6 @@
 """Bounded private text download using fixed provider hosts; no revision claim.
 
-Application-only client, never an arbitrary URL proxy. No redirects/retries,
+Application-only client, never an arbitrary URL proxy. One fixed storage hop. No retries,
 compression, environment proxies, public links, logs or persisted source bytes.
 """
 
@@ -13,18 +13,24 @@ import json
 import os
 import socket
 from dataclasses import dataclass
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 import h11
 
 from app.integrations.file_workspace.plain_text import MAX_INPUT_BYTES, extract_plain_text
 from app.integrations.file_workspace.policy import _components
-from app.integrations.file_workspace.yandex_download_target import DOWNLOAD_HOSTS, parse_download_target
+from app.integrations.file_workspace.yandex_download_target import (
+    DOWNLOAD_HOSTS,
+    STORAGE_HOST,
+    DownloadTarget,
+    parse_download_target,
+    parse_storage_target,
+)
 from app.integrations.file_workspace.yandex_network import _validated_addresses
 from app.integrations.file_workspace.yandex_tls import _tls_context
 
 API_HOST = "cloud-api.yandex.net"
-_TRUSTED_HOSTS = DOWNLOAD_HOSTS | {API_HOST}
+_OAUTH_HOSTS = DOWNLOAD_HOSTS | {API_HOST}
 CONTENT_TIMEOUT = 10.0
 MAX_HEADER_BYTES = 16384
 MAX_METADATA_BYTES = 16384
@@ -44,7 +50,7 @@ class DownloadedText:
 
 
 async def open_file_tls(host):
-    if host not in _TRUSTED_HOSTS:
+    if host not in _OAUTH_HOSTS and host != STORAGE_HOST:
         raise FileDownloadUnavailable()
     loop = asyncio.get_running_loop()
     answers = await loop.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
@@ -99,7 +105,7 @@ def _file_metadata(body, path, name):
     return value
 
 
-async def _exchange(reader, writer, protocol, request, maximum):
+async def _exchange(reader, writer, protocol, request, maximum, *, allow_storage):
     writer.write(request)
     await writer.drain()
     body = bytearray()
@@ -117,7 +123,9 @@ async def _exchange(reader, writer, protocol, request, maximum):
                 raise ValueError
             protocol.receive_data(chunk)
         elif isinstance(event, h11.Response):
-            if status is not None or event.status_code != 200 or event.http_version != b"1.1":
+            if status is not None or event.http_version != b"1.1":
+                raise ValueError
+            if event.status_code != 200 and not (allow_storage and event.status_code == 302):
                 raise ValueError
             status = event.status_code
             if sum(len(k) + len(v) + 4 for k, v in event.headers) > MAX_HEADER_BYTES:
@@ -130,6 +138,12 @@ async def _exchange(reader, writer, protocol, request, maximum):
             for key, value in event.headers:
                 if key.lower() == b"content-length" and int(value) > maximum:
                     raise ValueError
+            if status == 302:
+                # The caller closes this connection before starting the storage GET.
+                locations = [v for k, v in event.headers if k.lower() == b"location"]
+                if len(locations) != 1:
+                    raise ValueError
+                return parse_storage_target(locations[0])
         elif isinstance(event, h11.Data):
             if status is None or len(body) + len(event.data) > maximum:
                 raise ValueError
@@ -148,16 +162,20 @@ class YandexTextClient:
 
     async def _get(self, host, target, token, maximum):
         # host and origin-form target are constructed internally, never request URLs.
-        if host not in _TRUSTED_HOSTS or not target.startswith("/") or not target.isascii():
+        if not target.startswith("/") or not target.isascii():
+            raise ValueError
+        headers = [(b"Host", host.encode())]
+        if host in _OAUTH_HOSTS and token is not None:
+            headers.append((b"Authorization", b"OAuth " + token.encode("ascii")))
+        elif host != STORAGE_HOST or token is not None:
             raise ValueError
         protocol = h11.Connection(h11.CLIENT, max_incomplete_event_size=MAX_HEADER_BYTES)
         request = protocol.send(
             h11.Request(
                 method=b"GET",
                 target=target.encode("ascii"),
-                headers=[
-                    (b"Host", host.encode()),
-                    (b"Authorization", b"OAuth " + token.encode("ascii")),
+                headers=headers
+                + [
                     (b"Accept", b"*/*"),
                     (b"Accept-Encoding", b"identity"),
                     (b"Connection", b"close"),
@@ -169,7 +187,7 @@ class YandexTextClient:
         writer = None
         try:
             reader, writer = await self._opener(host)
-            return await _exchange(reader, writer, protocol, request, maximum)
+            return await _exchange(reader, writer, protocol, request, maximum, allow_storage=host in DOWNLOAD_HOSTS)
         finally:
             if writer is not None:
                 writer.close()
@@ -182,8 +200,8 @@ class YandexTextClient:
     async def download(self, *, path, name, token):
         """Read exact bounded .txt representation; equality/checksum is NOT a revision.
 
-        Four pinned exchanges under one deadline: current metadata, private link,
-        body, metadata again. Unknown download hosts or redirects fail closed.
+        One deadline covers metadata, link, download and metadata again.
+        Only a downloader may return a single 302 to the unauthenticated storage GET.
         MD5/size/pre-post equality detect some failures, not snapshot/identity/ABA.
         """
         try:
@@ -204,6 +222,12 @@ class YandexTextClient:
                 if url.hostname not in DOWNLOAD_HOSTS:
                     raise ValueError
                 payload = await self._get(url.hostname, origin_form, token, MAX_INPUT_BYTES)
+                if isinstance(payload, DownloadTarget):
+                    storage = urlsplit(payload._url)
+                    origin_form = storage.path + "?" + storage.query
+                    if storage.hostname != STORAGE_HOST or token in origin_form or token in unquote(origin_form):
+                        raise ValueError
+                    payload = await self._get(STORAGE_HOST, origin_form, None, MAX_INPUT_BYTES)
                 after = _file_metadata(await self._get(API_HOST, resource, token, MAX_METADATA_BYTES), path, name)
                 if (
                     before != after

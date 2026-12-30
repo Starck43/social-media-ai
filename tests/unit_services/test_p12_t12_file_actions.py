@@ -420,7 +420,9 @@ def test_content_authority_checks_scope_policy_and_reauthorization():
     policy = SimpleNamespace(permits=lambda path, operation: True)
 
     @asynccontextmanager
-    async def owned(*args):
+    async def owned(tenant_id, actor_id, connection_id, *, grant_group):
+        assert (tenant_id, actor_id, connection_id) == (1, 2, 3)
+        assert grant_group is None
         yield session, connection, policy, "root"
 
     mod = source_module(

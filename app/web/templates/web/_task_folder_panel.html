@@ -30,7 +30,7 @@
         <p class="task-editor-meta" role="status" data-disk-status>{% if not automation.get('disk_folders') %}Подключите диск и проверьте доступ к папке.{% elif automation.get('disk_limited') %}Показана часть подключений.{% endif %}</p>
     </fieldset>
     <div class="task-editor-inline-actions">
-        {% for provider, title in [('yandex_disk','Яндекс.Диск'),('mailru_cloud','Облако Mail.ru')] %}
+        {% for provider, title in [('yandex_disk','Яндекс.Диск'),('mailru_cloud','Облако Mail.ru')] if provider not in unconfigured_connectors|default([]) %}
         <button type="button" class="ui-button ui-button-quiet" data-dialog-open="source-connect-dialog" data-source-connect="{{ provider }}" data-connect-title="{{ title }}">Подключить {{ title }}</button>
         {% endfor %}
         <button type="button" class="ui-button ui-button-quiet" data-refresh-disks>Обновить список</button>

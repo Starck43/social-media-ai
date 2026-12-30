@@ -308,8 +308,14 @@ def render(request: Request, name: str, status_code: int = 200, **extra: Any):
     perms = getattr(request.state, "web_perms", None)
     admin_plus = perms is not None and perms.is_superuser_role
     tenant_tz = request_timezone(request)
+    unavailable = []
+    if getattr(request.state, "web_user", None):
+        from app.web.settings_connector_cards import connector_readiness
+
+        unavailable = [key for key, configured in connector_readiness().items() if not configured]
 
     context: dict[str, Any] = {
+        "unconfigured_connectors": unavailable,
         "file_catalog_enabled": settings.FILE_CATALOG_UI_ENABLED,
         "task_outcome_toast_ms": settings.TASK_OUTCOME_TOAST_SECONDS * 1000,
         "account_limits_enabled": settings.USER_SERVICE_PLANS_ENABLED or settings.PERSONAL_BILLING_ENABLED,

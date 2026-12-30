@@ -15,7 +15,7 @@
 {% endmacro %}
 
 {% macro connector_launcher(platform, title, label) -%}
-{% if can_connect %}
+{% if can_connect and platform not in unconfigured_connectors|default([]) %}
 <button type="button" class="ui-button ui-button-quiet"
         data-dialog-open="source-connect-dialog" data-source-connect="{{ platform }}" data-connect-title="{{ title }}">
     {{ label }}

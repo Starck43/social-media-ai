@@ -194,3 +194,18 @@ def test_connector_visibility_in_browser(settings_request):
                     expect(card).to_have_count(0)
                 expect(page.locator("#conn-ws-custom_mail button[data-source-connect]")).to_be_visible()
         browser.close()
+
+
+@pytest.mark.parametrize("picker_id", ["new", 12])
+@pytest.mark.parametrize("ready", [False, True])
+def test_task_folder_launchers(picker_id, ready):
+    html = environment().get_template("web/_task_folder_panel.html").render(
+        values={"task_type": "documents"},
+        automation={},
+        picker_id=picker_id,
+        task=None if picker_id == "new" else {"id": picker_id},
+        unconfigured_connectors=[] if ready else ["yandex_disk"],
+    )
+    dom = BeautifulSoup(html, "html.parser")
+    assert bool(dom.select_one('[data-source-connect="yandex_disk"]')) == ready
+    assert dom.select_one('[data-source-connect="mailru_cloud"]')

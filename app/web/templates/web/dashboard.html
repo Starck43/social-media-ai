@@ -653,7 +653,9 @@
                             </div>
                         </div>
                         <div class="today-connection-actions">
-                            {% if _conn_plat %}
+                            {% if _conn_plat in unconfigured_connectors|default([]) %}
+                            <a href="/web/settings?tab=connections" class="ui-button ui-button-soft ui-button-small today-connection-btn">Управление подключениями</a>
+                            {% elif _conn_plat %}
                             <button type="button"
                                     class="ui-button ui-button-soft ui-button-small today-connection-btn"
                                     data-dialog-open="source-connect-dialog"

@@ -1,5 +1,5 @@
 {% from "web/_macros.html" import icon %}
-{% import "web/_search_pauses.html" as pauses %}
+{% import "web/_search_pauses.html" as pauses with context %}
 {% set show_search_pauses = user and tenant and request.query_params.get('embedded') != '1' %}
 <!doctype html>
 <html lang="ru">

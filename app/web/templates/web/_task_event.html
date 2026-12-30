@@ -21,7 +21,7 @@
         <details data-event-connections>
             <summary class="ui-button ui-button-quiet">Подключить календарь или обновить доступ</summary>
             <div class="task-editor-inline-actions">
-                {% for service, label in [('google_calendar', 'Google Календарь'), ('yandex_calendar', 'Яндекс Календарь')] %}
+                {% for service, label in [('google_calendar', 'Google Календарь'), ('yandex_calendar', 'Яндекс Календарь')] if service not in unconfigured_connectors|default([]) %}
                 <button type="button" class="ui-button ui-button-quiet"
                         data-dialog-open="source-connect-dialog" data-source-connect="{{ service }}" data-connect-title="{{ label }}">
                     {{ icon('calendar') }}<span data-service-title>{{ label }}</span>

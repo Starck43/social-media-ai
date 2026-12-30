@@ -134,6 +134,18 @@ async def test_bitrix_cards_and_matches_require_live_owned_connection(personal_w
         card = await service.get_crm_contact_card(tenant_id=tenant, actor_id=other.id, crm_entity_id=second)
         assert card["title"] == "Private card" and card["birthday"] == "1980-04-05"
         assert not card["duplicate_candidates"]
+        # A deal on our portal may still carry an old link to another member's aggregate.
+        scope = {"tenant_id": tenant, "actor_id": other.id}
+        listing = await service.list_crm_contacts(**scope)
+        deal = next(item for item in listing["items"] if item["entity_kind"] == "deal")
+        assert deal["contact_id"] is None
+        assert (await service.get_crm_contact_card(**scope, crm_entity_id=deal["id"]))["contact_id"] is None
+        async with async_session_maker.begin() as session:
+            linked = await session.get(CrmEntity, deal["id"])
+            linked.personal_fields_encrypted = json.dumps({"email_blind_indexes": [shared]})
+        card = await service.get_crm_contact_card(**scope, crm_entity_id=second)
+        assert [match["candidate_crm_entity_id"] for match in card["duplicate_candidates"]] == [deal["id"]]
+        assert card["duplicate_candidates"][0]["candidate_contact_id"] is None
 
 
 @pytest.mark.parametrize("mutate", [mark_thread_read, archive_thread, hide_message_locally])

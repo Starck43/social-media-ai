@@ -14,6 +14,7 @@ from tests.shared.settings_layout_fixtures import ROOT, context, environment, of
 __source_only__ = True
 ACCOUNT_PATH = "/web/settings?tab=account"
 AVATAR = "/web/settings/account/avatar"
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><circle cx="40" cy="20" r="16"/></svg>'
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2XcAAAAASUVORK5CYII=")
 
 
@@ -27,6 +28,7 @@ def account_server():
     env.globals.update(static_v=lambda path: "/static/" + path, url_for=lambda name, path: "/static/" + path)
     template = env.get_template("web/settings.html")
     posts = []
+    previews = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -49,6 +51,19 @@ def account_server():
 
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == AVATAR + "/preview":
+                assert b"fixture-bound-account-csrf" in raw
+                previews.append(raw)
+                bad = b'filename="unreadable.png"' in raw
+                photo = b"image/svg+xml" not in raw
+                body = b'{"detail":"Invalid image"}' if bad else PNG if photo else SVG
+                self.send_response(422 if bad else 200)
+                self.send_header(
+                    "Content-Type", "application/json" if bad else "image/png" if photo else "image/svg+xml"
+                )
+                self.end_headers()
+                self.wfile.write(body)
+                return
             posts.append((self.path, raw))
             fragment = "#account-profile"
             if self.path == AVATAR and b'filename="invalid.png"' in raw:
@@ -69,57 +84,37 @@ def account_server():
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}{ACCOUNT_PATH}", posts
+            yield f"http://127.0.0.1:{server.server_port}{ACCOUNT_PATH}", posts, previews
         finally:
             server.shutdown()
             worker.join()
 
 
 def avatar_mark_fits(button):
-    # The corner glyph is not a separate control; its entire hit target is
-    # the portrait button, including on narrow screens and with large text.
     return button.evaluate(
-        """button => {
-            const picture = button.querySelector(".shell-avatar").getBoundingClientRect();
-            const hit = button.getBoundingClientRect();
-            const mark = button.querySelector(".settings-avatar-mark");
-            const glyph = mark.getBoundingClientRect();
-            const corner = getComputedStyle(button).direction === "rtl" ? picture.left : picture.right;
-            const x = glyph.left + glyph.width / 2;
-            const y = glyph.top + glyph.height / 2;
-            const isHit = (px, py) => button.contains(document.elementFromPoint(px, py));
-            return hit.width >= 44 && hit.height >= 44 &&
-                hit.width <= picture.width + 1 && hit.height <= picture.height + 1 &&
-                glyph.width === glyph.height && glyph.width < picture.width / 2 &&
-                Math.abs(x - corner) <= 1 && Math.abs(y - picture.top) <= 1 &&
-                glyph.left >= 0 && glyph.right <= document.documentElement.clientWidth &&
-                glyph.top >= 0 && glyph.bottom <= document.documentElement.clientHeight &&
-                getComputedStyle(mark).borderTopLeftRadius === "50%" &&
-                // An overflowing badge must remain clickable, not clipped by the tile.
-                isHit(x, y - glyph.height / 4) &&
-                isHit(x + (corner === picture.right ? 1 : -1) * glyph.width / 4, y);
+        """el => {
+            const box = el.getBoundingClientRect();
+            const mark = el.querySelector('.settings-avatar-mark').getBoundingClientRect();
+            const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+            return box.width >= 44 && box.height >= 44 &&
+                Math.abs(mark.x + mark.width / 2 - cx) < 1 &&
+                Math.abs(mark.y + mark.height / 2 - cy) < 1 &&
+                el.contains(document.elementFromPoint(cx, cy));
         }"""
     )
 
 
 def assert_avatar_dialog_layout(dialog, secondary, save):
-    # The preview, file chooser and help share the left column. The neutral
-    # secondary action and outlined save stack in the right column.
     preview = dialog.locator("[data-avatar-current] .shell-avatar").bounding_box()
-    picker = dialog.get_by_role("button", name="Выбрать файл").bounding_box()
+    picker = dialog.locator("[data-avatar-choose]").bounding_box()
     help_box = dialog.locator("#account-avatar-status").bounding_box()
-    leave = secondary.bounding_box()
-    submit = save.bounding_box()
+    leave, submit = secondary.bounding_box(), save.bounding_box()
     assert preview["width"] >= 112 and abs(preview["width"] - preview["height"]) <= 1
+    assert abs(picker["x"] + picker["width"] / 2 - preview["x"] - preview["width"] / 2) <= 1
     assert picker["y"] >= preview["y"] + preview["height"]
     assert help_box["y"] >= picker["y"] + picker["height"]
-    assert picker["x"] >= preview["x"] - 1 and help_box["x"] >= preview["x"] - 1
-    assert picker["x"] + picker["width"] <= preview["x"] + preview["width"] + 1
-    assert help_box["x"] + help_box["width"] <= preview["x"] + preview["width"] + 1
-    assert leave["x"] >= preview["x"] + preview["width"]
-    assert abs(leave["x"] - submit["x"]) <= 1
-    assert abs(leave["width"] - submit["width"]) <= 1
-    assert submit["y"] >= leave["y"] + leave["height"]
+    assert abs(leave["y"] - submit["y"]) <= 2 and leave["x"] + leave["width"] < submit["x"]
+    assert submit["y"] >= help_box["y"] + help_box["height"]
     assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     # Compare actual theme tokens, not just class names. Both actions remain
     # outlined and the saved portrait's reset is ordinary neutral text.
@@ -138,14 +133,17 @@ def assert_avatar_dialog_layout(dialog, secondary, save):
             const surface = getComputedStyle(el.closest("dialog"));
             return style.borderTopStyle === "solid" && parseFloat(style.borderTopWidth) >= 1 &&
                 style.backgroundColor === surface.backgroundColor &&
-                style.borderTopColor === style.color;
+                (el.disabled || style.borderTopColor === style.color);
         }"""
     )
 
 
-@pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (390, 844, "light"), (844, 390, "dark")])
+@pytest.mark.parametrize(
+    ("width", "height", "theme"),
+    [(1440, 900, "dark"), (1440, 900, "light"), (390, 844, "light"), (390, 844, "dark"), (844, 390, "dark")],
+)
 def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, height, theme):
-    account_url, posts = account_server
+    account_url, posts, previews = account_server
 
     def intercept(route):
         req, url = route.request, urlsplit(route.request.url)
@@ -153,7 +151,7 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
             return route.abort()
         if url.path.startswith("/static/") and (asset := ROOT / "app" / url.path[1:]).is_file():
             return route.fulfill(path=asset)
-        if req.is_navigation_request() or url.path == AVATAR:
+        if req.is_navigation_request() or url.path in {AVATAR, AVATAR + "/preview"}:
             return route.continue_()
         return route.fulfill(json={})
 
@@ -164,6 +162,13 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         )
         page.set_default_timeout(3500)
         page.route("**/*", intercept)
+        page.add_init_script(
+            """(() => {
+            const revoke = URL.revokeObjectURL.bind(URL);
+            window.revokedUrls = [];
+            URL.revokeObjectURL = url => { window.revokedUrls.push(url); revoke(url); };
+        })()"""
+        )
         page.goto(account_url)
         page.evaluate("mode => window.AppTheme.setMode(mode)", theme)
         opener = page.get_by_role("button", name="Добавить аватар")
@@ -175,10 +180,13 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         assert opener.locator(".shell-avatar").count() == 1
         badge = opener.locator(".settings-avatar-mark")
         expect(badge.locator("svg path")).to_have_attribute("d", "M12 5v14M5 12h14")
-        assert badge.evaluate("el => getComputedStyle(el).color") == "rgb(248, 250, 252)"
+        assert float(opener.locator(".shell-avatar").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")) >= 40
+        assert 0.6 <= badge.locator("svg").evaluate("el => +getComputedStyle(el).opacity") <= 0.75
+        opener.hover()
+        expect(badge.locator("svg")).to_have_css("opacity", "1")
         assert avatar_mark_fits(opener)
         expect(file).to_be_hidden()
-        expect(page.get_by_text("Изображение до 512 КБ")).to_be_hidden()
+        expect(page.get_by_text("Фото или SVG · до 512 КБ")).to_be_hidden()
         opener.press("Enter")
         picker = dialog.get_by_role("button", name="Выбрать файл")
         save = dialog.get_by_role("button", name="Сохранить")
@@ -201,14 +209,15 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         keep_initials.click()
         expect(opener).to_be_focused()
         expect(dialog).to_be_hidden()
-        badge.click()
+        opener.click()
         expect(dialog.get_by_role("alert")).to_be_hidden()
         expect(save).to_be_disabled()
         assert posts == []
         file.set_input_files({"name": "empty.png", "mimeType": "image/png", "buffer": b""})
         expect(dialog.get_by_role("alert")).to_contain_text("пуст")
         file.set_input_files({"name": "new-avatar.png", "mimeType": "image/png", "buffer": PNG})
-        expect(dialog.get_by_text("new-avatar.png")).to_be_visible()
+        expect(dialog.get_by_text("new-avatar.png", exact=True)).to_be_visible()
+        expect(dialog.locator("[data-avatar-pending] img")).to_be_visible()
         expect(save).to_be_enabled()
         keep_initials.click()
         expect(opener).to_be_focused()
@@ -216,8 +225,34 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         expect(save).to_be_disabled()
         expect(dialog.get_by_text("new-avatar.png")).to_have_count(0)
         assert posts == []
+        page.evaluate(
+            """() => {
+            const realFetch = window.fetch.bind(window);
+            window.fetch = async (url, opts) => {
+                if (!String(url).endsWith("/avatar/preview") || opts.body.get("avatar").name !== "delayed.png")
+                    return realFetch(url, opts);
+                const response = await realFetch(url, {...opts, signal: undefined});
+                return new Promise(resolve => window.releaseAvatarPreview = () => resolve(response));
+            };
+        }"""
+        )
+        file.set_input_files({"name": "delayed.png", "mimeType": "image/png", "buffer": PNG})
+        page.wait_for_function("typeof releaseAvatarPreview === 'function'")
+        expect(save).to_be_disabled()
+        file.set_input_files({"name": "logo.svg", "mimeType": "image/svg+xml", "buffer": SVG})
+        preview = dialog.locator("[data-avatar-pending] img")
+        expect(preview).to_be_visible()
+        assert preview.evaluate(
+            "e => e.naturalWidth === 80 && e.naturalHeight === 40 && getComputedStyle(e).objectFit === 'contain'"
+        )
+        page.evaluate("releaseAvatarPreview()")
+        expect(dialog.get_by_text("logo.svg", exact=True)).to_be_visible()
+        preview_url = preview.get_attribute("src")
+        assert preview_url.startswith("blob:")
         page.keyboard.press("Escape")
         expect(opener).to_be_focused()
+        page.wait_for_function("url => revokedUrls.includes(url)", arg=preview_url)
+        assert previews and not posts
         opener.click()
         expect(save).to_be_disabled()
         expect(dialog.get_by_text("new-avatar.png")).to_have_count(0)
@@ -242,15 +277,20 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         reset = dialog.get_by_role("button", name="Вернуть инициалы")
         expect(reset).to_be_visible()
         expect(keep_initials).to_have_count(0)
+        picker = dialog.get_by_role("button", name="Заменить файл")
+        expect(picker).to_be_visible()
         assert_avatar_dialog_layout(dialog, reset, save)
         file.set_input_files({"name": "replacement.png", "mimeType": "image/png", "buffer": PNG})
         expect(dialog.get_by_text("replacement.png", exact=True)).to_be_visible()
         dialog.get_by_role("button", name="Закрыть").click()
         expect(edit).to_be_focused()
         assert len(posts) == 1
-        pencil.click()
+        edit.click()
         expect(save).to_be_disabled()
-        file.set_input_files({"name": "invalid.png", "mimeType": "image/png", "buffer": b"not an image"})
+        file.set_input_files({"name": "unreadable.png", "mimeType": "image/png", "buffer": b"not an image"})
+        expect(dialog.get_by_role("alert")).to_be_visible()
+        expect(save).to_be_disabled()
+        file.set_input_files({"name": "invalid.png", "mimeType": "image/png", "buffer": PNG})
         save.click()
         expect(dialog).to_be_visible()
         expect(dialog.get_by_role("alert")).to_have_text("Не удалось прочитать изображение.")

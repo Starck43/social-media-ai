@@ -15,7 +15,7 @@
         aria-label="{{ 'Изменить аватар' if portrait_etag else 'Добавить аватар' }}"
         title="{{ 'Изменить аватар' if portrait_etag else 'Добавить аватар' }}">
     {{ portrait() }}
-    <span class="settings-avatar-mark" aria-hidden="true">{{ icon('edit' if portrait_etag else 'plus') }}</span>
+    <span class="settings-avatar-mark{% if not portrait_etag %} settings-avatar-mark--add{% endif %}" aria-hidden="true">{{ icon('edit' if portrait_etag else 'plus') }}</span>
 </button>
 
 <dialog id="account-avatar-dialog" class="shell-dialog settings-dialog settings-avatar-dialog"
@@ -25,18 +25,18 @@
         <button class="ui-sidebar-close" type="button" data-dialog-close aria-label="Закрыть">{{ icon('close') }}</button>
     </div>
     <div class="settings-form settings-dialog-body">
-        <form id="account-avatar-upload" method="post" action="/web/settings/account/avatar" enctype="multipart/form-data">
+        <form id="account-avatar-upload" method="post" action="/web/settings/account/avatar" data-preview-url="/web/settings/account/avatar/preview" enctype="multipart/form-data">
             <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
             <input id="account-avatar-file" type="file" name="avatar" hidden
                    aria-label="Файл аватара" data-max-bytes="{{ limit }}"
                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.ico,.svg">
             <div class="settings-avatar-choice">
                 <span data-avatar-current>{{ portrait() }}</span>
-                <span data-avatar-pending hidden><span class="shell-avatar shell-avatar--lg" aria-hidden="true">{{ icon('photo') }}</span></span>
+                <span data-avatar-pending hidden></span>
                 <div class="settings-avatar-file">
                     <button class="ui-button" type="button" data-avatar-choose aria-describedby="{{ 'account-avatar-file-error' if avatar_error|default(none) else 'account-avatar-status' }}"
-                            autofocus>Выбрать файл</button>
-                    <p id="account-avatar-status" class="ui-muted" role="status">Изображение до {{ limit // 1024 }} КБ</p>
+                            autofocus>{{ icon('folder') }} <span data-avatar-choice-label>{{ 'Заменить файл' if portrait_etag else 'Выбрать файл' }}</span></button>
+                    <p id="account-avatar-status" class="ui-muted" role="status">Фото или SVG · до {{ limit // 1024 }} КБ</p>
                 </div>
             </div>
             <p id="account-avatar-file-error" class="ui-callout ui-callout--danger" role="alert"

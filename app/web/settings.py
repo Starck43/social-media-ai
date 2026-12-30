@@ -223,17 +223,37 @@ async def account_avatar_get(request: Request):
 @router.post("/account/avatar")
 async def account_avatar_upload(request: Request):
     """Validate and save a personal portrait/logo (raster image or sanitized SVG)."""
-    from sqlalchemy import update
+    return await _process_avatar(request, preview=False)
 
-    from app.admin.csrf import verify_request_token
+
+@router.post("/account/avatar/preview")
+async def account_avatar_preview(request: Request):
+    """Return a validated preview without storing or replacing the saved portrait."""
+    return await _process_avatar(request, preview=True)
+
+
+async def _process_avatar(request: Request, *, preview: bool):
+    from fastapi.responses import Response
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
-    from app.core.database import async_session_maker
-    from app.models import User
-    from app.services.account.avatar import MAX_AVATAR_BYTES, AvatarValidationError, validate_and_sanitize_avatar
+    from app.admin.csrf import verify_request_token
+    from app.services.account.avatar import (
+        MAX_AVATAR_BYTES,
+        AvatarValidationError,
+        avatar_response_headers,
+        validate_and_sanitize_avatar,
+    )
+
+    def failure(message: str, code: int):
+        if preview:
+            return JSONResponse({"detail": message}, status_code=code, headers={"Cache-Control": "private, no-store"})
+        if code == 403:
+            return HTMLResponse(message, status_code=403)
+        request.session["_avatar_error"] = message
+        return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
 
     if not _personal_access(request):
-        return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+        return failure("Сессия истекла. Обновите страницу.", 403)
     # Enforce a total request bound even for chunked bodies, before Starlette
     # can spool arbitrary multipart content. Allow only the file and CSRF field.
     body_limit = MAX_AVATAR_BYTES + 16 * 1024
@@ -252,7 +272,7 @@ async def account_avatar_upload(request: Request):
         async with request.form(max_files=1, max_fields=1, max_part_size=4096) as form:
             token = form.get("_csrf", "")
             if not isinstance(token, str) or not verify_request_token(request, token):
-                return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+                return failure("Сессия истекла. Обновите страницу.", 403)
             upload = form.get("avatar")
             if upload is None or not hasattr(upload, "read"):
                 raise AvatarValidationError("empty_file")
@@ -268,13 +288,26 @@ async def account_avatar_upload(request: Request):
             "image_too_large": "Слишком большие размеры или слишком много кадров изображения.",
             "invalid_image": "Не удалось прочитать изображение. Проверьте формат файла.",
         }
-        request.session["_avatar_error"] = messages.get(
-            exc.code, "Неподдерживаемый формат. Поддерживаются PNG, JPEG, WebP, GIF, AVIF, BMP, ICO и SVG."
+        return failure(
+            messages.get(
+                exc.code, "Неподдерживаемый формат. Поддерживаются PNG, JPEG, WebP, GIF, AVIF, BMP, ICO и SVG."
+            ),
+            422,
         )
-        return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
     except (ValueError, StarletteHTTPException):
-        request.session["_avatar_error"] = "Некорректный файл изображения."
-        return RedirectResponse("/web/settings?tab=account#account-avatar-error", status_code=303)
+        return failure("Некорректный файл изображения.", 422)
+
+    if preview:
+        return Response(
+            content=validated.data,
+            media_type=validated.content_type,
+            headers=avatar_response_headers(validated.content_type, validated.etag),
+        )
+
+    from sqlalchemy import update
+
+    from app.core.database import async_session_maker
+    from app.models import User
 
     user = request.state.web_user
     async with async_session_maker() as session, session.begin():
@@ -697,7 +730,11 @@ async def settings_page(request: Request):
                     )
                 elif not settings_dialog or card["platform"] in {"email", "yandex_disk", "mailru_cloud", "max"}:
                     if platform == "gmail":
-                        if settings_dialog and card.get("gmail_oauth_state") == "verified" and card.get("gmail_oauth_account"):
+                        if (
+                            settings_dialog
+                            and card.get("gmail_oauth_state") == "verified"
+                            and card.get("gmail_oauth_account")
+                        ):
                             service_state = "connected"
                         elif settings_dialog and card.get("gmail_oauth_state") == "reauth":
                             service_state = "renew"
@@ -2884,7 +2921,6 @@ async def slack_connection_disconnect(request: Request, connection_id: int):
         return HTMLResponse("Недостаточно прав", status_code=403)
     add_flash(request, "success", "Подключение Slack отключено, секреты удалены.")
     return _private_redirect(_SLACK_SETTINGS)
-
 
 
 def _mail_oauth_back(provider_id: str, *, from_sources: bool = False) -> str:

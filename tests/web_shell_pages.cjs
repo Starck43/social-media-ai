@@ -139,12 +139,12 @@ const report = { cases: [], interactions: [], failures: [] };
             );
             if (name.endsWith("-viewer")) {
               if (name === "chat-viewer") {
-                assert.equal(await f.page.locator("#page-actions .chat-panel-tab").count(), 1);
+                assert.equal(await f.page.locator("#page-actions .chat-panel-tab").count(), 0);
                 assert.equal(await f.page.locator("#page-actions .chat-header-button:visible").count(), 0);
               }
               assert.equal(
                 await f.page
-                  .locator(name === "chat-viewer" ? "#page-actions button:not(.chat-panel-tab):not(.chat-header-button), #page-actions form" : "#page-actions button, #page-actions form")
+                  .locator(name === "chat-viewer" ? "#page-actions button:not(.chat-header-button), #page-actions form" : "#page-actions button, #page-actions form")
                   .count(),
                 0,
                 "read-only actions gated",

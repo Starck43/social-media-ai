@@ -57,7 +57,10 @@ def test_chat_composer_alignment_and_reactive_upload():
     assert "chat-create-task" not in chat_html
     assert "/web/tasks/new?from=chat" not in chat_html
     assert "|| conversationBlocked()" in chat_html
-    assert 'class="ui-button ui-button-quiet ui-button-icon chat-panel-tab"' in chat_html
+    assert "chat-panel-tab" not in chat_html
+    assert 'aria-label="Инструкция агента"' in chat_html
+    assert 'class="chat-params-advanced"' in chat_html
+    assert "position: static;" in chat_css
     assert '<div class="chat-input-row">' not in chat_html
 
     composer = chat_html.split('class="chat-composer"', 1)[1].split("</form>", 1)[0]

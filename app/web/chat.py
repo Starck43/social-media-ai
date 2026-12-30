@@ -497,7 +497,7 @@ async def _draft_review_context(request: Request, session_id: int | None):
     return session, identity, spec, pending
 
 
-async def _prepare_revision(identity, spec, pending, steps):
+async def _prepare_revision(identity, spec, pending, steps, *, db=None):
     from app.agent.toolset.linked_drafts import prepare_linked_drafts
     from app.core.permissions import has_permission_by_codename, permission_scope
     from app.services.planner.tasks import PlannerUnavailable
@@ -511,7 +511,7 @@ async def _prepare_revision(identity, spec, pending, steps):
             roots = {s["key"]: s["reuse_task_id"] for s in original["steps"] if "reuse_task_id" in s}
             if roots != {s["key"]: s["reuse_task_id"] for s in checked["steps"] if "reuse_task_id" in s}:
                 raise ValueError("changed_draft_roots")
-            args = await prepare_linked_drafts(checked["steps"])
+            args = await prepare_linked_drafts(checked["steps"], session=db)
             spec.contract.arguments(args, spec.budget)
             if args["review"]["versions"] != original["review"]["versions"]:
                 raise HTTPException(409, "Исходная задача изменилась. Попросите агента обновить предложение.")
@@ -554,8 +554,12 @@ async def revise_draft_proposal(
     token: str = Form("", alias="_csrf"),
 ):
     """Replace the review, leaving execution exclusively to the chat confirmation path."""
+    from sqlalchemy import select
+
     from app.agent.confirmation import make_pending_intent
     from app.agent.toolset.linked_drafts import draft_review
+    from app.core.database import async_session_maker
+    from app.models import TenantUser, User, WorkspaceRole
     from app.models.managers.agent_session_manager import agent_sessions
 
     if _chat_denied(request, True) is not None or not ensure_csrf(request, token):
@@ -573,15 +577,38 @@ async def revise_draft_proposal(
         parsed = json_mod.loads(steps)
     except (ValueError, RecursionError):
         raise HTTPException(422, "Не удалось прочитать шаги.") from None
-    args = await _prepare_revision(identity, spec, pending, parsed)
-    replacement = make_pending_intent(identity, session, spec, args, pending["tool_call_id"])
-    if not replacement:
-        raise HTTPException(422, "В чате задачи все шаги должны зависеть от текущей задачи.")
-    replacement["no_launch"] = True
-    if not await agent_sessions.revise_draft_confirmation(
-        session.id, session.chat_id, pending, replacement, draft_review(**args)
-    ):
-        raise HTTPException(409, "Предложение уже изменилось. Обновите чат.")
+    async with async_session_maker() as db, db.begin():
+        # T07 acquires User -> Tenant -> membership -> role -> existing tasks. Keep those
+        # locks until the session swap commits, and compare the locked web identity with
+        # the actor and authority checked by pending_rejection before entering the queue.
+        args = await _prepare_revision(identity, spec, pending, parsed, db=db)
+        authorized = await db.scalar(
+            select(TenantUser.id)
+            .join(User, User.id == TenantUser.user_id)
+            .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
+            .where(
+                TenantUser.id == identity.membership_id,
+                TenantUser.tenant_id == identity.tenant_id,
+                TenantUser.channel == "web",
+                TenantUser.external_user_id == identity.external_user_id,
+                TenantUser.user_id == identity.user_id,
+                TenantUser.is_active.is_(True),
+                TenantUser.role_id == identity.membership_role_id,
+                WorkspaceRole.codename == identity.workspace_role_codename,
+                User.role_id == identity.user_role_id,
+                (WorkspaceRole.codename == "owner") | TenantUser.ai_chat_enabled.is_(True),
+            )
+        )
+        if authorized is None:
+            raise HTTPException(403, "Доступ к предложению изменился.")
+        replacement = make_pending_intent(identity, session, spec, args, pending["tool_call_id"])
+        if not replacement:
+            raise HTTPException(422, "В чате задачи все шаги должны зависеть от текущей задачи.")
+        replacement["no_launch"] = True
+        if not await agent_sessions.revise_draft_confirmation(
+            db, session.id, session.chat_id, pending, replacement, draft_review(**args)
+        ):
+            raise HTTPException(409, "Предложение изменилось или срок истёк. Обновите чат.")
     return {"revised": True}
 
 

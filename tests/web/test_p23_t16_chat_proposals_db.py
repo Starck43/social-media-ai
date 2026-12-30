@@ -5,15 +5,16 @@ import json
 import os
 import re
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from playwright.async_api import expect
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from app.agent import runtime
 from app.core.database import async_session_maker
-from app.models import TenantUser
+from app.models import AgentSession, TenantUser
 from app.models.planner import Task, TaskDependency, TaskRun
 from app.models.planner.task_run import TaskActivation
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
@@ -143,6 +144,46 @@ async def test_viewer_cannot_revise_after_revocation(workspace, source):
         await inventory(workspace, 1)
 
 
+async def test_waiting_for_session_lock_cannot_renew_expired_review(workspace, source):
+    async with signed_in(workspace) as client:
+        data, message = await begin(client, "main")
+        proposal = message["proposal"]
+        edit = {**data, "intent": proposal["id"], "steps": json.dumps(proposal["steps"])}
+        expires = datetime.now(timezone.utc) + timedelta(seconds=4)
+        async with async_session_maker() as db, db.begin():
+            row = await db.scalar(
+                select(AgentSession).where(
+                    AgentSession.tenant_id == workspace.tenants[0].id,
+                    AgentSession.channel == "web",
+                    AgentSession.chat_id == str(workspace.user.id),
+                )
+            )
+            sid = row.id
+            pending = {**row.state["pending_confirmation"], "expires_at": expires.isoformat()}
+            row.state = {**row.state, "pending_confirmation": pending}
+
+        async with asyncio.TaskGroup() as requests:
+            async with async_session_maker() as blocker, blocker.begin():
+                await blocker.scalar(select(AgentSession.id).where(AgentSession.id == sid).with_for_update())
+                edit_request = requests.create_task(client.post(EDIT, headers=AJAX, data=edit))
+                # Prove PostgreSQL has actually queued the editor on our lock BEFORE expiry.
+                wait = text(
+                    "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted "
+                    "AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+                )
+                while not await blocker.scalar(wait):
+                    assert not edit_request.done() and datetime.now(timezone.utc) < expires
+                    await asyncio.sleep(0.02)
+                remaining = (expires - datetime.now(timezone.utc)).total_seconds()
+                assert remaining > 0
+                await asyncio.sleep(remaining + 0.05)
+        assert edit_request.result().status_code == 409
+        async with async_session_maker() as db:
+            assert (await db.get(AgentSession, sid)).state["pending_confirmation"] == pending
+        assert "proposal" not in await latest(client, data)
+        await inventory(workspace, 1)
+
+
 async def test_model_text_cannot_offer_a_draft_editor(workspace, monkeypatch):
     async def model(messages, specs, *, budget=None):
         assert any(row["role"] == "user" for row in messages) and specs
@@ -208,6 +249,6 @@ async def test_keyboard_proposal_roundtrip_in_chromium(workspace, source, width)
             await expect(edit).to_be_focused()
             await inventory(workspace, 1)
             await button.click()
-            await expect(page.get_by_text("Созданы личные черновики", exact=False).last).to_be_visible()
+            await expect(page.locator(".agent-msg:visible").filter(has_text="Созданы личные черновики")).to_be_visible()
             await expect(edit).to_have_count(0)
             await inventory(workspace, 3)

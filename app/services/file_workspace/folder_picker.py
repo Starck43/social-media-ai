@@ -17,6 +17,7 @@ class PendingFolder:
     credential: str = field(repr=False)
     expires_at: datetime
     root: str = "/"
+    disk_grant: str | None = field(default=None, repr=False)
 
 
 _pending: dict[str, tuple[PendingFolder, asyncio.TimerHandle]] = {}

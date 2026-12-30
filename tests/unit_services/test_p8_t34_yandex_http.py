@@ -315,3 +315,45 @@ async def test_oauth_exchange_refuses_redirect_oversize_and_invalid_payload(monk
             code="mock-code", verifier="mock-verifier", client_id="mock-client", client_secret="mock-secret"
         )
     assert writer.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,body,expected",
+    [
+        (b"200 OK", b'{"access_token":"changed","expires_in":900,"refresh_token":"rotated"}', None),
+        (
+            b"400 Bad Request",
+            b'{"error":"invalid_grant","error_description":"private-marker"}',
+            "reauthorization_required",
+        ),
+        (b"400 Bad Request", b'{"error":"invalid_client"}', "provider_unavailable"),
+        (b"503 Busy", b'{"error":"invalid_grant"}', "provider_unavailable"),
+        (b"302 Found", b"{}", "provider_unavailable"),
+        (b"200 OK", b'{"access_token":"a","access_token":"b"}', "provider_unavailable"),
+        (b"200 OK", b"x" * 17000, "provider_unavailable"),
+    ],
+)
+async def test_disk_refresh_fixed_token_endpoint(monkeypatch, caplog, status, body, expected):
+    writer = FakeWriter()
+    calls = []
+
+    async def opener():
+        calls.append(True)
+        return FakeReader(http_response(body, status)), writer
+
+    monkeypatch.setattr(yandex_http, "open_yandex_oauth_tls", opener)
+    request = yandex_http.refresh_yandex_token(
+        refresh_token="opaque:renewal", client_id="mock-client", client_secret="hidden-client-secret"
+    )
+    if expected:
+        with pytest.raises(MetadataError) as caught:
+            await request
+        assert str(caught.value) == expected
+    else:
+        assert await request == json.loads(body)
+    assert calls == [True] and writer.closed
+    assert writer.written.startswith(b"POST /token HTTP/1.1\r\nHost: oauth.yandex.ru\r\n")
+    assert b"Authorization: Basic " in writer.written
+    assert writer.written.endswith(b"grant_type=refresh_token&refresh_token=opaque%3Arenewal")
+    assert all(value not in caplog.text for value in ("private-marker", "hidden-client-secret", "opaque", "rotated"))

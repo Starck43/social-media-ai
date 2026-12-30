@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
 
 from app.core.config import settings
@@ -88,7 +89,8 @@ async def start_yandex_oauth(*, tenant_id: int, actor_id: int, session_id: str) 
 async def complete_yandex_oauth(
     *, tenant_id: int, actor_id: int, session_id: str, state: str, code: str, cancelled: bool
 ) -> str:
-    from .connections import validate_yandex_token
+    from app.models.managers.yandex_disk_grant import access_token, make_grant
+
     from .folder_picker import PendingFolder, issue
 
     try:
@@ -120,7 +122,18 @@ async def complete_yandex_oauth(
     scope = response.get("scope", _DISK_SCOPE)
     if not isinstance(scope, str) or set(scope.split()) != {_DISK_SCOPE}:
         raise YandexOAuthError("unexpected_scope")
-    token = validate_yandex_token(response.get("access_token"))
+    grant = make_grant(response, settings.YANDEX_DISK_CLIENT_ID)
+    # The one-time OAuth state has already been consumed. Give the user a
+    # separate hour to choose a folder, bounded by the actual access lifetime.
+    lifetime = response.get("expires_in", 3600)
+    if type(lifetime) is not int or lifetime <= 0:
+        raise YandexOAuthError("invalid_lifetime")
     return issue(
-        PendingFolder(f"yandex-browse:{session_id}:{actor_id}:{tenant_id}", _PROVIDER, token, pending.expires_at)
+        PendingFolder(
+            f"yandex-browse:{session_id}:{actor_id}:{tenant_id}",
+            _PROVIDER,
+            access_token(grant),
+            datetime.now(timezone.utc) + timedelta(seconds=min(lifetime, 3600)),
+            disk_grant=grant,
+        )
     )

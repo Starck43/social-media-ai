@@ -1,0 +1,171 @@
+"""Encrypted Yandex Disk grants and single-use, owner-authorized rotation."""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from time import time
+
+from app.core.config import settings
+from app.integrations.file_workspace.yandex_disk import MetadataError
+from app.integrations.file_workspace.yandex_http import refresh_yandex_token
+from app.models.managers.workspace_connection_manager import ConnectionDenied
+from app.utils.crypto import encrypt_secret
+
+# A manual token must contain only printable non-space ASCII.
+_PREFIX = "yandex-disk-v1\n"
+_SCOPE = "cloud_api:disk.read"
+_RENEW_AFTER = 90 * 86400
+_PENDING_SECONDS = 60
+
+
+def _token(value: object) -> str:
+    if not isinstance(value, str) or not 1 <= len(value) <= 2048 or any(not 33 <= ord(c) <= 126 for c in value):
+        raise MetadataError("invalid_credentials")
+    return value
+
+
+def make_grant(payload: dict, client_id: str) -> str:
+    """Return plaintext for encryption. Omitted scope means the exact requested grant."""
+    if not isinstance(payload, dict):
+        raise MetadataError("invalid_credentials")
+    scope = payload.get("scope", _SCOPE)
+    if not isinstance(scope, str) or set(scope.split()) != {_SCOPE}:
+        raise MetadataError("unexpected_scope")
+    access = _token(payload.get("access_token"))
+    refresh = _token(payload["refresh_token"]) if "refresh_token" in payload else None
+    if "expires_in" not in payload and refresh is None:
+        return access
+    ttl = payload.get("expires_in")
+    if type(ttl) is not int or not 1 <= ttl <= 2**31 - 1:
+        raise MetadataError("invalid_credentials")
+    now = time()
+    return _PREFIX + json.dumps(
+        dict(
+            access=access,
+            refresh=refresh,
+            client_id=_token(client_id),
+            expires=now + ttl,
+            renew=now + min(_RENEW_AFTER, ttl * 0.75),
+        )
+    )
+
+
+def _decode(secret: str) -> dict:
+    try:
+        data = json.loads(secret[len(_PREFIX) :])
+        if isinstance(data, dict):
+            if set(data) == {"pending"} and type(data["pending"]) in (int, float):
+                return data
+            if (
+                set(data) == {"access", "refresh", "client_id", "expires", "renew"}
+                and type(data["renew"]) in (int, float)
+                and type(data["expires"]) in (int, float)
+                and 0 < data["renew"] < data["expires"] < float("inf")
+            ):
+                _token(data["access"])
+                _token(data["client_id"])
+                if data["refresh"] is not None:
+                    _token(data["refresh"])
+                return data
+    except (ValueError, RecursionError):
+        pass
+    raise MetadataError("invalid_credentials")
+
+
+def access_token(secret: str) -> str:
+    """Expose only a live access token to the picker, never the whole envelope."""
+    if not secret.startswith(_PREFIX):
+        return _token(secret)
+    data = _decode(secret)
+    if "pending" in data or time() >= data["expires"]:
+        raise MetadataError("reauthorization_required")
+    return data["access"]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class LockedGrant:
+    """Valid only inside the caller's transaction, after every read guard passed."""
+
+    connection: object
+    secret: object
+    plaintext: str
+    binding: tuple
+    read_context: object
+
+    def check(self, binding, ciphertext):
+        if self.binding != binding or self.secret.secret_encrypted != ciphertext:
+            raise ConnectionDenied()
+
+    def revoke(self):
+        self.connection.state = "reauth"
+        self.secret.secret_encrypted = ""
+
+
+@asynccontextmanager
+async def authorized_read(locked, *, renew=True):
+    """Re-enter the exact read authorization after every transaction boundary.
+
+    Never hold the connection lock over a refresh. A crash leaves a tombstone
+    without a replayable token. Commit the new grant before the resource read,
+    so a later listing failure cannot roll back a successful token rotation.
+    """
+    pending = None
+    async with locked() as current:
+        if not current.plaintext.startswith(_PREFIX) or current.connection.provider_id != "yandex_disk":
+            # Includes legacy tokens and the separate Mail.ru credential format.
+            yield current.plaintext, current.read_context
+            return
+        data = _decode(current.plaintext)
+        now = time()
+        if "pending" in data:
+            if 0 <= now - data["pending"] < _PENDING_SECONDS:
+                raise MetadataError("provider_unavailable")
+            current.revoke()
+        elif data["client_id"] != settings.YANDEX_DISK_CLIENT_ID:
+            raise MetadataError("reauthorization_required")
+        elif renew and data["refresh"] and now >= data["renew"]:
+            client_secret = settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value()
+            if not client_secret:
+                raise MetadataError("provider_unavailable")
+            binding = current.binding
+            pending = encrypt_secret(_PREFIX + json.dumps({"pending": now}))
+            current.secret.secret_encrypted = pending
+        elif now >= data["expires"]:
+            if data["refresh"]:
+                # A post-download check must not rotate the pinned credential.
+                # Reject this result but leave the next fresh read able to renew.
+                raise MetadataError("reauthorization_required")
+            current.revoke()
+        else:
+            yield data["access"], current.read_context
+            return
+
+    if pending is None:
+        raise MetadataError("reauthorization_required")
+
+    failure = "reauthorization_required"
+    rotated = None
+    try:
+        payload = await refresh_yandex_token(
+            refresh_token=data["refresh"], client_id=data["client_id"], client_secret=client_secret
+        )
+        if isinstance(payload, dict) and "expires_in" in payload:
+            rotated = encrypt_secret(make_grant(payload, data["client_id"]))
+    except MetadataError as error:
+        if str(error) == "provider_unavailable":
+            failure = "provider_unavailable"
+
+    async with locked() as current:
+        current.check(binding, pending)
+        if rotated is None:
+            current.revoke()
+        else:
+            current.secret.secret_encrypted = rotated
+    if rotated is None:
+        raise MetadataError(failure)
+
+    async with locked() as current:
+        current.check(binding, rotated)
+        yield access_token(current.plaintext), current.read_context

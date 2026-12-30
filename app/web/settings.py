@@ -1895,7 +1895,7 @@ async def _cloud_connection_browse(request: Request, connection_id: int, provide
         return _private_file_response(HTMLResponse("Подключение или папка недоступны", status_code=403))
     except MetadataError as error:
         messages = {
-            "reauthorization_required": "Доступ к Диску отклонён. Проверьте токен и разрешения в Яндексе.",
+            "reauthorization_required": "Войдите через Яндекс ID заново и выберите ту же папку.",
             "rate_limited": "Яндекс.Диск временно ограничил запросы. Попробуйте позже.",
             "response_too_large": "Ответ слишком большой для безопасного просмотра.",
             "invalid_page": "Некорректная страница списка.",
@@ -2087,6 +2087,7 @@ async def _show_folder_picker(
                     root=folder,
                     oauth_token=pending.credential,
                     folder_verified=True,
+                    disk_grant=pending.disk_grant,
                 )
         else:
             get(handle, _yandex_browse_session_id(request, create=False))

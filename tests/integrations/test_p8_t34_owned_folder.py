@@ -51,8 +51,13 @@ async def workspace_data(monkeypatch):
             )
             for i in range(2)
         ]
-        tenants = [Tenant(name=f"P8-T34 mock {i}", slug=f"p8t34-{suffix}-{i}") for i in range(2)]
-        session.add_all(users + tenants)
+        session.add_all(users)
+        await session.flush()
+        tenants = [
+            Tenant(name=f"P8-T34 mock {i}", slug=f"p8t34-{suffix}-{i}", plan_holder_user_id=user.id)
+            for i, user in enumerate(users)
+        ]
+        session.add_all(tenants)
         await session.flush()
         session.add_all(
             [
@@ -391,6 +396,15 @@ async def test_failed_encryption_rolls_back_setup(workspace_data, monkeypatch):
         assert after == before
 
 
+async def _connection_dialog(client, provider="yandex_disk"):
+    response = await client.get(
+        "/web/settings?tab=connections",
+        headers={"X-Source-Connect": provider, "X-Connector-Surface": "settings"},
+    )
+    assert response.status_code == 200
+    return response
+
+
 async def test_assembled_settings_save_and_disable_without_provider_io(workspace_data, caplog):
     import re
     from urllib.parse import urlencode
@@ -419,11 +433,12 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver", follow_redirects=False) as client:
         await login(client, workspace_data.users[0])
-        page = await client.get("/settings?tab=connections")
-        assert page.status_code == 200
-        assert 'action="/web/settings/yandex-connections"' in page.text
-        assert "может охватывать весь диск" in page.text and "ещё в разработке" in page.text
-        csrf = csrf_re.search(page.text).group(1)
+        page = await _connection_dialog(client)
+        # Manual tokens are still accepted for legacy clients, but no longer offered in Settings.
+        assert 'action="/web/settings/yandex-connections"' not in page.text
+        assert 'name="oauth_token"' not in page.text
+        disable = f"/web/settings/yandex-connections/{workspace_data.connection_id}/disable"
+        csrf = next(f["fields"]["_csrf"] for f in _FormsParser.parse(page.text).forms if f["action"] == disable)
         form = {
             "_csrf": csrf,
             "label": "Mock personal disk",
@@ -458,7 +473,7 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
             ).scalar_one()
             cid = row.id
             assert row.owner_user_id == workspace_data.users[0].id and row.state == "unverified"
-        refreshed = await client.get("/settings?tab=connections")
+        refreshed = await _connection_dialog(client)
         assert "Mock personal disk" in refreshed.text and TEST_TOKEN not in refreshed.text
         assert f'data-yandex-connection="{cid}"' in refreshed.text
         assert f'data-workspace-connection="{cid}"' not in refreshed.text
@@ -472,8 +487,8 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
             transport=transport, base_url="http://testserver", follow_redirects=False
         ) as other:
             await login(other, workspace_data.users[1])
-            other_page = await other.get("/settings?tab=connections")
-            other_csrf = csrf_re.search(other_page.text).group(1)
+            other_page = await _connection_dialog(other)
+            other_csrf = csrf_re.search((await other.get("/settings?tab=connections")).text).group(1)
             assert "Mock personal disk" not in other_page.text
             assert (
                 await other.post(f"/web/settings/yandex-connections/{cid}/disable", data={"_csrf": other_csrf})
@@ -711,7 +726,7 @@ async def test_assembled_browse_csrf_privacy_and_authorization(workspace_data, p
             "/web/login", data={"username": user.username, "password": password, "_csrf": csrf}
         )
         assert response.status_code in (302, 303)
-        settings_page = await client.get("/settings?tab=connections")
+        settings_page = await _connection_dialog(client)
         parsed = _FormsParser.parse(settings_page.text)
         form = next(
             form
@@ -757,7 +772,7 @@ async def test_assembled_browse_csrf_privacy_and_authorization(workspace_data, p
 
         response = await owner.post(endpoint, data={"_csrf": csrf})
         assert response.status_code == 200
-        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["cache-control"] == "private, no-store"
         assert response.headers["referrer-policy"] == "no-referrer"
         assert "default-src 'none'" in response.headers["content-security-policy"]
         assert TEST_TOKEN not in response.text and "report.txt" in response.text
@@ -815,7 +830,7 @@ async def test_assembled_browse_pagination_and_provider_error(workspace_data, pi
         await client.post(
             "/web/login", data={"username": workspace_data.users[0].username, "password": password, "_csrf": csrf}
         )
-        settings_page = await client.get("/settings?tab=connections")
+        settings_page = await _connection_dialog(client)
         settings_parsed = _FormsParser.parse(settings_page.text)
         csrf = next(form for form in settings_parsed.forms if form["action"] == endpoint)["fields"]["_csrf"]
         first = await client.post(endpoint, data={"_csrf": csrf})
@@ -830,10 +845,10 @@ async def test_assembled_browse_pagination_and_provider_error(workspace_data, pi
         assert "Следующая страница" not in second.text
         pinned_http.status = b"401 Unauthorized"
         error = await client.post(endpoint, data={"_csrf": csrf})
-        assert error.status_code == 503 and "Проверьте токен" in error.text
+        assert error.status_code == 503 and "Войдите через Яндекс ID заново" in error.text
         # A provider failure is not a folder view: no listing legend, no sibling nav.
         assert "Содержимое папки" not in error.text and "Следующая страница" not in error.text
-        assert TEST_TOKEN not in error.text and error.headers["cache-control"] == "no-store"
+        assert TEST_TOKEN not in error.text and error.headers["cache-control"] == "private, no-store"
         assert len(pinned_http.calls) == 3 and all(writer.closed for writer in pinned_http.calls)
 
 
@@ -856,7 +871,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
     monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_SECRET", SecretStr("test-yandex-client-secret"))
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "http://localhost:8000")
     exchanged = []
-    payload = {"access_token": TEST_TOKEN, "refresh_token": "discard-me"}
+    payload = {"access_token": TEST_TOKEN, "refresh_token": "mock-refresh-1", "expires_in": 3600}
 
     async def exchange_stream():
         reader = asyncio.StreamReader()
@@ -888,10 +903,11 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
                 "/web/login", data={"username": actor.username, "password": password, "_csrf": login_csrf}
             )
         ).status_code in (302, 303)
-        page = await client.get(settings_path)
+        page = await _connection_dialog(client)
         oauth_form = page.text.split(f'action="{start_path}"', 1)[1].split("</form>", 1)[0]
         csrf = re.search(csrf_pattern, oauth_form).group(1)
-        assert "Подключить через Яндекс" in oauth_form
+        assert "Подключить ещё папку" in oauth_form
+        assert "чтение всего Диска" in page.text
         assert 'name="root"' not in oauth_form and 'name="label"' not in oauth_form
         form = {"_csrf": csrf}
 
@@ -936,7 +952,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
         picker = "/web/settings/cloud-folders/pick"
 
         def fields(response, label):
-            assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+            assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
             assert TEST_TOKEN not in response.text
             return next(form["fields"] for form in _FormsParser.parse(response.text).forms if label in form["text"])
 
@@ -978,12 +994,16 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
             assert row.state == "verified" and row.checked_at is not None
             assert row.owner_user_id == actor.id
             assert row.config["file_policy"] == {"version": 1, "root": target, "restrictions": []}
-            assert secret.secret_encrypted != TEST_TOKEN and decrypt_secret(secret.secret_encrypted) == TEST_TOKEN
+            from app.models.managers.yandex_disk_grant import access_token
+
+            grant = decrypt_secret(secret.secret_encrypted)
+            assert access_token(grant) == TEST_TOKEN and "mock-refresh-1" in grant
+            assert "mock-refresh-1" not in secret.secret_encrypted + str(row.config)
             connection_id = row.id
 
-        refreshed = await client.get(settings_path)
-        assert "Доступ к папке проверен при подключении" in refreshed.text
-        assert TEST_TOKEN not in refreshed.text and "discard-me" not in refreshed.text
+        refreshed = await _connection_dialog(client)
+        assert target in refreshed.text and "Только чтение" in refreshed.text
+        assert TEST_TOKEN not in refreshed.text and "mock-refresh-1" not in refreshed.text
         disable_form = refreshed.text.split(f'/yandex-connections/{connection_id}/disable"', 1)[1]
         disable_csrf = re.search(csrf_pattern, disable_form).group(1)
         assert (
@@ -1054,7 +1074,6 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
         return reader, writer
 
     monkeypatch.setattr(mailru_webdav, "open_mailru_tls", opener)
-    settings_path = "/settings?tab=connections"
     start = "/web/settings/mailru-cloud-connections/start"
     picker = "/web/settings/cloud-folders/pick"
 
@@ -1073,13 +1092,13 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
         login = await client.get("/web/login")
         csrf = form(login, action="/web/login")["_csrf"]
         await client.post("/web/login", data={"username": actor.username, "password": password, "_csrf": csrf})
-        page = await client.get(settings_path)
+        page = await _connection_dialog(client, "mailru_cloud")
         initial = form(page, action=start)
         assert initial["account"] == actor.email
         assert "https://id.mail.ru/security" in page.text
         webdav_scope = "Полный доступ к Облаку (WebDAV)"
         broader_scope = "полным доступом к почте, облаку и календарю"
-        assert page.text.index(webdav_scope) < page.text.index(broader_scope)
+        assert webdav_scope in page.text and broader_scope not in page.text
         creds = {"_csrf": initial["_csrf"], "account": account, "password": f" {app_password} \r\n"}
         data.status = b"401 Unauthorized"
         assert (await client.post(start, data=creds)).status_code == 303
@@ -1107,7 +1126,7 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
             secret = await session.get(WorkspaceConnectionSecret, row.id)
             assert json.loads(decrypt_secret(secret.secret_encrypted)) == [account, app_password]
             cid = row.id
-        page = await client.get(settings_path)
+        page = await _connection_dialog(client, "mailru_cloud")
         endpoint = f"/web/settings/mailru-cloud-connections/{cid}/browse"
         read = form(page, action=endpoint)
         assert (await client.post(endpoint, data=read)).status_code == 200
@@ -1125,3 +1144,85 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
         assert len(data.writers) == total
         async with async_session_maker() as session:
             assert (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted == ""
+
+
+@pytest.mark.parametrize("outcome", ["rotate", "disconnect", "replaced", "rejected"])
+async def test_disk_refresh_commits_once_before_read(workspace_data, monkeypatch, outcome):
+    from pydantic import SecretStr
+
+    from app.integrations.file_workspace.yandex_disk import MetadataError
+    from app.models.managers import yandex_disk_grant as grant
+    from app.utils.crypto import decrypt_secret
+
+    now = 10000
+    monkeypatch.setattr(grant, "time", lambda: now)
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_SECRET", SecretStr("synthetic-secret"))
+    initial = grant.make_grant(
+        {"access_token": "original", "refresh_token": "first-refresh", "expires_in": 100}, "synthetic-client"
+    )
+    now += 85
+    started, resume = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def refresh(**kwargs):
+        assert kwargs["refresh_token"] == "first-refresh"
+        calls.append("refresh")
+        started.set()
+        await resume.wait()
+        if outcome == "rejected":
+            raise MetadataError("reauthorization_required")
+        return {"access_token": "renewed", "refresh_token": "new-refresh", "expires_in": 3600}
+
+    def handler(request):
+        calls.append("list")
+        assert request.headers["Authorization"] == "OAuth renewed"
+        return httpx.Response(200, json=provider_response())
+
+    monkeypatch.setattr(grant, "refresh_yandex_token", refresh)
+    with actor(workspace_data) as args:
+        cid = args["connection_id"]
+        async with async_session_maker() as session, session.begin():
+            (await session.get(WorkspaceConnection, cid)).state = "verified"
+            (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted = encrypt_secret(initial)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            reading = asyncio.create_task(list_owned_folder(**args, client=client))
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                async with async_session_maker() as session, session.begin():
+                    secret = await session.get(WorkspaceConnectionSecret, cid)
+                    assert "first-refresh" not in decrypt_secret(secret.secret_encrypted)
+                with pytest.raises(MetadataError, match="provider_unavailable"):
+                    await asyncio.wait_for(list_owned_folder(**args, client=client), 5)
+                if outcome == "disconnect":
+                    async with async_session_maker() as session, session.begin():
+                        (await session.get(WorkspaceConnection, cid)).is_active = False
+                        (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted = ""
+                elif outcome == "replaced":
+                    replacement = encrypt_secret("other-credential")
+                    async with async_session_maker() as session, session.begin():
+                        (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted = replacement
+                resume.set()
+                if outcome == "rotate":
+                    assert (await asyncio.wait_for(reading, 5)).items
+                    assert (await list_owned_folder(**args, client=client)).items
+                else:
+                    with pytest.raises(MetadataError if outcome == "rejected" else ConnectionDenied):
+                        await asyncio.wait_for(reading, 5)
+            finally:
+                resume.set()
+                await asyncio.gather(reading, return_exceptions=True)
+        async with async_session_maker() as session, session.begin():
+            conn = await session.get(WorkspaceConnection, cid)
+            secret = await session.get(WorkspaceConnectionSecret, cid)
+            if outcome == "rotate":
+                assert calls == ["refresh", "list", "list"]
+                assert "new-refresh" in decrypt_secret(secret.secret_encrypted)
+                assert conn.state == "verified"
+            elif outcome == "replaced":
+                assert calls == ["refresh"]
+                assert conn.state == "verified" and secret.secret_encrypted == replacement
+            else:
+                assert calls == ["refresh"]
+                assert not secret.secret_encrypted
+                assert not conn.is_active if outcome == "disconnect" else conn.state == "reauth"

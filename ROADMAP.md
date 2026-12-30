@@ -101,6 +101,7 @@ No open items.
 * [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review against the [T85 stop conditions](docs/archive/tasks/p22-t85.md#order-and-stop-conditions).
 * [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — 0185 was the historical rollout floor; verify current schema/image compatibility under the [Initial release graph](migrations/README.md) before startup. A real schedule switch still needs owner approval, one eligible schedule and coordinated drain. Keep flags OFF until approved.
 * [P23-T17](docs/audit/p23/p23-t17.md) — verify Google sign-in, Gmail and Calendar against configured web clients and actual consent before activation.
+* [P23-T20](docs/audit/p23/p23-t20.md#live-provider-check) — verify live Yandex Disk grant renewal with fresh owner consent before relying on automatic renewal.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.
 * [P2-T16](docs/audit/p2/p2-t16.md#limitations-owner-closure-decision) — keep checkout off until separately scoped subscription lifecycle, webhook and receipt work.

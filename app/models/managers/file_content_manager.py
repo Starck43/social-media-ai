@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -43,59 +44,84 @@ class FileContentManager:
                 type(previous) is not AuthorizedDownload or not context_live(previous.context)
             ):
                 raise ValueError
-            async with _owned(tenant_id, actor_id, connection_id) as (session, connection, policy, root_key):
-                row = await session.scalar(
-                    select(FileCatalogObject).where(
-                        FileCatalogObject.id == object_id,
-                        FileCatalogObject.tenant_id == tenant_id,
-                        FileCatalogObject.connection_id == connection_id,
-                        FileCatalogObject.root_key == root_key,
-                        FileCatalogObject.kind == "file",
-                        FileCatalogObject.lifecycle_state == "present",
-                    )
-                )
-                if row is None or not all(
-                    policy.permits(row.path, op) for op in (FileOperation.LIST, FileOperation.READ)
-                ):
-                    raise ValueError
-                secret = await session.get(WorkspaceConnectionSecret, connection_id)
-                if secret is None or not secret.secret_encrypted:
-                    raise ValueError
-                context = OriginalOpenContext(
-                    tenant_id,
-                    actor_id,
-                    connection_id,
-                    object_id,
-                    row.path,
-                    root_key,
-                    _policy_key(connection.config),
-                    _key(json.dumps([connection.account_key, secret.secret_encrypted], ensure_ascii=True)),
-                    row.observation_number,
-                    previous.context.issued_at if previous else datetime.now(timezone.utc),
-                )
-                revision = None
-                if processing:
-                    mount = await session.scalar(
-                        select(FileInsightMount)
-                        .where(
-                            FileInsightMount.tenant_id == tenant_id,
-                            FileInsightMount.connection_id == connection_id,
-                            FileInsightMount.owner_id == actor_id,
+
+            from app.models.managers.yandex_disk_grant import LockedGrant, authorized_read
+
+            @asynccontextmanager
+            async def locked():
+                async with _owned(tenant_id, actor_id, connection_id) as (session, connection, policy, root_key):
+                    row = await session.scalar(
+                        select(FileCatalogObject).where(
+                            FileCatalogObject.id == object_id,
+                            FileCatalogObject.tenant_id == tenant_id,
+                            FileCatalogObject.connection_id == connection_id,
+                            FileCatalogObject.root_key == root_key,
+                            FileCatalogObject.kind == "file",
+                            FileCatalogObject.lifecycle_state == "present",
                         )
-                        .with_for_update(read=True)
                     )
-                    if (
-                        mount is None
-                        or mount.processing_allowed is not True
-                        or mount.policy_revision != POLICY_REVISION
+                    if row is None or not all(
+                        policy.permits(row.path, op) for op in (FileOperation.LIST, FileOperation.READ)
                     ):
                         raise ValueError
-                    revision = mount.consent_revision
-                if previous is not None and (
-                    previous.context != context or previous.processing_revision != revision or previous.name != row.name
-                ):
-                    raise ValueError
-                return AuthorizedDownload(context, row.name, decrypt_secret(secret.secret_encrypted), revision)
+                    secret = await session.get(WorkspaceConnectionSecret, connection_id)
+                    if secret is None or not secret.secret_encrypted:
+                        raise ValueError
+                    context = OriginalOpenContext(
+                        tenant_id,
+                        actor_id,
+                        connection_id,
+                        object_id,
+                        row.path,
+                        root_key,
+                        _policy_key(connection.config),
+                        _key(json.dumps([connection.account_key, secret.secret_encrypted], ensure_ascii=True)),
+                        row.observation_number,
+                        previous.context.issued_at if previous else datetime.now(timezone.utc),
+                    )
+                    revision = None
+                    if processing:
+                        mount = await session.scalar(
+                            select(FileInsightMount)
+                            .where(
+                                FileInsightMount.tenant_id == tenant_id,
+                                FileInsightMount.connection_id == connection_id,
+                                FileInsightMount.owner_id == actor_id,
+                            )
+                            .with_for_update(read=True)
+                        )
+                        if (
+                            mount is None
+                            or mount.processing_allowed is not True
+                            or mount.policy_revision != POLICY_REVISION
+                        ):
+                            raise ValueError
+                        revision = mount.consent_revision
+                    if previous is not None and (
+                        previous.context != context
+                        or previous.processing_revision != revision
+                        or previous.name != row.name
+                    ):
+                        raise ValueError
+                    yield LockedGrant(
+                        connection,
+                        secret,
+                        decrypt_secret(secret.secret_encrypted),
+                        (
+                            connection.account_key,
+                            context.policy_key,
+                            context.root_key,
+                            context.path,
+                            context.observation_number,
+                            row.name,
+                            revision,
+                        ),
+                        (context, row.name, revision),
+                    )
+
+            async with authorized_read(locked, renew=previous is None) as (token, details):
+                context, name, revision = details
+                return AuthorizedDownload(context, name, token, revision)
         except Exception:
             pass
         raise ConnectionDenied()

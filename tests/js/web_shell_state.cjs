@@ -3,7 +3,7 @@ const fs = require('fs'), vm = require('vm'), assert = require('node:assert/stri
 const path = require('node:path');
 const properties = {};
 const sandbox = {
-    document: { documentElement: { dataset: {}, style: { setProperty(k, v) { properties[k] = v; } } }, addEventListener() {} },
+    document: { documentElement: { dataset: {}, style: { setProperty(k, v) { properties[k] = v; } } }, querySelectorAll(selector) { assert.equal(selector, '[data-browser-pauses]'); return []; }, addEventListener() {} },
     localStorage: { getItem() { throw Error('storage unavailable'); } }, URLSearchParams,
 };
 vm.createContext(sandbox);

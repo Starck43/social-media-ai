@@ -14,6 +14,7 @@ from app.services.file_workspace.queued_actions import DiskCreateRequest, disk_c
 from app.services.planner.tasks import PlannerUnavailable
 from app.web.deps import render
 
+_MAX_ID = 2**31 - 1
 router = APIRouter(prefix="/tasks/{task_id}/runs/{run_id}/disk-create", default_response_class=HTMLResponse)
 
 
@@ -65,7 +66,11 @@ async def _form(request, task_id, run_id, *, confirm=False):
         fields |= {"confirmation", "approved"}
         if data.get("approved") != "yes" or not data.get("confirmation"):
             raise HTTPException(403, "Нужно явное подтверждение")
-    if set(data) != fields or not re.fullmatch(r"[1-9][0-9]{0,9}", data["connection_id"]):
+    if (
+        set(data) != fields
+        or not re.fullmatch(r"[1-9][0-9]{0,9}", data["connection_id"])
+        or int(data["connection_id"]) > _MAX_ID
+    ):
         raise HTTPException(400, "Проверьте папку и поля формы")
     # HTML form encoders submit CRLF. Bind the same UTF-8/LF bytes on all three commands.
     text = data["text"].replace("\r\n", "\n").replace("\r", "\n")
@@ -73,7 +78,7 @@ async def _form(request, task_id, run_id, *, confirm=False):
 
 
 @router.get("")
-async def edit_disk_file(request: Request, task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+async def edit_disk_file(request: Request, task_id: int = Path(gt=0, le=_MAX_ID), run_id: int = Path(gt=0, le=_MAX_ID)):
     _enabled()
     try:
         folders = await disk_create_folders(task_id, run_id)
@@ -83,7 +88,9 @@ async def edit_disk_file(request: Request, task_id: int = Path(gt=0), run_id: in
 
 
 @router.post("/preview")
-async def preview_disk_file(request: Request, task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+async def preview_disk_file(
+    request: Request, task_id: int = Path(gt=0, le=_MAX_ID), run_id: int = Path(gt=0, le=_MAX_ID)
+):
     draft, _ = await _form(request, task_id, run_id)
     try:
         preview = await disk_create.preview(draft)
@@ -106,7 +113,9 @@ async def preview_disk_file(request: Request, task_id: int = Path(gt=0), run_id:
 
 
 @router.post("/confirm")
-async def confirm_disk_file(request: Request, task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+async def confirm_disk_file(
+    request: Request, task_id: int = Path(gt=0, le=_MAX_ID), run_id: int = Path(gt=0, le=_MAX_ID)
+):
     draft, confirmation = await _form(request, task_id, run_id, confirm=True)
     try:
         status = await disk_create.confirm(draft, confirmation=confirmation, approved=True)
@@ -127,7 +136,9 @@ async def confirm_disk_file(request: Request, task_id: int = Path(gt=0), run_id:
 
 
 @router.post("/reconcile")
-async def reconcile_disk_file(request: Request, task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+async def reconcile_disk_file(
+    request: Request, task_id: int = Path(gt=0, le=_MAX_ID), run_id: int = Path(gt=0, le=_MAX_ID)
+):
     draft, _ = await _form(request, task_id, run_id)
     try:
         status = await disk_create.reconcile(draft)

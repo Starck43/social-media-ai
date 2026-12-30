@@ -14,7 +14,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from app.admin.csrf import ensure_session_id, issue_token, rotate_session_id, verify_request_token
 from app.core.hashing import verify_password
@@ -608,19 +608,39 @@ async def social_widget(
 
 @router.post("/auth/oauth/google/credential")
 async def google_widget_credential(request: Request):
+    from urllib.parse import parse_qsl
+
     from app.services.auth.google_identity import exchange_google_widget
     from app.services.auth.social_login import SocialAuthError
 
     fallback = _ACCOUNT_SECURITY if getattr(request.state, "web_user", None) is not None else "/web/login"
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
         return _oauth_error(request, "Некорректный запрос входа.", fallback)
-    form = await request.form()
+    # Allow the 16 KiB ID token plus form fields. The URL-encoded parser
+    # must never buffer an unbounded body, even without a trusted length.
+    limit = 20 * 1024
+    lengths = request.headers.getlist("content-length")
+    if lengths:
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,20}", lengths[0]):
+            return Response(status_code=400, headers=_OAUTH_HEADERS)
+        if int(lengths[0]) > limit:
+            return Response(status_code=413, headers=_OAUTH_HEADERS)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            return Response(status_code=413, headers=_OAUTH_HEADERS)
+        body.extend(chunk)
+    try:
+        pairs = parse_qsl(
+            body.decode("ascii"), keep_blank_values=True, strict_parsing=True, max_num_fields=3, errors="strict"
+        )
+        form = dict(pairs)
+        if set(form) != {"_csrf", "state", "credential"}:
+            raise ValueError
+    except ValueError:
+        return _oauth_error(request, "Некорректный запрос входа.", fallback)
     browser_id = request.session.get(_AUTH_BROWSER_KEY)
-    if (
-        not browser_id
-        or any(len(form.getlist(key)) != 1 for key in ("_csrf", "state", "credential"))
-        or not verify_request_token(request, form.get("_csrf"))
-    ):
+    if not browser_id or not verify_request_token(request, form["_csrf"]):
         return _oauth_error(request, "Сессия истекла, попробуйте ещё раз.", fallback)
     try:
         identity, pending = await exchange_google_widget(

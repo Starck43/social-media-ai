@@ -247,5 +247,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 - [P22-T183](../audit/p22/p22-t183.md) — DONE 2026-12-30 (#785). Workspace-shareable profile links and a single audited decision workflow.
 - [P22-T183-F1](../audit/p22/p22-t183-f1.md) — DONE 2026-12-30 (#787). Preserve private contact provenance and scope all read/write surfaces.
 - [P22-T183-F2](../audit/p22/p22-t183-f2.md) — DONE 2026-12-30 (#788). Explicit grants and reviewed profile linking.
-- [P22-T183-F3](../tasks/p22-t183-f3.md) — OAuth disconnect audit compatibility identified in #787.
+- [P22-T183-F3](../audit/p22/p22-t183-f3.md) — DONE 2026-12-30 at bb26e0769. OAuth disconnect evidence supported in 0016.
 - [P22-T184](../audit/p22/p22-t184.md) — DONE 2026-12-30 (#786). Contact updates from explicitly scoped canonical tasks.

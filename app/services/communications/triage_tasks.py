@@ -34,8 +34,8 @@ from app.services.commands.registry import canonical_payload_hash
 from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
+    _visible_connection,
     require_message_permission,
-    vk_inbox_visibility,
 )
 from app.services.communications.triage import (
     PROPOSAL_PLANNER_TASK,
@@ -43,6 +43,7 @@ from app.services.communications.triage import (
     sanitize_untrusted_text,
     triage_thread,
 )
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.types import ActionType
@@ -146,7 +147,7 @@ class TriageTaskService:
         thread_row = await session.scalar(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
-                vk_inbox_visibility(MessageThread, tenant_id),
+                _visible_connection(MessageThread, tenant_id),
                 MessageThread.id == thread_id,
             )
         )
@@ -449,7 +450,9 @@ class TriageTaskService:
             contact_id = row.contact_id or payload.get("contact_id")
             if _positive_int(contact_id):
                 contact = await session.scalar(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id)
+                    select(Contact).where(
+                        Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate()
+                    )
                 )
                 if contact is not None:
                     counterparty = contact.display_name_encrypted
@@ -469,7 +472,7 @@ class TriageTaskService:
             thread = await session.scalar(
                 select(MessageThread).where(
                     MessageThread.tenant_id == tenant_id,
-                    vk_inbox_visibility(MessageThread, tenant_id),
+                    _visible_connection(MessageThread, tenant_id),
                     MessageThread.id == thread_id,
                 )
             )

@@ -60,13 +60,14 @@ from app.services.communications.followups import (
     detect_imprecise_date,
     followup_evidence_url,
 )
-from app.services.communications.inbox import CHANNEL_BADGES, require_message_permission, vk_inbox_visibility
+from app.services.communications.inbox import CHANNEL_BADGES, _visible_connection, require_message_permission
 from app.services.communications.triage import (
     _is_connection_revoked,
     detect_prompt_injection,
     materialize_triage_reply_draft,
     sanitize_untrusted_text,
 )
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.notifications.preferences import from_row as preference_payload
 from app.services.notifications.preferences import validate as validate_preferences
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -461,7 +462,7 @@ class CommitmentService:
             msg = await session.scalar(
                 select(UnifiedMessage).where(
                     UnifiedMessage.tenant_id == tenant_id,
-                    vk_inbox_visibility(UnifiedMessage, tenant_id),
+                    _visible_connection(UnifiedMessage, tenant_id),
                     UnifiedMessage.id == source_id,
                 )
             )
@@ -475,7 +476,7 @@ class CommitmentService:
             thread = await session.scalar(
                 select(MessageThread).where(
                     MessageThread.tenant_id == tenant_id,
-                    vk_inbox_visibility(MessageThread, tenant_id),
+                    _visible_connection(MessageThread, tenant_id),
                     MessageThread.id == resolved_thread_id,
                 )
             )
@@ -493,7 +494,9 @@ class CommitmentService:
             counterparty = None
             if _positive_int(contact_id) and has_permission(get_current_user(), "contact", ActionType.VIEW):
                 contact = await session.scalar(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id)
+                    select(Contact).where(
+                        Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate()
+                    )
                 )
                 if contact is not None:
                     counterparty = contact.display_name_encrypted
@@ -1444,12 +1447,12 @@ class CommitmentService:
             contact_id = row.contact_id or payload.get("contact_id")
             if _positive_int(contact_id):
                 contact = await session.scalar(
-                    select(Contact).where(Contact.tenant_id == tenant_id, Contact.id == contact_id)
+                    select(Contact).where(
+                        Contact.tenant_id == tenant_id, Contact.id == contact_id, workspace_contact_predicate()
+                    )
                 )
                 if contact is not None:
                     counterparty = contact.display_name_encrypted
-            if counterparty is None and payload.get("counterparty"):
-                counterparty = str(payload["counterparty"])
 
         citation_status = "source_unavailable"
         citation_href: str | None = None
@@ -1469,7 +1472,7 @@ class CommitmentService:
                 msg = await session.scalar(
                     select(UnifiedMessage).where(
                         UnifiedMessage.tenant_id == tenant_id,
-                        vk_inbox_visibility(UnifiedMessage, tenant_id),
+                        _visible_connection(UnifiedMessage, tenant_id),
                         UnifiedMessage.id == source_id,
                     )
                 )
@@ -1477,7 +1480,7 @@ class CommitmentService:
                     await session.scalar(
                         select(MessageThread).where(
                             MessageThread.tenant_id == tenant_id,
-                            vk_inbox_visibility(MessageThread, tenant_id),
+                            _visible_connection(MessageThread, tenant_id),
                             MessageThread.id == (thread_id or (msg.thread_id if msg is not None else None)),
                         )
                     )

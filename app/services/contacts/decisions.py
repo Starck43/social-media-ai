@@ -13,6 +13,7 @@ from app.models.communications.message import ContactChannelStat, MessageThread,
 from app.models.crm.entity import CrmEntity
 from app.models.planner.events import PlannerEventClaim, PlannerEventGroup, PlannerEventRun
 from app.models.planner.task import PlannerTask
+from app.services.contacts.audience import workspace_contact_predicate
 from app.services.contacts.reconcile import merge_contacts
 from app.services.workspace.task_surface import actor_identity
 from app.types import ActionType
@@ -68,7 +69,7 @@ async def _local_pair(session, tenant, source, target, *, lock=False):
     # getattr above prevents emitting SQL for a column not available in standalone T183.
     stmt = (
         select(Contact)
-        .where(Contact.tenant_id == tenant, Contact.id.in_(ids), Contact.workspace_shared.is_(True))
+        .where(Contact.tenant_id == tenant, Contact.id.in_(ids), workspace_contact_predicate())
         .order_by(Contact.id)
         .execution_options(populate_existing=True)
     )
@@ -171,7 +172,7 @@ async def search_local_merge_choices(session, *, query="", before_id=None):
         select(Contact)
         .where(
             Contact.tenant_id == tenant,
-            Contact.workspace_shared.is_(True),
+            workspace_contact_predicate(),
             Contact.merged_into_id.is_(None),
             *local_merge_extra_predicates(),
         )

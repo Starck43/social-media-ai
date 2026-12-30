@@ -41,18 +41,25 @@ from app.models.communications.outbox import OutboxMessage, OutboxTarget
 from app.models.contacts.core import Contact, ContactConsent, ContactIdentity
 from app.models.crm.entity import CrmEntity
 from app.models.crm.greeting_history import GreetingHistory
+from app.models.integrations.connection import WorkspaceConnection
 from app.models.managers.contact_manager import ContactManager, ContactUnavailable
 from app.services.commands.registry import canonical_payload_hash
 from app.services.communications import outbox as outbox_transitions
 from app.services.communications.outbox_contracts import DraftIn, ScheduleIn, TargetIn
 from app.services.communications.outbox_store import (
+    CAPABILITIES,
     OutboxConflict,
     OutboxUnavailable,
+    current_actor,
     instant,
     outbox_store,
 )
 from app.services.communications.outbox_store import rollup as outbox_rollup
 from app.services.communications.outbox_store import target_item as outbox_target_item
+from app.services.contacts.audience import workspace_contact_predicate
+from app.services.crm.access import require_crm_contact_actor
+from app.services.task_source_eligibility import eligible_connection
+from app.types import ActionType
 
 UTC = timezone.utc
 ALLOWED_DELIVERY_CHANNELS: tuple[str, ...] = ("email", "telegram", "max")
@@ -326,6 +333,74 @@ def _map_outbox_state_to_greeting_status(state: str | None) -> str:
     if state == "cancelled":
         return "skipped"
     return "draft"
+
+
+async def _visible_greeting(session, tenant_id, actor_id, *criteria, sending=False):
+    """Resolve both audiences before returning any state or changing delivery history."""
+    # Outbox drafts serialize on the workspace; take that lock before a greeting row.
+    try:
+        await current_actor(session, ActionType.CONFIGURE if sending else ActionType.VIEW, serialize=sending)
+    except PermissionError:
+        raise Bitrix24Error("connection_denied", status_code=403) from None
+    await require_crm_contact_actor(session, tenant_id, actor_id)
+    row = await session.scalar(
+        select(GreetingHistory)
+        .where(
+            GreetingHistory.tenant_id == tenant_id,
+            *criteria,
+            GreetingHistory.contact_id.in_(
+                select(Contact.id).where(
+                    Contact.tenant_id == tenant_id,
+                    Contact.merged_into_id.is_(None),
+                    workspace_contact_predicate(),
+                )
+            ),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise Bitrix24Error("greeting_not_found", status_code=404)
+    if row.command_id is None:
+        # Only an unsent draft can have no sender evidence.
+        if row.status != "draft":
+            raise Bitrix24Error("greeting_not_found", status_code=404)
+        return row, None
+
+    # Shared recipient access never grants access to an author's private outbox.
+    targets = (
+        await session.execute(
+            select(
+                OutboxTarget.id,
+                OutboxTarget.message_id,
+                OutboxTarget.state,
+                OutboxTarget.provider_message_id,
+                OutboxTarget.error_code,
+            )
+            .join(OutboxMessage, OutboxMessage.id == OutboxTarget.message_id)
+            .join(WorkspaceConnection, WorkspaceConnection.id == OutboxTarget.connection_id)
+            .join(BusinessCommand, BusinessCommand.id == OutboxTarget.command_id)
+            .where(
+                OutboxTarget.tenant_id == tenant_id,
+                OutboxTarget.command_id == row.command_id,
+                OutboxTarget.channel == row.channel,
+                OutboxMessage.tenant_id == tenant_id,
+                OutboxMessage.author_id == actor_id,
+                OutboxMessage.contact_id == row.contact_id,
+                OutboxMessage.purpose == "greeting",
+                BusinessCommand.tenant_id == tenant_id,
+                BusinessCommand.actor_user_id == actor_id,
+                BusinessCommand.connection_id == OutboxTarget.connection_id,
+                BusinessCommand.capability == CAPABILITIES.get(row.channel),
+                *eligible_connection(tenant_id, actor_id),
+            )
+            .limit(2)
+            .with_for_update(read=True)
+        )
+    ).all()
+    if len(targets) != 1:
+        raise Bitrix24Error("greeting_not_found", status_code=404)
+    return row, targets[0]
 
 
 class CrmMessagingService:
@@ -625,31 +700,19 @@ class CrmMessagingService:
         effective_now = instant(now or datetime.now(UTC))
         eff_scheduled = instant(scheduled_at) if scheduled_at is not None else (effective_now + timedelta(minutes=1))
 
-        # Locate the GreetingHistory draft in SQL
-        row: GreetingHistory | None = None
         if greeting_id is not None:
-            stmt = select(GreetingHistory).where(
-                GreetingHistory.tenant_id == tenant_id,
-                GreetingHistory.id == greeting_id,
-            )
+            criteria = [GreetingHistory.id == greeting_id]
             if contact_id is not None:
-                stmt = stmt.where(GreetingHistory.contact_id == contact_id)
-            row = (await session.execute(stmt)).scalar_one_or_none()
+                criteria.append(GreetingHistory.contact_id == contact_id)
         elif contact_id is not None:
-            target_year = int(year) if year is not None else effective_now.year
-            row = (
-                await session.execute(
-                    select(GreetingHistory).where(
-                        GreetingHistory.tenant_id == tenant_id,
-                        GreetingHistory.contact_id == contact_id,
-                        GreetingHistory.event_type == event_type,
-                        GreetingHistory.year == target_year,
-                    )
-                )
-            ).scalar_one_or_none()
-
-        if row is None:
+            criteria = [
+                GreetingHistory.contact_id == contact_id,
+                GreetingHistory.event_type == event_type,
+                GreetingHistory.year == (int(year) if year is not None else effective_now.year),
+            ]
+        else:
             raise Bitrix24Error("greeting_not_found", status_code=404)
+        row, _ = await _visible_greeting(session, tenant_id, actor_id, *criteria, sending=True)
         if row.status == "sent":
             raise Bitrix24Error("greeting_already_processed", status_code=409)
         if row.status == "approved" and row.command_id is not None:
@@ -663,22 +726,11 @@ class CrmMessagingService:
                 status_code=422,
             )
 
-        contact = (
-            await session.execute(
-                select(Contact).where(
-                    Contact.id == row.contact_id,
-                    Contact.tenant_id == tenant_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if contact is None or contact.merged_into_id is not None:
-            raise Bitrix24Error("contact_not_found", status_code=404)
-
         # D15: Explicit opt-in consent for the `greeting` purpose is mandatory.
         consented = await has_active_consent(
             session,
             tenant_id=tenant_id,
-            contact_id=contact.id,
+            contact_id=row.contact_id,
             channel=chosen_channel,
             purpose="greeting",
             now=effective_now,
@@ -693,7 +745,7 @@ class CrmMessagingService:
         identity = await _resolve_contact_identity(
             session,
             tenant_id=tenant_id,
-            contact_id=contact.id,
+            contact_id=row.contact_id,
             channel=chosen_channel,
             connection_id=connection_id,
             identity_id=identity_id,
@@ -703,7 +755,7 @@ class CrmMessagingService:
 
         unsub_token = create_unsubscribe_token(
             tenant_id=tenant_id,
-            contact_id=contact.id,
+            contact_id=row.contact_id,
             channel=chosen_channel,
             purpose="greeting",
             issued_at=int(effective_now.timestamp()),
@@ -720,7 +772,7 @@ class CrmMessagingService:
         try:
             draft_res = await effective_outbox.draft(
                 DraftIn(
-                    contact_id=contact.id,
+                    contact_id=row.contact_id,
                     subject=row.subject_encrypted or "",
                     body=body_with_unsub,
                     purpose="greeting",
@@ -810,44 +862,14 @@ class CrmMessagingService:
                     session=owned,
                 )
 
-        row = (
-            await session.execute(
-                select(GreetingHistory).where(
-                    GreetingHistory.tenant_id == tenant_id,
-                    GreetingHistory.id == greeting_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if row is None:
-            raise Bitrix24Error("greeting_not_found", status_code=404)
-
-        outbox_message_id = None
-        outbox_target_id = None
-        outbox_state = None
-        provider_message_id = None
-        error_code = None
-
-        if row.command_id is not None:
-            matched_target = (
-                await session.execute(
-                    select(OutboxTarget).where(
-                        OutboxTarget.tenant_id == tenant_id,
-                        OutboxTarget.command_id == row.command_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if matched_target is not None:
-                outbox_message_id = matched_target.message_id
-                outbox_target_id = matched_target.id
-                outbox_state = matched_target.state
-                provider_message_id = matched_target.provider_message_id
-                error_code = matched_target.error_code
-                mapped = _map_outbox_state_to_greeting_status(matched_target.state)
-                if mapped != row.status:
-                    row.status = mapped
-                    if mapped == "sent" and row.sent_at is None:
-                        row.sent_at = datetime.now(UTC)
-                    await session.flush()
+        row, target = await _visible_greeting(session, tenant_id, actor_id, GreetingHistory.id == greeting_id)
+        if target is not None:
+            mapped = _map_outbox_state_to_greeting_status(target.state)
+            if mapped != row.status:
+                row.status = mapped
+                if mapped == "sent" and row.sent_at is None:
+                    row.sent_at = datetime.now(UTC)
+                await session.flush()
 
         return {
             "id": row.id,
@@ -860,11 +882,11 @@ class CrmMessagingService:
             "status": row.status,
             "command_id": row.command_id,
             "sent_at": row.sent_at,
-            "outbox_message_id": outbox_message_id,
-            "outbox_target_id": outbox_target_id,
-            "outbox_state": outbox_state,
-            "provider_message_id": provider_message_id,
-            "error_code": error_code,
+            "outbox_message_id": target.message_id if target is not None else None,
+            "outbox_target_id": target.id if target is not None else None,
+            "outbox_state": target.state if target is not None else None,
+            "provider_message_id": target.provider_message_id if target is not None else None,
+            "error_code": target.error_code if target is not None else None,
         }
 
     async def send_batch_messages(
@@ -955,6 +977,7 @@ class CrmMessagingService:
                     select(Contact).where(
                         Contact.tenant_id == tenant_id,
                         Contact.id.in_(dedup_contact_ids),
+                        workspace_contact_predicate(),
                         Contact.merged_into_id.is_(None),
                     )
                 )

@@ -17,7 +17,8 @@
         <p class="text-xs ui-muted">Через Яндекс ID доступны только чтение календаря и событий.</p>
         <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">{{ 'Добавить ещё через Яндекс ID' if has_ycal else 'Подключить через Яндекс ID' }}</button>
     </form>
-    {% else %}
+    {% endif %}
+    {% if ycal_oauth %}<details class="settings-connector-drawer"{% if ycal_items %} open{% endif %}><summary class="settings-connector-summary">Подключить с паролем приложения (CalDAV)</summary>{% endif %}
     <form method="post"
           action="/web/settings/calendar-connections/yandex/connect"
           autocomplete="off">
@@ -91,7 +92,7 @@
         </label>
         <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">Подключить Яндекс Календарь</button>
     </form>
-    {% endif %}
+    {% if ycal_oauth %}</details>{% endif %}
 {% else %}
 <p class="text-xs ui-muted" role="status">Подключать календари могут участники с правом создания задач планировщика.</p>
 {% endif %}

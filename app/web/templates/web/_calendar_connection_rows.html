@@ -8,7 +8,7 @@
 {% endfor %}
 {% if not cal_rows %}
     {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and row.is_active|default(false) %}
-        {% set _ = cal_rows.append({'id': row.id, 'provider': card.platform, 'state': row.state|default('unverified'), 'calendar_id': row.label|default(card.title), 'read_only': true}) %}
+        {% set _ = cal_rows.append({'id': row.id, 'provider': card.platform, 'state': row.state|default('unverified'), 'calendar_id': row.label|default(card.title), 'read_only': true, 'auth_method': row.auth_method|default('')}) %}
     {% endfor %}
 {% endif %}
 {% set cal_ctx = 'dialog' if source_connect|default(false) else 'settings' %}
@@ -75,7 +75,7 @@
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить заново через Google' if is_reauth else 'Обновить доступ через Google' }}</button>
                 </form>
             </details>
-            {% elif card.platform == 'yandex_calendar' and yandex_calendar_oauth_configured|default(false) %}
+            {% elif card.platform == 'yandex_calendar' and row.auth_method|default('') == 'oauth2' and yandex_calendar_oauth_configured|default(false) %}
             <details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
                 <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить доступ Яндекс ID' }}</summary>
                 <form method="post"
@@ -89,7 +89,7 @@
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить заново через Яндекс ID' if is_reauth else 'Обновить доступ через Яндекс ID' }}</button>
                 </form>
             </details>
-            {% elif card.platform == 'yandex_calendar' %}
+            {% elif card.platform == 'yandex_calendar' and row.auth_method|default('') == 'app_password' %}
             <details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
                 <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить пароль и доступ CalDAV' }}</summary>
                 <form method="post"
@@ -137,6 +137,8 @@
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Обновить подключение Яндекс Календаря' if is_reauth else 'Сохранить новый пароль CalDAV' }}</button>
                 </form>
             </details>
+            {% elif card.platform == 'yandex_calendar' %}
+            <p class="text-xs ui-muted" role="status">Восстановление этого подключения через Яндекс ID сейчас недоступно. Подключение сохранено.</p>
             {% endif %}
         {% endif %}
         {% if calendar_can_delete|default(false) %}

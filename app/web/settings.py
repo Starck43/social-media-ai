@@ -2922,6 +2922,12 @@ async def mail_oauth_start(request: Request, provider_id: str):
         return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = _mail_oauth_back(provider_id, from_sources=from_sources)
+    raw_conn_id = (form.get("connection_id") or "").strip()
+    connection_id = None
+    if raw_conn_id:
+        if provider_id != "yandex_mail" or not raw_conn_id.isdigit() or int(raw_conn_id) <= 0:
+            return HTMLResponse("Некорректный идентификатор подключения почты", status_code=400)
+        connection_id = int(raw_conn_id)
     set_current_user(request.state.web_user)
     try:
         with tenant_scope(request.state.tenant_id):
@@ -2930,6 +2936,7 @@ async def mail_oauth_start(request: Request, provider_id: str):
                 tenant_id=request.state.tenant_id,
                 actor_id=request.state.web_user.id,
                 session_id=session_id,
+                connection_id=connection_id,
             )
     except ConnectionDenied:
         return HTMLResponse("Подключение недоступно", status_code=403)
@@ -2989,6 +2996,10 @@ async def mail_oauth_callback(request: Request, provider_id: str):
             add_flash(request, "info", "Вход в почтовый аккаунт отменён.")
         elif exc.code == "invalid_state":
             add_flash(request, "error", "Сеанс подключения почты истёк. Начните заново.")
+        elif exc.code == "account_mismatch":
+            add_flash(request, "error", "Выбран другой почтовый ящик. Восстанавливаемое подключение не изменено.")
+        elif exc.code == "mail_check_failed":
+            add_flash(request, "error", "Не удалось проверить IMAP. Предыдущее подключение сохранено.")
         else:
             add_flash(request, "error", "Не удалось подтвердить OAuth-подключение почты. Попробуйте ещё раз.")
     except ConnectionDenied:

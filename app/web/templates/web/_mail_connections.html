@@ -28,7 +28,7 @@
             </form>
         </div>
         {% set _row_oauth_ready = (row.provider_id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (row.provider_id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
-        {% if row.auth_method != 'oauth2' and not _row_oauth_ready %}
+        {% if row.auth_method != 'oauth2' and (row.provider_id == 'yandex_mail' or not _row_oauth_ready) %}
         <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if source_connect|default(false) and row.state == "reauth" %} open{% endif %}>
             <summary class="settings-connector-summary">Изменить подключение</summary>
             <form method="post" action="/web/settings/workspace-connections" class="mt-2 space-y-2.5">
@@ -46,6 +46,20 @@
                 <button class="ui-button ui-button-soft">Сохранить изменения</button>
             </form>
         </details>
+        {% endif %}
+
+        {% if row.provider_id == 'yandex_mail' and row.auth_method == 'oauth2' and row.state == 'reauth' %}
+            {% if _row_oauth_ready %}
+            <form method="post" action="/web/settings/mail-connections/yandex_mail/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
+                  {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="connection_id" value="{{ row.id }}">
+                <p class="text-xs ui-muted">Войдите в тот же почтовый ящик, чтобы восстановить доступ.</p>
+                <button type="submit" class="ui-button ui-button-soft">Подключить заново через Яндекс ID</button>
+            </form>
+            {% else %}
+            <p class="text-xs ui-muted" role="status">Восстановление через Яндекс ID сейчас недоступно. Подключение сохранено.</p>
+            {% endif %}
         {% endif %}
         {% if scoped or not source_connect|default(false) %}
         <div class="connector-row-danger">
@@ -76,17 +90,18 @@
     {% endif %}
         {% set _mail_oauth_ready = (provider.id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (provider.id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
         {% if _mail_oauth_ready %}
-        {% set renew_yandex = provider.id == 'yandex_mail' and active_mail_rows|selectattr('provider_id', 'equalto', 'yandex_mail')|selectattr('auth_method', 'equalto', 'oauth2')|selectattr('state', 'equalto', 'reauth')|list %}
         <div class="space-y-2">
-            <p class="text-xs ui-muted">{{ 'Выберите тот же ящик, чтобы обновить доступ.' if renew_yandex else 'Быстрый вход без пароля приложения (OAuth 2.0 · только чтение).' }}</p>
+            <p class="text-xs ui-muted">Быстрый вход без пароля приложения (OAuth 2.0 · только чтение).</p>
             <form method="post"
                   action="/web/settings/mail-connections/{{ provider.id }}/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
                   {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button type="submit" class="ui-button {{ 'ui-button-soft' if active_mail_rows else 'ui-button-primary' }}">{{ 'Подключить заново через Яндекс ID' if renew_yandex else ('Войти через Яндекс ID' if provider.id == 'yandex_mail' else 'Войти через Mail.ru') }}</button>
+                <button type="submit" class="ui-button {{ 'ui-button-soft' if active_mail_rows else 'ui-button-primary' }}">{{ 'Войти через Яндекс ID' if provider.id == 'yandex_mail' else 'Войти через Mail.ru' }}</button>
             </form>
         </div>
-        {% else %}
+        {% endif %}
+        {% if not _mail_oauth_ready or provider.id == 'yandex_mail' %}
+        {% if _mail_oauth_ready %}<details class="settings-connector-drawer"><summary class="settings-connector-summary">Подключить с паролем приложения</summary>{% endif %}
         {% for method in provider.methods %}
         {% if method.hint and not settings_dialog|default(false) %}<p class="text-xs ui-muted">{{ method.hint }}</p>{% endif %}
         {% if provider.source_url %}<a href="{{ provider.source_url }}" target="_blank" rel="noopener noreferrer" class="connector-field-link">Как получить пароль приложения ↗</a>{% endif %}
@@ -104,6 +119,7 @@
             {% if not settings_dialog|default(false) %}<p class="text-xs ui-muted">После сохранения проверьте вход.</p>{% endif %}
         </form>
         {% endfor %}
+        {% if _mail_oauth_ready %}</details>{% endif %}
         {% endif %}
     {% if not scoped and available_providers|length > 1 %}</details>{% endif %}
     {% endfor %}

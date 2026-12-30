@@ -102,8 +102,12 @@ def test_capability_registry_matches_the_catalog_and_the_migration():
 
     registry = _capability_registry()
     keys = {key for key, _model, _table, _actions in registry}
-    assert keys == {"onec.data", "onec.command"}
-    assert keys <= {resource.key for resource in RESOURCES}
+    assert keys == {"onec.data", "onec.command", "scheduling.task"}
+    assert set(registry) == {
+        (res.key, res.model_name, res.table_name, tuple(sorted(action.name for action in res.actions)))
+        for res in RESOURCES
+        if res.key in keys
+    }
 
 
 async def test_capability_rows_and_permissions_come_back_after_a_reset():

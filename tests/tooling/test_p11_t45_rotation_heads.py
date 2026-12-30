@@ -75,7 +75,7 @@ class RotationHeadTests(unittest.TestCase):
             with self.subTest(revision=revision):
                 self.assertEqual(generations[revision], (True, True, True))
                 self.assertIn(revision, versioned)
-        for revision in ("baseline_0191", *(f"{i:04d}" for i in range(1, 15))):
+        for revision in ("baseline_0191", *(f"{i:04d}" for i in range(1, 16))):
             with self.subTest(revision=revision):
                 self.assertEqual(generations[revision], (True, True, True))
                 self.assertIn(revision, versioned)

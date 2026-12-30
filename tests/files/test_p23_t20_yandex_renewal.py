@@ -303,3 +303,18 @@ async def test_bounded_content_pins_rotated_credential_and_rechecks_after_downlo
     with pytest.raises(ConnectionDenied):
         await manager.authorize(**ARGS, object_id=7, previous=access)
     assert store.calls == ["old-refresh"]
+
+
+async def test_download_expiry_denies_result_but_preserves_refresh_for_next_read(store):
+    manager = FileContentManager(enabled=True)
+    store.cipher = encrypt_secret(grants.make_grant({**PAYLOAD, "expires_in": 4}, "client"))
+    original = store.cipher
+    access = await manager.authorize(**ARGS, object_id=7)
+    assert access.token == "old-access"
+    store.now += 4
+    with pytest.raises(ConnectionDenied):
+        await manager.authorize(**ARGS, object_id=7, previous=access)
+    assert not store.calls and store.cipher == original and store.connection.state == "verified"
+    renewed = await manager.authorize(**ARGS, object_id=7)
+    assert renewed.token == "new-access" and store.calls == ["old-refresh"]
+    assert await manager.authorize(**ARGS, object_id=7, previous=renewed) == renewed

@@ -1146,7 +1146,7 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
             assert (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted == ""
 
 
-@pytest.mark.parametrize("outcome", ["rotate", "disconnect", "rejected"])
+@pytest.mark.parametrize("outcome", ["rotate", "disconnect", "replaced", "rejected"])
 async def test_disk_refresh_commits_once_before_read(workspace_data, monkeypatch, outcome):
     from pydantic import SecretStr
 
@@ -1198,12 +1198,16 @@ async def test_disk_refresh_commits_once_before_read(workspace_data, monkeypatch
                     async with async_session_maker() as session, session.begin():
                         (await session.get(WorkspaceConnection, cid)).is_active = False
                         (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted = ""
+                elif outcome == "replaced":
+                    replacement = encrypt_secret("other-credential")
+                    async with async_session_maker() as session, session.begin():
+                        (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted = replacement
                 resume.set()
                 if outcome == "rotate":
                     assert (await asyncio.wait_for(reading, 5)).items
                     assert (await list_owned_folder(**args, client=client)).items
                 else:
-                    with pytest.raises(ConnectionDenied if outcome == "disconnect" else MetadataError):
+                    with pytest.raises(MetadataError if outcome == "rejected" else ConnectionDenied):
                         await asyncio.wait_for(reading, 5)
             finally:
                 resume.set()
@@ -1215,6 +1219,9 @@ async def test_disk_refresh_commits_once_before_read(workspace_data, monkeypatch
                 assert calls == ["refresh", "list", "list"]
                 assert "new-refresh" in decrypt_secret(secret.secret_encrypted)
                 assert conn.state == "verified"
+            elif outcome == "replaced":
+                assert calls == ["refresh"]
+                assert conn.state == "verified" and secret.secret_encrypted == replacement
             else:
                 assert calls == ["refresh"]
                 assert not secret.secret_encrypted

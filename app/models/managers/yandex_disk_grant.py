@@ -133,6 +133,10 @@ async def authorized_read(locked, *, renew=True):
             pending = encrypt_secret(_PREFIX + json.dumps({"pending": now}))
             current.secret.secret_encrypted = pending
         elif now >= data["expires"]:
+            if data["refresh"]:
+                # A post-download check must not rotate the pinned credential.
+                # Reject this result but leave the next fresh read able to renew.
+                raise MetadataError("reauthorization_required")
             current.revoke()
         else:
             yield data["access"], current.read_context

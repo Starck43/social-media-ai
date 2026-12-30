@@ -1,4 +1,4 @@
-"""Bounded private text download using two fixed provider hosts; no revision claim.
+"""Bounded private text download using fixed provider hosts; no revision claim.
 
 Application-only client, never an arbitrary URL proxy. No redirects/retries,
 compression, environment proxies, public links, logs or persisted source bytes.
@@ -19,12 +19,12 @@ import h11
 
 from app.integrations.file_workspace.plain_text import MAX_INPUT_BYTES, extract_plain_text
 from app.integrations.file_workspace.policy import _components
-from app.integrations.file_workspace.yandex_download_target import parse_download_target
+from app.integrations.file_workspace.yandex_download_target import DOWNLOAD_HOSTS, parse_download_target
 from app.integrations.file_workspace.yandex_network import _validated_addresses
 from app.integrations.file_workspace.yandex_tls import _tls_context
 
 API_HOST = "cloud-api.yandex.net"
-DOWNLOAD_HOST = "downloader.dst.yandex.ru"
+_TRUSTED_HOSTS = DOWNLOAD_HOSTS | {API_HOST}
 CONTENT_TIMEOUT = 10.0
 MAX_HEADER_BYTES = 16384
 MAX_METADATA_BYTES = 16384
@@ -44,7 +44,7 @@ class DownloadedText:
 
 
 async def open_file_tls(host):
-    if host not in (API_HOST, DOWNLOAD_HOST):
+    if host not in _TRUSTED_HOSTS:
         raise FileDownloadUnavailable()
     loop = asyncio.get_running_loop()
     answers = await loop.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
@@ -148,7 +148,7 @@ class YandexTextClient:
 
     async def _get(self, host, target, token, maximum):
         # host and origin-form target are constructed internally, never request URLs.
-        if host not in (API_HOST, DOWNLOAD_HOST) or not target.startswith("/") or not target.isascii():
+        if host not in _TRUSTED_HOSTS or not target.startswith("/") or not target.isascii():
             raise ValueError
         protocol = h11.Connection(h11.CLIENT, max_incomplete_event_size=MAX_HEADER_BYTES)
         request = protocol.send(
@@ -201,7 +201,9 @@ class YandexTextClient:
                 target = parse_download_target(await self._get(API_HOST, link, token, MAX_METADATA_BYTES))
                 url = urlsplit(target._url)
                 origin_form = url.path + ("?" + url.query if url.query else "")
-                payload = await self._get(DOWNLOAD_HOST, origin_form, token, MAX_INPUT_BYTES)
+                if url.hostname not in DOWNLOAD_HOSTS:
+                    raise ValueError
+                payload = await self._get(url.hostname, origin_form, token, MAX_INPUT_BYTES)
                 after = _file_metadata(await self._get(API_HOST, resource, token, MAX_METADATA_BYTES), path, name)
                 if (
                     before != after

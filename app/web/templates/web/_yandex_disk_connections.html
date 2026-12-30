@@ -1,23 +1,48 @@
-{% if not (settings_dialog|default(false) and service_state|default('') == 'connected') %}
-<p class="settings-connector-hint mt-3">Задача может собрать названия и типы файлов из выбранной папки без сценария. Только чтение. Запись и удаление недоступны. Открытие и анализ файлов ещё в разработке.</p>
+{% from "web/_icons.html" import icon %}
+{% set active_folders = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_disk')|selectattr('is_active')|list if settings_dialog|default(false) else [] %}
+{% set reauth = active_folders|selectattr('state', 'equalto', 'reauth')|list %}
+{% set writable = workspace_connection_write|default(false) %}
+{% if active_folders %}
+<div class="disk-summary">
+    {% if active_folders|selectattr('state', 'equalto', 'verified')|list %}
+    <strong role="status">{{ icon('circle-check') }} Яндекс Диск подключён</strong>
+    {% else %}
+    <strong role="status">Доступ к Диску требует проверки</strong>
+    {% endif %}
+    <p class="ui-muted">Задачи могут работать только с выбранными папками. Запись и удаление отключены.</p>
+</div>
+{% else %}
+<p class="settings-connector-hint">Выберите папки для задач. Можно разрешить просмотр названий или чтение файлов. Запись и удаление отключены.</p>
 {% endif %}
+{% if writable and yandex_oauth_configured|default(false) %}
+<p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. Приложение ограничит доступ выбранными папками.{% if reauth %} Для повторного входа выберите ту же папку. Повторный вход создаст новое подключение. Затем выберите его в задачах и отключите старое.{% endif %}</p>
+{% endif %}
+{% if active_folders %}
+<div class="disk-folders">
+    <p class="text-xs ui-muted">Рабочие папки · {{ active_folders|length }}</p>
+    {% include 'web/_cloud_connection_rows.html' %}
+</div>
+{% else %}
 {% include 'web/_cloud_connection_rows.html' %}
-{% if workspace_connection_write|default(false) %}
-<div class="settings-connector-quickbar mt-3">
+{% endif %}
+{% if writable %}
     {% if yandex_oauth_configured|default(false) %}
-    {% set active_folders = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_disk')|selectattr('is_active')|list if settings_dialog|default(false) else [] %}
-    {% set reauth = active_folders|selectattr('state', 'equalto', 'reauth')|list %}
-    <p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. После входа выберите одну папку. Приложение ограничит сбор этой папкой.{% if reauth %} Для повторного входа выберите ту же папку. Повторный вход создаст новое подключение. Затем выберите новое подключение в задачах и отключите старое.{% endif %}</p>
-    <form method="post" action="/web/settings/yandex-connections/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"{% if settings_dialog|default(false) %} data-connect-navigate{% elif source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %} class="inline">
+    <form method="post" action="/web/settings/yandex-connections/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"{% if settings_dialog|default(false) %} data-connect-navigate{% elif source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
-        <button aria-describedby="yandex-read-scope" class="settings-connector-btn settings-connector-btn--primary">{{ 'Войти заново или добавить папку' if reauth else 'Подключить ещё папку' if active_folders else 'Подключить через Яндекс ID' }}</button>
+        <button aria-describedby="yandex-read-scope" class="ui-button {{ 'ui-button-soft' if active_folders else 'ui-button-primary' }}">{{ 'Настроить папки и доступ' if active_folders else 'Подключить через Яндекс ID' }}</button>
     </form>
     {% else %}
     <p class="text-xs ui-muted" role="status">Подключение Яндекс Диска временно недоступно. Обратитесь к администратору.</p>
     {% endif %}
-</div>
+    {% if active_folders and yandex_service_revision|default('') %}
+    <form method="post" action="/web/settings/yandex-connections/disconnect"
+          data-confirm-title="Отключить Яндекс Диск?" data-confirm-label="Отключить"
+          data-confirm="Все ваши папки Яндекс Диска в этом пространстве станут недоступны задачам. Файлы на Диске сохранятся. Для подключения потребуется снова войти через Яндекс ID.">
+        <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
+        <input type="hidden" name="revision" value="{{ yandex_service_revision }}">
+        <button class="ui-button ui-button-danger-quiet">Отключить Яндекс Диск</button>
+    </form>
+    {% endif %}
 {% else %}
-<div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
-    <p class="text-xs ui-muted">Создавать и отключать свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>
-</div>
+<p class="text-xs ui-muted" role="status">Создавать и отключать свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>
 {% endif %}

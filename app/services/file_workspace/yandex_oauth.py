@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hmac
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.integrations.file_workspace.yandex_http import exchange_yandex_code
+from app.integrations.file_workspace.yandex_http import DISK_READ_DEVICE_NAME, exchange_yandex_code
 from app.integrations.file_workspace.yandex_tls import OAUTH_HOST
 from app.integrations.oauth.state import OAuthStateError, oauth_state_store
 
@@ -50,6 +51,12 @@ def oauth_configured() -> bool:
     )
 
 
+def _read_device(tenant_id: int, actor_id: int) -> str:
+    """Reuse one opaque device per deployment and owner, separate from ordinary login grants."""
+    context = f"yandex-disk-read-v1:{_redirect_uri()}:{tenant_id}:{actor_id}"
+    return hmac.digest(settings.SECRET_KEY.encode(), context.encode(), "sha256")[:16].hex()
+
+
 async def _authorize_setup(tenant_id: int, actor_id: int) -> None:
     from app.models.managers.workspace_connection_manager import _authorize
 
@@ -77,6 +84,8 @@ async def start_yandex_oauth(*, tenant_id: int, actor_id: int, session_id: str) 
             "client_id": settings.YANDEX_DISK_CLIENT_ID,
             "redirect_uri": redirect_uri,
             "scope": _DISK_SCOPE,
+            "device_id": _read_device(tenant_id, actor_id),
+            "device_name": DISK_READ_DEVICE_NAME,
             "force_confirm": "yes",
             "state": pending.state_token,
             "code_challenge": pending.code_challenge,
@@ -115,13 +124,19 @@ async def complete_yandex_oauth(
     response = await exchange_yandex_code(
         code=code,
         verifier=pending.code_verifier,
+        device_id=_read_device(tenant_id, actor_id),
         client_id=settings.YANDEX_DISK_CLIENT_ID,
         client_secret=settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value(),
     )
     # Yandex omits scope when the full requested set was granted.
     scope = response.get("scope", _DISK_SCOPE)
-    if not isinstance(scope, str) or set(scope.split()) != {_DISK_SCOPE}:
-        raise YandexOAuthError("unexpected_scope")
+    if not isinstance(scope, str):
+        raise YandexOAuthError("invalid_scope")
+    rights = set(scope.split())
+    if _DISK_SCOPE not in rights:
+        raise YandexOAuthError("missing_read")
+    if rights != {_DISK_SCOPE}:
+        raise YandexOAuthError("extra_write" if "cloud_api:disk.write" in rights else "extra_scope")
     grant = make_grant(response, settings.YANDEX_DISK_CLIENT_ID)
     # The one-time OAuth state has already been consumed. Give the user a
     # separate hour to choose a folder, bounded by the actual access lifetime.

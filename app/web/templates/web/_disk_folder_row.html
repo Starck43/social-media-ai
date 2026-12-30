@@ -1,0 +1,45 @@
+{% from 'web/_pickers.html' import work_picker %}
+{% from 'web/_icons.html' import icon %}
+{% set folder = row.working_folder|default('') or row.label %}
+{% set verified = row.state|default('') == 'verified' %}
+<div class="disk-folder" data-yandex-connection="{{ row.id }}">
+    <span class="disk-path" title="{{ row.label }}">{{ icon('folder') }} <bdi>{{ folder }}</bdi></span>
+    {% if writable and verified and row.policy_revision|default('') %}
+    <form method="post" class="inline" data-disk-access="{{ row.root_access }}" action="/web/settings/yandex-connections/{{ row.id }}/access">
+        <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
+        <input type="hidden" name="revision" value="{{ row.policy_revision }}">
+        {{ work_picker('access', 'disk-access-' ~ row.id, [('list', 'Только названия'), ('read', 'Чтение')], row.root_access, 'Доступ к папке ' ~ folder) }}
+    </form>
+    {% else %}
+    <span class="text-xs ui-muted">{% if row.root_access|default('') == 'none' %}Доступ ограничен{% elif verified %}{{ 'Только названия' if row.root_access|default('') == 'list' else 'Только чтение' }}{% elif row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</span>
+    {% endif %}
+    <div class="disk-actions">
+        {% if writable and row.state|default('') == 'unverified' %}
+        <form class="inline" method="post" action="/web/settings/yandex-connections/{{ row.id }}/verify">
+            <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
+            <button class="ui-button ui-button-quiet ui-button-icon" title="Проверить папку для задач" aria-label="Проверить папку для задач">{{ icon('check') }}</button>
+        </form>
+        {% endif %}
+        {% if writable and file_catalog_enabled|default(false) %}
+        {% if verified %}
+        <button type="button" class="ui-button ui-button-quiet ui-button-icon" title="Доступ к подпапкам" aria-label="Доступ к подпапкам" data-folder-open="yandex_disk" data-folder-connection="{{ row.id }}">{{ icon('sliders') }}</button>
+        {% else %}
+        <a class="ui-button ui-button-quiet ui-button-icon" href="/web/knowledge/folders/{{ row.id }}/permissions" title="Доступ к папкам" aria-label="Доступ к папкам">{{ icon('sliders') }}</a>
+        {% endif %}
+        {% endif %}
+        {% if row.state|default('') != 'reauth' and row.root_access|default('') != 'none' %}
+        <form class="inline" method="post" action="/web/settings/yandex-connections/{{ row.id }}/browse" data-connect-navigate>
+            <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
+            <button class="ui-button ui-button-quiet ui-button-icon" title="Просмотреть папку" aria-label="Просмотреть папку">{{ icon('arrow-up-right') }}</button>
+        </form>
+        {% endif %}
+        {% if writable %}
+        <form class="inline" method="post" action="/web/settings/yandex-connections/{{ row.id }}/disable"
+              data-confirm-title="Отключить папку?" data-confirm-label="Отключить"
+              data-confirm="Задачи потеряют доступ к папке «{{ folder }}» через это подключение. Файлы останутся на Диске.">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="ui-button ui-button-danger-quiet ui-button-icon" title="Отключить папку" aria-label="Отключить">{{ icon('close') }}</button>
+        </form>
+        {% endif %}
+    </div>
+</div>

@@ -136,8 +136,9 @@ Yandex client accepts only bounded .txt bytes and fixed reviewed HTTPS hosts,
 validates DNS answers and TLS, rejects redirects/compression and limits response
 sizes and time; it reauthorizes before and after I/O. It compares metadata and
 MD5 as error checks, **not** exact version, snapshot, identity or ABA proof.
-Only the documented example download host is allowed; other legitimate hosts
-fail closed until reviewed. Preview displays selected inert quotes, not model
+The client accepts only the documented example `downloader.dst.yandex.ru`
+and the owner pilot's `downloader.disk.yandex.ru` on HTTPS port 443.
+The validated host must match the request and TLS peer. Other hosts fail closed. Preview displays selected inert quotes, not model
 output. No automatic request, model call, source persistence, or save action is
 introduced. With no provider-backed exact-byte revision assertion, saving new
 Yandex results remains unavailable. Historical results remain unverified.

@@ -416,6 +416,10 @@ def rotate_in_transaction(
     counts = {}
     for label, table, identity, column, allow_none, allow_empty in stores:
         count = 0
+        # T22 uses exact ciphertext equality as the generation fence for
+        # multiple roots of one Yandex Disk grant. Preserve that equivalence,
+        # never group independently encrypted grants by plaintext.
+        shared_replacements = {} if label == "workspace_connections" and revisions[0] == "0015" else None
         for row in conn.execute(sa.select(identity, column)):
             row_id, ciphertext = row
             if ciphertext is None:
@@ -425,12 +429,31 @@ def rotate_in_transaction(
             if ciphertext == "":
                 if allow_empty:
                     continue
+                if label == "personal_access" and revisions[0] == "0015":
+                    # T22 consumes the VK verifier before HTTP exchange, leaving
+                    # an inactive, unlabelled tombstone with no refresh secret.
+                    # This is not a missing active credential.
+                    consumed = conn.execute(
+                        sa.text(
+                            f"SELECT EXISTS (SELECT 1 FROM {qualified('user_credentials')} "
+                            "WHERE id=:id AND platform='vk' AND kind='oauth_pending' "
+                            "AND is_active IS FALSE AND label IS NULL AND refresh_secret_encrypted IS NULL)"
+                        ),
+                        {"id": row_id},
+                    ).scalar_one()
+                    if consumed:
+                        continue
                 raise RotationError("A required encrypted credential is empty")
             if not isinstance(ciphertext, str):
                 raise RotationError("An encrypted credential has an invalid type")
             try:
                 plaintext = old.decrypt(ciphertext.encode("ascii"))
-                replacement = new.encrypt(plaintext).decode("ascii")
+                if shared_replacements is not None and ciphertext in shared_replacements:
+                    replacement = shared_replacements[ciphertext]
+                else:
+                    replacement = new.encrypt(plaintext).decode("ascii")
+                    if shared_replacements is not None:
+                        shared_replacements[ciphertext] = replacement
                 # Verify every generated ciphertext before writing.
                 if new.decrypt(replacement.encode("ascii")) != plaintext:
                     raise RotationError("Credential re-encryption verification failed")

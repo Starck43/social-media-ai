@@ -149,7 +149,8 @@ omit the model details pane, not the shared option row.
 Use these controls in forms for tasks, collection, and scenario instructions.
 
 - Render the indicator with `choice_check()` immediately after the native input. It has a fixed `20px` outer diameter with a compact `16px` variant inside filter pills, sentiment chips, and preset choices. Both states use the same diameter, line height, padding, and border width.
-- Use `.ui-choice-control` for a checkbox row or an option in a settings group. It uses the control radius and 38/44px minimum height shared by fields and buttons. A selected option changes its border and fill. A secondary button can live beside the checkbox label and fit within the same row height.
+- For a standalone checkbox beside a separately clickable title, show only the circular indicator. Keep the outer label transparent and borderless in every state, with a 38px hit area (44px on mobile), an accessible input name and visible focus on the circle. See `.cloud-mark` in the folder picker.
+- Use `.ui-choice-control` when the checkbox and its text share one clickable label. It uses the control radius and 38/44px minimum height shared by fields and buttons. A selected option changes its border and fill. A secondary button can live beside the checkbox label and fit within the same row height.
 - Use `.ui-choice-with-input` when a checkbox enables an adjacent field. Keep the text field outside the checkbox label so each control can receive focus independently. In a list of saved choices, put the row for custom input above the list. Synchronize the field's disabled state with the checkbox so the form includes the field only while selected.
 - Use `.ui-control` for text fields. The existing border changes to `--ui-accent` on focus without a width change. The keyboard focus indicator remains visible.
 - **Progressive step collapse:** during creation, vertical radio cards collapse after selection into a compact one-line summary with a `popover_select` chevron trigger so the user can still change the choice before saving. Once saved, immutable fields (such as scenario `task_type`) render as a locked read-only badge (`.sc-readonly-type`).
@@ -222,6 +223,12 @@ a text alternative. A plus means a new connection, a green check confirms access
 a refresh action starts renewal when supported. Distinguish unverified credentials
 from confirmed connections. Use the shared confirmation in `_source_connect_step.html`
 and keep optional account management collapsed. Respect reduced motion.
+
+In Settings, show service disconnect with a scope-specific confirmation outside
+optional management. Keep Disk roots in compact rows with a shared work picker
+and labelled icon actions. Use `web/_cloud_folders.html` for private folder
+selection and browsing. These pages reuse the shared style tokens and a
+nonce-bound script without loading shell polling or storing folder choices.
 
 In Sources, show access beside the name and a count only for linked tasks. Describe
 collection and check recency separately. Keep one search sandbox entry. Identify the

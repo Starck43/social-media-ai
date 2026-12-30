@@ -41,6 +41,7 @@ def disk_context():
         yandex_oauth_configured=True,
         file_catalog_enabled=False,
         yandex_browse_csrf="browse-only",
+        yandex_service_revision="service-v1",
         csrf="settings-only",
     )
     return ctx
@@ -63,6 +64,11 @@ def test_disable_is_scoped_to_settings_and_current_permissions():
     assert source.select_one("details:not([open])")
     assert ctx["workspace_connection_rows"][0]["working_folder"] not in source.get_text()
     assert "Annual" not in env.get_template("web/settings.html").render(**ctx)
+    revision = ctx.pop("yandex_service_revision")
+    incomplete = BeautifulSoup(fragment(env, ctx), "html.parser")
+    assert incomplete.select_one('form[action$="/disconnect"]') is None
+    assert incomplete.select_one('form[action$="/17/disable"]')
+    ctx["yandex_service_revision"] = revision
     ctx["workspace_connection_write"] = False
     viewer = BeautifulSoup(fragment(env, ctx), "html.parser")
     assert "disk:/Projects/<Annual>" in viewer.get_text()
@@ -97,13 +103,13 @@ def test_yandex_projection_only_includes_active_folder_on_opt_in():
 def test_disk_settings_can_add_folder_or_start_reauthorization():
     env, ctx = environment(), disk_context()
     doc = BeautifulSoup(fragment(env, ctx), "html.parser")
-    assert doc.select_one('form[action$="/oauth/start"] button').get_text(strip=True) == "Подключить ещё папку"
+    assert doc.select_one('form[action$="/oauth/start"] button').get_text(strip=True) == "Настроить папки и доступ"
     ctx["workspace_connection_rows"][0]["state"] = "reauth"
     doc = BeautifulSoup(fragment(env, ctx), "html.parser")
     assert "Требуется повторный вход" in doc.get_text()
     form = doc.select_one('form[action$="/oauth/start"]')
     assert form.has_attr("data-connect-navigate")
-    assert form.select_one("button").get_text(strip=True) == "Войти заново или добавить папку"
+    assert form.select_one("button").get_text(strip=True) == "Настроить папки и доступ"
     assert "Повторный вход создаст новое подключение" in doc.get_text()
 
 
@@ -119,6 +125,8 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
             is_active=True,
             state="verified",
             working_folder="disk:/Other",
+            root_access="list",
+            policy_revision="v1",
         )
     )
 
@@ -139,9 +147,16 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
             )
         if request.method == "POST":
             submissions.append((url.path, parse_qs(request.post_data)))
+            if url.path.endswith("/disconnect"):
+                for row in ctx["workspace_connection_rows"]:
+                    row.update(is_active=False, state="disabled")
+                return route.fulfill(status=303, headers={"Location": "/web/settings?tab=connections"})
             connection_id = int(url.path.split("/")[-2])
             row = next(row for row in ctx["workspace_connection_rows"] if row["id"] == connection_id)
-            row.update(is_active=False, state="disabled")
+            if url.path.endswith("/access"):
+                row.update(root_access="read", policy_revision="v2")
+            else:
+                row.update(is_active=False, state="disabled")
             return route.fulfill(status=303, headers={"Location": "/web/settings?tab=connections"})
         return route.fulfill(status=404)
 
@@ -161,6 +176,27 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         expect(second.get_by_text("disk:/Other")).to_be_visible()
         expect(first.get_by_text("Только чтение", exact=False)).to_be_visible()
         expect(button).to_be_visible(timeout=3000)
+        if width == 390:
+            page.evaluate("document.documentElement.classList.add('dark')")
+        assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
+        assert not dialog.locator(".settings-connector-subcard").count()
+        disconnect = dialog.get_by_role("button", name="Отключить Яндекс Диск")
+        manage = dialog.get_by_role("button", name="Настроить папки и доступ")
+        assert second.bounding_box()["y"] < manage.bounding_box()["y"] < disconnect.bounding_box()["y"]
+        disconnect.click()
+        page.locator("[data-confirm-cancel]").click()
+        assert not submissions
+        second.locator("[data-popover-trigger]").click()
+        second.get_by_role("option", name="Чтение").click()
+        expect(second.locator('[name="revision"][value="v2"]')).to_have_count(1)
+        assert submissions.pop() == (
+            "/web/settings/yandex-connections/28/access",
+            {
+                "_csrf": ["browse-only"],
+                "revision": ["v1"],
+                "access": ["read"],
+            },
+        )
         button.click()
         expect(page.locator("#ui-confirm-message")).to_contain_text("disk:/Projects/<Annual>")
         page.locator("[data-confirm-cancel]").click()
@@ -174,8 +210,8 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         dialog.locator("[data-dialog-close]").click()
         expect(tile.locator(".settings-connector-pill")).to_have_text("Подключено")
         tile.locator("[data-source-connect]").click()
-        second.get_by_role("button", name="Отключить", exact=True).click()
-        expect(page.locator("#ui-confirm-message")).to_contain_text("disk:/Other")
+        disconnect.click()
+        expect(page.locator("#ui-confirm-message")).to_contain_text("Все ваши папки")
         page.locator("[data-confirm-accept]").click()
         expect(second).to_have_count(0)
         expect(dialog.get_by_text("Подключить через Яндекс ID", exact=True)).to_be_visible()
@@ -183,7 +219,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         expect(tile.locator(".settings-connector-pill")).to_have_text("Не подключён")
         assert submissions == [
             ("/web/settings/yandex-connections/17/disable", {"_csrf": ["settings-only"]}),
-            ("/web/settings/yandex-connections/28/disable", {"_csrf": ["settings-only"]}),
+            ("/web/settings/yandex-connections/disconnect", {"_csrf": ["browse-only"], "revision": ["service-v1"]}),
         ]
         browser.close()
 

@@ -236,11 +236,34 @@ def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synth
         avatar_snapshot = conn.exec_driver_sql(
             f'SELECT avatar_data, avatar_content_type, avatar_etag FROM "{schema}".users WHERE id=1'
         ).one()
+    if revision == "0015":
+        # T22 shares the exact encrypted generation across roots. An
+        # independently encrypted identical payload must remain distinct.
+        grant = b"SYNTHETIC_SHARED_GRANT"
+        shared = old.encrypt(grant).decode()
+        independent = old.encrypt(grant).decode()
+        conn.exec_driver_sql(
+            f"""INSERT INTO "{schema}".workspace_connection_secrets VALUES (2,%s),(3,%s),(4,%s),(5,'')""",
+            (shared, shared, independent),
+        )
+        # A consumed VK authorization attempt is intentionally empty.
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".user_credentials ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT true, '
+            "ADD COLUMN label TEXT"
+        )
+        conn.exec_driver_sql(
+            f"""INSERT INTO "{schema}".user_credentials
+            (id, platform, kind, secret_encrypted, is_active)
+            VALUES (2,'vk','oauth_pending','',false),(3,'vk','oauth_pending','',true)"""
+        )
+        with pytest.raises(RotationError, match="credential is empty"), conn.begin_nested():
+            rotate_in_transaction(conn, schema=schema, old_key=old_key, new_key=new_key, apply=True)
+        conn.exec_driver_sql(f'DELETE FROM "{schema}".user_credentials WHERE id=3')
     before = _version(conn, schema)
     counts = rotate_in_transaction(conn, schema=schema, old_key=old_key, new_key=new_key, apply=False)
     assert _version(conn, schema) == before
     assert all(
-        counts[k] == 1
+        counts[k] == (4 if revision == "0015" and k == "workspace_connections" else 1)
         for k in (
             "personal_access",
             "personal_refresh",
@@ -272,6 +295,24 @@ def test_current_generation_rotation_all_stores_wrong_old_keys_and_no_logs(synth
         with pytest.raises(InvalidToken):
             old.decrypt(ciphertext.encode())
         assert ciphertext not in caplog.text
+    if revision == "0015":
+        rows = (
+            conn.exec_driver_sql(
+                f'SELECT secret_encrypted FROM "{schema}".workspace_connection_secrets '
+                "WHERE connection_id >= 2 ORDER BY connection_id"
+            )
+            .scalars()
+            .all()
+        )
+        assert rows[0] == rows[1] and rows[0] != rows[2] and rows[3] == ""
+        for ciphertext in rows[:3]:
+            assert new.decrypt(ciphertext.encode()) == grant
+            with pytest.raises(InvalidToken):
+                old.decrypt(ciphertext.encode())
+        tombstone = conn.exec_driver_sql(
+            f'SELECT secret_encrypted, is_active, label FROM "{schema}".user_credentials WHERE id=2'
+        ).one()
+        assert tombstone == ("", False, None)
     for (table, column), before_pii in pii_columns.items():
         after_pii = conn.exec_driver_sql(f'SELECT {column} FROM "{schema}".{table} WHERE id=1').scalar_one()
         assert after_pii == before_pii

@@ -201,7 +201,7 @@ async def test_authenticated_editor_csrf_stale_form_and_foreign_owner(data, web,
     client, login = web
     url = f"/knowledge/folders/{data.connections[0]}/permissions"
     response = await client.get(url)
-    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
     assert "Создание, изменение и удаление файлов выключены" in response.text
     assert "p12t12-synthetic-token" not in response.text
     values = form_values(response, "none")
@@ -250,27 +250,28 @@ async def test_editable_subfolder_path_and_both_actions(data, web):
 
 async def test_audit_prevents_lossy_downgrade_and_uses_plan_retention(data):
     from datetime import datetime, timedelta, timezone
-    from pathlib import Path
 
-    from alembic import command
-    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
 
     from app.core.database import engine
+    from tests.fixtures.historical.versions import p12t15_folder_policy_audit as migration
     from tests.support.schema_guard import require_isolated_schema
 
     schema = require_isolated_schema()
     with actor(data) as args:
         await edit(args, "/work/private", "none")
-        config = Config(str(Path(__file__).resolve().parents[2] / "tests/fixtures/historical/alembic.ini"))
-        config.set_main_option("script_location", str(Path(__file__).resolve().parents[2] / "migrations"))
-        with pytest.raises(ValueError, match="requires_expired_events"):
-            with engine.begin() as connection:
-                config.attributes["connection"] = connection
-                command.downgrade(config, "p21t14_rate_limits")
+        # The release graph starts at baseline_0191. Exercise the frozen migration's
+        # actual PostgreSQL guard without pointing a historical graph at a release DB.
+        version = text(f'SELECT version_num FROM "{schema}".alembic_version')
         with engine.connect() as connection:
-            assert (
-                connection.scalar(text(f'SELECT version_num FROM "{schema}".alembic_version')) == "p12t15_policy_audit"
-            )
+            before = connection.scalar(version)
+            assert before
+        with pytest.raises(ValueError, match="requires_expired_events"):
+            with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+                migration.downgrade()
+        with engine.connect() as connection:
+            assert connection.scalar(version) == before
         async with async_session_maker() as session, session.begin():
             count = await ActionAuditEvent.objects.delete_expired(
                 now=datetime.now(timezone.utc) + timedelta(days=366), session=session
@@ -288,3 +289,32 @@ async def test_viewer_cannot_manage_policy(data):
     with actor(data) as args:
         with pytest.raises(ConnectionDenied):
             await service.get_folder_permissions(**args)
+
+
+async def test_root_selector_preserves_nested_denials_and_rejects_stale_foreign_or_hidden(data):
+    with actor(data) as args:
+        initial = await edit(args, "/work/private", "none")
+        with pytest.raises(ConnectionDenied):
+            await service.set_root_access(**args, access="read", expected_revision=initial["revision"])
+        async with async_session_maker() as session, session.begin():
+            await session.execute(
+                update(WorkspaceConnection)
+                .where(WorkspaceConnection.id == args["connection_id"])
+                .values(state="verified")
+            )
+        limited = await service.set_root_access(**args, access="list", expected_revision=initial["revision"])
+        assert limited["list_allowed"] and not limited["read_allowed"]
+        with pytest.raises(service.FolderPolicyConflict):
+            await service.set_root_access(**args, access="read", expected_revision=initial["revision"])
+        with pytest.raises(service.FolderPolicyInputError):
+            await service.set_root_access(**args, access="write", expected_revision=limited["revision"])
+        for user, tenant in ((1, 0), (0, 1)):
+            with actor(data, user=user, tenant=tenant) as foreign:
+                with pytest.raises(ConnectionDenied):
+                    await service.set_root_access(**foreign, access="read", expected_revision=limited["revision"])
+        restored = await service.set_root_access(**args, access="read", expected_revision=limited["revision"])
+        assert restored["read_allowed"] and restored["rules"] == initial["rules"]
+        assert not (await service.get_folder_permissions(**args, path="/work/private"))["list_allowed"]
+        hidden = await edit(args, "/work", "none")
+        with pytest.raises(ConnectionDenied):
+            await service.set_root_access(**args, access="read", expected_revision=hidden["revision"])

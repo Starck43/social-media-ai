@@ -1,9 +1,11 @@
 {% set yandex = card.platform == 'yandex_disk' %}
 {% set route = 'yandex-connections' if yandex else 'mailru-cloud-connections' %}
 {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and (not yandex or row.is_active) %}
+{% if yandex and settings_dialog|default(false) %}
+{% include 'web/_disk_folder_row.html' %}
+{% else %}
 <article class="settings-connector-subcard mt-3"{% if yandex %} data-yandex-connection="{{ row.id }}"{% endif %}>
-    {% set working_folder = row.working_folder|default('') if yandex and row.is_active and settings_dialog|default(false) else '' %}
-    <h3 class="text-sm font-semibold break-words"><bdi>{{ working_folder or row.label }}</bdi>{% if not yandex and settings_dialog|default(false) %} · №{{ row.id }}{% endif %}</h3>
+    <h3 class="text-sm font-semibold break-words"><bdi>{{ row.label }}</bdi>{% if not yandex and settings_dialog|default(false) %} · №{{ row.id }}{% endif %}</h3>
     <p class="mt-1.5 text-xs ui-muted" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Только чтение{% elif yandex and row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</p>
     {% if yandex and row.is_active and row.state|default('') == 'unverified' and workspace_connection_write|default(false) %}
     <form class="settings-connector-actions mt-2.5" method="post" action="/web/settings/yandex-connections/{{ row.id }}/verify">
@@ -21,7 +23,7 @@
         {% if yandex and file_catalog_enabled and not (settings_dialog|default(false) and row.state|default('') == 'verified') %}<a class="ui-control settings-connector-btn" href="/web/knowledge/folders/{{ row.id }}/permissions">Доступ к папкам</a>{% endif %}
         <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/disable"
               data-confirm-title="Отключить «{{ row.label }}» №{{ row.id }}?"
-              data-confirm="{% if working_folder %}Рабочая папка: {{ working_folder }}. {% endif %}Задачи потеряют доступ к этой папке через выбранное подключение. Файлы останутся на диске. Для повторного подключения потребуется авторизация."
+              data-confirm="Задачи потеряют доступ к этой папке через выбранное подключение. Файлы останутся на диске. Для повторного подключения потребуется авторизация."
               data-confirm-label="Отключить">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
@@ -30,4 +32,5 @@
     </div>
     {% endif %}
 </article>
+{% endif %}
 {% endfor %}

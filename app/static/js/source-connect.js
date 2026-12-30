@@ -81,6 +81,10 @@
                 redirect: body && platform !== 'telegram' ? 'manual' : 'follow',
             });
             if (response.type === 'opaqueredirect') response = await fetch(endpoint, options);
+            else if (settingsSurface && platform === 'yandex_disk' && body && [403, 409].includes(response.status)) {
+                notice = 'Изменения не сохранены. Проверьте актуальные папки и права доступа.';
+                response = await fetch(endpoint, options);
+            }
             const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (request !== pending || !dialog.open) return;
             // Only mount a server-rendered step for this service. A sign-in page
@@ -223,6 +227,10 @@
         pending?.abort();
         pending = null;
         content.replaceChildren();
+    });
+    dialog.addEventListener('change', event => {
+        const field = event.target.closest('[data-disk-access] [data-popover-value]');
+        if (field && field.value !== field.form.dataset.diskAccess) field.form.requestSubmit();
     });
     dialog.addEventListener('submit', event => {
         const form = event.target;

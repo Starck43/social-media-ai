@@ -45,6 +45,54 @@ class UserCredentialManager(BaseManager["UserCredential"]):
         candidates.sort(key=lambda row: row.updated_at or row.created_at, reverse=True)
         return candidates[0] if candidates else None
 
+    async def claim_vk_attempt(self, state):
+        """Consume the verifier once, leaving a cancellable attempt during the exchange."""
+        from datetime import datetime, timezone
+
+        from sqlalchemy import select
+
+        from ..identity.user_credential import UserCredential
+
+        if not state:
+            return None
+        async with self._get_owned_session() as session:
+            row = await session.scalar(
+                select(UserCredential)
+                .where(
+                    UserCredential.platform == "vk",
+                    UserCredential.kind == "oauth_pending",
+                    UserCredential.label == state,
+                    UserCredential.is_active.is_(True),
+                )
+                .with_for_update()
+            )
+            if row is None:
+                return None
+            if not row.expires_at or row.expires_at <= datetime.now(timezone.utc):
+                await session.delete(row)
+                return None
+            verifier = row.reveal()
+            row.label, row.secret_encrypted, row.is_active = None, "", False
+            return row.user_id, verifier, row.id
+
+    @asynccontextmanager
+    async def locked_vk_owner(self, *, user_id: int):
+        """Serialize credential replacement and disconnect even when the token is absent."""
+        from sqlalchemy import select, text
+
+        from ..identity.user import User
+
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("A positive user ID is required")
+        async with self._get_owned_session() as session:
+            await session.execute(text("SET LOCAL lock_timeout = '5s'"))
+            owner = await session.scalar(
+                select(User.id).where(User.id == user_id, User.is_active.is_(True)).with_for_update()
+            )
+            if owner is None:
+                raise PermissionError("An active credential owner is required")
+            yield session
+
     @asynccontextmanager
     async def locked_vk_token(self, *, user_id: int, credential_id: int | None = None):
         """Own a short transaction on a person's VK credential, across processes.
@@ -55,23 +103,13 @@ class UserCredentialManager(BaseManager["UserCredential"]):
         context across HTTP: commit a durable refresh claim before sending it.
         The caller must pass the yielded session to every manager write.
         """
-        from sqlalchemy import func, select, text
+        from sqlalchemy import func, select
 
-        from ..identity.user import User
         from ..identity.user_credential import UserCredential
 
-        if type(user_id) is not int or user_id <= 0:
-            raise ValueError("A positive user ID is required")
         if credential_id is not None and (type(credential_id) is not int or credential_id <= 0):
             raise ValueError("A positive credential ID is required")
-        async with self._get_owned_session() as session:
-            # Bounded lock waits; this changes only the owned transaction.
-            await session.execute(text("SET LOCAL lock_timeout = '5s'"))
-            owner = await session.scalar(
-                select(User.id).where(User.id == user_id, User.is_active.is_(True)).with_for_update()
-            )
-            if owner is None:
-                raise PermissionError("An active credential owner is required")
+        async with self.locked_vk_owner(user_id=user_id) as session:
             query = select(UserCredential).where(
                 UserCredential.user_id == user_id,
                 UserCredential.platform == "vk",

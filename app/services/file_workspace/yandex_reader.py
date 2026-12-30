@@ -132,9 +132,11 @@ async def _read_owned_folder(
         client = YandexMetadataClient()
 
     @asynccontextmanager
-    async def locked():
+    async def locked(group=None):
         async with async_session_maker() as session, session.begin():
             await _authorize(session, tenant_id, actor_id, write=verify_root, require_source_view=True)
+            if group is not None:
+                await group.lock(session, tenant_id, actor_id, connection_id)
             connection = await _connection(session, tenant_id, actor_id, connection_id)
             if (
                 not connection.is_active

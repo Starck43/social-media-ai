@@ -52,7 +52,9 @@ def test_documented_host_and_opaque_url_are_accepted_without_repr_leak():
         "https://downloader.dst.yandex.ru/disk/" + "x" * 13000,
     ],
 )
-def test_invalid_targets_are_rejected_without_leaking(url):
+@pytest.mark.parametrize("host", ["downloader.dst.yandex.ru", "downloader.disk.yandex.ru"])
+def test_invalid_targets_are_rejected_without_leaking(url, host):
+    url = url.replace("downloader.dst.yandex.ru", host)
     with pytest.raises(DownloadTargetError, match="^download_unavailable$") as exc:
         parse_download_target(response(url))
     assert "fake-secret" not in str(exc.value) and "downloader" not in str(exc.value)

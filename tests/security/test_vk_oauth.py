@@ -314,3 +314,69 @@ async def test_resolve_token_auto_refreshes_expired_user_token(
     with tenant_scope(bootstrap_tenant_id):
         token = await resolve_token("vk", kinds=("user_token",), owner_user_id=owner_user.id)
     assert token == "fresh-access"
+
+
+async def test_settings_disconnect_removes_only_personal_vk_credentials(
+    credentials_key, owner_user, clean_vault, bootstrap_tenant_id, monkeypatch
+):
+    import asyncio
+
+    import httpx
+    from bs4 import BeautifulSoup
+
+    from app.main import create_application
+    from app.models.managers.user_credential_manager import user_credentials
+
+    await _store_user(owner_user.id, "vk", "user_token", "synthetic-vk-token", meta={"user_id": 42})
+    await _store_user(owner_user.id, "vk", _PENDING_KIND, "synthetic-vk-pending")
+    kept = await _store_user(owner_user.id, "other", "user_token", "synthetic-other")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_application()), base_url="https://testserver"
+    ) as client:
+        login = BeautifulSoup((await client.get("/web/login")).text, "html.parser")
+        response = await client.post(
+            "/web/login",
+            data={
+                "username": owner_user.username,
+                "password": "secret-password-1",
+                "_csrf": login.select_one('input[name="_csrf"]')["value"],
+            },
+        )
+        assert response.status_code in (302, 303)
+        headers = {"X-Source-Connect": "vk", "X-Connector-Surface": "settings"}
+        dialog = await client.get("/web/settings?tab=connections", headers=headers)
+        assert dialog.status_code == 200 and "synthetic-vk" not in dialog.text
+        action = "/connections/vk/disconnect"
+        form = BeautifulSoup(dialog.text, "html.parser").select_one(f'form[action="{action}"]')
+        assert form and form.has_attr("data-confirm")
+        csrf = form.select_one('[name="_csrf"]')["value"]
+        assert (await client.post(action, data={"_csrf": "bad"})).status_code == 403
+        assert len(await user_credentials.filter(user_id=owner_user.id)) == 3
+        monkeypatch.setattr(settings, "VK_APP_ID", "123456")
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def exchange(payload):
+            assert payload["code_verifier"] == "test-verifier"
+            started.set()
+            await release.wait()
+            return {"access_token": "late-grant", "user_id": 42}
+
+        monkeypatch.setattr(vk_oauth, "_post_form", exchange)
+        state = generate_state()
+        await vk_oauth._store_pending(
+            user_id=owner_user.id, tenant_id=bootstrap_tenant_id, state=state, verifier="test-verifier"
+        )
+        callback = asyncio.create_task(vk_oauth.complete_authorization("synthetic-code", state))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            assert not await _pending_row(state)
+            result = await asyncio.wait_for(client.post(action, data={"_csrf": csrf}, headers=headers), timeout=5)
+            assert result.status_code == 302
+        finally:
+            release.set()
+            await asyncio.gather(callback, return_exceptions=True)
+        with pytest.raises(vk_oauth.OAuthStateExpired):
+            callback.result()
+        assert [row.id for row in await user_credentials.filter(user_id=owner_user.id)] == [kept.id]
+        after = await client.get("/web/settings?tab=connections", headers=headers)
+        assert after.status_code == 200 and action not in after.text

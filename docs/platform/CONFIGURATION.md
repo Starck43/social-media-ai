@@ -317,11 +317,29 @@ the deployment supplies `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`
 for a Yandex OAuth application registered for `cloud_api:disk.read` only.
 Register the exact callback `<PUBLIC_BASE_URL>/settings/yandex-connections/oauth/callback`.
 Use an HTTPS origin, or a registered loopback HTTP origin for local development.
-The app requests read-only access and verifies the selected folder. Although
-Yandex can grant access to the entire Disk, the app restricts reads to the
-selected root. Complete the OAuth callback within ten minutes. Folder choice
+The app requests read-only access. A single quick selection allows reads.
+Alternatively, select up to ten non-overlapping folders per authorization and
+choose names only (default) or read access for each. The app verifies every
+folder before saving the batch in one transaction. Although Yandex can grant
+access to the entire Disk, each connection is limited to its selected root.
+Changing read access preserves exclusions on nested folders. Changes apply
+immediately in Settings and after saving in the browser for a connected folder.
+Complete the OAuth callback within ten minutes. Folder choice
 then has up to one hour, bounded by token lifetime. Both steps must use the same
 process and browser session. Restarting the process interrupts unfinished setup.
+
+The browser requests a separate read-only device grant for each workspace
+and owner on this deployment. The opaque identifier is stable across retries
+as long as the callback origin and server signing key stay the same. Yandex
+limits device tokens to 30 per user and client and can retire the oldest.
+If the consent screen also offers write access, cancel it. Configure a separate
+read-only Yandex client in `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`.
+Before switching, preserve the existing sign-in client in `YANDEX_AUTH_CLIENT_ID`
+and `YANDEX_AUTH_CLIENT_SECRET` if sign-in uses the Disk fallback. Check other
+connectors using the same fallback. Existing grants bound to a different client
+need fresh consent. Changing a client's permissions can revoke its existing
+tokens. See [Yandex OAuth](https://yandex.ru/dev/id/doc/ru/codes/code-url)
+and [revocation](https://yandex.ru/dev/id/doc/ru/tokens/token-invalidate).
 
 New grants store access, expiry and any refresh token encrypted together.
 The next authorized read renews a refreshable grant after 75% of its lifetime
@@ -330,7 +348,11 @@ can expire both tokens during inactivity. An interrupted or rejected rotation
 may require a new sign-in. Older token-only connections require a fresh OAuth
 grant to gain automatic renewal. Choose the same folder, update task bindings
 to the new connection, then disconnect the old one. Disconnecting deletes local
-credentials. The account holder can revoke the grant in Yandex ID.
+credentials. Folders selected together share a single token rotation. Removing
+one leaves the others connected. If the initiating folder is removed during
+renewal the other folders may need fresh consent. Disconnecting Disk in Settings
+removes all of the owner's Disk credentials for the current workspace. The
+account holder can revoke the grant in Yandex ID.
 
 Mail.ru Cloud uses the fixed HTTPS authority `webdav.cloud.mail.ru`. Users
 enter their account and an external app password, verify access, then confirm a
@@ -768,7 +790,9 @@ For multiple local storage instances, independently confirm all roots are inspec
 and empty, or do not rotate.
 
 The program fails closed on a missing database guard, old revision, malformed or
-wrong key, empty required secret or unreadable ciphertext. It never prints key,
+wrong key, empty required secret or unreadable ciphertext. At 0015, the deliberately empty, inactive consumed VK OAuth attempt is exempt;
+identical workspace connection ciphertexts retain their shared generation across
+key rotation, while independently encrypted grants stay distinct. It never prints key,
 plaintext or ciphertext values. It locks with a bounded wait and updates all
 known stores together; a failed transaction rolls back. After a successful
 commit, keep writers stopped while securely installing and verifying the new key

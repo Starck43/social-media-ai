@@ -131,36 +131,25 @@ _PENDING_KIND = "oauth_pending"
 _PENDING_TTL_MINUTES = 10
 
 
-def _is_expired(expires_at: Optional[datetime]) -> bool:
-    if expires_at is None:
-        return False
-    moment = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
-    return moment <= datetime.now(timezone.utc)
-
-
 async def _store_pending(*, user_id: int, state: str, verifier: str, tenant_id: int) -> None:
     from app.models.managers.user_credential_manager import user_credentials
+    from app.utils.crypto import encrypt_secret
 
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=_PENDING_TTL_MINUTES)
-    row = await user_credentials.store(user_id=user_id, platform="vk", kind=_PENDING_KIND, secret=verifier, label=state)
-    await user_credentials.update_by_id(row.id, expires_at=expires_at, meta={"tenant_id": tenant_id})
-
-
-async def _consume_pending(state: str) -> Optional[tuple[int, str]]:
-    """Return `(user_id, code_verifier)` for a fresh pending state, consuming it.
-
-    Deletes the row before returning, so a code cannot be replayed with the
-    same state even if the exchange fails. None when missing or expired.
-    """
-    from app.models.managers.user_credential_manager import user_credentials
-
-    row = await user_credentials.filter(platform="vk", kind=_PENDING_KIND, label=state).first()
-    if row is None:
-        return None
-    await user_credentials.delete_by_id(row.id)
-    if _is_expired(row.expires_at):
-        return None
-    return row.user_id, row.reveal()
+    now = datetime.now(timezone.utc)
+    async with user_credentials.locked_vk_owner(user_id=user_id) as session:
+        await user_credentials.delete(
+            session=session, user_id=user_id, platform="vk", kind=_PENDING_KIND, expires_at__lt=now
+        )
+        await user_credentials.create(
+            session=session,
+            user_id=user_id,
+            platform="vk",
+            kind=_PENDING_KIND,
+            label=state,
+            secret_encrypted=encrypt_secret(verifier),
+            expires_at=now + timedelta(minutes=_PENDING_TTL_MINUTES),
+            meta={"tenant_id": tenant_id},
+        )
 
 
 async def build_authorize_url(
@@ -236,10 +225,22 @@ async def complete_authorization(code: str, state: str, device_id: Optional[str]
     Returns the raw VK token response. Raises `ValueError` on a bad/unknown/
     expired state and `RuntimeError` when the app credentials are missing.
     """
-    consumed = await _consume_pending(state)
+    from app.models.managers.user_credential_manager import user_credentials
+
+    consumed = await user_credentials.claim_vk_attempt(state)
     if consumed is None:
         raise OAuthStateExpired("Invalid, unknown, or expired OAuth state")
-    user_id, verifier = consumed
+    user_id, verifier, attempt_id = consumed
+    try:
+        return await _exchange_login(code, state, device_id, user_id, verifier, attempt_id)
+    except BaseException:
+        await user_credentials.delete(
+            id=attempt_id, user_id=user_id, platform="vk", kind=_PENDING_KIND, is_active=False
+        )
+        raise
+
+
+async def _exchange_login(code, state, device_id, user_id, verifier, attempt_id):
 
     app_id = settings.VK_APP_ID
     if not app_id:
@@ -270,6 +271,7 @@ async def complete_authorization(code: str, state: str, device_id: Optional[str]
         meta["device_id"] = device_id
     await _store_vault_token(
         user_id=user_id,
+        attempt_id=attempt_id,
         access_token=data["access_token"],
         refresh_token=data.get("refresh_token"),
         expires_in=data.get("expires_in"),
@@ -286,6 +288,7 @@ async def _store_vault_token(
     refresh_token: Optional[str],
     expires_in: Optional[int],
     meta: dict[str, Any],
+    attempt_id: int | None = None,
 ) -> None:
     """Write `vk/user_token` into the personal vault, updating the newest row if any.
 
@@ -302,6 +305,20 @@ async def _store_vault_token(
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=DEFAULT_EXPIRES_IN)
 
     async with user_credentials.locked_vk_token(user_id=user_id) as (session, row):
+        # The callback must still own the exact in-flight attempt. Disconnect
+        # removes it under the same owner lock, including during provider IO.
+        if attempt_id is not None:
+            consumed = await user_credentials.delete(
+                session=session,
+                id=attempt_id,
+                user_id=user_id,
+                platform="vk",
+                kind=_PENDING_KIND,
+                is_active=False,
+                expires_at__gt=datetime.now(timezone.utc),
+            )
+            if consumed != 1:
+                raise OAuthStateExpired("OAuth attempt expired or disconnected")
         # A completed explicit OAuth login supersedes an older refresh claim.
         # Preserve unrelated metadata; clear only renewal state invalidated by
         # this newly authorized session.

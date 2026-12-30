@@ -174,13 +174,33 @@ async def connection_disconnect(request: Request, platform: str):
 
     from app.models.managers.user_credential_manager import user_credentials
 
-    removed = 0
-    for row in await user_credentials.filter(user_id=user_id, platform=platform, kind=spec.kind):
-        await user_credentials.delete_by_id(row.id)
-        removed += 1
-    # Abandoned authorization attempts would otherwise linger in the vault.
-    for row in await user_credentials.filter(user_id=user_id, platform=platform, kind="oauth_pending"):
-        await user_credentials.delete_by_id(row.id)
+    if platform == "vk":
+        from app.admin.csrf import verify_request_token
+
+        token = (await request.form()).get("_csrf")
+        if not isinstance(token, str) or not verify_request_token(request, token):
+            return JSONResponse({"error": "csrf_invalid"}, status_code=403)
+        tenant_id = getattr(request.state, "tenant_id", None)
+        if (
+            request.headers.get("X-App-User", str(user_id)) != str(user_id)
+            or request.headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
+        ):
+            return JSONResponse({"error": "context_changed"}, status_code=409)
+
+        # The vault is personal across workspaces. Remove the owner's keys and
+        # abandoned authorizations together without loading any secret columns.
+        async with user_credentials.locked_vk_owner(user_id=user_id) as session:
+            removed = await user_credentials.delete(
+                session=session, user_id=user_id, platform="vk", kind__in=(spec.kind, "oauth_pending")
+            )
+    else:
+        removed = 0
+        for row in await user_credentials.filter(user_id=user_id, platform=platform, kind=spec.kind):
+            await user_credentials.delete_by_id(row.id)
+            removed += 1
+        # Abandoned authorization attempts would otherwise linger in the vault.
+        for row in await user_credentials.filter(user_id=user_id, platform=platform, kind="oauth_pending"):
+            await user_credentials.delete_by_id(row.id)
 
     if removed:
         add_flash(request, "success", f"{spec.title}: личный доступ отключён")

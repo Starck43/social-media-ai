@@ -515,7 +515,8 @@ def pinned_http(monkeypatch):
 
     class Reader:
         def __init__(self):
-            body = json.dumps(state.response).encode()
+            value = next(state.response) if hasattr(state.response, "__next__") else state.response
+            body = json.dumps(value).encode()
             self.data = (
                 b"HTTP/1.1 " + state.status + b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
             )
@@ -777,7 +778,10 @@ async def test_assembled_browse_csrf_privacy_and_authorization(workspace_data, p
         assert "default-src 'none'" in response.headers["content-security-policy"]
         assert TEST_TOKEN not in response.text and "report.txt" in response.text
         parsed = _FormsParser.parse(response.text)
-        assert "script" not in parsed.tags and "img" not in parsed.tags
+        scripts = re.findall(r"<script([^>]*)>", response.text)
+        assert len(scripts) == 1 and "img" not in parsed.tags
+        nonce = re.fullmatch(r' nonce="([A-Za-z0-9_-]+)"', scripts[0]).group(1)
+        assert response.headers["content-security-policy"].endswith(f"script-src 'nonce-{nonce}'")
         assert dangerous not in response.text and "&lt;img" in response.text
         assert "Папка: subfolder" in response.text and "Папка: private" not in response.text
         child = next(form for form in parsed.forms if "subfolder" in form["text"])
@@ -852,8 +856,9 @@ async def test_assembled_browse_pagination_and_provider_error(workspace_data, pi
         assert len(pinned_http.calls) == 3 and all(writer.closed for writer in pinned_http.calls)
 
 
+@pytest.mark.parametrize("batch", [False, True])
 async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_folder(
-    workspace_data, pinned_http, monkeypatch
+    workspace_data, pinned_http, monkeypatch, batch
 ):
     import json
     import re
@@ -906,7 +911,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
         page = await _connection_dialog(client)
         oauth_form = page.text.split(f'action="{start_path}"', 1)[1].split("</form>", 1)[0]
         csrf = re.search(csrf_pattern, oauth_form).group(1)
-        assert "Подключить ещё папку" in oauth_form
+        assert "Настроить папки и доступ" in oauth_form
         assert "чтение всего Диска" in page.text
         assert 'name="root"' not in oauth_form and 'name="label"' not in oauth_form
         form = {"_csrf": csrf}
@@ -970,6 +975,50 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
         assert b"POST /token HTTP/1.1" in exchanged[-1].data and all(writer.closed for writer in exchanged)
         async with async_session_maker() as session:
             assert await session.scalar(query) is None
+        if batch:
+            from bs4 import BeautifulSoup
+
+            save = fields(response, "Подключить")
+            chosen = [{"path": target, "access": "read"}, {"path": "/Other", "access": "list"}]
+            save["choices"] = json.dumps(chosen)
+            for raw in ("[]", "{}", json.dumps(chosen * 2), '[{"path":"/","access":"read"}]'):
+                assert (await client.post(picker, data={**save, "choices": raw})).status_code == 400
+            assert (await client.post(picker, data={**save, "_csrf": "bad"})).status_code == 403
+            old = next(f for f in _FormsParser.parse(page.text).forms if f["action"].endswith("/disconnect"))
+            opened = await client.post(picker, data={**save, "action": "list", "folder": "/"})
+            assert json.loads(fields(opened, "Подключить")["choices"]) == chosen
+            pinned_http.response = iter([{"path": "disk:" + item["path"], "type": "dir"} for item in chosen])
+            calls = len(pinned_http.calls)
+            assert (await client.post(picker, data=save)).status_code == 303
+            assert (await client.post(picker, data=save)).status_code == 303
+            assert len(pinned_http.calls) == calls + 2
+            async with async_session_maker() as session:
+                rows = (await session.scalars(query.order_by(WorkspaceConnection.id))).all()
+                assert [r.config["file_policy"]["root"] for r in rows] == [target, "/Other"]
+            assert (await client.post(old["action"], data=old["fields"])).status_code == 403
+            fresh = await _connection_dialog(client)
+            doc = BeautifulSoup(fresh.text, "html.parser")
+            assert [field["value"] for field in doc.select("[data-disk-access] [name=access]")] == ["read", "list"]
+            forms = _FormsParser.parse(fresh.text).forms
+            change = next(f for f in forms if f["action"].endswith("/access"))
+            assert (await client.post(change["action"], data={**change["fields"], "_csrf": "bad"})).status_code == 403
+            assert (
+                await client.post(change["action"], data={**change["fields"], "access": "write"})
+            ).status_code == 400
+            pinned_http.response = {"path": "disk:" + target, "type": "dir", "_embedded": {"offset": 0, "items": []}}
+            browse = await client.post(change["action"].replace("/access", "/browse"), data={"_csrf": csrf})
+            access = next(f for f in _FormsParser.parse(browse.text).forms if f["action"] == change["action"])
+            assert access["fields"]["revision"] == change["fields"]["revision"]
+            disconnect = next(f for f in forms if f["action"].endswith("/disconnect"))
+            assert (
+                await client.post(disconnect["action"], data={**disconnect["fields"], "_csrf": "bad"})
+            ).status_code == 403
+            assert (await client.post(disconnect["action"], data=disconnect["fields"])).status_code == 303
+            async with async_session_maker() as session:
+                for cid in (workspace_data.connection_id, *(row.id for row in rows)):
+                    assert not (await session.get(WorkspaceConnection, cid)).is_active
+                    assert not (await session.get(WorkspaceConnectionSecret, cid)).secret_encrypted
+            return
         child = fields(response, target[1:])
         pinned_http.response = {"path": f"disk:{target}", "type": "dir"}
         opened = await client.post(picker, data=child)
@@ -1002,7 +1051,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
             connection_id = row.id
 
         refreshed = await _connection_dialog(client)
-        assert target in refreshed.text and "Только чтение" in refreshed.text
+        assert target in refreshed.text and 'name="access" value="read"' in refreshed.text
         assert TEST_TOKEN not in refreshed.text and "mock-refresh-1" not in refreshed.text
         disable_form = refreshed.text.split(f'/yandex-connections/{connection_id}/disable"', 1)[1]
         disable_csrf = re.search(csrf_pattern, disable_form).group(1)
@@ -1226,3 +1275,187 @@ async def test_disk_refresh_commits_once_before_read(workspace_data, monkeypatch
                 assert calls == ["refresh"]
                 assert not secret.secret_encrypted
                 assert not conn.is_active if outcome == "disconnect" else conn.state == "reauth"
+
+
+async def test_p23_t22_batch_rollback_and_root_read_guards(workspace_data, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.models import FileCatalogObject
+    from app.models.managers.file_catalog_manager import _key
+    from app.models.managers.file_content_manager import FileContentManager
+    from app.services.file_workspace.connections import create_yandex_connections
+    from app.utils.crypto import decrypt_secret
+
+    with actor(workspace_data) as args:
+        owner = dict(tenant_id=args["tenant_id"], actor_id=args["actor_id"])
+        batch = dict(
+            **owner, folders=[("/names", "list"), ("disk:/content", "read")], oauth_token=TEST_TOKEN, disk_grant=None
+        )
+        with pytest.raises(ConnectionDenied):
+            await create_yandex_connections(**{**batch, "actor_id": workspace_data.users[1].id})
+
+        # Break actual encryption after the connection inserts have flushed.
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, "CREDENTIALS_KEY", "")
+            with pytest.raises(RuntimeError, match="CREDENTIALS_KEY"):
+                await create_yandex_connections(**batch)
+        async with async_session_maker() as session:
+            ids = await session.scalars(
+                select(WorkspaceConnection.id).where(WorkspaceConnection.tenant_id == owner["tenant_id"])
+            )
+            assert ids.all() == [args["connection_id"]]
+
+        rows = await create_yandex_connections(**batch)
+        assert [row["root"] for row in rows] == ["/names", "/content"]
+        assert len({row["id"] for row in rows}) == 2 and TEST_TOKEN not in repr(rows)
+        objects = []
+        async with async_session_maker() as session, session.begin():
+            for row in rows:
+                connection = await session.get(WorkspaceConnection, row["id"])
+                secret = await session.get(WorkspaceConnectionSecret, row["id"])
+                assert connection.state == "verified" and connection.is_active
+                assert connection.owner_user_id == owner["actor_id"] and connection.tenant_id == owner["tenant_id"]
+                assert TEST_TOKEN not in secret.secret_encrypted
+                assert decrypt_secret(secret.secret_encrypted) == TEST_TOKEN
+                root = "disk:" + row["root"]
+                path = root + "/child/report.txt"
+                obj = FileCatalogObject(
+                    tenant_id=owner["tenant_id"],
+                    connection_id=row["id"],
+                    root_key=_key(root),
+                    path_key=_key(path),
+                    path=path,
+                    name="report.txt",
+                    name_search="report.txt",
+                    kind="file",
+                    observed_at=datetime.now(timezone.utc),
+                )
+                session.add(obj)
+                objects.append(obj)
+        manager = FileContentManager(enabled=True)
+        with pytest.raises(ConnectionDenied):
+            await manager.authorize(**owner, connection_id=rows[0]["id"], object_id=objects[0].id)
+        download = await manager.authorize(**owner, connection_id=rows[1]["id"], object_id=objects[1].id)
+        assert download.token == TEST_TOKEN
+
+
+@pytest.mark.parametrize("outcome", ["rotate", "rejected", "disable_sibling", "disable_target", "disconnect_service"])
+async def test_p23_t22_single_rotation_across_folders(workspace_data, monkeypatch, outcome):
+    from pydantic import SecretStr
+
+    from app.integrations.file_workspace.yandex_disk import MetadataError
+    from app.models.managers import yandex_disk_grant as grant
+    from app.models.managers.workspace_connection_manager import WorkspaceConnectionManager, yandex_service_revision
+    from app.services.file_workspace.connections import create_yandex_connections
+    from app.utils.crypto import decrypt_secret
+
+    now = 10000
+    monkeypatch.setattr(grant, "time", lambda: now)
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_SECRET", SecretStr("synthetic-secret"))
+    initial = grant.make_grant(
+        {"access_token": TEST_TOKEN, "refresh_token": "first-refresh", "expires_in": 100}, "synthetic-client"
+    )
+    started, resume = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def refresh(**kwargs):
+        assert kwargs["refresh_token"] == "first-refresh"
+        calls.append("refresh")
+        started.set()
+        await resume.wait()
+        if outcome == "rejected":
+            raise MetadataError("reauthorization_required")
+        return {"access_token": "renewed", "refresh_token": "new-refresh", "expires_in": 3600}
+
+    def handler(request):
+        assert request.headers["Authorization"] == "OAuth renewed"
+        path = request.url.params["path"]
+        calls.append(path)
+        return httpx.Response(200, json={"path": path, "type": "dir", "_embedded": {"items": [], "offset": 0}})
+
+    monkeypatch.setattr(grant, "refresh_yandex_token", refresh)
+    with actor(workspace_data) as args:
+        owner = dict(tenant_id=args["tenant_id"], actor_id=args["actor_id"])
+        rows = await create_yandex_connections(
+            **owner, folders=[("/one", "list"), ("/two", "read")], oauth_token=TEST_TOKEN, disk_grant=initial
+        )
+        first, second = [row["id"] for row in rows]
+        now += 80
+        manager = WorkspaceConnectionManager()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client, asyncio.timeout(10):
+            rendezvous = asyncio.Barrier(2)
+            seen = set()
+
+            async def synchronize_initial_reads(session, connection):
+                if outcome == "rotate" and connection.id not in seen:
+                    seen.add(connection.id)
+                    await rendezvous.wait()
+
+            tasks = [
+                asyncio.create_task(
+                    list_owned_folder(**owner, connection_id=cid, client=client, before_read=synchronize_initial_reads)
+                )
+                for cid in ([second, first] if outcome == "rotate" else [second])
+            ]
+            reading = tasks[0]
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                if outcome == "rotate":
+                    done, pending_reads = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    (reading,) = pending_reads
+                    (blocked,) = done
+                    with pytest.raises(MetadataError, match="provider_unavailable"):
+                        await blocked
+                async with async_session_maker() as session:
+                    for cid in (first, second):
+                        secret = await session.get(WorkspaceConnectionSecret, cid)
+                        pending = decrypt_secret(secret.secret_encrypted)
+                        assert "pending" in pending and "first-refresh" not in pending and TEST_TOKEN not in pending
+                with pytest.raises(MetadataError, match="provider_unavailable"):
+                    await list_owned_folder(**owner, connection_id=first, client=client)
+                if outcome in {"disable_sibling", "disable_target"}:
+                    await manager.disable(**owner, connection_id=first if outcome == "disable_sibling" else second)
+                if outcome == "disconnect_service":
+                    await manager.disable_yandex_service(
+                        **owner, revision=yandex_service_revision([args["connection_id"], first, second])
+                    )
+                resume.set()
+                if outcome in {"rotate", "disable_sibling"}:
+                    await reading
+                    if outcome == "rotate":
+                        other = first if reading is tasks[0] else second
+                        await list_owned_folder(**owner, connection_id=other, client=client)
+                else:
+                    with pytest.raises(MetadataError if outcome == "rejected" else ConnectionDenied):
+                        await reading
+                    if outcome == "disable_target":
+                        now += 61
+                        with pytest.raises(MetadataError, match="reauthorization_required"):
+                            await list_owned_folder(**owner, connection_id=first, client=client)
+            finally:
+                resume.set()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+        expected = {"rotate": ["disk:/one", "disk:/two"], "disable_sibling": ["disk:/two"]}
+        assert calls[0] == "refresh" and sorted(calls[1:]) == expected.get(outcome, [])
+        async with async_session_maker() as session:
+            for cid in (first, second):
+                row = await session.get(WorkspaceConnection, cid)
+                secret = await session.get(WorkspaceConnectionSecret, cid)
+                if (
+                    outcome == "disconnect_service"
+                    or (outcome == "disable_sibling" and cid == first)
+                    or (outcome == "disable_target" and cid == second)
+                ):
+                    assert not row.is_active and row.state == "disabled" and not secret.secret_encrypted
+                elif outcome in {"rejected", "disable_target"}:
+                    assert row.state == "reauth" and not secret.secret_encrypted
+                else:
+                    assert row.is_active and row.state == "verified"
+                    assert "new-refresh" in decrypt_secret(secret.secret_encrypted)
+            if outcome != "disconnect_service":
+                unrelated = await session.get(WorkspaceConnectionSecret, args["connection_id"])
+                assert decrypt_secret(unrelated.secret_encrypted) == TEST_TOKEN

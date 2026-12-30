@@ -48,8 +48,9 @@ class FileContentManager:
             from app.models.managers.yandex_disk_grant import LockedGrant, authorized_read
 
             @asynccontextmanager
-            async def locked():
-                async with _owned(tenant_id, actor_id, connection_id) as (session, connection, policy, root_key):
+            async def locked(group=None):
+                async with _owned(tenant_id, actor_id, connection_id, grant_group=group) as owned:
+                    session, connection, policy, root_key = owned
                     row = await session.scalar(
                         select(FileCatalogObject).where(
                             FileCatalogObject.id == object_id,

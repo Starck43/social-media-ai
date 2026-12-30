@@ -1,7 +1,7 @@
 """CRM contact cards, deal summaries, portal deep-links, and deterministic duplicate candidates (P14-T03).
 
 Invariants:
-- Cards show only the current workspace's (`tenant_id`) data.
+- Cards show only the actor's verified Bitrix connections in the current workspace.
 - Birthday and anniversary fields from CRM are strictly read-only (`read_only_dates=True`);
   the external CRM remains the source of truth.
 - Duplicate candidates are surfaced deterministically by matching `email` and `phone`
@@ -24,6 +24,8 @@ from app.models.contacts.core import Contact, ContactIdentity
 from app.models.crm.entity import CRM_ENTITY_KINDS, CrmEntity
 from app.models.integrations.connection import WorkspaceConnection
 from app.services.contacts.audience import workspace_contact_predicate
+from app.services.crm.access import require_crm_contact_actor
+from app.services.task_source_eligibility import eligible_connection
 
 PORTAL_ENTITY_PATHS: dict[str, str] = {
     "contact": "contact",
@@ -43,6 +45,34 @@ def build_portal_entity_url(portal_domain: str | None, entity_kind: str, externa
     if not ext:
         return None
     return f"https://{domain}/crm/{segment}/details/{ext}/"
+
+
+async def _visible_portals(session, tenant_id, actor_id):
+    await require_crm_contact_actor(session, tenant_id, actor_id)
+    # Hold the admitted accounts until the projection is complete so a revoke
+    # cannot invalidate an earlier ownership check halfway through a card.
+    accounts = (
+        (
+            await session.execute(
+                select(WorkspaceConnection)
+                .where(*eligible_connection(tenant_id, actor_id), WorkspaceConnection.provider_id == "bitrix24")
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {account.id: str((account.config or {}).get("portal_domain") or account.account_key) for account in accounts}
+
+
+def _visible_entities(tenant_id, portals):
+    return select(CrmEntity).where(
+        CrmEntity.tenant_id == tenant_id,
+        CrmEntity.connection_id.in_(list(portals)),
+        CrmEntity.provider == "bitrix24",
+        CrmEntity.is_deleted_remote.is_(False),
+    )
 
 
 class CrmContactCardService:
@@ -79,26 +109,8 @@ class CrmContactCardService:
                     session=owned,
                 )
 
-        conn_rows = list(
-            (
-                await session.execute(
-                    select(WorkspaceConnection).where(
-                        WorkspaceConnection.tenant_id == tenant_id,
-                        WorkspaceConnection.provider_id == "bitrix24",
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        portal_by_conn: dict[int, str] = {
-            c.id: str((c.config or {}).get("portal_domain") or c.account_key) for c in conn_rows
-        }
-
-        stmt = select(CrmEntity).where(
-            CrmEntity.tenant_id == tenant_id,
-            CrmEntity.is_deleted_remote.is_(False),
-        )
+        portal_by_conn = await _visible_portals(session, tenant_id, actor_id)
+        stmt = _visible_entities(tenant_id, portal_by_conn)
         if entity_kind is not None:
             stmt = stmt.where(CrmEntity.entity_kind == entity_kind)
         if connection_id is not None:
@@ -115,6 +127,7 @@ class CrmContactCardService:
                     await session.execute(
                         select(Contact).where(
                             Contact.tenant_id == tenant_id,
+                            Contact.id.in_(contact_ids),
                             workspace_contact_predicate(),
                         )
                     )
@@ -300,35 +313,12 @@ class CrmContactCardService:
                     session=owned,
                 )
 
-        all_entities = list(
-            (
-                await session.execute(
-                    select(CrmEntity).where(
-                        CrmEntity.tenant_id == tenant_id,
-                        CrmEntity.is_deleted_remote.is_(False),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
+        portal_by_conn = await _visible_portals(session, tenant_id, actor_id)
+        all_entities = list((await session.execute(_visible_entities(tenant_id, portal_by_conn))).scalars().all())
         target = next((e for e in all_entities if e.id == crm_entity_id), None)
         if target is None:
             raise Bitrix24Error("crm_entity_not_found", status_code=404)
 
-        conn_rows = list(
-            (
-                await session.execute(
-                    select(WorkspaceConnection).where(
-                        WorkspaceConnection.tenant_id == tenant_id,
-                        WorkspaceConnection.provider_id == "bitrix24",
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        portal_by_conn = {c.id: str((c.config or {}).get("portal_domain") or c.account_key) for c in conn_rows}
         portal_domain = portal_by_conn.get(target.connection_id)
 
         contact_rows = list(
@@ -343,7 +333,21 @@ class CrmContactCardService:
         contacts_by_id = {c.id: c for c in contact_rows}
 
         identity_rows = list(
-            (await session.execute(select(ContactIdentity).where(ContactIdentity.tenant_id == tenant_id)))
+            (
+                await session.execute(
+                    select(ContactIdentity).where(
+                        ContactIdentity.tenant_id == tenant_id,
+                        ContactIdentity.connection_id.is_(None),
+                        ContactIdentity.contact_id.in_(
+                            select(Contact.id).where(
+                                Contact.tenant_id == tenant_id,
+                                Contact.merged_into_id.is_(None),
+                                workspace_contact_predicate(),
+                            )
+                        ),
+                    )
+                )
+            )
             .scalars()
             .all()
         )

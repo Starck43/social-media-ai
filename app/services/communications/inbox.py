@@ -133,7 +133,7 @@ def _matches_metadata_query(
     return all(tok in combined for tok in tokens)
 
 
-def _visible_connection(model, tenant_id):
+def _visible_connection(model, tenant_id, *, lock=False):
     """Match Settings for connected history. Local records have no connector."""
     actor = get_current_user()
     record_key, prefix = (model.thread_key, "vk:chat:") if model is MessageThread else (model.original_id, "vk:")
@@ -144,15 +144,20 @@ def _visible_connection(model, tenant_id):
         WorkspaceConnection.state == "verified",
         or_(model.channel != "vk", sql_and(*vk_history_row_scope(record_key, prefix))),
     )
+    if lock:
+        accounts = accounts.with_for_update(read=True)
     return or_(
         sql_and(model.connection_id.is_(None), model.channel != "vk"),
         model.connection_id.in_(accounts.correlate(model)),
     )
 
 
-def vk_inbox_visibility(model, tenant_id):
-    """Keep other channels' legacy access policy at existing callers."""
-    return or_(model.channel != "vk", _visible_connection(model, tenant_id))
+async def _inbox_writer(session):
+    from app.services.workspace.task_surface import actor_identity
+
+    require_message_permission(ActionType.UPDATE)
+    tenant, _, _ = await actor_identity(session, "unifiedmessage", ActionType.UPDATE)
+    return tenant
 
 
 async def list_inbox_threads(
@@ -431,7 +436,7 @@ async def mark_thread_read(
     is_read: bool = True,
 ) -> dict[str, Any]:
     """Mark a thread and its messages read or unread within the active workspace."""
-    tenant_id = require_message_permission(ActionType.UPDATE)
+    tenant_id = await _inbox_writer(session)
     if type(thread_id) is not int or thread_id <= 0:
         raise InboxItemUnavailable("Thread unavailable")
 
@@ -440,7 +445,7 @@ async def mark_thread_read(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
-                vk_inbox_visibility(MessageThread, tenant_id),
+                _visible_connection(MessageThread, tenant_id, lock=True),
             )
         )
     ).scalar_one_or_none()
@@ -453,7 +458,9 @@ async def mark_thread_read(
                 select(UnifiedMessage).where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
-                    vk_inbox_visibility(UnifiedMessage, tenant_id),
+                    UnifiedMessage.connection_id == thread.connection_id,
+                    UnifiedMessage.channel == thread.channel,
+                    _visible_connection(UnifiedMessage, tenant_id, lock=True),
                 )
             )
         )
@@ -488,7 +495,7 @@ async def archive_thread(
     is_archived: bool = True,
 ) -> dict[str, Any]:
     """Archive or unarchive a thread locally within the active workspace."""
-    tenant_id = require_message_permission(ActionType.UPDATE)
+    tenant_id = await _inbox_writer(session)
     if type(thread_id) is not int or thread_id <= 0:
         raise InboxItemUnavailable("Thread unavailable")
 
@@ -497,7 +504,7 @@ async def archive_thread(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
-                vk_inbox_visibility(MessageThread, tenant_id),
+                _visible_connection(MessageThread, tenant_id, lock=True),
             )
         )
     ).scalar_one_or_none()
@@ -511,7 +518,9 @@ async def archive_thread(
                 select(UnifiedMessage).where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
-                    vk_inbox_visibility(UnifiedMessage, tenant_id),
+                    UnifiedMessage.connection_id == thread.connection_id,
+                    UnifiedMessage.channel == thread.channel,
+                    _visible_connection(UnifiedMessage, tenant_id, lock=True),
                 )
             )
         )
@@ -535,7 +544,7 @@ async def hide_message_locally(
     is_hidden: bool = True,
 ) -> dict[str, Any]:
     """Hide or unhide a message locally (`P15-T04`: delete = local hide, never provider delete)."""
-    tenant_id = require_message_permission(ActionType.UPDATE)
+    tenant_id = await _inbox_writer(session)
     if type(message_id) is not int or message_id <= 0:
         raise InboxItemUnavailable("Message unavailable")
 
@@ -544,34 +553,36 @@ async def hide_message_locally(
             select(UnifiedMessage).where(
                 UnifiedMessage.tenant_id == tenant_id,
                 UnifiedMessage.id == message_id,
-                vk_inbox_visibility(UnifiedMessage, tenant_id),
+                _visible_connection(UnifiedMessage, tenant_id, lock=True),
             )
         )
     ).scalar_one_or_none()
     if msg is None:
         raise InboxItemUnavailable("Message unavailable")
 
-    was_hidden = bool(msg.is_hidden)
-    msg.is_hidden = bool(is_hidden)
-    if msg.thread_id is not None and was_hidden != bool(is_hidden):
+    thread = None
+    if msg.thread_id is not None:
         thread = (
             await session.execute(
                 select(MessageThread).where(
                     MessageThread.tenant_id == tenant_id,
                     MessageThread.id == msg.thread_id,
-                    vk_inbox_visibility(MessageThread, tenant_id),
+                    MessageThread.connection_id == msg.connection_id,
+                    MessageThread.channel == msg.channel,
+                    _visible_connection(MessageThread, tenant_id, lock=True),
                 )
             )
         ).scalar_one_or_none()
-        if thread is not None:
-            if is_hidden:
-                thread.message_count = max(0, int(thread.message_count or 0) - 1)
-                if not msg.is_read:
-                    thread.unread_count = max(0, int(thread.unread_count or 0) - 1)
-            else:
-                thread.message_count = int(thread.message_count or 0) + 1
-                if not msg.is_read:
-                    thread.unread_count = int(thread.unread_count or 0) + 1
+        if thread is None:
+            raise InboxItemUnavailable("Message unavailable")
+
+    was_hidden = bool(msg.is_hidden)
+    msg.is_hidden = bool(is_hidden)
+    if thread is not None and was_hidden != bool(is_hidden):
+        delta = -1 if is_hidden else 1
+        thread.message_count = max(0, int(thread.message_count or 0) + delta)
+        if not msg.is_read:
+            thread.unread_count = max(0, int(thread.unread_count or 0) + delta)
 
     await session.flush()
     return {

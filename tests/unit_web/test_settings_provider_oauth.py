@@ -177,9 +177,9 @@ def test_templates_render_one_click_oauth_and_preserve_manual_fallbacks():
         settings_dialog=True,
     )
     assert "/web/settings/slack-connections/oauth/start" not in html_slack_off
-    assert "пока не настроены на этом сервере" in html_slack_off
+    assert "временно недоступно" in html_slack_off
 
-    # 2. Mail OAuth buttons appear for Yandex Mail & Mail.ru without adding extra provider_id hidden inputs.
+    # 2. Mail OAuth buttons replace manual app-password form when OAuth2 is configured; fallback appears only when unconfigured.
     for pid, expected_label in (("yandex_mail", "Войти через Яндекс ID"), ("mailru_mail", "Войти через Mail.ru")):
         mail_card = {
             "platform": "email",
@@ -188,7 +188,7 @@ def test_templates_render_one_click_oauth_and_preserve_manual_fallbacks():
             "provider": PROVIDERS[pid],
             "provider_forms": (PROVIDERS[pid],),
         }
-        html_mail = env.get_template("web/_mail_connections.html").render(
+        html_mail_oauth = env.get_template("web/_mail_connections.html").render(
             **ctx,
             card=mail_card,
             workspace_connection_rows=[],
@@ -198,14 +198,26 @@ def test_templates_render_one_click_oauth_and_preserve_manual_fallbacks():
             settings_dialog=True,
             source_connect=pid,
         )
-        assert f'action="/web/settings/mail-connections/{pid}/oauth/start"' in html_mail
-        assert expected_label in html_mail
-        # Manual app-password fallback stays intact.
-        assert 'action="/web/settings/workspace-connections"' in html_mail
+        assert f'action="/web/settings/mail-connections/{pid}/oauth/start"' in html_mail_oauth
+        assert expected_label in html_mail_oauth
+        assert 'action="/web/settings/workspace-connections"' not in html_mail_oauth
+        assert 'type="password"' not in html_mail_oauth
 
-    # 3. Yandex Calendar 1-click button + CalDAV discovery/connect fallback intact.
+        html_mail_manual = env.get_template("web/_mail_connections.html").render(
+            **ctx,
+            card=mail_card,
+            workspace_connection_rows=[],
+            workspace_connection_write=True,
+            yandex_mail_oauth_configured=False,
+            mailru_mail_oauth_configured=False,
+            settings_dialog=True,
+            source_connect=pid,
+        )
+        assert 'action="/web/settings/workspace-connections"' in html_mail_manual
+
+    # 3. Yandex Calendar OAuth2 replaces CalDAV app-password form when Yandex ID OAuth2 is configured.
     ycal_card = {"platform": "yandex_calendar", "title": "Яндекс Календарь", "provider": PROVIDERS["yandex_calendar"]}
-    html_ycal = env.get_template("web/_yandex_calendar_connections.html").render(
+    html_ycal_oauth = env.get_template("web/_yandex_calendar_connections.html").render(
         **ctx,
         card=ycal_card,
         calendar_connections=[],
@@ -214,7 +226,20 @@ def test_templates_render_one_click_oauth_and_preserve_manual_fallbacks():
         yandex_calendar_discovery={"login": "", "items": []},
         settings_dialog=True,
     )
-    assert 'action="/web/settings/calendar-connections/yandex/oauth/start"' in html_ycal
-    assert "Подключить через Яндекс ID" in html_ycal
-    assert 'formaction="/web/settings/calendar-connections/yandex/discover"' in html_ycal
-    assert 'action="/web/settings/calendar-connections/yandex/connect"' in html_ycal
+    assert 'action="/web/settings/calendar-connections/yandex/oauth/start"' in html_ycal_oauth
+    assert "Подключить через Яндекс ID" in html_ycal_oauth
+    assert 'action="/web/settings/calendar-connections/yandex/connect"' not in html_ycal_oauth
+    assert 'formaction="/web/settings/calendar-connections/yandex/discover"' not in html_ycal_oauth
+    assert 'name="app_password"' not in html_ycal_oauth
+
+    html_ycal_manual = env.get_template("web/_yandex_calendar_connections.html").render(
+        **ctx,
+        card=ycal_card,
+        calendar_connections=[],
+        calendar_can_create=True,
+        yandex_calendar_oauth_configured=False,
+        yandex_calendar_discovery={"login": "", "items": []},
+        settings_dialog=True,
+    )
+    assert 'formaction="/web/settings/calendar-connections/yandex/discover"' in html_ycal_manual
+    assert 'action="/web/settings/calendar-connections/yandex/connect"' in html_ycal_manual

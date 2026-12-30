@@ -9,18 +9,35 @@
 {% include 'web/_calendar_connection_rows.html' %}
 {% if calendar_can_create|default(false) %}
     {% if ycal_oauth %}
-    <p class="text-xs ui-muted">Подключите Яндекс Календарь в один клик через Яндекс ID без ручного пароля приложения (по умолчанию — только чтение).</p>
     <form method="post"
           action="/web/settings/calendar-connections/yandex/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
           {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
           autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <input type="hidden" name="access_mode" value="read_only">
+        <p class="text-xs ui-muted">Быстрый вход через Яндекс ID. По умолчанию — только чтение событий.</p>
+        <details class="settings-connector-drawer">
+            <summary class="settings-connector-summary">Запись событий</summary>
+            <div class="space-y-3">
+                <fieldset class="connector-choice-group">
+                    <legend>Режим доступа</legend>
+                    <label class="ui-choice-control">
+                        <input type="radio" name="access_mode" value="read_only" checked>{{ choice_check() }}
+                        <span>Только чтение событий (рекомендуется)</span>
+                    </label>
+                    <label class="ui-choice-control">
+                        <input type="radio" name="access_mode" value="read_write">{{ choice_check() }}
+                        <span>Чтение и запись событий</span>
+                    </label>
+                </fieldset>
+                <label class="ui-choice-control">
+                    <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
+                    <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
+                </label>
+            </div>
+        </details>
         <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">{{ 'Добавить ещё через Яндекс ID' if has_ycal else 'Подключить через Яндекс ID' }}</button>
     </form>
-    <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if ycal_items %} open{% endif %}>
-        <summary class="settings-connector-summary">Подключение по паролю приложения CalDAV</summary>
-    {% endif %}
+    {% else %}
     <form method="post"
           action="/web/settings/calendar-connections/yandex/connect"
           autocomplete="off">
@@ -92,9 +109,9 @@
             <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
             <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
         </label>
-        <button type="submit" class="ui-button {{ 'ui-button-soft' if (ycal_oauth or has_ycal) else 'ui-button-primary' }}">Подключить Яндекс Календарь</button>
+        <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">Подключить Яндекс Календарь</button>
     </form>
-    {% if ycal_oauth %}</details>{% endif %}
+    {% endif %}
 {% else %}
 <p class="text-xs ui-muted" role="status">Подключать календари могут участники с правом создания задач планировщика.</p>
 {% endif %}

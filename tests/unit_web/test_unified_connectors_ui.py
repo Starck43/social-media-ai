@@ -181,3 +181,68 @@ def test_yandex_calendar_discovery_uses_custom_picker_not_native_select():
     assert not doc.select("select")
     assert doc.select_one('[data-popover-select] [data-popover-option="/calendars/alice@yandex.ru/work/"]') is not None
     assert doc.select_one('input[name="calendar_id"][type="hidden"]') is not None
+
+
+def test_oauth_connectors_hide_manual_password_forms_when_oauth_is_available():
+    """When OAuth2 is available for Yandex Calendar, Yandex Mail, or Mail.ru, hide app-password/CalDAV forms."""
+    env = environment()
+    ctx = context("connections")
+
+    # Yandex Calendar with OAuth2 enabled (both add and renew existing connection)
+    ycal_html = env.get_template("web/_source_connect_card.html").render(
+        **dict(
+            ctx,
+            calendar_can_create=True,
+            calendar_can_update=True,
+            calendar_can_delete=True,
+            yandex_calendar_oauth_configured=True,
+            calendar_connections=[
+                {
+                    "id": 72,
+                    "provider": "yandex_calendar",
+                    "label": "Яндекс Календарь",
+                    "state": "reauth",
+                    "selected": True,
+                    "calendar_id": "events-default",
+                    "read_only": True,
+                    "last_synced_at": None,
+                    "last_error": "reauth_required",
+                }
+            ],
+        ),
+        card=dict(platform="yandex_calendar", title="Яндекс Календарь", plan_allowed=True),
+        source_connect="yandex_calendar",
+        settings_dialog=True,
+        service_state="renew",
+    )
+    ycal_doc = BeautifulSoup(ycal_html, "html.parser")
+    assert not ycal_doc.select('input[type="password"], input[name="app_password"]')
+    assert not ycal_doc.select('form[action="/web/settings/calendar-connections/yandex/connect"]')
+    assert ycal_doc.select('form[action="/web/settings/calendar-connections/yandex/oauth/start"]')
+
+    # Yandex Mail & Mail.ru with OAuth2 enabled
+    for pid in ("yandex_mail", "mailru_mail"):
+        provider = next(p for p in WORKSPACE_PROVIDERS if p.id == pid)
+        mail_html = env.get_template("web/_source_connect_card.html").render(
+            **dict(
+                ctx,
+                workspace_connection_write=True,
+                workspace_connection_rows=[],
+                yandex_mail_oauth_configured=(pid == "yandex_mail"),
+                mailru_mail_oauth_configured=(pid == "mailru_mail"),
+            ),
+            card=dict(
+                platform="email",
+                card_key=pid,
+                title=provider.label,
+                plan_allowed=True,
+                provider=provider,
+                provider_forms=(provider,),
+            ),
+            source_connect=pid,
+            settings_dialog=True,
+            service_state="add",
+        )
+        mail_doc = BeautifulSoup(mail_html, "html.parser")
+        assert not mail_doc.select('input[type="password"], form[action="/web/settings/workspace-connections"]')
+        assert mail_doc.select_one(f'form[action="/web/settings/mail-connections/{pid}/oauth/start"]') is not None

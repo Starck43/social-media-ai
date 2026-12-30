@@ -27,7 +27,8 @@
                 <button class="ui-button ui-button-quiet">Проверить вход по IMAP</button>
             </form>
         </div>
-        {% if row.auth_method != 'oauth2' %}
+        {% set _row_oauth_ready = (row.provider_id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (row.provider_id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
+        {% if row.auth_method != 'oauth2' and not _row_oauth_ready %}
         <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if source_connect|default(false) and row.state == "reauth" %} open{% endif %}>
             <summary class="settings-connector-summary">Изменить подключение</summary>
             <form method="post" action="/web/settings/workspace-connections" class="mt-2 space-y-2.5">
@@ -76,7 +77,7 @@
         {% set _mail_oauth_ready = (provider.id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (provider.id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
         {% if _mail_oauth_ready %}
         <div class="space-y-2">
-            <p class="text-xs ui-muted">Быстрый вход без пароля приложения (OAuth 2.0 · IMAP XOAUTH2).</p>
+            <p class="text-xs ui-muted">Быстрый вход без пароля приложения (OAuth 2.0 · только чтение).</p>
             <form method="post"
                   action="/web/settings/mail-connections/{{ provider.id }}/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
                   {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
@@ -84,9 +85,7 @@
                 <button type="submit" class="ui-button {{ 'ui-button-soft' if active_mail_rows else 'ui-button-primary' }}">{{ 'Войти через Яндекс ID' if provider.id == 'yandex_mail' else 'Войти через Mail.ru' }}</button>
             </form>
         </div>
-        <details class="settings-connector-drawer settings-connector-drawer--dashed">
-            <summary class="settings-connector-summary">Подключение по паролю приложения</summary>
-        {% endif %}
+        {% else %}
         {% for method in provider.methods %}
         {% if method.hint and not settings_dialog|default(false) %}<p class="text-xs ui-muted">{{ method.hint }}</p>{% endif %}
         {% if provider.source_url %}<a href="{{ provider.source_url }}" target="_blank" rel="noopener noreferrer" class="connector-field-link">Как получить пароль приложения ↗</a>{% endif %}
@@ -100,11 +99,11 @@
             </label>
             {% endif %}
             {{ provider_fields(method, 'mail-' ~ provider.id) }}
-            <button class="ui-button {{ 'ui-button-soft' if (_mail_oauth_ready or active_mail_rows) else 'ui-button-primary' }}">Сохранить подключение</button>
+            <button class="ui-button {{ 'ui-button-soft' if active_mail_rows else 'ui-button-primary' }}">Сохранить подключение</button>
             {% if not settings_dialog|default(false) %}<p class="text-xs ui-muted">После сохранения проверьте вход.</p>{% endif %}
         </form>
         {% endfor %}
-        {% if _mail_oauth_ready %}</details>{% endif %}
+        {% endif %}
     {% if not scoped and available_providers|length > 1 %}</details>{% endif %}
     {% endfor %}
     </div>

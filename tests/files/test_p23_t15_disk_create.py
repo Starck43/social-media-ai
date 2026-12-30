@@ -187,3 +187,26 @@ def test_confirmation_rejects_drift_and_tampering():
     for digest, supplied in [("b" * 64, confirmation), ("a" * 64, confirmation + "x")]:
         with pytest.raises(PermissionError, match="disk_create_preview_required"):
             disk_create_confirmation(digest, supplied=supplied)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "suffix",
+    [f"key-{TOKEN}", "key-%73ynthetic-test", f"key?part={TOKEN}", "key?part=synthetic%2Dtest"],
+)
+async def test_echoed_oauth_token_never_opens_uploader(suffix):
+    ticket = {**TICKET, "href": f"https://{HOST}/upload-target/{suffix}"}
+    wire = Wire((200, ticket))
+    opened = []
+
+    async def open_api_only(host):
+        opened.append(host)
+        assert host == API
+        return await wire.open(host)
+
+    async def check():
+        pass
+
+    with pytest.raises(MetadataError, match="^disk_create_unavailable$"):
+        await YandexCreateClient(_opener=open_api_only).create(TOKEN, PATH, PAYLOAD, before_put=check)
+    assert opened == [API] and wire.closed

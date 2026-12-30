@@ -72,8 +72,10 @@ class Store:
     async def scalars(self, statement):
         assert statement._for_update_arg is not None
         model = statement.column_descriptions[0]["entity"]
-        values = {WorkspaceConnection: self.rows, WorkspaceConnectionSecret: list(self.secrets.values())}
-        return NS(all=lambda: values[model])
+        if model is WorkspaceConnection:
+            return NS(all=lambda: self.rows)
+        assert model is WorkspaceConnectionSecret
+        return iter(self.secrets.values())
 
     async def get(self, model, key):
         assert model is WorkspaceConnectionSecret
@@ -108,6 +110,7 @@ def disk(monkeypatch):
     monkeypatch.setattr(yandex_oauth, "oauth_state_store", OAuthStateStore())
     monkeypatch.setattr(folder_picker, "_pending", {})
     state = NS(store=store, now=1000, scope=BOTH, uid="42", client="client", failure=None, reads=[], codes=[])
+    state.refreshes = []
     monkeypatch.setattr(grants, "time", lambda: state.now)
 
     async def request_once(protocol, wire, opener, limit, **kwargs):
@@ -117,7 +120,8 @@ def disk(monkeypatch):
             assert line == b"POST /token HTTP/1.1" and auth.startswith(b"Basic ")
             fields = parse_qs(wire.split(b"\r\n\r\n")[1].decode())
             if "refresh_token" in fields:
-                assert fields["refresh_token"] == ["refresh-write"]
+                assert fields["refresh_token"] == ["refresh-rotated" if state.refreshes else "refresh-write"]
+                state.refreshes.extend(fields["refresh_token"])
                 token = "rotated"
             else:
                 state.codes.append(fields)
@@ -228,6 +232,7 @@ async def test_mixed_grants_are_isolated_and_renew_together(disk):
     disk.scope = READ
     with pytest.raises(MetadataError, match="reauthorization_required"):
         await yandex_reader.list_owned_folder(**OWNER, connection_id=4)
+    assert disk.refreshes == ["refresh-write", "refresh-rotated"]
     assert [row.state for row in store.rows] == ["verified", "verified", "reauth", "reauth"]
 
 

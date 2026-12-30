@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 import pytest
 from bs4 import BeautifulSoup
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from starlette.middleware.sessions import SessionMiddleware
@@ -108,3 +108,49 @@ async def test_exact_text_escaping_and_session_bound_form(monkeypatch):
     for status in ("created", "conflict", "content_verified"):
         html = BeautifulSoup(render(**context, status=status, preview=None), "html.parser")
         assert html.select_one("[role=status]") and not html.select("form")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["", "/preview", "/confirm", "/reconcile"])
+@pytest.mark.parametrize("field", ["12", "34"])
+async def test_path_ids_checked_before_disk_command(monkeypatch, action, field):
+    # Even the feature gate must not run before path validation.
+    monkeypatch.setattr(settings, "YANDEX_DISK_CREATE_ENABLED", False)
+    app = FastAPI()
+    app.include_router(router, prefix="/web")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://testserver") as client:
+        for value in ("0", "bad", "2147483648"):
+            url = ROOT.replace(f"/{field}/", f"/{value}/") + action
+            response = await client.request("POST" if action else "GET", url)
+            assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_connection_id_checked_before_service(monkeypatch, confirm):
+    _configure(monkeypatch)
+    app = FastAPI()
+    app.state.csrf_manager = CSRFTokenManager("fixture")
+    scope = dict(type="http", app=app, session={}, headers=[(b"content-type", b"application/x-www-form-urlencoded")])
+    values = {"_csrf": issue_token(Request(scope)), "text": "example", "name": "one.txt"}
+    if confirm:
+        values.update(confirmation="signed", approved="yes")
+
+    async def receive():
+        return {"type": "http.request", "body": urlencode(values).encode()}
+
+    with tenant_scope(1):
+        values["connection_id"] = "2147483647"
+        draft, _ = await _form(Request(scope, receive), 12, 34, confirm=confirm)
+        assert draft.connection_id == 2147483647
+        for value in ("0", "-1", "a", "2147483648", "9999999999"):
+            values["connection_id"] = value
+            with pytest.raises(HTTPException) as error:
+                await _form(Request(scope, receive), 12, 34, confirm=confirm)
+            assert error.value.status_code == 400
+
+
+def test_return_link_targets_visible_run_history_even_for_collapsed_older_run():
+    html = templates.get_template("web/_task_disk_create.html").render(task_id=12, run_id=34, status="created")
+    link = BeautifulSoup(html, "html.parser").find("a", string="Вернуться к задаче")
+    assert link["href"] == "/web/tasks/12?tab=manage#task-management-runs"

@@ -10,13 +10,13 @@
 </span>
 {%- endmacro %}
 
-<div class="settings-avatar-trigger">
+<button type="button" class="settings-avatar-trigger" data-dialog-open="account-avatar-dialog"
+        aria-haspopup="dialog" aria-controls="account-avatar-dialog"
+        aria-label="{{ 'Изменить аватар' if portrait_etag else 'Добавить аватар' }}"
+        title="{{ 'Изменить аватар' if portrait_etag else 'Добавить аватар' }}">
     {{ portrait() }}
-    <button type="button" class="ui-button ui-button-quiet" data-dialog-open="account-avatar-dialog"
-            aria-haspopup="dialog" aria-controls="account-avatar-dialog">
-        {{ icon('edit') }}{{ 'Изменить аватар' if portrait_etag else 'Добавить аватар' }}
-    </button>
-</div>
+    <span class="settings-avatar-mark" aria-hidden="true">{{ icon('edit' if portrait_etag else 'plus') }}</span>
+</button>
 
 <dialog id="account-avatar-dialog" class="shell-dialog settings-dialog settings-avatar-dialog"
         aria-labelledby="account-avatar-title"{% if avatar_error|default(none) %} data-avatar-retry{% endif %}>
@@ -49,6 +49,8 @@
                 <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
                 <button type="submit" class="ui-button ui-button-danger-quiet" data-avatar-reset disabled>Вернуть инициалы</button>
             </form>
+            {% else %}
+            <button type="button" class="ui-button ui-button-quiet" data-dialog-close>Оставить инициалы</button>
             {% endif %}
             <button class="ui-button ui-button-primary disabled:opacity-50 disabled:cursor-not-allowed" type="submit" form="account-avatar-upload" disabled>Сохранить</button>
         </div>

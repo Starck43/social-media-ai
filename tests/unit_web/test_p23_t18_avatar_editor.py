@@ -75,6 +75,26 @@ def account_server():
             worker.join()
 
 
+def avatar_mark_fits(button):
+    # The corner glyph is not a separate control; its entire hit target is
+    # the portrait button, including on narrow screens and with large text.
+    return button.evaluate(
+        """button => {
+            const picture = button.querySelector(".shell-avatar").getBoundingClientRect();
+            const hit = button.getBoundingClientRect();
+            const mark = button.querySelector(".settings-avatar-mark");
+            const glyph = mark.getBoundingClientRect();
+            return hit.width >= 44 && hit.height >= 44 &&
+                hit.width <= picture.width + 1 && hit.height <= picture.height + 1 &&
+                glyph.width === glyph.height && glyph.width < picture.width / 2 &&
+                glyph.left >= picture.left + picture.width / 2 &&
+                glyph.top >= picture.top && glyph.bottom < picture.top + picture.height / 2 &&
+                glyph.right <= picture.right &&
+                getComputedStyle(mark).borderTopLeftRadius === "50%";
+        }"""
+    )
+
+
 @pytest.mark.parametrize(("width", "height", "theme"), [(1440, 900, "dark"), (390, 844, "light"), (844, 390, "dark")])
 def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, height, theme):
     account_url, posts = account_server
@@ -102,6 +122,13 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         dialog = page.get_by_role("dialog", name="Аватар профиля")
         file = page.locator("#account-avatar-file")
         expect(opener).to_be_visible()
+        expect(opener).to_have_attribute("aria-haspopup", "dialog")
+        expect(opener).to_have_text("SE")
+        assert opener.locator(".shell-avatar").count() == 1
+        badge = opener.locator(".settings-avatar-mark")
+        expect(badge.locator("svg path")).to_have_attribute("d", "M12 5v14M5 12h14")
+        assert badge.evaluate("el => getComputedStyle(el).color") == "rgb(248, 250, 252)"
+        assert avatar_mark_fits(opener)
         expect(file).to_be_hidden()
         expect(page.get_by_text("Изображение до 512 КБ")).to_be_hidden()
         opener.press("Enter")
@@ -111,6 +138,8 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         expect(file).to_be_hidden()
         expect(save).to_be_disabled()
         expect(dialog.get_by_role("button", name="Вернуть инициалы")).to_have_count(0)
+        keep_initials = dialog.get_by_role("button", name="Оставить инициалы")
+        expect(keep_initials).to_be_visible()
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         box = dialog.bounding_box()
         assert box["width"] <= min(width - 16, 432) and box["height"] <= height
@@ -120,11 +149,24 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         chooser.value.set_files({"name": "too-large.png", "mimeType": "image/png", "buffer": b"0" * (512 * 1024 + 1)})
         expect(dialog.get_by_role("alert")).to_contain_text("512 КБ")
         expect(save).to_be_disabled()
+        keep_initials.click()
+        expect(opener).to_be_focused()
+        expect(dialog).to_be_hidden()
+        badge.click()
+        expect(dialog.get_by_role("alert")).to_be_hidden()
+        expect(save).to_be_disabled()
+        assert posts == []
         file.set_input_files({"name": "empty.png", "mimeType": "image/png", "buffer": b""})
         expect(dialog.get_by_role("alert")).to_contain_text("пуст")
         file.set_input_files({"name": "new-avatar.png", "mimeType": "image/png", "buffer": PNG})
         expect(dialog.get_by_text("new-avatar.png")).to_be_visible()
         expect(save).to_be_enabled()
+        keep_initials.click()
+        expect(opener).to_be_focused()
+        opener.locator(".shell-avatar").click()
+        expect(save).to_be_disabled()
+        expect(dialog.get_by_text("new-avatar.png")).to_have_count(0)
+        assert posts == []
         page.keyboard.press("Escape")
         expect(opener).to_be_focused()
         opener.click()
@@ -136,19 +178,27 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         save.click()
         edit = page.get_by_role("button", name="Изменить аватар")
         expect(edit).to_be_visible()
+        expect(edit).to_have_text("")
+        expect(edit.locator(".shell-avatar-img")).to_be_visible()
+        pencil = edit.locator(".settings-avatar-mark")
+        expect(pencil.locator("svg path")).to_have_attribute(
+            "d", "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3ZM13.5 6.5l3 3"
+        )
+        assert avatar_mark_fits(edit)
         assert len(posts) == 1 and posts[0][0] == AVATAR
         assert b'name="avatar"; filename="new-avatar.png"' in posts[0][1]
         assert b'name="_csrf"' in posts[0][1] and b"fixture-bound-account-csrf" in posts[0][1]
         assert PNG in posts[0][1]
-        edit.click()
+        edit.locator(".shell-avatar-img").click()
         reset = dialog.get_by_role("button", name="Вернуть инициалы")
         expect(reset).to_be_visible()
+        expect(keep_initials).to_have_count(0)
         file.set_input_files({"name": "replacement.png", "mimeType": "image/png", "buffer": PNG})
         expect(dialog.get_by_text("replacement.png", exact=True)).to_be_visible()
         dialog.get_by_role("button", name="Закрыть").click()
         expect(edit).to_be_focused()
         assert len(posts) == 1
-        edit.click()
+        pencil.click()
         expect(save).to_be_disabled()
         file.set_input_files({"name": "invalid.png", "mimeType": "image/png", "buffer": b"not an image"})
         save.click()

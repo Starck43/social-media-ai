@@ -158,17 +158,39 @@
   width: min(29rem, calc(100vw - 2rem));
   overflow: hidden;
 }
-/* One action for the portrait and its label, without a second tab stop. */
-.settings-avatar-trigger, .settings-avatar-choice { display: flex; align-items: center; gap: .625rem; }
-.settings-avatar-trigger { position: relative; width: fit-content; max-width: 100%; }
-.settings-avatar-trigger button::after { content: ""; position: absolute; inset: 0; }
+/* The full portrait is the only editor trigger; the corner mark is decorative. */
+.settings-avatar-choice { display: flex; align-items: center; gap: .625rem; }
+.settings-avatar-trigger {
+  position: relative;
+  display: inline-flex;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  cursor: pointer;
+}
+.settings-avatar-mark {
+  position: absolute;
+  inset-block-start: .125rem;
+  inset-inline-end: .125rem;
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--ui-radius-circle);
+  background: var(--color-cyan-700);
+  color: var(--color-slate-50);
+  box-shadow: 0 0 0 1px var(--color-surface);
+}
+.settings-avatar-mark .ui-icon { width: .875rem; height: .875rem; }
+.settings-avatar-trigger:hover .settings-avatar-mark { background: var(--color-slate-700); }
 .settings-page .settings-avatar-dialog { box-sizing: border-box; width: min(25rem, calc(100vw - 2rem)); }
 .settings-avatar-file { display: grid; justify-items: start; gap: .375rem; min-width: 0; }
 .settings-avatar-file [role="status"] { margin: 0; overflow-wrap: anywhere; }
 .settings-avatar-dialog [hidden] { display: none; }
 .settings-avatar-dialog [role="alert"]:not([hidden]) { margin: .75rem 0 0; }
-.settings-avatar-dialog .settings-dialog-actions { justify-content: flex-end; }
-.settings-avatar-dialog .settings-dialog-actions form { margin-inline-end: auto; }
+.settings-avatar-dialog .settings-dialog-actions { justify-content: space-between; }
 
 .settings-page .settings-plans { width: min(48rem, calc(100vw - 2rem)); }
 .settings-dialog[open] { display: flex; flex-direction: column; }

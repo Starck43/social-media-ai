@@ -152,9 +152,11 @@ def _cloud_policy(connection, *, provider: str | None = "yandex_disk"):
 
 
 @asynccontextmanager
-async def _owned(tenant_id, actor_id, connection_id, *, provider: str | None = "yandex_disk"):
+async def _owned(tenant_id, actor_id, connection_id, *, provider: str | None = "yandex_disk", grant_group=None):
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, require_source_view=True)
+        if grant_group is not None:
+            await grant_group.lock(session, tenant_id, actor_id, connection_id)
         connection = await _connection(session, tenant_id, actor_id, connection_id)
         policy, root = _cloud_policy(connection, provider=provider)
         secret_present = await session.scalar(

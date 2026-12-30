@@ -334,3 +334,55 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     70% { transform: scale(1.1); }
     to { transform: scale(1); opacity: 1; }
 }
+
+/* Settings keeps the service status and actions visible together. */
+.source-connect-dialog--settings .source-connect-success {
+    grid-template-columns: auto 1fr;
+    justify-items: start;
+    align-items: center;
+    gap: .3rem .6rem;
+    padding: .35rem 0;
+    text-align: start;
+}
+.source-connect-dialog--settings .source-connect-success svg {
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: .25rem;
+}
+.source-connect-dialog--settings .source-connect-success p { grid-column: 2; }
+.disk-summary strong, .disk-path, .disk-actions {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+}
+.disk-summary strong { font-size: 1rem; }
+.disk-summary strong svg { color: var(--color-success); }
+.disk-summary p { margin-top: .35rem; }
+.disk-folder {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: .25rem .5rem;
+    padding-block: .35rem;
+    font-size: .85rem;
+}
+.disk-path { min-width: 0; }
+.disk-path svg { color: var(--ui-accent); flex: none; }
+.disk-path bdi { overflow-wrap: anywhere; }
+.disk-folder .work-picker { width: auto; min-width: 0; }
+.disk-folder [data-popover-trigger] {
+    width: auto;
+    min-height: 2rem;
+    padding: .25rem .45rem;
+    font-size: .8rem;
+    gap: .45rem;
+}
+.disk-folder .shell-popover-panel { min-width: 11rem; }
+.disk-actions { gap: .1rem; }
+.disk-actions .ui-button-icon { width: 2rem; height: 2rem; min-height: 2rem; padding: .35rem; }
+@media (max-width: 540px) {
+    .disk-folder { grid-template-columns: 1fr auto; }
+    .disk-path { grid-column: 1 / -1; }
+    .disk-folder .work-picker { display: inline-flex; }
+    .disk-folder .shell-popover-panel { left: 0; right: auto; }
+}

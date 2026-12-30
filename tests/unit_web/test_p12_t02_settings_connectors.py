@@ -380,6 +380,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
 
     workspace_mod.ConnectionDenied = Denied
     workspace_mod.workspace_connections = FakeConnections()
+    workspace_mod.yandex_service_revision = lambda ids: tuple(ids)
     monkeypatch.setitem(sys.modules, "app.models.managers.workspace_connection_manager", workspace_mod)
 
     ns = {
@@ -450,6 +451,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     req.headers.update({"X-Connector-Surface": "settings", "X-App-Workspace": "7", "X-App-User": "101"})
     disk = await ns["settings_page"](req)
     assert disk.context["settings_dialog"]
+    assert disk.context["yandex_service_revision"] == (900,)
     assert disk.context["workspace_connection_rows"][0]["working_folder"] == "disk:/Selected folder"
     assert disk.headers["Cache-Control"] == "private, no-store"
 

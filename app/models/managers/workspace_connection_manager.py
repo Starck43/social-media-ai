@@ -9,6 +9,7 @@ changed credentials. Never resolve these secrets through the personal vault.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
@@ -123,6 +124,19 @@ def _projection(row, *, include_yandex_folder=False):
         root = policy.get("root") if isinstance(policy, dict) else None
         if isinstance(root, str) and root not in {"", "/", "disk:/"}:
             projection["working_folder"] = root
+            if row.state == "verified" and policy.get("version") == 1:
+                from app.services.file_workspace.folder_permissions import policy_view
+
+                try:
+                    view = policy_view(row)
+                except ConnectionDenied:
+                    pass
+                else:
+                    if not view["list_allowed"]:
+                        projection["root_access"] = "none"
+                    else:
+                        projection["root_access"] = "read" if view["read_allowed"] else "list"
+                        projection["policy_revision"] = view["revision"]
     return projection
 
 
@@ -154,6 +168,11 @@ async def _connection(session, tenant_id, actor_id, connection_id):
     if row is None:
         raise ConnectionDenied()
     return row
+
+
+def yandex_service_revision(ids):
+    """Bind a disconnect confirmation to exactly the shown active mounts."""
+    return hashlib.sha256(",".join(str(i) for i in sorted(ids)).encode("ascii")).hexdigest()
 
 
 class WorkspaceConnectionManager:
@@ -226,22 +245,48 @@ class WorkspaceConnectionManager:
                 raise ConnectionDenied()
             if allowed_provider_ids is not None and row.provider_id not in allowed_provider_ids:
                 raise ConnectionDenied()
-            # Remove only this tenant's connection-bound quota in the same
-            # transaction and lock order used by the rate budget manager.
-            from app.integrations.ratelimit.catalog import POLICIES
-            from app.models.integrations.rate_budget import ProviderRateBudget
+            await self._disable_locked(session, row, tenant_id)
 
-            if row.provider_id in POLICIES:
-                await session.execute(
-                    delete(ProviderRateBudget).where(
-                        ProviderRateBudget.tenant_id == tenant_id, ProviderRateBudget.connection_id == row.id
+    async def disable_yandex_service(self, *, tenant_id, actor_id, revision):
+        """Disconnect just this member's active Disk folders in the current workspace."""
+        async with async_session_maker() as session, session.begin():
+            await _authorize(session, tenant_id, actor_id, write=True)
+            rows = (
+                await session.scalars(
+                    select(WorkspaceConnection)
+                    .where(
+                        WorkspaceConnection.tenant_id == tenant_id,
+                        WorkspaceConnection.owner_user_id == actor_id,
+                        WorkspaceConnection.provider_id == "yandex_disk",
+                        WorkspaceConnection.is_active.is_(True),
                     )
+                    .order_by(WorkspaceConnection.id)
+                    .with_for_update()
                 )
-            row.is_active, row.state, row.checked_at, row.check_code = False, "disabled", None, None
-            # Remove the local secret on disable; reactivation needs a new password.
-            secret_row = await session.get(WorkspaceConnectionSecret, row.id)
-            if secret_row is not None:
-                secret_row.secret_encrypted = ""
+            ).all()
+            if not rows or revision != yandex_service_revision(row.id for row in rows):
+                raise ConnectionDenied()
+            for row in rows:
+                await self._disable_locked(session, row, tenant_id)
+
+    @staticmethod
+    async def _disable_locked(session, row, tenant_id):
+        # Remove only this tenant's connection-bound quota in the same
+        # transaction and lock order used by the rate budget manager.
+        from app.integrations.ratelimit.catalog import POLICIES
+        from app.models.integrations.rate_budget import ProviderRateBudget
+
+        if row.provider_id in POLICIES:
+            await session.execute(
+                delete(ProviderRateBudget).where(
+                    ProviderRateBudget.tenant_id == tenant_id, ProviderRateBudget.connection_id == row.id
+                )
+            )
+        row.is_active, row.state, row.checked_at, row.check_code = False, "disabled", None, None
+        # Remove the local secret on disable; reactivation needs a new password.
+        secret_row = await session.get(WorkspaceConnectionSecret, row.id)
+        if secret_row is not None:
+            secret_row.secret_encrypted = ""
 
     async def verify(self, *, tenant_id, actor_id, connection_id, allowed_provider_ids=None):
         async with async_session_maker() as session, session.begin():

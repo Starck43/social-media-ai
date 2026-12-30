@@ -223,6 +223,12 @@ a refresh action starts renewal when supported. Distinguish unverified credentia
 from confirmed connections. Use the shared confirmation in `_source_connect_step.html`
 and keep optional account management collapsed. Respect reduced motion.
 
+In Settings, show service disconnect with a scope-specific confirmation outside
+optional management. Keep Disk roots in compact rows with a shared work picker
+and labelled icon actions. Use `web/_cloud_folders.html` for private folder
+selection and browsing. These pages reuse the shared style tokens and a
+nonce-bound script without loading shell polling or storing folder choices.
+
 In Sources, show access beside the name and a count only for linked tasks. Describe
 collection and check recency separately. Keep one search sandbox entry. Identify the
 network inside and offer a selector when multiple providers support search. Nested

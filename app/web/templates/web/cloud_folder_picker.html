@@ -1,133 +1,115 @@
-{% from 'web/_icons.html' import icon %}
+{% extends 'web/_cloud_folders.html' %}
+{% from "web/_icons.html" import icon %}
+{% from 'web/_macros.html' import choice_check %}
+{% set batch = provider|default('yandex_disk') == 'yandex_disk' %}
+{% set selected = choices|default([]) %}
+{% set invalid = lookup_error|default('') %}
 {% macro control(label, path, action='list', offset=0, kind='', glyph='', name=none) %}
-<form method="post" action="/web/settings/cloud-folders/pick{% if from_sources|default(false) %}?from_sources=1{% if kind == 'lookup' %}&amp;lookup=1{% endif %}{% elif kind == 'lookup' %}?lookup=1{% endif %}">
+<form method="post" autocomplete="off" {% if kind == 'lookup' %}class="ui-inline-form-row"{% endif %}
+      {% if action == 'confirm' %}data-single{% if selected %} hidden{% endif %}{% endif %}
+      action="/web/settings/cloud-folders/pick{% if from_sources|default(false) %}?from_sources=1{% if kind == 'lookup' %}&amp;lookup=1{% endif %}{% elif kind == 'lookup' %}?lookup=1{% endif %}">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="handle" value="{{ handle }}">
     {% if kind == 'lookup' %}
-    <input type="text" name="folder" aria-label="Путь к папке" placeholder="/Документы" required
-           pattern="/.+" value="{{ lookup_path|default('') }}" maxlength="1024" autocomplete="off" spellcheck="false">
+    <input class="ui-control" type="text" name="folder" aria-label="Путь к папке" placeholder="/Документы" required
+           pattern="/.+" value="{{ lookup_path|default('') }}" maxlength="1024" spellcheck="false">
     {% else %}
     <input type="hidden" name="folder" value="{{ path }}">
     {% endif %}
     <input type="hidden" name="offset" value="{{ offset }}">
-    <button type="submit" class="{{ kind }}" name="action" value="{{ action }}"{% if name %} aria-label="Выбрать папку {{ name }}"{% endif %}>
+    {% if action == 'save' %}<input type="hidden" name="choices" value='{{ selected|tojson }}'>{% endif %}
+    <button type="submit" class="ui-button {{ kind or 'ui-button-quiet' }}" name="action" value="{{ action }}"
+            {% if name %}aria-label="Выбрать папку {{ name }}"{% endif %}>
         {% if glyph %}{{ icon(glyph) }}{% endif %}<bdi>{{ label }}</bdi>
-        {% if kind == 'open' %}{{ icon('chevron-down', 'next') }}{% endif %}
+        {% if kind == 'cloud-open' %}{{ icon('chevron-down', 'cloud-next') }}{% endif %}
     </button>
 </form>
 {% endmacro %}
-<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Выбор папки · AI Assistant</title>
-{# The private response permits inline styles only, including on the OAuth callback. #}
-<style>
-:root {
-    color-scheme: light dark;
-    --bg: #f8fafc; --surface: #fff; --text: #0f172a; --muted: #475569; --border: #e2e8f0;
-    --accent: #0e7490; --soft: #ecfeff; --ink: #fff;
-    font: 16px/1.5 system-ui, sans-serif;
-}
-@media (prefers-color-scheme: dark) {
-    :root {
-        --bg: #020617; --surface: #0f172a; --text: #f1f5f9; --muted: #a5b4c8; --border: #29384e;
-        --accent: #67e8f9; --soft: #103342; --ink: #083344;
-    }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); }
-main { max-width: 46rem; margin: auto; padding: clamp(1rem, 6vh, 4rem) 1rem; }
-header, nav, .row, button, .location, footer, .context { display: flex; align-items: center; gap: .65rem; }
-header, .row, footer { justify-content: space-between; }
-.context { font-size: .875rem; font-weight: 600; color: var(--accent); }
-.ui-icon { width: 1.2rem; height: 1.2rem; flex: none; }
-h1 { font-size: clamp(1.5rem, 4vw, 2rem); letter-spacing: -.035em; margin: .9rem 0 .25rem; }
-p { color: var(--muted); font-size: .9375rem; margin: 0; }
-section { background: var(--surface); border: 1px solid var(--border); border-radius: 1rem;
-    box-shadow: 0 8px 28px #0f172a09; margin: 1.4rem 0 .9rem; }
-nav, footer { flex-wrap: wrap; }
-nav { padding: .4rem .75rem 0; gap: .25rem; }
-.location { flex-wrap: wrap; padding: 1rem 1.25rem; }
-.location div { flex: 1 1 12rem; min-width: 0; }
-small { color: var(--muted); display: block; margin-bottom: .15rem; }
-strong, bdi { overflow-wrap: anywhere; }
-.row { padding: .4rem 1.15rem; border-top: 1px solid var(--border); }
-.row:first-child { border: 0; }
-.row form:first-child { flex: 1; min-width: 0; }
-button { background: transparent; border: 1px solid transparent; border-radius: .55rem;
-    padding: .55rem .8rem; color: var(--muted); font: 550 .875rem/1.4 system-ui, sans-serif;
-    cursor: pointer; min-height: 44px; justify-content: center; }
-button:hover { background: var(--bg); color: var(--text); }
-details { padding: 0 1.25rem 1rem; color: var(--muted); font-size: .875rem; }
-summary { cursor: pointer; color: var(--accent); }
-details form { display: flex; align-items: center; gap: .5rem; margin-top: .65rem; }
-details input { flex: 1; min-width: 0; padding: .5rem; min-height: 44px; border: 1px solid var(--border); border-radius: .5rem; background: var(--bg); color: var(--text); font: inherit; }
-.lookup { background: var(--soft); color: var(--accent); }
-input:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.open { width: 100%; color: var(--text); justify-content: flex-start; text-align: left; padding: .4rem 0; font-size: .95rem; }
-.open .ui-icon:first-child { color: var(--accent); background: var(--soft); padding: .45rem; width: 2.25rem; height: 2.25rem; border-radius: .6rem; }
-.next { margin-left: auto; color: var(--muted); transform: rotate(-90deg); width: 1rem; }
-.choose { background: var(--soft); color: var(--accent); }
-.primary { background: var(--accent); color: var(--ink); }
-.primary:hover, .choose:hover { background: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 2px var(--text); }
-.empty { padding: 1.75rem 1rem; text-align: center; border-top: 1px solid var(--border); }
-@media (max-width: 34rem) {
-    .row, .location { padding-inline: .75rem; }
-    .location form, .primary { width: 100%; }
-    .row, nav { gap: .25rem; }
-    nav button { padding-inline: .35rem; }
-}
-</style>
-</head>
-<body><main>
-<header>
-    <div class="context">{{ icon('cloud') }} Подключение облака</div>
-    {{ control('Отменить', folder, 'cancel', glyph='close') }}
-</header>
-<h1>Выберите папку</h1>
-<p>Нажмите на название, чтобы посмотреть вложенные папки. Кнопка «Выбрать» сразу подключит папку.</p>
-<section aria-label="Папки">
-    {% if lookup_error|default('') %}
+{% macro mark(path) %}
+    {% if batch %}
+    {% set path = path[5:] if path.startswith('disk:/') else path %}
+    <label class="ui-choice-control cloud-mark" hidden>
+        <input type="checkbox" data-folder="{{ path }}" aria-label="Отметить папку {{ path }}" autocomplete="off">
+        {{ choice_check() }}
+    </label>
+    {% endif %}
+{% endmacro %}
+
+{% block exit %}{{ control('Отменить', folder, 'cancel', glyph='close') }}{% endblock %}
+{% block heading %}{{ 'Выберите папки' if batch else 'Выберите папку' }}{% endblock %}
+{% block hint %}
+<p>Нажмите на название, чтобы открыть папку. {% if batch %}Отметьте до 10 папок и укажите права для каждой. Нельзя одновременно выбрать папку и её подпапку.
+    <span data-single{% if selected %} hidden{% endif %}>«Выбрать» сразу подключит одну папку для чтения.</span>
+    {% else %}«Выбрать» сразу подключит папку.{% endif %}</p>
+{% endblock %}
+
+{% block permissions %}
+{% if batch %}
+<section class="ui-card cloud-card" data-selection hidden aria-labelledby="selection-title">
+    <h2 id="selection-title" tabindex="-1">Доступ к выбранным папкам</h2>
+    <p>По умолчанию видны только названия. Чтение разрешает доступ к содержимому файлов. Запись отключена.</p>
+    <div data-folders></div>
+    <template id="selected-folder">
+        <div class="cloud-line cloud-selected">
+            <bdi></bdi>
+            {{ permission('selected') }}
+            <button class="ui-button ui-button-quiet ui-button-icon" type="button" data-remove>{{ icon('close') }}</button>
+        </div>
+    </template>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block folders %}
+    {% if invalid %}
     <nav aria-label="Навигация по папкам">{{ control('Все папки', '/', glyph='folder') }}</nav>
-    <div class="location"><p role="alert">{{ lookup_error }}</p></div>
+    <p role="alert">{{ invalid }}</p>
     {% else %}
     {% if parent is not none %}
-    <nav aria-label="Навигация по папкам">
+    <nav class="ui-toolbar" aria-label="Навигация по папкам">
         {{ control('На уровень выше', parent, glyph='arrow-left') }}
         {% if parent != '/' %}{{ control('Все папки', '/', glyph='folder') }}{% endif %}
     </nav>
     {% endif %}
-    <div class="location">
+    <div class="cloud-line cloud-location">
+        {% if can_confirm %}{{ mark(folder) }}{% endif %}
         <div><small>Текущая папка</small><strong><bdi>{{ folder if folder != '/' else 'Корень диска' }}</bdi></strong></div>
-        {% if can_confirm %}{{ control('Использовать эту папку', folder, 'confirm', kind='primary', glyph='check') }}{% endif %}
+        {% if can_confirm %}{{ control('Использовать эту папку', folder, 'confirm', kind='ui-button-soft', glyph='check') }}{% endif %}
     </div>
     {% endif %}
     {% if not can_confirm and folder == '/' %}
-    <details{% if lookup_error|default('') %} open{% endif %}>
+    <details{% if invalid %} open{% endif %}>
         <summary>Открыть по пути</summary>
         {{ control('Открыть', '', kind='lookup') }}
         <small>Укажите путь от корня Диска. Папка должна уже существовать в облаке.</small>
     </details>
     {% endif %}
-    {% if not lookup_error|default('') %}
+    {% if not invalid %}
     {% for item in items %}
-    <div class="row">
-        {{ control(item.name, item.path, kind='open', glyph='folder') }}
-        {{ control('Выбрать', item.path, 'confirm', kind='choose', name=item.name) }}
+    <div class="row cloud-line cloud-item">
+        {{ mark(item.path) }}
+        {{ control(item.name, item.path, kind='cloud-open', glyph='folder') }}
+        {{ control('Выбрать', item.path, 'confirm', kind='ui-button-soft', name=item.name) }}
     </div>
     {% else %}
-    <p class="empty">{{ 'На этой странице нет папок' if offset or next_offset is not none else 'Вложенных папок нет' }}</p>
+    <p class="cloud-empty">{{ 'На этой странице нет папок' if offset or next_offset is not none else 'Вложенных папок нет' }}</p>
     {% endfor %}
     {% endif %}
-</section>
-{% if not can_confirm %}<p>Весь Яндекс Диск подключить нельзя. Выберите одну папку.</p>{% endif %}
-{% if not lookup_error|default('') %}
-<footer>
+{% endblock %}
+{% block paging %}
+{% if not invalid %}
     {% if offset %}{{ control('Предыдущая страница', folder, offset=[0, offset - 100]|max) }}{% endif %}
     {% if next_offset is not none %}{{ control('Следующая страница', folder, offset=next_offset) }}{% endif %}
+{% endif %}
+{% endblock %}
+{% block footer %}
+{% if not can_confirm %}<p>Весь Яндекс Диск подключить нельзя.</p>{% endif %}
+{% if batch %}
+<footer class="cloud-line cloud-save" hidden>
+    <button type="button" class="ui-button ui-button-quiet" data-review>
+        {{ icon('sliders') }} Права <span class="ui-count" aria-live="polite" data-count></span>
+    </button>
+    {{ control('Подключить', folder, 'save', kind='ui-button-primary') }}
 </footer>
 {% endif %}
-</main></body>
-</html>
+{% endblock %}

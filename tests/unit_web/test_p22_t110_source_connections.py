@@ -35,6 +35,7 @@ def card(platform, state):
             provider_forms=WORKSPACE_PROVIDERS if platform == "email" else (),
         ),
         workspace_connection_write=True,
+        yandex_oauth_configured=True,
         rows=[],
         flashes=[],
     )

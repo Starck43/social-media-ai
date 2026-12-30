@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from time import time
 
+from sqlalchemy import select
+
 from app.core.config import settings
+from app.integrations.catalog import CATALOG_VERSION
 from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.integrations.file_workspace.yandex_http import refresh_yandex_token
+from app.models import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.workspace_connection_manager import ConnectionDenied
 from app.utils.crypto import encrypt_secret
 
@@ -84,6 +89,49 @@ def access_token(secret: str) -> str:
     return data["access"]
 
 
+@dataclass(slots=True, repr=False)
+class _GrantGroup:
+    """A single picker batch. Always acquire all connection locks before the target."""
+
+    prefix: str
+    members: tuple = ()
+
+    async def lock(self, session, tenant_id, actor_id, connection_id):
+        rows = (
+            await session.scalars(
+                select(WorkspaceConnection)
+                .where(
+                    WorkspaceConnection.tenant_id == tenant_id,
+                    WorkspaceConnection.owner_user_id == actor_id,
+                    WorkspaceConnection.provider_id == "yandex_disk",
+                    WorkspaceConnection.platform == "yandex_disk",
+                    WorkspaceConnection.auth_method == "oauth_token",
+                    WorkspaceConnection.schema_version == CATALOG_VERSION,
+                    WorkspaceConnection.account_key.in_([f"{self.prefix}:{i}" for i in range(10)]),
+                    WorkspaceConnection.is_active.is_(True),
+                    WorkspaceConnection.state == "verified",
+                )
+                .order_by(WorkspaceConnection.id)
+                .with_for_update()
+            )
+        ).all()
+        ids = [row.id for row in rows]
+        if connection_id not in ids:
+            raise ConnectionDenied()
+        # A separate statement sees the generation committed by a competing
+        # renewal while this transaction was waiting for the connection locks.
+        secrets = await session.scalars(
+            select(WorkspaceConnectionSecret)
+            .where(WorkspaceConnectionSecret.connection_id.in_(ids))
+            .order_by(WorkspaceConnectionSecret.connection_id)
+            .with_for_update()
+        )
+        by_id = {secret.connection_id: secret for secret in secrets}
+        if connection_id not in by_id:
+            raise ConnectionDenied()
+        self.members = tuple((row, by_id[row.id]) for row in rows if row.id in by_id)
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class LockedGrant:
     """Valid only inside the caller's transaction, after every read guard passed."""
@@ -98,9 +146,15 @@ class LockedGrant:
         if self.binding != binding or self.secret.secret_encrypted != ciphertext:
             raise ConnectionDenied()
 
-    def revoke(self):
-        self.connection.state = "reauth"
-        self.secret.secret_encrypted = ""
+    def replace(self, group, ciphertext):
+        members = group.members if group else ((self.connection, self.secret),)
+        previous = self.secret.secret_encrypted
+        for row, secret in members:
+            # Never restore a disconnected row or overwrite a replacement grant.
+            if secret.secret_encrypted == previous:
+                secret.secret_encrypted = ciphertext
+                if not ciphertext:
+                    row.state = "reauth"
 
 
 @asynccontextmanager
@@ -112,35 +166,47 @@ async def authorized_read(locked, *, renew=True):
     so a later listing failure cannot roll back a successful token rotation.
     """
     pending = None
-    async with locked() as current:
-        if not current.plaintext.startswith(_PREFIX) or current.connection.provider_id != "yandex_disk":
-            # Includes legacy tokens and the separate Mail.ru credential format.
-            yield current.plaintext, current.read_context
-            return
-        data = _decode(current.plaintext)
-        now = time()
-        if "pending" in data:
-            if 0 <= now - data["pending"] < _PENDING_SECONDS:
-                raise MetadataError("provider_unavailable")
-            current.revoke()
-        elif data["client_id"] != settings.YANDEX_DISK_CLIENT_ID:
-            raise MetadataError("reauthorization_required")
-        elif renew and data["refresh"] and now >= data["renew"]:
-            client_secret = settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value()
-            if not client_secret:
-                raise MetadataError("provider_unavailable")
-            binding = current.binding
-            pending = encrypt_secret(_PREFIX + json.dumps({"pending": now}))
-            current.secret.secret_encrypted = pending
-        elif now >= data["expires"]:
-            if data["refresh"]:
-                # A post-download check must not rotate the pinned credential.
-                # Reject this result but leave the next fresh read able to renew.
+    group = None
+    while True:
+        async with locked(group) as current:
+            if group is not None and current.binding != binding:
+                raise ConnectionDenied()
+            if not current.plaintext.startswith(_PREFIX) or current.connection.provider_id != "yandex_disk":
+                # Includes legacy tokens and the separate Mail.ru credential format.
+                yield current.plaintext, current.read_context
+                return
+            data = _decode(current.plaintext)
+            now = time()
+            # Ordinary reads only lock the requested mount. Release that lock
+            # before taking the whole batch in id order, then recheck every guard.
+            if group is None and ("pending" in data or now >= data["renew"]):
+                if re.fullmatch(r"file-conn:[0-9a-f]{32}:[0-9]", current.connection.account_key):
+                    binding = current.binding
+                    group = _GrantGroup(current.connection.account_key.rsplit(":", 1)[0])
+                    continue
+            if "pending" in data:
+                if 0 <= now - data["pending"] < _PENDING_SECONDS:
+                    raise MetadataError("provider_unavailable")
+                current.replace(group, "")
+            elif data["client_id"] != settings.YANDEX_DISK_CLIENT_ID:
                 raise MetadataError("reauthorization_required")
-            current.revoke()
-        else:
-            yield data["access"], current.read_context
-            return
+            elif renew and data["refresh"] and now >= data["renew"]:
+                client_secret = settings.YANDEX_DISK_CLIENT_SECRET.get_secret_value()
+                if not client_secret:
+                    raise MetadataError("provider_unavailable")
+                binding = current.binding
+                pending = encrypt_secret(_PREFIX + json.dumps({"pending": now}))
+                current.replace(group, pending)
+            elif now >= data["expires"]:
+                if data["refresh"]:
+                    # A post-download check must not rotate the pinned credential.
+                    # Reject this result but leave the next fresh read able to renew.
+                    raise MetadataError("reauthorization_required")
+                current.replace(group, "")
+            else:
+                yield data["access"], current.read_context
+                return
+        break
 
     if pending is None:
         raise MetadataError("reauthorization_required")
@@ -157,12 +223,9 @@ async def authorized_read(locked, *, renew=True):
         if str(error) == "provider_unavailable":
             failure = "provider_unavailable"
 
-    async with locked() as current:
+    async with locked(group) as current:
         current.check(binding, pending)
-        if rotated is None:
-            current.revoke()
-        else:
-            current.secret.secret_encrypted = rotated
+        current.replace(group, rotated or "")
     if rotated is None:
         raise MetadataError(failure)
 

@@ -9,7 +9,7 @@ from app.core.database import async_session_maker
 from app.integrations.file_workspace.policy import FileOperation, _components
 from app.models import ActionAuditEvent
 from app.models.managers.file_catalog_manager import _cloud_policy, _policy_key
-from app.models.managers.workspace_connection_manager import _authorize, _connection
+from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
 
 
 class FolderPolicyInputError(ValueError):
@@ -76,7 +76,32 @@ async def set_folder_permissions(*, tenant_id, actor_id, connection_id, path, ac
         )
 
 
-async def _set_locked_permissions(session, connection, *, actor_id, path, access, expected_revision):
+async def set_root_access(*, tenant_id, actor_id, connection_id, access, expected_revision):
+    """Change only the verified mount's read permission. Never lift a listing denial."""
+    if access not in ("list", "read"):
+        raise FolderPolicyInputError("invalid_access")
+    async with async_session_maker() as session, session.begin():
+        await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+        connection = await _connection(session, tenant_id, actor_id, connection_id)
+        view = policy_view(connection)
+        if connection.state != "verified" or not view["list_allowed"]:
+            raise ConnectionDenied()
+        if view["revision"] != expected_revision:
+            raise FolderPolicyConflict("policy_changed")
+        if view["read_allowed"] == (access == "read"):
+            return view
+        return await _set_locked_permissions(
+            session,
+            connection,
+            actor_id=actor_id,
+            path=view["root"],
+            access="read_only",
+            expected_revision=expected_revision,
+            names_only=access == "list",
+        )
+
+
+async def _set_locked_permissions(session, connection, *, actor_id, path, access, expected_revision, names_only=False):
     """Internal mutation for an already authorized and exclusively locked connection."""
     if access not in {"none", "read_only"}:
         raise FolderPolicyInputError("invalid_access")
@@ -88,6 +113,8 @@ async def _set_locked_permissions(session, connection, *, actor_id, path, access
     rules = [rule for rule in view["rules"] if rule["path"] != view["path"]]
     if access == "none":
         rules.append({"path": view["path"], "deny": ["list", "read"]})
+    elif names_only:
+        rules.append({"path": view["path"], "deny": ["read"]})
     if len(rules) > 100:
         raise FolderPolicyInputError("too_many_restrictions")
     config = {"file_policy": {"version": 1, "root": view["root"], "restrictions": rules}}

@@ -616,6 +616,18 @@ async def settings_page(request: Request):
                 from app.admin.csrf import issue_token
 
                 card["gmail_oauth_csrf"] = issue_token(request)
+            if settings_dialog and platform == "vk":
+                from app.admin.csrf import issue_token
+
+                card["vk_disconnect_csrf"] = issue_token(request)
+            if settings_dialog and platform == "yandex_disk" and can_configure:
+                from app.models.managers.workspace_connection_manager import yandex_service_revision
+
+                context["yandex_service_revision"] = yandex_service_revision(
+                    row["id"]
+                    for row in workspace_rows
+                    if row.get("is_active") and row.get("provider_id") == "yandex_disk"
+                )
             if card["plan_allowed"] and platform == "telegram":
                 from .telegram_login import telegram_login_begin
 
@@ -1072,7 +1084,7 @@ async def credential_disable(
         return RedirectResponse(BACK, status_code=302)
 
     await user_credentials.update_by_id(row.id, is_active=False)
-    add_flash(request, "success", f"Ключ «{row.label or row.kind}» отключён")
+    add_flash(request, "success", "Личный ключ отключён")
     return RedirectResponse(f"{BACK}?tab=connections", status_code=302)
 
 
@@ -1840,13 +1852,21 @@ def _verify_yandex_browse_csrf(request: Request, token: str) -> bool:
     return bool(session_id and request.app.state.csrf_manager.verify_token(token, session_id=session_id))
 
 
-def _private_file_response(response: HTMLResponse) -> HTMLResponse:
+def _cloud_page(request, template, **context):
+    import secrets
+
+    nonce = secrets.token_urlsafe(24)
+    return _private_file_response(render(request, template, cloud_nonce=nonce, **context), cloud_nonce=nonce)
+
+
+def _private_file_response(response: HTMLResponse, *, cloud_nonce=None) -> HTMLResponse:
     """Do not cache listings or load third-party scripts alongside file names."""
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        + (f"; script-src 'nonce-{cloud_nonce}'" if cloud_nonce else "")
     )
     return response
 
@@ -1901,6 +1921,19 @@ async def _cloud_connection_browse(request: Request, connection_id: int, provide
         return _private_file_response(HTMLResponse("Некорректная форма", status_code=400))
     if not _verify_yandex_browse_csrf(request, form["_csrf"]):
         return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
+    access_view = {}
+
+    async def read_access(session, connection):
+        from app.services.file_workspace.folder_permissions import policy_view
+        from app.web.deps import perms_can
+
+        if connection.state == "verified" and perms_can(request, "source", "create"):
+            view = policy_view(connection)
+            if view["list_allowed"]:
+                access_view.update(
+                    policy_revision=view["revision"], root_access="read" if view["read_allowed"] else "list"
+                )
+
     try:
         page = await list_owned_folder(
             tenant_id=request.state.tenant_id,
@@ -1909,6 +1942,7 @@ async def _cloud_connection_browse(request: Request, connection_id: int, provide
             folder=folder,
             offset=offset,
             provider=provider,
+            before_read=read_access if provider == "yandex_disk" else None,
         )
     except ConnectionDenied:
         return _private_file_response(HTMLResponse("Подключение или папка недоступны", status_code=403))
@@ -1941,9 +1975,10 @@ async def _cloud_connection_browse(request: Request, connection_id: int, provide
         )
     current, root = _components(page.current_path), _components(page.root_path)
     parent = _disk_path(current[:-1]) if len(current) > len(root) else None
-    response = render(
+    return _cloud_page(
         request,
         "web/yandex_file_browser.html",
+        **access_view,
         connection_id=connection_id,
         provider=provider,
         page=page,
@@ -1953,7 +1988,6 @@ async def _cloud_connection_browse(request: Request, connection_id: int, provide
         error=None,
         csrf=_yandex_browse_csrf(request),
     )
-    return _private_file_response(response)
 
 
 async def _cloud_form(request: Request, *, max_fields: int) -> dict[str, str]:
@@ -1975,18 +2009,97 @@ async def _cloud_form(request: Request, *, max_fields: int) -> dict[str, str]:
     return form
 
 
+@router.post("/yandex-connections/disconnect")
+async def yandex_service_disconnect(request: Request):
+    from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
+
+    try:
+        form = await _cloud_form(request, max_fields=2)
+        if set(form) != {"_csrf", "revision"}:
+            raise ValueError
+    except ValueError:
+        return _private_file_response(HTMLResponse("Некорректная форма", status_code=400))
+    if not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
+        return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
+    try:
+        await workspace_connections.disable_yandex_service(
+            tenant_id=request.state.tenant_id, actor_id=request.state.web_user.id, revision=form["revision"]
+        )
+    except ConnectionDenied:
+        return _private_file_response(HTMLResponse("Проверьте права и обновите список папок", status_code=403))
+    add_flash(request, "success", "Яндекс Диск отключён в этом пространстве")
+    return _yandex_oauth_redirect()
+
+
+@router.post("/yandex-connections/{connection_id}/access")
+async def yandex_folder_access(request: Request, connection_id: int):
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.file_workspace.folder_permissions import (
+        FolderPolicyConflict,
+        FolderPolicyInputError,
+        set_root_access,
+    )
+
+    try:
+        form = await _cloud_form(request, max_fields=3)
+        if set(form) != {"_csrf", "revision", "access"}:
+            raise ValueError
+    except ValueError:
+        return _private_file_response(HTMLResponse("Некорректная форма", status_code=400))
+    if not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
+        return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
+    try:
+        await set_root_access(
+            tenant_id=request.state.tenant_id,
+            actor_id=request.state.web_user.id,
+            connection_id=connection_id,
+            access=form["access"],
+            expected_revision=form["revision"],
+        )
+    except ConnectionDenied:
+        return _private_file_response(HTMLResponse("Подключение недоступно", status_code=403))
+    except FolderPolicyConflict:
+        return _private_file_response(HTMLResponse("Права уже изменились. Обновите список папок.", status_code=409))
+    except FolderPolicyInputError:
+        return _private_file_response(HTMLResponse("Не удалось применить права", status_code=400))
+    add_flash(request, "success", "Доступ к папке обновлён")
+    return _yandex_oauth_redirect()
+
+
+def _folder_choices(raw):
+    import json
+
+    from app.services.file_workspace.connections import validate_yandex_folders
+
+    def unique_fields(pairs):
+        if len(pairs) != len(dict(pairs)):
+            raise ValueError
+        return dict(pairs)
+
+    entries = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(entries, list) or any(
+        not isinstance(item, dict) or set(item) != {"path", "access"} or not isinstance(item["path"], str)
+        for item in entries
+    ):
+        raise ValueError
+    return validate_yandex_folders([(item["path"], item["access"]) for item in entries]) if entries else []
+
+
 @router.post("/cloud-folders/pick")
 async def cloud_folder_pick(request: Request):
     try:
-        form = await _cloud_form(request, max_fields=5)
+        form = await _cloud_form(request, max_fields=6)
+        choices = _folder_choices(form.pop("choices", "[]"))
         if set(form) != {"_csrf", "handle", "folder", "offset", "action"}:
             raise ValueError
         offset = form["offset"]
         if not offset.isascii() or not offset.isdecimal() or len(offset) > 7 or int(offset) > 1_000_000:
             raise ValueError
-        if form["action"] not in {"list", "confirm", "cancel"} or len(form["handle"]) != 43:
+        if form["action"] not in {"list", "confirm", "cancel", "save"} or len(form["handle"]) != 43:
             raise ValueError
-    except ValueError:
+        if (form["action"] == "save" and not choices) or (form["action"] == "confirm" and choices):
+            raise ValueError
+    except (ValueError, RecursionError):
         return _private_file_response(HTMLResponse("Некорректная форма", status_code=400))
     if not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
         return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
@@ -1996,12 +2109,13 @@ async def cloud_folder_pick(request: Request):
         form["folder"],
         int(offset),
         form["action"],
+        choices=choices,
         from_sources=request.query_params.get("from_sources") == "1",
     )
 
 
 async def _show_folder_picker(
-    request: Request, handle: str, folder: str, offset: int, action: str, *, from_sources: bool = False
+    request: Request, handle: str, folder: str, offset: int, action: str, *, from_sources: bool = False, choices=None
 ):
     import asyncio
     import json
@@ -2030,6 +2144,9 @@ async def _show_folder_picker(
         destination = SOURCES + ("mailru_cloud" if mailru else "yandex_disk")
     if action == "cancel":
         return _yandex_oauth_redirect(destination)
+    if mailru and choices:
+        return _private_file_response(HTMLResponse("Некорректная форма", status_code=400))
+    selected = [{"path": path, "access": access} for path, access in choices or ()]
     lookup = (
         action == "list"
         and pending.provider == "yandex_disk"
@@ -2040,22 +2157,50 @@ async def _show_folder_picker(
     def retry_lookup(message: str):
         # An expired or concurrently consumed handle must never reappear in a form.
         get(handle, _yandex_browse_session_id(request, create=False))
-        return _private_file_response(
-            render(
-                request,
-                "web/cloud_folder_picker.html",
-                from_sources=from_sources,
-                csrf=_yandex_browse_csrf(request),
-                handle=handle,
-                folder="/",
-                can_confirm=False,
-                lookup_error=message,
-                lookup_path=folder,
-            )
+        return _cloud_page(
+            request,
+            "web/cloud_folder_picker.html",
+            choices=selected,
+            provider=pending.provider,
+            from_sources=from_sources,
+            csrf=_yandex_browse_csrf(request),
+            handle=handle,
+            folder="/",
+            can_confirm=False,
+            lookup_error=message,
+            lookup_path=folder,
         )
 
     try:
         await _authorize_setup(tenant, actor)
+        if action == "save":
+            from app.services.file_workspace.connections import create_yandex_connections
+
+            policy = ReadOnlyFolderPolicy(pending.root)
+            slots = asyncio.Semaphore(3)
+
+            async def check(path):
+                async with slots:
+                    await list_folder(
+                        YandexMetadataClient(), token=pending.credential, folder=path, policy=policy, offset=0, limit=1
+                    )
+
+            async with asyncio.timeout(35):
+                results = await asyncio.gather(*(check(path) for path, _ in choices), return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+            if pending.expires_at <= datetime.now(timezone.utc):
+                raise PickerExpired
+            await create_yandex_connections(
+                tenant_id=tenant,
+                actor_id=actor,
+                folders=choices,
+                oauth_token=pending.credential,
+                disk_grant=pending.disk_grant,
+            )
+            add_flash(request, "success", "Папки подключены. Доступ проверен.")
+            return _yandex_oauth_redirect(destination)
         try:
             parts = _components(folder)
         except ValueError:
@@ -2127,20 +2272,20 @@ async def _show_folder_picker(
     if action == "confirm":
         add_flash(request, "success", "Подключение сохранено. Доступ к папке проверен.")
         return _yandex_oauth_redirect(destination)
-    return _private_file_response(
-        render(
-            request,
-            "web/cloud_folder_picker.html",
-            from_sources=from_sources,
-            csrf=_yandex_browse_csrf(request),
-            handle=handle,
-            folder=folder,
-            can_confirm=bool(parts) or mailru,
-            parent="/" + "/".join(parts[:-1]) if parts else None,
-            items=[item for item in page.items if item.kind == "dir"],
-            next_offset=page.next_offset,
-            offset=offset,
-        )
+    return _cloud_page(
+        request,
+        "web/cloud_folder_picker.html",
+        choices=selected,
+        provider=pending.provider,
+        from_sources=from_sources,
+        csrf=_yandex_browse_csrf(request),
+        handle=handle,
+        folder=folder,
+        can_confirm=bool(parts) or mailru,
+        parent="/" + "/".join(parts[:-1]) if parts else None,
+        items=[item for item in page.items if item.kind == "dir"],
+        next_offset=page.next_offset,
+        offset=offset,
     )
 
 

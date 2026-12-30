@@ -317,9 +317,14 @@ the deployment supplies `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`
 for a Yandex OAuth application registered for `cloud_api:disk.read` only.
 Register the exact callback `<PUBLIC_BASE_URL>/settings/yandex-connections/oauth/callback`.
 Use an HTTPS origin, or a registered loopback HTTP origin for local development.
-The app requests read-only access and verifies the selected folder. Although
-Yandex can grant access to the entire Disk, the app restricts reads to the
-selected root. Complete the OAuth callback within ten minutes. Folder choice
+The app requests read-only access. A single quick selection allows reads.
+Alternatively, select up to ten non-overlapping folders per authorization and
+choose names only (default) or read access for each. The app verifies every
+folder before saving the batch in one transaction. Although Yandex can grant
+access to the entire Disk, each connection is limited to its selected root.
+Changing read access preserves exclusions on nested folders. Changes apply
+immediately in Settings and after saving in the browser for a connected folder.
+Complete the OAuth callback within ten minutes. Folder choice
 then has up to one hour, bounded by token lifetime. Both steps must use the same
 process and browser session. Restarting the process interrupts unfinished setup.
 
@@ -343,7 +348,11 @@ can expire both tokens during inactivity. An interrupted or rejected rotation
 may require a new sign-in. Older token-only connections require a fresh OAuth
 grant to gain automatic renewal. Choose the same folder, update task bindings
 to the new connection, then disconnect the old one. Disconnecting deletes local
-credentials. The account holder can revoke the grant in Yandex ID.
+credentials. Folders selected together share a single token rotation. Removing
+one leaves the others connected. If the initiating folder is removed during
+renewal the other folders may need fresh consent. Disconnecting Disk in Settings
+removes all of the owner's Disk credentials for the current workspace. The
+account holder can revoke the grant in Yandex ID.
 
 Mail.ru Cloud uses the fixed HTTPS authority `webdav.cloud.mail.ru`. Users
 enter their account and an external app password, verify access, then confirm a

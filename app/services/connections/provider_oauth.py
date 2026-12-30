@@ -48,6 +48,7 @@ SLACK_CALLBACK_PATH = "/web/settings/slack-connections/oauth/callback"
 YANDEX_MAIL_SCOPE = "login:email login:info mail:imap_ro"
 MAILRU_MAIL_SCOPE = "userinfo mail.imap"
 YANDEX_CALENDAR_SCOPE = "login:info calendar:all"
+YANDEX_CONNECTIONS = {"yandex_mail": "MAIL", "yandex_calendar": "CALENDAR"}
 SLACK_USER_SCOPE = "channels:read,groups:read,channels:history,groups:history,users:read"
 
 MAIL_OAUTH_PROVIDERS = frozenset({"yandex_mail", "mailru_mail"})
@@ -162,14 +163,16 @@ def _redirect_uri(callback_path: str, *, require_https: bool) -> str | None:
 
 
 def _client_credentials(provider_id: str) -> tuple[str, str]:
-    if provider_id == "yandex_mail":
-        cid = _str_value("YANDEX_MAIL_CLIENT_ID") or _str_value("YANDEX_DISK_CLIENT_ID")
-        csec = _secret_value("YANDEX_MAIL_CLIENT_SECRET") or _secret_value("YANDEX_DISK_CLIENT_SECRET")
-        return cid, csec
-    if provider_id == "yandex_calendar":
-        cid = _str_value("YANDEX_CALENDAR_CLIENT_ID") or _str_value("YANDEX_DISK_CLIENT_ID")
-        csec = _secret_value("YANDEX_CALENDAR_CLIENT_SECRET") or _secret_value("YANDEX_DISK_CLIENT_SECRET")
-        return cid, csec
+    if kind := YANDEX_CONNECTIONS.get(provider_id):
+        cid = _str_value(f"YANDEX_{kind}_CLIENT_ID")
+        secret = _secret_value(f"YANDEX_{kind}_CLIENT_SECRET")
+        # An ID is reserved even when its secret is missing. Disk write uses the same comparison.
+        reserved = {
+            _str_value(f"YANDEX_{other}_CLIENT_ID").casefold()
+            for other in ("AUTH", "DISK", "DISK_WRITE", "MAIL", "CALENDAR")
+            if other != kind
+        }
+        return (cid, secret) if cid and secret and cid.casefold() not in reserved else ("", "")
     if provider_id == "mailru_mail":
         return _str_value("MAILRU_OAUTH_CLIENT_ID"), _secret_value("MAILRU_OAUTH_CLIENT_SECRET")
     if provider_id == "slack":

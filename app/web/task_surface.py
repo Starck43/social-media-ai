@@ -744,13 +744,15 @@ async def task_event(
     _form_checked(request, form)
     try:
         if operation == "destinations":
+            from app.services.connections.provider_oauth import yandex_calendar_oauth_configured
             from app.web.source_connect import google_calendar_oauth_configured
 
             result = await destinations(task_id, expected_version, context)
             if "choices" in result:
                 result["connectors"] = []
                 if perms_can(request, "plannertask", "create"):
-                    result["connectors"].append("yandex_calendar")
+                    if yandex_calendar_oauth_configured():
+                        result["connectors"].append("yandex_calendar")
                     if google_calendar_oauth_configured():
                         result["connectors"].append("google_calendar")
         else:

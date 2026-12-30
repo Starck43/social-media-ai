@@ -62,11 +62,29 @@ def test_untrusted_fields_are_rejected(updates):
         ActionAuditEventManager._validate(**fields(**updates))
 
 
+def test_oauth_revoke_is_distinct_from_local_file_connector_revoke():
+    validate = ActionAuditEventManager._validate
+    event = fields("connector.revoke", resource_kind="connection")
+    assert validate(**event)["resource_kind"] == "connection"
+    for invalid in (
+        {"action": "connector.unregistered"},
+        {"action": "files.connector.revoke"},
+        {"resource_kind": "local_connector"},
+        {"resource_kind": None},
+        {"reason_code": "operation_unconfirmed"},
+        {"outcome": "unknown", "reason_code": "launch_unconfirmed"},
+    ):
+        with pytest.raises(ValueError):
+            validate(**(event | invalid))
+
+
 def test_model_matches_frozen_migration_and_never_widens_to_wildcards():
     migration = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0132_business_audit_codes.py"))
     current = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/p12t15_folder_policy_audit.py"))
     latest = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0178_p22t97_schedule_identity.py"))
-    assert latest["checks"](maintenance=True) == audit_check_sql()
+    oauth = runpy.run_path(str(next((ROOT / "migrations/current").glob("*p22_t183_f3_oauth_revoke.py"))))
+    assert latest["checks"](maintenance=True) == oauth["checks"](revoke=False)
+    assert oauth["checks"](revoke=True) == audit_check_sql()
     assert current["checks"](policy=True) == latest["checks"](maintenance=False)
     # Historical migrations retain their closed code set when new codes are added.
     assert "files.policy_update" not in migration["NEW_CHECKS"]["action"]

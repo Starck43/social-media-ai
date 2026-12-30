@@ -29,6 +29,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 20. [P23-T20](../audit/p23/p23-t20.md) — DONE 2026-12-30. Encrypted read-only Yandex Disk grant renewal and a separate folder selection deadline (989097f3d).
 21. [P23-T21](../audit/p23/p23-t21.md) — DONE 2026-12-30. Isolated Yandex Disk device grants, safe consent recovery and callback log privacy (387975e6d).
 22. [P23-T22](../audit/p23/p23-t22.md) — DONE 2026-12-30. Shared cloud folder screens, per-folder Disk access and service disconnect, and VK OAuth with personal revocation (c62809987).
+23. [P23-T23](../tasks/p23-t23.md) — Yandex Disk folder permissions and explicit OAuth upgrades.
 
 ## First wave handoff
 

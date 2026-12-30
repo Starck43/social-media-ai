@@ -437,6 +437,8 @@ async def test_personal_directory_and_timeline_resume_after_group_mail(workspace
             following = await personal_contact_page(session, limit=1, cursor=resumed["next_cursor"])
             assert [row["id"] for row in following["items"]] == [fixture.contact]
             start = item["timeline_cursor"]
+            legacy = await list_contact_messages(session, peer["id"], before_id=original["items"][0]["id"])
+            assert legacy["items"] == [] and legacy["next_cursor"] is None
             assert (await list_contact_messages(session, peer["id"], channel="telegram", cursor=start))["items"] == []
             with pytest.raises(ValueError):
                 await list_contact_messages(session, fixture.contact, cursor=start)

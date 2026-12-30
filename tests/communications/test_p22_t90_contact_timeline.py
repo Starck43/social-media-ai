@@ -337,3 +337,32 @@ async def test_personal_directory_bounds_identity_parameters_across_filtered_bat
     assert [item["id"] for item in page["items"]] == [70, 1]
     assert page["next_cursor"] is None
     assert len(sizes) > 1
+
+
+def test_deep_directory_links_keep_locator_when_changing_channels():
+    from pathlib import Path
+
+    from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, StrictUndefined
+
+    env = Environment(
+        autoescape=True,
+        undefined=StrictUndefined,
+        loader=ChoiceLoader(
+            [
+                DictLoader({"web/base.html": "{% block content %}{% endblock %}"}),
+                FileSystemLoader(Path(__file__).resolve().parents[2] / "app/web/templates"),
+            ]
+        ),
+    )
+    item = dict(id=7, display_name="Peer", channel="email", account_label="My account", timeline_cursor="w.locator")
+    directory = env.get_template("web/_contact_directory.html").module.contact_directory
+    assert '/contacts/7?cursor=w.locator"' in directory({"items": [item]}, compact=True)
+    html = env.get_template("web/_contact_timeline.html").render(
+        timeline={"contact_id": 7, "items": [], "next_cursor": "w.locator.older"},
+        timeline_start=timeline.timeline_start("w.locator.current"),
+        timeline_channel="telegram",
+    )
+    assert '/contacts/7?cursor=w.locator&amp;channel=email"' in html
+    assert 'href="?cursor=w.locator.older&amp;channel=telegram"' in html
+    assert '/contacts/7?cursor=w.locator"' in html
+    assert "w.locator.current" not in html

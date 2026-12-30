@@ -20,7 +20,7 @@
         </div>
         {% if compact %}<p class="ui-muted text-sm">{{ channels.get(item.channel, item.channel) }} · {{ item.account_label }}</p>{% elif item.preferred_channel %}<p class="ui-muted text-sm">Предпочтительный канал: {{ channels.get(item.preferred_channel, item.preferred_channel) }}</p>{% endif %}
         <div class="flex flex-wrap items-center gap-2">
-            {% if compact or can_view_history %}<a class="ui-button{% if compact %} ui-button-primary{% endif %}" href="/web/communications/contacts/{{ item.id }}">История сообщений</a>{% endif %}
+            {% if compact or can_view_history %}<a class="ui-button{% if compact %} ui-button-primary{% endif %}" href="/web/communications/contacts/{{ item.id }}{% if compact and item.timeline_cursor | default('') %}?cursor={{ item.timeline_cursor | urlencode }}{% endif %}">История сообщений</a>{% endif %}
             {% if can_update and not compact %}
             {% call disclosure("Приоритет отправителя") %}
                 <form method="post" action="/web/contacts/{{ item.id }}/standing" class="flex flex-wrap items-center gap-2 p-2">

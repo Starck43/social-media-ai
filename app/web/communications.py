@@ -26,7 +26,7 @@ from app.services.communications.commitments import (
     CommitmentSourceUnavailable,
     commitment_service,
 )
-from app.services.communications.contact_timeline import personal_contact_page
+from app.services.communications.contact_timeline import personal_contact_page, timeline_start
 from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
@@ -80,6 +80,7 @@ async def contact_timeline_page(
         "web/_contact_timeline.html",
         section="communications",
         timeline=page,
+        timeline_start=timeline_start(cursor),
         timeline_channel=channel or "",
         channel_badges=CHANNEL_BADGES,
     )

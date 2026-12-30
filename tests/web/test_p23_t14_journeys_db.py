@@ -33,6 +33,7 @@ from app.models.planner import TaskRun
 from app.models.planner.task_run import TaskActivation
 from app.services import task_run_crm, task_run_disk
 from app.services.commands.task_decisions import task_decision_service
+from app.services.file_workspace import yandex_reader
 from app.services.file_workspace.connections import create_yandex_connection
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, UpdateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, dependency_service
@@ -70,9 +71,12 @@ async def journey(workspace, monkeypatch):
             assert call["name"] in {item["function"]["name"] for item in specs}
         return response
 
+    def request_tool(tool, arguments):
+        replies.append({"tool_calls": [{"name": tool, "arguments": arguments, "id": f"call-{tool}"}]})
+
     async def chat(text, task=None, tool=None, arguments=None, final=None):
         if tool:
-            replies.append({"tool_calls": [{"name": tool, "arguments": arguments, "id": f"call-{tool}"}]})
+            request_tool(tool, arguments)
         if final:
             replies.append({"content": final})
         answer = await runtime.handle_web_message(
@@ -91,10 +95,13 @@ async def journey(workspace, monkeypatch):
         calls.append(method_name)
         return {"result": [{"ID": "21"}]}
 
-    def disk(request):
+    def disk(request, *, picker=False):
         assert request.method == "GET" and request.url.params["path"] == "disk:/contracts"
         assert request.url.params["offset"] == "0"
-        calls.append("disk.list_folder")
+        if picker:
+            workspace.listed.append(request.url.params["path"])
+        else:
+            calls.append("disk.list_folder")
         return httpx.Response(
             200,
             json={
@@ -111,7 +118,13 @@ async def journey(workspace, monkeypatch):
     monkeypatch.setenv("CRM_READ_RELEASED", "1")
     monkeypatch.setenv("CRM_READ_FIXTURE_ONLY", "1")
     monkeypatch.setattr(task_run_crm.bitrix24_service, "call_method", crm)
-    async with httpx.AsyncClient(transport=httpx.MockTransport(disk)) as client:
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(disk)) as client,
+        httpx.AsyncClient(transport=httpx.MockTransport(lambda request: disk(request, picker=True))) as picker,
+    ):
+        monkeypatch.setattr(yandex_reader, "YandexMetadataClient", lambda: picker)
+        workspace.request_tool = request_tool
+        workspace.listed = []
         monkeypatch.setattr(
             task_run_disk,
             "DISK_PROVIDER_FACTORIES",
@@ -144,7 +157,102 @@ async def _tick(tenant):
         await task_trigger_service.tick(tenant, datetime.now(timezone.utc))
 
 
-async def _prepare(j):
+async def _connect_disk(j):
+    await create_yandex_connection(
+        tenant_id=j.tenants[0].id,
+        actor_id=j.user.id,
+        label="Contracts",
+        root="/contracts",
+        oauth_token="synthetic-token",
+        folder_verified=True,
+    )
+    return (await eligible_sources("documents"))["sources"][0]["disk_key"]
+
+
+async def test_single_task_chat_request_to_receipt(journey):
+    j = journey
+    tenant = j.tenants[0].id
+    with j.scope():
+        key = await _connect_disk(j)
+        async with async_session_maker() as db:
+            identity = await task_service.action_actor(db, ActionType.UPDATE)
+            plan, _ = await editor_plan(db, identity, FormData({**DRAFT, "disk_key": key}))
+        await execution_plan_service.publish(j.local.id, j.local.version, json.dumps(plan))
+        args = {"task_id": j.local.id, "expected_revision": 1, "request_key": "single-disk-review"}
+        review = await j.chat(f"Запусти задачу №{j.local.id} сейчас.", tool="work_task_run", arguments=args)
+        assert f"запустить задачу №{j.local.id} сейчас по версии плана №1" in review
+        assert not await _rows(TaskRun, tenant) and not j.calls
+        answer = await j.chat(_button(review), final="Проверка запрошена.")
+        assert "запуск запрошен" in answer
+    (run,) = await _rows(TaskRun, tenant)
+    assert run.task_id == j.local.id and run.revision == 1 and not await _rows(TaskActivation, tenant)
+    job = await JobManager.claim_job(run.job_id)
+    assert job.task_run_id == run.id
+    assert (await _execute_claimed(job))["status"] == "done"
+    with j.scope():
+        receipts = await call_tool("work_task_runs", {"task_id": run.task_id})
+        assert [(row["run_id"], row["status"]) for row in receipts["items"]] == [(run.id, "done")]
+        data = await task_run_service.results(run.id, include_provenance=True)
+        assert len(data["provenance"]["files"]) == 1
+    assert j.calls == ["disk.list_folder"] and not await _rows(TaskActivation, tenant)
+
+
+async def _publish_in_browser(page, j, task, key):
+    url = f"{ROOT}/web/tasks/{task.id}/automation"
+    assert (await page.goto(url, wait_until="networkidle")).status == 200
+    await page.locator("[data-crm-task-choice]").click()
+    await page.locator('[data-task-step="type"] [data-task-next]').click()
+    crm = page.locator('[data-task-step="crm"]')
+    await crm.locator("#task-crm-entity-trigger").click()
+    await page.locator('#task-crm-entity-popover [data-popover-option="deal"]').click()
+    await crm.locator(f'[name=crm_connection_ids][value="{j.portal}"]').press("Space")
+    await crm.locator("[name=crm_deal_files]").press("Space")
+    await crm.locator("[data-task-next]").click()
+    layer = page.locator("[data-folder-layer]")
+    folder = layer.locator(f'[name=disk_key][value="{key}"]')
+    await folder.press("Space")
+    dialog = page.locator("#folder-selection-dialog")
+    await dialog.locator("[data-fs-label]").filter(has_text="contracts").click()
+    await dialog.locator("[data-fs-apply]").click()
+    await expect(folder).to_be_checked()
+    assert j.listed == ["disk:/contracts"]
+    await layer.locator("[name=disk_limit]").fill("10")
+    await layer.locator("[data-task-next]").click()
+    async with page.expect_response(lambda r: r.url == url and r.request.method == "POST") as publish:
+        await page.locator('[data-task-step="schedule"] button[value="publish"]').click()
+    response = await publish.value
+    assert response.status == 200
+    fields = parse_qs(response.request.post_data)
+    assert fields["crm_connection_ids"] == [str(j.portal)] and fields["disk_key"] == [key]
+    assert fields["crm_entity_kind"] == ["deal"] and fields["intent"] == ["publish"]
+    await page.wait_for_load_state("networkidle")
+    assert (await execution_plan_service.get_reference(task.id)).revision == 1
+
+
+async def _launch_in_browser(page, j, task, args):
+    url = f"{ROOT}/web/tasks/{task.id}?tab=agent"
+    assert (await page.goto(url, wait_until="networkidle")).status == 200
+    frame = page.frame_locator("[data-hub-agent-frame]")
+    composer = frame.locator("#chat-message-input")
+    j.request_tool("task_launch_confirm", args)
+    await composer.fill("Включи запуск задачи.")
+    await composer.press("Enter")
+    confirm = frame.locator(".chat-quick-reply").filter(has_text="Да, подтверждаю")
+    await expect(confirm).to_be_visible()
+    button = await confirm.inner_text()
+    assert not await _rows(TaskActivation, j.tenants[0].id)
+    async with page.expect_response(lambda r: r.url == ROOT + "/web/chat" and r.request.method == "POST") as sent:
+        await confirm.click()
+    response = await sent.value
+    assert response.status == 200
+    fields = parse_qs(response.request.post_data)
+    assert fields["conversation"] == [f"task:{task.id}"] and fields["text"] == [button]
+    payload = await response.json()
+    assert not payload["awaiting_confirmation"] and "подтверждён" in payload["messages"][-1]["content"].lower()
+    return button
+
+
+async def _prepare(j, page=None):
     tenant = j.tenants[0].id
     local = j.local
     single = await call_tool("task_launch_preview", {"task_id": local.id, "operation": "activate"})
@@ -205,16 +313,9 @@ async def _prepare(j):
     )
     task = await task_service.get(task.id)
     await task_chat_service.ensure_task_conversation(task.id)
+    assert not await _rows(WorkspaceConnection, tenant)
     j.portal = await _portal(j, "portal")
-    await create_yandex_connection(
-        tenant_id=tenant,
-        actor_id=j.user.id,
-        label="Contracts",
-        root="/contracts",
-        oauth_token="synthetic-token",
-        folder_verified=True,
-    )
-    key = (await eligible_sources("documents"))["sources"][0]["disk_key"]
+    key = await _connect_disk(j)
     async with async_session_maker() as db:
         identity = await task_service.action_actor(db, ActionType.UPDATE)
         values = {
@@ -228,8 +329,12 @@ async def _prepare(j):
         }
         with pytest.raises(ValueError):
             await editor_plan(db, identity, FormData({**values, "crm_dry_run": "no"}))
-        plan, _ = await editor_plan(db, identity, FormData({**values, "crm_dry_run": "yes"}))
-    await execution_plan_service.publish(task.id, task.version, json.dumps(plan))
+        if page is None:
+            plan, _ = await editor_plan(db, identity, FormData({**values, "crm_dry_run": "yes"}))
+    if page is None:
+        await execution_plan_service.publish(task.id, task.version, json.dumps(plan))
+    else:
+        await _publish_in_browser(page, j, task, key)
     task = await task_service.get(task.id)
     args = {"task_id": task.id, "operation": "activate", "expected_version": task.version, "expected_revision": 1}
     await j.chat("Доступ к папке одобрен.", task, "task_launch_confirm", args, "Запуск отдельно.")
@@ -239,10 +344,10 @@ async def _prepare(j):
     return task, approval, proposal, args
 
 
-async def _finish(j):
+async def _finish(j, page=None):
     tenant = j.tenants[0].id
     with j.scope():
-        task, approval, proposal, args = await _prepare(j)
+        task, approval, proposal, args = await _prepare(j, page)
         preview = await call_tool("task_launch_preview", {"task_id": task.id, "operation": "activate"})
         assert preview["ready_to_confirm"] and preview["flow"] == "linked_activation"
         assert preview["revisions"]["task_version"] == task.version and preview["revisions"]["plan_revision"] == 1
@@ -253,9 +358,12 @@ async def _finish(j):
             (approval.id, "accepted"),
         }
         assert any(item.get("path") == "/contracts" for item in preview["inputs"]["bindings"])
-        button = _button(await j.chat("Включи запуск задачи.", task, "task_launch_confirm", args))
-        assert not await _rows(TaskActivation, tenant)
-        assert "подтверждён" in (await j.chat(button, task)).lower()
+        if page is None:
+            button = _button(await j.chat("Включи запуск задачи.", task, "task_launch_confirm", args))
+            assert not await _rows(TaskActivation, tenant)
+            assert "подтверждён" in (await j.chat(button, task)).lower()
+        else:
+            button = await _launch_in_browser(page, j, task, args)
         assert "не подходит" in (await j.chat(button, task)).lower()
         await asyncio.gather(*(task_service.complete(j.local.id, j.local.version) for _ in range(2)))
     await _tick(tenant)
@@ -311,9 +419,12 @@ async def test_cancelled_local_stage_invalidates_confirmation(journey):
 @pytest.mark.parametrize("width", [390, 1366])
 async def test_browser_device_recovery_to_deal_receipt(journey, width):
     j = journey
-    if not os.getenv("ALPINE_JS"):
-        pytest.skip("ALPINE_JS must point to pinned Alpine 3.14.1")
-    alpine = Path(os.environ["ALPINE_JS"]).read_bytes()
+    if not os.getenv("ALPINE_JS") or not os.getenv("MARKED_JS"):
+        pytest.skip("Provide pinned Alpine 3.14.1 and Marked 4.3.0")
+    assets = {
+        "https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js": Path(os.environ["ALPINE_JS"]).read_bytes(),
+        "https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js": Path(os.environ["MARKED_JS"]).read_bytes(),
+    }
     tenant = j.tenants[0].id
     writes = []
     app = create_application()
@@ -325,9 +436,11 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
 
         async def serve(route):
             request = route.request
-            if request.url == "https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js":
+            if request.url in assets:
                 await route.fulfill(
-                    body=alpine, content_type="application/javascript", headers={"access-control-allow-origin": "*"}
+                    body=assets[request.url],
+                    content_type="application/javascript",
+                    headers={"access-control-allow-origin": "*"},
                 )
                 return
             if not request.url.startswith(ROOT + "/"):
@@ -436,7 +549,7 @@ async def test_browser_device_recovery_to_deal_receipt(journey, width):
             (item,) = status.json()["items"]
             assert item["state"] == "complete" and item["processed"] == 2
             assert not await _rows(TaskRun, tenant)
-            run = await _finish(j)
+            run = await _finish(j, page)
             assert (
                 await page.goto(f"{ROOT}/web/tasks/{run.task_id}?tab=manage", wait_until="networkidle")
             ).status == 200

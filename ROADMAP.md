@@ -27,6 +27,8 @@ No open items.
 
 **[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T16 are accepted. T15 delivered the disabled service.
 
+- [P23-T26](docs/tasks/p23-t26.md) Yandex ID account name and portrait — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
+
 
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`

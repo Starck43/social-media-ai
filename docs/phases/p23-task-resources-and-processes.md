@@ -35,6 +35,8 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 
 25. [P23-T25](../audit/p23/p23-t25.md) — DONE 2026-12-30. Yandex Disk file confirmation UI (afab0025d). Live activation pending.
 
+26. [P23-T26](../tasks/p23-t26.md) — Yandex ID account name and portrait on registration, explicit link and sign-in.
+
 ## First wave handoff
 
 Each first-wave card is independently deliverable on current dev. Read its scope and the [delivery rules](#delivery-rules). No access to the planning chat or sibling branches is needed. T01 uses existing reads, T02 keeps existing consumers compatible, T03 uses existing card data. Do not depend on unmerged sibling branches. Each first-wave change must work on its own, including when a sibling has already landed. Document any shared-file conflict before expanding scope.

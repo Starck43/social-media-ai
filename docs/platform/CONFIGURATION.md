@@ -363,7 +363,9 @@ the Disk client configuration.
 Use the dedicated sign-in clients. For `http://localhost`, set the Yandex ID button host
 to `localhost` and Google's **Authorized JavaScript origins** to `http://localhost`.
 Include the port in the Google origin if the browser uses a non-default port.
-Use the corresponding public HTTPS origin and hostname in production. Keep the
+On HTTP localhost, Yandex may restrict its personalized iframe to HTTPS.
+The SDK can then render its standard button instead. Use the corresponding
+public HTTPS origin and hostname in production. Keep the
 two registered redirect URIs under `PUBLIC_BASE_URL` at
 `/web/auth/oauth/google/callback` and `/web/auth/oauth/yandex/callback`.
 

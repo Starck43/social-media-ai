@@ -14,18 +14,21 @@
         script.src = google ? 'https://accounts.google.com/gsi/client'
             : 'https://yastatic.net/s3/passport-sdk/autofill/v1/sdk-suggest-with-polyfills-latest.js';
         script.onerror = fail;
-        // Neither SDK's initialization promise guarantees an embedded button loaded.
+        // Yandex may replace its zero-size personalized iframe with an SDK
+        // button, for example on HTTP localhost. Wait for a usable control.
+        const size = new ResizeObserver(entries => {
+            if (entries.some(({contentRect: r}) => r.width > 0 && r.height > 0)) {
+                inserted.disconnect();
+                size.disconnect();
+                send('rendered');
+            }
+        });
+        const inserted = new MutationObserver(() => {
+            if (!google) button.querySelectorAll('button').forEach(control => size.observe(control));
+        });
+        inserted.observe(button, {childList: true, subtree: true});
         button.addEventListener('load', event => {
-            if (event.target.tagName !== 'IFRAME') return;
-            // A blocked or unfinished frame can load at zero size.
-            const size = new ResizeObserver(entries => {
-                const {width, height} = entries[0].contentRect;
-                if (width > 0 && height > 0) {
-                    size.disconnect();
-                    send('rendered');
-                }
-            });
-            size.observe(event.target);
+            if (event.target.tagName === 'IFRAME') size.observe(event.target);
         }, true);
         script.onload = () => {
             if (google) {

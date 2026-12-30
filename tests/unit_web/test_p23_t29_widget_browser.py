@@ -23,7 +23,13 @@ window.google = {accounts:{id:{
 YANDEX = """
 window.YaAuthSuggest = {async init(params, origin, options) {
     if(params.response_type !== 'code' || !params.code_challenge || origin !== location.origin) throw Error();
-    document.getElementById(options.parentId).append(document.createElement('iframe'));
+    const root = document.getElementById(options.parentId);
+    const frame = document.createElement('iframe');
+    frame.style.display = 'none';
+    root.append(frame);
+    const button = document.createElement('button');
+    button.textContent = 'Войти с Яндекс ID';
+    root.append(button);
     return {handler: () => new Promise(() => {})};
 }};
 """

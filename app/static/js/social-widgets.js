@@ -26,8 +26,8 @@
         const compact = mode === 'link';
         const frame = document.createElement('iframe');
         frame.title = 'Вход через ' + (config.provider_id === 'google' ? 'Google' : 'Яндекс ID');
-        frame.width = compact ? '40' : '100%';
-        frame.height = '40';
+        frame.height = config.provider_id === 'google' ? '40' : '44';
+        frame.width = compact ? frame.height : '100%';
         frame.style.cssText = 'display:block;border:0;height:0;visibility:hidden;max-width:100%';
         frame.referrerPolicy = 'no-referrer';
         frame.allow = 'identity-credentials-get';

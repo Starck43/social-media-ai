@@ -158,3 +158,41 @@ def test_saved_accounts_keep_disconnect_without_setup_or_renewal(settings_reques
         'form[action$="/start"], form[action$="/connect"], form[action$="/enable"], input[type="password"], [data-vk-connect], [data-calendar-renew]'
     )
     settings_request(key, surface="sources", active=key, expected=404)
+
+
+def test_connector_visibility_in_browser(settings_request):
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests.shared.settings_layout_fixtures import ROOT
+
+    pages = {str(admin): str(settings_request(superuser=admin)) for admin in (True, False)}
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        if url.hostname == "fixture.test":
+            if url.path == "/web/settings":
+                return route.fulfill(content_type="text/html", body=pages[url.query])
+            if url.path.startswith("/static/") and (asset := ROOT / "app" / url.path[1:]).is_file():
+                return route.fulfill(path=asset)
+        return route.abort()
+
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page()
+        page.route("**/*", serve)
+        for width, theme in ((390, "dark"), (1360, "light")):
+            page.set_viewport_size({"width": width, "height": 850})
+            page.emulate_media(color_scheme=theme)
+            for admin in (True, False):
+                page.goto(f"http://fixture.test/web/settings?{admin}")
+                card = page.locator("#conn-ws-yandex_calendar")
+                if admin:
+                    expect(card.get_by_text("Не настроен", exact=True)).to_be_visible()
+                    expect(card.locator("a,button,form,[tabindex]")).to_have_count(0)
+                    assert card.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+                else:
+                    expect(card).to_have_count(0)
+                expect(page.locator("#conn-ws-custom_mail button[data-source-connect]")).to_be_visible()
+        browser.close()

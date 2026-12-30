@@ -19,8 +19,6 @@ No open items.
 
 ### Priority P1
 
-- [P11-T55](docs/tasks/p11-t55.md) Restore current dev CI and qualify pytest 9 — **IN_PROGRESS** · Remote Dot · [#770](https://github.com/Starck43/social-media-ai/pull/770) · `P1` · `C4`
-
 - [P22-T183-F3](docs/tasks/p22-t183-f3.md) OAuth disconnect audit compatibility — **READY** · Local Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3` · independent of the contacts stack · local review only, no PR
 - [P4-T01](docs/tasks/p4-t01.md) Operator recovery without duplicate delivery on authorized staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout after separate cutoff, impact and restore review — **BLOCKED** · product-owner · — · `P1` · `C3`

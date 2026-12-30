@@ -14,7 +14,7 @@ import warnings
 from urllib.parse import urlencode, urlsplit
 
 API_HOST = "cloud-api.yandex.net"
-UPLOAD_AUTHORITY = re.compile(r"(uploader[a-z0-9]+\.dst\.yandex\.net)(?::443)?")
+UPLOAD_AUTHORITY = re.compile(r"(uploader[a-z0-9]+\.(?:dst|disk)\.yandex\.net)(?::443)?")
 API_PATH = "/v1/disk/resources"
 FOLDER = "/AI Assistant"
 CONSENT = "USE DEDICATED TEST GRANT TO WRITE /AI Assistant"

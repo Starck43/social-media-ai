@@ -25,7 +25,7 @@ def transport(monkeypatch):
 
     class Connection:
         def __init__(self, host, *, port, timeout):
-            assert host in ("cloud-api.yandex.net", "uploader1d.dst.yandex.net", "uploader72a.dst.yandex.net")
+            assert host in ("cloud-api.yandex.net", "uploader1d.dst.yandex.net", "uploader72a.disk.yandex.net")
             assert port == 443 and timeout == 10
             self.host = host
 
@@ -73,7 +73,7 @@ def scenario(replies, monkeypatch, *, original_status=409, after=None, extra=Fal
         [
             (200, folder()),
             (200, ticket(f"{UPLOAD}/original")),
-            (200, ticket("https://uploader72a.dst.yandex.net/upload-target/competing")),
+            (200, ticket("https://uploader72a.disk.yandex.net/upload-target/competing")),
             (200, folder()),
             (201, None),
             (200, file),
@@ -108,6 +108,7 @@ def test_competing_file_preserved(transport, monkeypatch, create_folder):
 @pytest.mark.parametrize(
     "href",
     [
+        "https://uploader1d.disk.yandex.net.evil.example/upload-target/test",
         "http://uploader1d.dst.yandex.net/upload-target/test",
         "https://uploader1d.dst.yandex.net:444/upload-target/test",
         "https://uploader1d.dst.yandex.net@other.example/upload-target/test",

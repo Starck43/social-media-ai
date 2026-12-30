@@ -2555,12 +2555,14 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
 
 @router.get("/tasks/{task_id:int}/process")
 async def task_process(request: Request, task_id: int = Path(gt=0)):
-    from app.web.task_process import ProcessTooLarge, process_layout
+    from app.web.task_process import ProcessTooLarge, ProcessUnavailable, process_layout
 
     try:
         layout = await process_layout(task_id)
     except ProcessTooLarge:
         layout = {"too_large": True}
+    except ProcessUnavailable:
+        layout = {"unavailable": True}
     except PermissionError:
         raise HTTPException(403, "Task unavailable") from None
     except PlannerUnavailable:

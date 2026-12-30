@@ -1,5 +1,7 @@
 {% from "web/_ui_components.html" import status_chip %}
-{% if too_large|default(false) %}
+{% if unavailable|default(false) %}
+<p class="task-editor-meta">Связанные задачи недоступны.</p>
+{% elif too_large|default(false) %}
 <p class="task-editor-meta">Слишком много связанных задач или условий для просмотра всей схемы.</p>
 {% elif tasks|length == 1 and not reports[task_id].requirements %}
 <p class="task-editor-meta">У этой задачи пока нет доступных связей.</p>

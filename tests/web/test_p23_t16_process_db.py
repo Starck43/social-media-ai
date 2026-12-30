@@ -2,6 +2,7 @@
 
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,9 +14,10 @@ from app.core.database import async_session_maker
 from app.main import create_application
 from app.models.planner import Task, TaskDependency
 from app.models.planner.task_run import TaskActivation
+from app.services.commands.task_decisions import task_decision_service
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.dependencies import DependencyChange, DependencyEdit, dependency_service
-from app.web.task_process import MAX_TASKS
+from app.web.task_process import MAX_INSPECTIONS, MAX_TASKS
 from tests.shared.web_session import session_cookie
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -71,6 +73,54 @@ async def test_private_edges_stop_traversal_and_other_components_stay_out(worksp
         assert result.status_code == 200 and "Отказ в согласовании" in result.text
         assert all(task.title in result.text for task in [hidden, beyond, visible])
         assert separate.title not in result.text
+
+
+async def test_private_decisions_do_not_count_towards_visible_graph_size(workspace):
+    with workspace.scope():
+        root = await task_service.create(CreateTask(title="Согласовать", visibility="workspace"))
+        reference = await task_decision_service.propose(
+            root.id,
+            expected_version=root.version,
+            reviewer_id=workspace.user.id,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            reason="Внутреннее решение",
+        )
+
+        async def add_branches(count):
+            branches = [
+                await task_service.create(CreateTask(title=f"Ветка {i}", visibility="workspace")) for i in range(count)
+            ]
+            await dependency_service.apply(
+                DependencyEdit(
+                    expected_versions={task.id: task.version for task in [root, *branches]},
+                    changes=[
+                        DependencyChange(
+                            operation="add",
+                            predecessor_id=root.id,
+                            successor_id=task.id,
+                            requires="accepted",
+                            decision_id=int(reference.split(":")[1]),
+                        )
+                        for task in branches
+                    ],
+                )
+            )
+            return branches
+
+        branches = await add_branches(MAX_TASKS)
+    async with signed_in(workspace, viewer=True) as client:
+        result = await client.get(f"/web/tasks/{root.id}/process")
+        assert result.status_code == 200 and "нет доступных связей" in result.text
+        assert "Ветка" not in result.text and "Слишком много" not in result.text
+        branch = await client.get(f"/web/tasks/{branches[0].id}/process")
+        assert branch.status_code == 200 and "Предыдущая задача недоступна" in branch.text
+        assert root.title not in branch.text and "Внутреннее решение" not in branch.text
+    with workspace.scope():
+        await add_branches(MAX_INSPECTIONS - MAX_TASKS)
+    async with signed_in(workspace, viewer=True) as client:
+        exhausted = await client.get(f"/web/tasks/{root.id}/process")
+        assert exhausted.status_code == 200 and "Связанные задачи недоступны" in exhausted.text
+        assert "Слишком много" not in exhausted.text and "Ветка" not in exhausted.text
 
 
 async def test_over_limit_shows_no_partial_graph(workspace):

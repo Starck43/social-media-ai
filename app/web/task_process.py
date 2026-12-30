@@ -12,6 +12,13 @@ from app.types import ActionType
 
 MAX_TASKS = 32
 MAX_EDGES = 64
+# Internal budgets also cover candidates whose link T05 eventually redacts.
+MAX_INSPECTIONS = MAX_TASKS * 2
+MAX_REQUIREMENTS = MAX_EDGES * 2
+
+
+class ProcessUnavailable(Exception):
+    """Authorization work exhausted. Do not disclose the reason to the reader."""
 
 
 class ProcessTooLarge(Exception):
@@ -37,13 +44,13 @@ async def process_layout(task_id: int) -> dict:
         identity = await task_service.action_actor(session, ActionType.VIEW)
         tenant, actor, role = identity
         await task_service._task(session, task_id, identity)
-        remaining = MAX_EDGES
+        remaining = MAX_REQUIREMENTS
 
         async def inspect(node_id):
             nonlocal remaining
             if node_id not in reports:
-                if len(reports) >= MAX_TASKS:
-                    raise ProcessTooLarge
+                if len(reports) >= MAX_INSPECTIONS:
+                    raise ProcessUnavailable
                 # Inspect resolves every incoming edge. Bound that work before
                 # reading any pins while the shared planner lock is held.
                 incoming = await session.scalars(
@@ -53,7 +60,7 @@ async def process_layout(task_id: int) -> dict:
                 )
                 remaining -= len(incoming.all())
                 if remaining < 0:
-                    raise ProcessTooLarge
+                    raise ProcessUnavailable
                 report = await dependency_service.inspect(node_id, session=session)
                 reports[node_id] = report
                 parents[node_id] = {r.predecessor_id for r in report.requirements if r.predecessor_id is not None}
@@ -75,15 +82,19 @@ async def process_layout(task_id: int) -> dict:
                     Task.tenant_id == tenant,
                     task_service.visibility(actor, role),
                 )
-                .limit(MAX_EDGES + 1)
+                .limit(MAX_REQUIREMENTS + 1)
             )
             successors = candidates.all()
-            if len(successors) > MAX_EDGES or len(set(successors) | component) > MAX_TASKS:
-                raise ProcessTooLarge
-            for candidate in set(successors) - component:
+            if len(successors) > MAX_REQUIREMENTS:
+                raise ProcessUnavailable
+            for candidate in sorted(set(successors) - component):
                 if frontier.intersection(await inspect(candidate)):
                     neighbors.add(candidate)
+                    if len(component | neighbors) > MAX_TASKS:
+                        raise ProcessTooLarge
             frontier = neighbors - component
+            if len(component) + len(frontier) > MAX_TASKS or sum(len(parents[n]) for n in component) > MAX_EDGES:
+                raise ProcessTooLarge
 
         tasks = {
             row.id: row

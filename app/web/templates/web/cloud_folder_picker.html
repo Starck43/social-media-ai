@@ -1,11 +1,11 @@
 {% from 'web/_icons.html' import icon %}
 {% macro control(label, path, action='list', offset=0, kind='', glyph='', name=none) %}
-<form method="post" action="/web/settings/cloud-folders/pick{% if from_sources|default(false) %}?from_sources=1{% endif %}">
+<form method="post" action="/web/settings/cloud-folders/pick{% if from_sources|default(false) %}?from_sources=1{% if kind == 'lookup' %}&amp;lookup=1{% endif %}{% elif kind == 'lookup' %}?lookup=1{% endif %}">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="handle" value="{{ handle }}">
     {% if kind == 'lookup' %}
     <input type="text" name="folder" aria-label="Путь к папке" placeholder="/Документы" required
-           pattern="/.+" maxlength="1024" autocomplete="off" spellcheck="false">
+           pattern="/.+" value="{{ lookup_path|default('') }}" maxlength="1024" autocomplete="off" spellcheck="false">
     {% else %}
     <input type="hidden" name="folder" value="{{ path }}">
     {% endif %}
@@ -89,6 +89,10 @@ input:focus-visible, button:focus-visible { outline: 3px solid var(--accent); ou
 <h1>Выберите папку</h1>
 <p>Нажмите на название, чтобы посмотреть вложенные папки. Кнопка «Выбрать» сразу подключит папку.</p>
 <section aria-label="Папки">
+    {% if lookup_error|default('') %}
+    <nav aria-label="Навигация по папкам">{{ control('Все папки', '/', glyph='folder') }}</nav>
+    <div class="location"><p role="alert">{{ lookup_error }}</p></div>
+    {% else %}
     {% if parent is not none %}
     <nav aria-label="Навигация по папкам">
         {{ control('На уровень выше', parent, glyph='arrow-left') }}
@@ -99,13 +103,15 @@ input:focus-visible, button:focus-visible { outline: 3px solid var(--accent); ou
         <div><small>Текущая папка</small><strong><bdi>{{ folder if folder != '/' else 'Корень диска' }}</bdi></strong></div>
         {% if can_confirm %}{{ control('Использовать эту папку', folder, 'confirm', kind='primary', glyph='check') }}{% endif %}
     </div>
+    {% endif %}
     {% if not can_confirm and folder == '/' %}
-    <details>
+    <details{% if lookup_error|default('') %} open{% endif %}>
         <summary>Открыть по пути</summary>
         {{ control('Открыть', '', kind='lookup') }}
         <small>Укажите путь от корня Диска. Папка должна уже существовать в облаке.</small>
     </details>
     {% endif %}
+    {% if not lookup_error|default('') %}
     {% for item in items %}
     <div class="row">
         {{ control(item.name, item.path, kind='open', glyph='folder') }}
@@ -114,11 +120,14 @@ input:focus-visible, button:focus-visible { outline: 3px solid var(--accent); ou
     {% else %}
     <p class="empty">{{ 'На этой странице нет папок' if offset or next_offset is not none else 'Вложенных папок нет' }}</p>
     {% endfor %}
+    {% endif %}
 </section>
 {% if not can_confirm %}<p>Весь Яндекс Диск подключить нельзя. Выберите одну папку.</p>{% endif %}
+{% if not lookup_error|default('') %}
 <footer>
     {% if offset %}{{ control('Предыдущая страница', folder, offset=[0, offset - 100]|max) }}{% endif %}
     {% if next_offset is not none %}{{ control('Следующая страница', folder, offset=next_offset) }}{% endif %}
 </footer>
+{% endif %}
 </main></body>
 </html>

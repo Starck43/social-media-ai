@@ -2011,12 +2011,41 @@ async def _show_folder_picker(
         destination = SOURCES + ("mailru_cloud" if mailru else "yandex_disk")
     if action == "cancel":
         return _yandex_oauth_redirect(destination)
+    lookup = (
+        action == "list"
+        and pending.provider == "yandex_disk"
+        and offset == 0
+        and request.query_params.get("lookup") == "1"
+    )
+
+    def retry_lookup(message: str):
+        # An expired or concurrently consumed handle must never reappear in a form.
+        get(handle, _yandex_browse_session_id(request, create=False))
+        return _private_file_response(
+            render(
+                request,
+                "web/cloud_folder_picker.html",
+                from_sources=from_sources,
+                csrf=_yandex_browse_csrf(request),
+                handle=handle,
+                folder="/",
+                can_confirm=False,
+                lookup_error=message,
+                lookup_path=folder,
+            )
+        )
+
     try:
-        parts = _components(folder)
+        await _authorize_setup(tenant, actor)
+        try:
+            parts = _components(folder)
+        except ValueError:
+            if not lookup:
+                raise
+            return retry_lookup("Проверьте путь. Укажите его от корня Диска без косой черты в конце.")
         if action == "confirm" and not parts and not mailru:
             raise ValueError
         folder = "/" + "/".join(parts)
-        await _authorize_setup(tenant, actor)
         policy = ReadOnlyFolderPolicy(pending.root)
         limit = 1 if action == "confirm" else 100
         offset = 0 if action == "confirm" else offset
@@ -2032,14 +2061,19 @@ async def _show_folder_picker(
                     limit=limit,
                 )
             else:
-                page = await list_folder(
-                    YandexMetadataClient(),
-                    token=pending.credential,
-                    folder=folder,
-                    policy=policy,
-                    offset=offset,
-                    limit=limit,
-                )
+                try:
+                    page = await list_folder(
+                        YandexMetadataClient(),
+                        token=pending.credential,
+                        folder=folder,
+                        policy=policy,
+                        offset=offset,
+                        limit=limit,
+                    )
+                except MetadataError as exc:
+                    if not lookup or str(exc) != "folder_unavailable":
+                        raise
+                    return retry_lookup("Папка не найдена. Проверьте путь или выберите папку из списка.")
         if action == "confirm":
             if pending.expires_at <= datetime.now(timezone.utc):
                 raise PickerExpired

@@ -61,6 +61,8 @@ class YandexEventCreator:
         self._token = access_token
         self._calendar_id = calendar_id
         self._transport = transport or CalendarTransport()
+        self._prepared = None
+        self._used = False
 
     async def _request(self, method, path, content=None):
         headers = {"Authorization": f"OAuth {self._token}", "Accept": "application/json"}
@@ -79,6 +81,14 @@ class YandexEventCreator:
         return _response(response, 201 if method == "POST" else 200)
 
     async def create(self, event: EventInput):
+        await self.prepare(event)
+        return await self.dispatch()
+
+    async def prepare(self, event: EventInput):
+        """Check the exact destination before the task command is claimed."""
+        if self._used:
+            raise CalendarError("calendar_creator_consumed")
+        self._used = True
         if event.description or event.location or event.recurrence:
             raise CalendarError("unsupported_task_event")
         zone = ZoneInfo(event.timezone)
@@ -96,7 +106,14 @@ class YandexEventCreator:
             or capabilities.get("can_create_events") is not True
         ):
             raise CalendarError("calendar_not_writable")
-        result = await self._request("POST", "/events", json.dumps(body).encode())
+        self._prepared = json.dumps(body).encode()
+
+    async def dispatch(self):
+        """Consume the preflighted payload exactly once, including on timeout or cancellation."""
+        if self._prepared is None:
+            raise CalendarError("calendar_creator_not_prepared")
+        body, self._prepared = self._prepared, None
+        result = await self._request("POST", "/events", body)
         # The documented 201 body has event_id but need not echo calendar_id.
         event_id = result.get("event_id")
         if (

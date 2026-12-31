@@ -389,7 +389,7 @@
             [
                 ("mine", "Мои задачи планировщика", "Личные и назначенные задачи"),
                 ("team", "Задачи команды", "Доступные задачи рабочего пространства"),
-                ("calendar", "Календарь пространства", "Сроки и события календаря")
+                ("calendar", "Календарь пространства", "Сроки задач и события основного календаря на 30 дней")
             ],
             current=work_scope_val,
             allow_empty=false,
@@ -405,8 +405,12 @@
             {% set calendar_launchers.items = calendar_launchers.items + [spec] %}
         {% endif %}
     {% endfor %}
-    {% if can_connect and calendar_launchers.items %}
+    {% set has_calendar = calendar_states.get('google_calendar') == 'connected' or calendar_states.get('yandex_calendar') == 'connected' %}
+    {% if can_connect and (calendar_launchers.items or has_calendar) %}
     <div class="task-editor-inline-actions" data-work-calendar-connectors {% if work_scope_val != 'calendar' %}hidden{% endif %}>
+        {% if has_calendar %}
+        <a class="ui-button ui-button-quiet" href="/web/settings?tab=connections" target="_blank" rel="noopener noreferrer">Выбрать основной календарь</a>
+        {% endif %}
         {% for spec in calendar_launchers.items %}
             {{ connector_launcher(spec.platform, spec.title, ('Подключить ' if calendar_states[spec.platform] == 'add' else 'Проверить доступ: ') ~ spec.title) }}
         {% endfor %}
@@ -442,7 +446,7 @@
             {% for prov in work_inv %}
             <li class="task-editor-provider-row" data-work-provider="{{ prov.provider_id }}" data-availability="{{ prov.availability }}">
                 <span>{{ prov.label }}</span>
-                <span class="ui-badge">{% if prov.availability == 'available' %}Доступен{% elif prov.availability == 'reauth_required' %}Нужна повторная авторизация{% elif prov.availability == 'provider_disabled' %}Отключён политикой{% else %}Недоступен{% endif %}</span>
+                <span class="ui-badge">{% if prov.availability == 'available' %}Доступен{% elif prov.availability == 'reauth_required' %}Нужна повторная авторизация{% elif prov.availability == 'provider_disabled' %}Отключён политикой{% elif prov.category == 'external_calendar' and calendar_states.get(prov.provider_id) == 'connected' %}Подключён в календаре{% else %}Недоступен{% endif %}</span>
             </li>
             {% endfor %}
         </ul>

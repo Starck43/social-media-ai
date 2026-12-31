@@ -44,7 +44,7 @@
         {% if not verified %}
         <p class="text-xs ui-muted" role="status">
             {% if row.state == 'reauth' and (card.management_only|default(false) or not workspace_connection_write|default(false)) %}Доступ не подтверждён.
-            {% elif row.state == 'reauth' %}{{ 'Войдите в аккаунт заново.' if provider_login or row.auth_method == 'oauth2' else 'Обновите пароль приложения.' }}
+            {% elif row.state == 'reauth' %}{{ 'Войдите в аккаунт заново.' if (provider_login and scoped == 'mailru_mail') or row.auth_method == 'oauth2' else 'Обновите пароль приложения.' }}
             {% elif row.state == 'error' %}{{ row.check_detail or 'Не удалось проверить доступ.' }}
             {% else %}Доступ ещё не проверен.{% endif %}
         </p>
@@ -70,7 +70,7 @@
         </div>
         {% endif %}
         {% set _row_oauth_ready = (row.provider_id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (row.provider_id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
-        {% if not card.management_only|default(false) and row.provider_id != 'gmail' and row.auth_method != 'oauth2' and not _row_oauth_ready %}
+        {% if not card.management_only|default(false) and row.provider_id != 'gmail' and row.auth_method != 'oauth2' and (row.provider_id == 'yandex_mail' or not _row_oauth_ready) %}
         <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if source_connect|default(false) and row.state == "reauth" %} open{% endif %}>
             <summary class="settings-connector-summary">Изменить подключение</summary>
             <form method="post" action="/web/settings/workspace-connections" class="mt-2 space-y-2.5">
@@ -89,6 +89,20 @@
             </form>
         </details>
         {% endif %}
+
+        {% if row.provider_id == 'yandex_mail' and row.auth_method == 'oauth2' and row.state == 'reauth' and not card.management_only|default(false) %}
+            {% if _row_oauth_ready %}
+            <form method="post" action="/web/settings/mail-connections/yandex_mail/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
+                  {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="connection_id" value="{{ row.id }}">
+                {% if not compact %}<p class="text-xs ui-muted">Войдите в тот же почтовый ящик, чтобы восстановить доступ.</p>{% endif %}
+                <button type="submit" class="ui-button ui-button-soft">Подключить заново через Яндекс ID</button>
+            </form>
+            {% else %}
+            <p class="text-xs ui-muted" role="status">Восстановление через Яндекс ID сейчас недоступно. Подключение сохранено.</p>
+            {% endif %}
+        {% endif %}
         {% if scoped or not source_connect|default(false) %}
         {% if not single_mailbox %}{{ disconnect_mail(row) }}{% endif %}
         {% endif %}
@@ -98,7 +112,7 @@
 </div>
 {% endif %}
 {% if workspace_connection_write|default(false) %}
-    {% set wrap_add = available_providers and active_mail_rows and (not scoped or (compact and not (needs_login and provider_login))) %}
+    {% set wrap_add = available_providers and active_mail_rows and (not scoped or (compact and not (needs_login and provider_login and scoped == 'mailru_mail'))) %}
     {% if wrap_add %}
     <details{% if not compact %} class="settings-connector-drawer settings-connector-drawer--dashed"{% endif %} data-connector-add>
         <summary class="settings-connector-summary">{{ 'Добавить ещё ящик' if compact else 'Добавить почтовый ящик' }}</summary>

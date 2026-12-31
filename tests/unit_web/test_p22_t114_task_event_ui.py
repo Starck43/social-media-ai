@@ -127,6 +127,7 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
             row = dict(
                 id=4,
                 provider=provider,
+                auth_method="app_password" if provider == "yandex_calendar" else "oauth2",
                 calendar_id="primary",
                 read_only=False,
                 state="verified" if connected else "reauth",

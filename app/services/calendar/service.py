@@ -203,13 +203,19 @@ class CalendarService:
     async def connect_yandex(self, request, session):
         identity = await planner_service._actor(session, ActionType.CREATE)
         adapter = YandexCalendar(request.login, request.app_password, request.calendar_id)
+        conn = None
+        if request.connection_id is not None:
+            conn = await self._connection(session, request.connection_id, identity, verified=False)
+            if (
+                conn.provider_id != "yandex_calendar"
+                or conn.auth_method != "app_password"
+                or conn.config["calendar_id"] != adapter.path
+            ):
+                raise PlannerConflict("calendar_identity_immutable")
         calendars = await adapter.discover()
         if adapter.path not in {item["id"] for item in calendars}:
             raise PlannerUnavailable("calendar_unavailable")
-        if request.connection_id is not None:
-            conn = await self._connection(session, request.connection_id, identity, verified=False)
-            if conn.provider_id != "yandex_calendar" or conn.config["calendar_id"] != adapter.path:
-                raise PlannerConflict("calendar_identity_immutable")
+        if conn is not None:
             conn.is_active, conn.state = True, "verified"
             conn.config = {
                 **conn.config,
@@ -284,6 +290,7 @@ class CalendarService:
                 {
                     "id": r.id,
                     "provider": r.provider_id,
+                    "auth_method": r.auth_method,
                     "state": r.state,
                     "calendar_id": r.config["calendar_id"],
                     "read_only": r.config["read_only"],

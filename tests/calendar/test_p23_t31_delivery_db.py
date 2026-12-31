@@ -91,6 +91,7 @@ def provider(
     post_status=201,
     race=None,
     token="synthetic-access",
+    during_get=None,
     during_post=None,
 ):
     calls = []
@@ -100,6 +101,8 @@ def provider(
         calls.append(method)
         if url == YANDEX_CALENDAR_API + "/user-calendars/" + CALENDAR:
             assert method == "GET" and content is None
+            if during_get:
+                during_get()
             return Response(
                 get_status, json={"calendar_id": CALENDAR, "capabilities": {"can_create_events": can_create}}
             )
@@ -425,3 +428,33 @@ async def test_late_refusal_only_invalidates_dispatched_grant(calendar_world, wr
             assert await session.get(CalendarEvent, result["event_id"]) is None
             assert await session.scalar(select(SourceObject.id).where(SourceObject.connection_id == writable)) is None
             assert await session.scalar(select(TaskSourceLink.id).where(TaskSourceLink.task_id == task.id)) is None
+
+
+async def test_kill_after_successful_preflight_keeps_rotation_without_claim(calendar_world, writable, monkeypatch):
+    def kill_write():
+        monkeypatch.setitem(ledger.RUNTIME_KILL_SWITCHES, CAPABILITY, True)
+
+    calls = provider(monkeypatch, token="rotated-access", during_get=kill_write)
+    with scope(calendar_world):
+        refreshes = await expire_grant(writable, monkeypatch)
+        task, context, event = await manual(calendar_world, writable)
+        preview = await preview_task_event(calendar_service, event, context)
+        args = dict(task_event=event, context=context, confirmation=preview["confirmation"])
+        with pytest.raises(CommandDenied, match="calendar_capability_disabled"):
+            await calendar_service.execute(None, **args)
+        assert refreshes == ["refresh"] and calls == ["GET"]
+        assert await task_service.get(task.id) == task
+        async with async_session_maker() as session:
+            secret = await session.get(WorkspaceConnectionSecret, writable)
+            bundle = decode_secret_bundle(secret.secret_encrypted)
+            assert bundle["access_token"] == "rotated-access" and bundle["refresh_token"] == "rotated-refresh"
+            assert (await session.get(WorkspaceConnection, writable)).state == "verified"
+            for model in (BusinessCommand, BusinessCommandTarget, CalendarEvent, SourceObject, TaskSourceLink):
+                assert (
+                    await session.scalar(select(model.id).where(model.tenant_id == current_tenant_id()).limit(1))
+                    is None
+                )
+        monkeypatch.delitem(ledger.RUNTIME_KILL_SWITCHES, CAPABILITY)
+        with pytest.raises(PlannerConflict, match="calendar_stale_preview"):
+            await calendar_service.execute(None, **args)
+        assert refreshes == ["refresh"] and calls == ["GET"]

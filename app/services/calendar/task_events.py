@@ -1,5 +1,6 @@
 """One explicitly confirmed event for a local task. No planner-task identity or schedule changes."""
 
+from contextlib import asynccontextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,10 +18,10 @@ from app.models.planner import TaskPlanRevision, TaskSourceLink
 from app.schemas.business import BusinessSchema
 from app.services.calendar.contracts import CalendarError, EventInput, ReauthRequired
 from app.services.calendar.service import CAPABILITY, calendar_service, digest
-from app.services.commands.ledger import CommandDenied, _is_capability_enabled, _verify_member_grant
+from app.services.commands.ledger import CommandDenied, CommandError, _is_capability_enabled, _verify_member_grant
 from app.services.commands.registry import get_capability
 from app.services.planner.canonical_tasks import task_service
-from app.services.planner.tasks import PlannerConflict
+from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
 
 PROVIDER_LABELS = {"google_calendar": "Google Календарь", "yandex_calendar": "Яндекс Календарь"}
@@ -125,10 +126,6 @@ async def _rest_grant(session, conn, task, identity, *, lock=False):
     return digest(secret.secret_encrypted)
 
 
-class TaskEventPreflightError(CalendarError):
-    """The grant may have rotated, but no task link or command exists yet."""
-
-
 async def _prepare_create(session, conn, event):
     from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
 
@@ -142,8 +139,6 @@ async def _prepare_create(session, conn, event):
     except (ProviderOAuthError, OAuthFlowError, ReauthRequired):
         conn.state = "reauth"
         raise ReauthRequired() from None
-    except CalendarError as exc:
-        raise TaskEventPreflightError(exc.code) from None
 
 
 @with_db_session
@@ -231,15 +226,32 @@ async def preview_task_event(service, request, context, session):
     }
 
 
+@asynccontextmanager
 async def confirm_task_event(service, session, identity, request, context, confirmation):
-    """Create the binding and approval in the same transaction as the durable dispatch claim."""
+    """Keep task binding, approval and the caller's dispatch claim atomic."""
     conn, event, fingerprint = await checked_event(service, session, identity, request, context)
     _verify(confirmation, fingerprint, 600)
-    if conn.config.get("calendar_api") == "rest":
-        adapter, dispatch_grant = await _prepare_create(session, conn, event)
-    else:
+    if conn.config.get("calendar_api") != "rest":
         adapter = await service._adapter(session, conn, identity)
-        dispatch_grant = None
+        command_id = await _bind_task_event(service, session, identity, request, conn, event, fingerprint)
+        yield command_id, adapter, None
+        return
+
+    try:
+        adapter, dispatch_grant = await _prepare_create(session, conn, event)
+        # begin_nested flushes the rotated grant before creating the savepoint.
+        # A later refusal must roll back even a fully approved but unclaimed command.
+        async with session.begin_nested():
+            command_id = await _bind_task_event(service, session, identity, request, conn, event, fingerprint)
+            yield command_id, adapter, dispatch_grant
+    except (CalendarError, CommandError, PermissionError, PlannerConflict, PlannerUnavailable):
+        # Preflight came before the savepoint, or the claim was just rolled back.
+        # Commit only the new credentials or reauthorization state, then report the refusal.
+        await session.commit()
+        raise
+
+
+async def _bind_task_event(service, session, identity, request, conn, event, fingerprint):
     row = await service._new_event(session, conn, task_version=request.expected_version)
     session.add(
         TaskSourceLink(
@@ -260,4 +272,4 @@ async def confirm_task_event(service, session, identity, request, context, confi
         request.expected_version,
         canonical_task_id=request.task_id,
     )
-    return command["id"], adapter, dispatch_grant
+    return command["id"]

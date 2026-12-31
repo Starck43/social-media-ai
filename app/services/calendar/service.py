@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from contextlib import AsyncExitStack
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select
@@ -744,20 +745,15 @@ class CalendarService:
         An interrupted final receipt requires reconciliation, not automatic retry.
         """
         dispatch_grant = None
-        async with async_session_maker() as session, session.begin():
+        async with async_session_maker() as session, session.begin(), AsyncExitStack() as claim:
             identity = await planner_service._actor(session, ActionType.UPDATE)
             if task_event is not None:
-                from app.services.calendar.task_events import TaskEventPreflightError, confirm_task_event
+                from app.services.calendar.task_events import confirm_task_event
 
                 try:
-                    command_id, adapter, dispatch_grant = await confirm_task_event(
-                        self, session, identity, task_event, context, confirmation
+                    command_id, adapter, dispatch_grant = await claim.enter_async_context(
+                        confirm_task_event(self, session, identity, task_event, context, confirmation)
                     )
-                except TaskEventPreflightError:
-                    # Preserve a rotated refresh token even if the subsequent capability
-                    # check failed. This error can only precede command/link creation.
-                    await session.commit()
-                    raise
                 except ReauthRequired:
                     # Preflight did not create an event. Preserve the connection's renewal state.
                     return {"state": "reauth"}

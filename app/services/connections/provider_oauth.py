@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.integrations.calendar.caldav import YandexCalendar
+from app.integrations.calendar.yandex_rest import YandexRestCalendar
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, SLACK
 from app.integrations.mail_check import check_mail
 from app.integrations.oauth.network import (
@@ -35,6 +35,7 @@ from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle,
 from app.integrations.oauth.state import OAuthStateError, oauth_state_store
 from app.models.calendar import CalendarChoice
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
+from app.services.calendar import yandex_picker
 from app.services.calendar.contracts import CalendarError
 
 REFRESH_SAFETY_WINDOW_SECONDS = 120
@@ -45,9 +46,10 @@ MAILRU_MAIL_CALLBACK_PATH = "/web/settings/mail-connections/mailru_mail/oauth/ca
 YANDEX_CALENDAR_CALLBACK_PATH = "/web/settings/calendar-connections/yandex/oauth/callback"
 SLACK_CALLBACK_PATH = "/web/settings/slack-connections/oauth/callback"
 
-YANDEX_MAIL_SCOPE = "login:email login:info mail:imap_ro"
+YANDEX_MAIL_SCOPE = "login:email mail:imap_ro"
 MAILRU_MAIL_SCOPE = "userinfo mail.imap"
-YANDEX_CALENDAR_SCOPE = "login:info calendar:all"
+YANDEX_CALENDAR_SCOPE = "calendar:calendars.read calendar:events.read"
+YANDEX_CONNECTIONS = {"yandex_mail": "MAIL", "yandex_calendar": "CALENDAR"}
 SLACK_USER_SCOPE = "channels:read,groups:read,channels:history,groups:history,users:read"
 
 MAIL_OAUTH_PROVIDERS = frozenset({"yandex_mail", "mailru_mail"})
@@ -162,19 +164,34 @@ def _redirect_uri(callback_path: str, *, require_https: bool) -> str | None:
 
 
 def _client_credentials(provider_id: str) -> tuple[str, str]:
-    if provider_id == "yandex_mail":
-        cid = _str_value("YANDEX_MAIL_CLIENT_ID") or _str_value("YANDEX_DISK_CLIENT_ID")
-        csec = _secret_value("YANDEX_MAIL_CLIENT_SECRET") or _secret_value("YANDEX_DISK_CLIENT_SECRET")
-        return cid, csec
-    if provider_id == "yandex_calendar":
-        cid = _str_value("YANDEX_CALENDAR_CLIENT_ID") or _str_value("YANDEX_DISK_CLIENT_ID")
-        csec = _secret_value("YANDEX_CALENDAR_CLIENT_SECRET") or _secret_value("YANDEX_DISK_CLIENT_SECRET")
-        return cid, csec
+    if kind := YANDEX_CONNECTIONS.get(provider_id):
+        cid = _str_value(f"YANDEX_{kind}_CLIENT_ID")
+        secret = _secret_value(f"YANDEX_{kind}_CLIENT_SECRET")
+        # An ID is reserved even when its secret is missing. Disk write uses the same comparison.
+        reserved = {
+            _str_value(f"YANDEX_{other}_CLIENT_ID").casefold()
+            for other in ("AUTH", "DISK", "DISK_WRITE", "MAIL", "CALENDAR")
+            if other != kind
+        }
+        return (cid, secret) if cid and secret and cid.casefold() not in reserved else ("", "")
     if provider_id == "mailru_mail":
         return _str_value("MAILRU_OAUTH_CLIENT_ID"), _secret_value("MAILRU_OAUTH_CLIENT_SECRET")
     if provider_id == "slack":
         return _str_value("SLACK_OAUTH_CLIENT_ID"), _secret_value("SLACK_OAUTH_CLIENT_SECRET")
     return "", ""
+
+
+def _yandex_granted_scope(payload: dict, expected: str) -> str:
+    # Yandex may omit scope when it is identical to the request. Never silently accept broader permissions.
+    granted = payload.get("scope", expected)
+    if (
+        not isinstance(expected, str)
+        or not expected
+        or not isinstance(granted, str)
+        or set(granted.split()) != set(expected.split())
+    ):
+        raise ProviderOAuthError("unexpected_scope")
+    return expected
 
 
 def provider_oauth_configured(provider_id: str) -> bool:
@@ -260,7 +277,34 @@ async def _authorize_calendar_create() -> tuple[int, int]:
     from app.types import ActionType
 
     async with async_session_maker() as session, session.begin():
-        return await planner_service._actor(session, ActionType.CREATE)
+        tenant_id, actor_id, _role = await planner_service._actor(session, ActionType.CREATE, member_channel="web")
+        return tenant_id, actor_id
+
+
+async def _yandex_oauth_target(
+    session, tenant_id: int, actor_id: int, provider_id: str, connection_id: int, *, lock: bool = False
+) -> WorkspaceConnection:
+    stmt = select(WorkspaceConnection).where(
+        WorkspaceConnection.tenant_id == tenant_id,
+        WorkspaceConnection.owner_user_id == actor_id,
+        WorkspaceConnection.provider_id == provider_id,
+        WorkspaceConnection.id == connection_id,
+        WorkspaceConnection.auth_method == "oauth2",
+        WorkspaceConnection.is_active.is_(True),
+    )
+    row = await session.scalar(stmt.with_for_update() if lock else stmt)
+    if row is None:
+        raise ProviderOAuthError("connection_denied")
+    return row
+
+
+async def _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connection_id):
+    if provider_id in YANDEX_CONNECTIONS and connection_id is not None:
+        if type(connection_id) is not int or not 1 <= connection_id <= 2_147_483_647:
+            raise ProviderOAuthError("connection_denied")
+        async with async_session_maker() as session, session.begin():
+            row = await _yandex_oauth_target(session, tenant_id, actor_id, provider_id, connection_id)
+            return row.account_key
 
 
 async def start_provider_oauth(
@@ -283,9 +327,13 @@ async def start_provider_oauth(
         raise ProviderOAuthError("invalid_session")
 
     if provider_id == "yandex_calendar":
-        await _authorize_calendar_create()
+        if setup not in {("read_only", ""), ("oauth2", "")}:
+            raise ProviderOAuthError("read_only_required")
+        if await _authorize_calendar_create() != (tenant_id, actor_id):
+            raise ProviderOAuthError("connection_denied")
     else:
         await _authorize_workspace_write(tenant_id, actor_id)
+    await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connection_id)
 
     try:
         pending = oauth_state_store.issue(
@@ -297,6 +345,7 @@ async def start_provider_oauth(
             use_pkce=spec.use_pkce,
             browser_session_id=session_id,
             setup=setup,
+            client_id=cid if provider_id in YANDEX_CONNECTIONS else None,
         )
     except OAuthStateError as exc:
         raise ProviderOAuthError(exc.code) from exc
@@ -338,12 +387,15 @@ async def _exchange_code(
     code: str,
     redirect_uri: str,
     code_verifier: str | None,
+    expected_client_id: str | None = None,
     http_client: httpx.AsyncClient | None = None,
     resolver: ResolverCallable = default_dns_resolver,
 ) -> dict[str, Any]:
     cid, csec = _client_credentials(spec.provider_id)
     if not cid or not csec:
         raise ProviderOAuthError("not_configured")
+    if spec.provider_id in YANDEX_CONNECTIONS and cid != expected_client_id:
+        raise ProviderOAuthError("invalid_state")
     form: dict[str, str] = {
         "grant_type": "authorization_code",
         "code": code,
@@ -384,10 +436,8 @@ async def _resolve_mail_identity(
             http_client=http_client,
             resolver=resolver,
         )
+        # A login is not proof of a mailbox address (especially for a custom domain).
         raw_email = str(info.get("default_email") or "").strip().lower()
-        if not raw_email and info.get("login"):
-            login = str(info["login"]).strip().lower()
-            raw_email = login if "@" in login else f"{login}@yandex.ru"
         label = str(info.get("real_name") or info.get("display_name") or raw_email).strip()[:100]
     else:
         info = await _get_oauth_json(
@@ -438,22 +488,32 @@ async def complete_mail_oauth(
     clean_code = _validate_code(code)
 
     await _authorize_workspace_write(tenant_id, actor_id)
+    await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, pending.connection_id)
     token_payload = await _exchange_code(
         spec,
         code=clean_code,
         redirect_uri=redirect_uri,
         code_verifier=pending.code_verifier,
+        expected_client_id=pending.client_id,
         http_client=http_client,
         resolver=resolver,
     )
     access_token = _validate_token(token_payload.get("access_token"))
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
-    scope = str(token_payload.get("scope") or spec.scope).strip()
+    scope = (
+        _yandex_granted_scope(token_payload, spec.scope)
+        if provider_id == "yandex_mail"
+        else str(token_payload.get("scope") or spec.scope).strip()
+    )
     expires_at = _compute_expires_at(token_payload)
 
     email, display_name = await _resolve_mail_identity(
         spec, access_token, http_client=http_client, resolver=resolver
     )
+    if provider_id == "yandex_mail" and pending.connection_id is not None:
+        expected_email = await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, pending.connection_id)
+        if expected_email != email:
+            raise ProviderOAuthError("account_mismatch")
     checker = mail_checker or check_mail
     check_res = await asyncio.to_thread(checker, provider_id, email, access_token, None, "oauth2")
 
@@ -465,6 +525,7 @@ async def complete_mail_oauth(
         expires_at=expires_at,
         scope=scope,
         token_type="Bearer",
+        client_id=pending.client_id if provider_id == "yandex_mail" else None,
     )
     now = datetime.now(timezone.utc)
 
@@ -472,18 +533,27 @@ async def complete_mail_oauth(
 
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
-        existing = (
-            await session.execute(
-                select(WorkspaceConnection)
-                .where(
-                    WorkspaceConnection.tenant_id == tenant_id,
-                    WorkspaceConnection.owner_user_id == actor_id,
-                    WorkspaceConnection.provider_id == provider_id,
-                    WorkspaceConnection.account_key == email,
-                )
-                .with_for_update()
+        if provider_id == "yandex_mail" and pending.connection_id is not None:
+            existing = await _yandex_oauth_target(
+                session, tenant_id, actor_id, provider_id, pending.connection_id, lock=True
             )
-        ).scalar_one_or_none()
+            if existing.account_key != email:
+                raise ProviderOAuthError("account_mismatch")
+        else:
+            existing = (
+                await session.execute(
+                    select(WorkspaceConnection)
+                    .where(
+                        WorkspaceConnection.tenant_id == tenant_id,
+                        WorkspaceConnection.owner_user_id == actor_id,
+                        WorkspaceConnection.provider_id == provider_id,
+                        WorkspaceConnection.account_key == email,
+                        # Manual app-password and OAuth rows share mailboxes but not their identity.
+                        WorkspaceConnection.auth_method == "oauth2" if provider_id == "yandex_mail" else True,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
         if existing is None:
             conn = WorkspaceConnection(
                 tenant_id=tenant_id,
@@ -504,9 +574,13 @@ async def complete_mail_oauth(
             await session.flush()
         else:
             conn = existing
+            if provider_id == "yandex_mail" and check_res.state != "verified":
+                # Keep the previous binding and secret on a failed reconnect.
+                raise ProviderOAuthError("mail_check_failed")
             conn.auth_method = "oauth2"
             conn.schema_version = CATALOG_VERSION
-            conn.label = display_name or conn.label or provider_meta.label
+            if provider_id != "yandex_mail":
+                conn.label = display_name or conn.label or provider_meta.label
             conn.is_active = True
             conn.state = check_res.state
             conn.check_code = check_res.code
@@ -533,6 +607,7 @@ async def complete_yandex_calendar_oauth(
     http_client: httpx.AsyncClient | None = None,
     resolver: ResolverCallable = default_dns_resolver,
     calendar_factory=None,
+    from_sources: bool = False,
 ) -> dict[str, Any]:
     spec = SPECS["yandex_calendar"]
     try:
@@ -555,77 +630,104 @@ async def complete_yandex_calendar_oauth(
     identity = await _authorize_calendar_create()
     if identity != (tenant_id, actor_id):
         raise ProviderOAuthError("connection_denied")
+    await _check_yandex_oauth_target(tenant_id, actor_id, "yandex_calendar", pending.connection_id)
 
     token_payload = await _exchange_code(
         spec,
         code=clean_code,
         redirect_uri=redirect_uri,
         code_verifier=pending.code_verifier,
+        expected_client_id=pending.client_id,
         http_client=http_client,
         resolver=resolver,
     )
     access_token = _validate_token(token_payload.get("access_token"))
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
-    scope = str(token_payload.get("scope") or spec.scope).strip()
+    scope = _yandex_granted_scope(token_payload, spec.scope)
     expires_at = _compute_expires_at(token_payload)
 
-    setup_mode, setup_consent = pending.setup or ("read_only", "")
-    read_only = setup_mode != "read_write"
-    write_consent = (not read_only) and setup_consent == "on"
-    if not read_only and not write_consent:
-        read_only = True
-
-    adapter = (
-        calendar_factory(access_token)
-        if calendar_factory is not None
-        else YandexCalendar("", "", "/", oauth_token=access_token)
-    )
     try:
+        adapter = (calendar_factory or YandexRestCalendar)(access_token)
         calendars = await adapter.discover()
     except CalendarError as exc:
+        if exc.code in {"reauth", "calendar_rate_limited"}:
+            raise ProviderOAuthError(exc.code) from exc
         raise ProviderOAuthError("calendar_discovery_failed") from exc
     if not calendars:
         raise ProviderOAuthError("calendar_not_found")
 
-    chosen_path = calendars[0]["id"]
-    chosen_label = str(calendars[0].get("label") or "").strip()
     encrypted_bundle = encode_secret_bundle(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_at=expires_at,
         scope=scope,
         token_type="OAuth",
+        client_id=pending.client_id,
     )
 
+    grant = yandex_picker.CalendarGrant(
+        tenant_id,
+        actor_id,
+        session_id,
+        pending.client_id,
+        encrypted_bundle,
+        tuple((item["id"], str(item.get("label") or "Календарь")[:100]) for item in calendars),
+        from_sources,
+    )
+    if pending.connection_id is None and len(calendars) > 1:
+        return {"picker": yandex_picker.offer(grant), "labels": [label for _, label in grant.calendars]}
+    return await save_yandex_calendar(grant, 0, connection_id=pending.connection_id)
+
+
+async def save_yandex_calendar(
+    grant: yandex_picker.CalendarGrant, index: int, *, connection_id: int | None = None
+) -> dict[str, Any]:
+    """Persist one discovered calendar. A renewal never changes the bound calendar."""
+    tenant_id, actor_id = grant.tenant_id, grant.actor_id
+    if _client_credentials("yandex_calendar")[0] != grant.client_id:
+        raise ProviderOAuthError("client_changed")
+    if not 0 <= index < len(grant.calendars):
+        raise ProviderOAuthError("calendar_not_found")
+    chosen_path, chosen_label = grant.calendars[index]
+    encrypted_bundle = grant.encrypted_bundle
+
+    from app.services.planner.tasks import planner_service
+    from app.types import ActionType
+
     async with async_session_maker() as session, session.begin():
-        if pending.connection_id is not None:
-            conn = (
-                await session.execute(
-                    select(WorkspaceConnection)
-                    .where(
-                        WorkspaceConnection.tenant_id == tenant_id,
-                        WorkspaceConnection.owner_user_id == actor_id,
-                        WorkspaceConnection.id == pending.connection_id,
-                        WorkspaceConnection.provider_id == "yandex_calendar",
-                    )
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
-            if conn is None:
-                raise ProviderOAuthError("connection_denied")
+        current = await planner_service._actor(session, ActionType.CREATE, member_channel="web")
+        if current[:2] != (tenant_id, actor_id):
+            raise ProviderOAuthError("connection_denied")
+        if connection_id is not None:
+            conn = await _yandex_oauth_target(session, tenant_id, actor_id, "yandex_calendar", connection_id, lock=True)
             existing_cal = (conn.config or {}).get("calendar_id")
-            if existing_cal not in {item["id"] for item in calendars}:
+            if existing_cal not in dict(grant.calendars):
                 raise ProviderOAuthError("calendar_not_found")
+            conn.label = dict(grant.calendars)[existing_cal]
             conn.auth_method = "oauth2"
             conn.is_active = True
             conn.state = "verified"
             conn.config = {
                 **(conn.config or {}),
-                "read_only": read_only,
-                "write_consent": write_consent,
+                "calendar_api": "rest",
+                "read_only": True,
+                "write_consent": False,
                 "consented_by": actor_id,
             }
         else:
+            duplicate = await session.scalar(
+                select(WorkspaceConnection.id)
+                .where(
+                    WorkspaceConnection.tenant_id == tenant_id,
+                    WorkspaceConnection.owner_user_id == actor_id,
+                    WorkspaceConnection.provider_id == "yandex_calendar",
+                    WorkspaceConnection.is_active.is_(True),
+                    WorkspaceConnection.config["calendar_id"].as_string() == chosen_path,
+                )
+                .limit(1)
+            )
+            if duplicate is not None:
+                raise ProviderOAuthError("calendar_already_connected")
             conn = WorkspaceConnection(
                 tenant_id=tenant_id,
                 owner_user_id=actor_id,
@@ -633,14 +735,15 @@ async def complete_yandex_calendar_oauth(
                 provider_id="yandex_calendar",
                 auth_method="oauth2",
                 schema_version=1,
-                label=f"Yandex Calendar · {chosen_label}"[:100] if chosen_label else "Yandex Calendar",
+                label=chosen_label,
                 account_key="calendar:" + uuid.uuid4().hex,
                 is_active=True,
                 state="verified",
                 config={
                     "calendar_id": chosen_path,
-                    "read_only": read_only,
-                    "write_consent": write_consent,
+                    "calendar_api": "rest",
+                    "read_only": True,
+                    "write_consent": False,
                     "consented_by": actor_id,
                 },
             )
@@ -851,7 +954,8 @@ async def resolve_oauth_access_token(
     refresh_token = str(bundle.get("refresh_token") or "").strip()
     spec = SPECS.get(conn.provider_id)
     cid, csec = _client_credentials(conn.provider_id)
-    if not refresh_token or spec is None or not cid or not csec:
+    yandex = conn.provider_id in YANDEX_CONNECTIONS
+    if not refresh_token or spec is None or not cid or not csec or (yandex and bundle.get("client_id") != cid):
         conn.state = "reauth"
         raise ProviderOAuthError("reauth_required")
 
@@ -879,6 +983,12 @@ async def resolve_oauth_access_token(
     new_access = _validate_token(payload["access_token"])
     new_refresh = str(payload.get("refresh_token") or refresh_token).strip()
     new_scope = str(payload.get("scope") or bundle.get("scope") or spec.scope).strip()
+    if yandex:
+        try:
+            new_scope = _yandex_granted_scope(payload, bundle.get("scope") or "")
+        except ProviderOAuthError:
+            conn.state = "reauth"
+            raise ProviderOAuthError("reauth_required") from None
     new_expires = _compute_expires_at(payload, now=current)
     secret_row.secret_encrypted = encode_secret_bundle(
         access_token=new_access,
@@ -886,5 +996,6 @@ async def resolve_oauth_access_token(
         expires_at=new_expires,
         scope=new_scope,
         token_type=str(bundle.get("token_type") or "Bearer"),
+        client_id=cid if yandex else None,
     )
     return new_access

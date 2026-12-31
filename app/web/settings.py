@@ -459,7 +459,7 @@ async def settings_page(request: Request):
         from app.integrations.catalog.task_capabilities import connector_product_capabilities
         from app.models.managers.user_credential_manager import user_credentials
         from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
-        from app.services.file_workspace.yandex_oauth import oauth_configured, write_configured
+        from app.services.file_workspace.yandex_oauth import write_configured
         from app.services.social.connections import (
             CONNECTIONS,
             build_workspace_connectors,
@@ -503,15 +503,10 @@ async def settings_page(request: Request):
         from app.web.settings_connections import load_calendar_connections_view as _load_calendar_view
         from app.web.settings_connections import load_slack_connections_view as _load_slack_view
         from app.web.settings_connections import read_yandex_calendar_discovery as _read_ycal_discovery
-        from app.web.source_connect import google_calendar_oauth_configured
-        from app.services.connections.provider_oauth import (
-            mailru_mail_oauth_configured,
-            slack_oauth_configured,
-            yandex_calendar_oauth_configured,
-            yandex_mail_oauth_configured,
-        )
+        from app.web.settings_connector_cards import connector_readiness, expand_mail_cards, visible_connector_cards
 
-        can_use_yandex_oauth = can_configure and oauth_configured()
+        readiness = connector_readiness()
+        can_use_yandex_oauth = can_configure and readiness["yandex_disk"]
         calendar_can_create = _perms_can(request, "plannertask", "create")
         calendar_can_update = _perms_can(request, "plannertask", "update")
         calendar_can_delete = _perms_can(request, "plannertask", "delete")
@@ -523,11 +518,6 @@ async def settings_page(request: Request):
         slack_rows = await _load_slack_view(
             tenant_id, user.id, workspace_rows, transport_enabled=slack_transport_enabled
         )
-        gcal_oauth_ready = google_calendar_oauth_configured()
-        slack_oauth_ready = slack_oauth_configured()
-        yandex_mail_oauth_ready = can_configure and yandex_mail_oauth_configured()
-        mailru_mail_oauth_ready = can_configure and mailru_mail_oauth_configured()
-        yandex_calendar_oauth_ready = yandex_calendar_oauth_configured()
         context.update(
             workspace_connection_rows=workspace_rows,
             vk_history_workspace=tenant_id,
@@ -539,7 +529,7 @@ async def settings_page(request: Request):
             mailru_cloud_email=getattr(user, "email", None) or "",
             yandex_oauth_configured=can_use_yandex_oauth,
             disk_write_configured=can_use_yandex_oauth and write_configured(),
-            google_calendar_oauth_configured=gcal_oauth_ready,
+            google_calendar_oauth_configured=readiness["google_calendar"],
             calendar_can_create=calendar_can_create,
             calendar_can_update=calendar_can_update,
             calendar_can_delete=calendar_can_delete,
@@ -549,10 +539,10 @@ async def settings_page(request: Request):
             yandex_calendar_discovery=_read_ycal_discovery(tenant_id, user.id),
             slack_connections=slack_rows,
             slack_transport_enabled=slack_transport_enabled,
-            slack_oauth_configured=slack_oauth_ready,
-            yandex_mail_oauth_configured=yandex_mail_oauth_ready,
-            mailru_mail_oauth_configured=mailru_mail_oauth_ready,
-            yandex_calendar_oauth_configured=yandex_calendar_oauth_ready,
+            slack_oauth_configured=readiness["slack"],
+            yandex_mail_oauth_configured=can_configure and readiness["yandex_mail"],
+            mailru_mail_oauth_configured=can_configure and readiness["mailru_mail"],
+            yandex_calendar_oauth_configured=readiness["yandex_calendar"],
             workspace_providers=WORKSPACE_PROVIDERS,
             yandex_browse_csrf=(
                 _yandex_browse_csrf(request)
@@ -628,9 +618,14 @@ async def settings_page(request: Request):
                     "details": details.get(spec.platform),
                 }
             )
-        from app.web.settings_connector_cards import expand_mail_cards
-
-        catalog_cards = expand_mail_cards(connection_cards, workspace_rows, can_configure)
+        catalog_cards = visible_connector_cards(
+            expand_mail_cards(connection_cards, workspace_rows, can_configure),
+            readiness=readiness,
+            superuser=getattr(user, "is_superuser", False) is True,
+            workspace_rows=workspace_rows,
+            calendars=calendar_data["items"],
+            vk_state=getattr(statuses.get("vk"), "state", ""),
+        )
 
         # Gmail API is a dedicated credential. Never mix its status into the
         # existing IMAP state or source routes that identify the IMAP method.
@@ -638,7 +633,6 @@ async def settings_page(request: Request):
         if gmail_card and can_configure and (not platform or settings_dialog and platform == "gmail"):
             from app.integrations.email.gmail_connection import METHOD as GMAIL_METHOD
             from app.integrations.email.gmail_connection import PROVIDER_ID as GMAIL_PROVIDER
-            from app.integrations.email.gmail_connection import gmail_configured
 
             gmail_row = next(
                 (
@@ -651,7 +645,7 @@ async def settings_page(request: Request):
                 None,
             )
             gmail_card.update(
-                gmail_oauth_offer=gmail_card["plan_allowed"] and gmail_configured(),
+                gmail_oauth_offer=gmail_card["plan_allowed"] and readiness["gmail"],
                 gmail_oauth_account=gmail_row.get("account_login", "") if gmail_row else "",
                 gmail_oauth_state=gmail_row.get("state", "") if gmail_row else "",
                 gmail_oauth_tenant=tenant_id,
@@ -663,10 +657,16 @@ async def settings_page(request: Request):
             # The original Sources dialog selects the whole email platform.
             choices = connection_cards if platform == "email" else catalog_cards
             card = next((item for item in choices if item.get("card_key", item["platform"]) == platform), None)
-            if card and "mail_accounts" in card:
-                context["workspace_connection_rows"] = card["mail_accounts"]
-            if not card:
+            if not card or (not readiness.get(platform, True) and not (settings_dialog and card["management_only"])):
                 return HTMLResponse("Сервис недоступен", status_code=404)
+            if platform == "email":
+                # The legacy aggregate must not restore a hidden provider via its password fallback.
+                card["provider_forms"] = tuple(p for p in card["provider_forms"] if readiness.get(p.id, True))
+                context["workspace_connection_rows"] = [
+                    row for row in workspace_rows if readiness.get(row.get("provider_id"), True)
+                ]
+            elif "mail_accounts" in card:
+                context["workspace_connection_rows"] = card["mail_accounts"]
             if (
                 settings_dialog
                 and platform == "gmail"
@@ -705,7 +705,7 @@ async def settings_page(request: Request):
             from app.web.source_connect import calendar_state, slack_state, vk_state, workspace_state
 
             service_state = "unavailable"
-            if card["plan_allowed"]:
+            if card["plan_allowed"] and not card.get("management_only"):
                 if platform == "vk":
                     service_state = vk_state(card["status"])
                     if (
@@ -719,14 +719,14 @@ async def settings_page(request: Request):
                         platform,
                         workspace_rows,
                         calendar_can_create,
-                        oauth_configured=gcal_oauth_ready,
+                        oauth_configured=readiness[platform],
                     )
                 elif platform == "slack":
                     service_state = slack_state(
                         slack_rows,
                         can_configure,
                         transport_enabled=slack_transport_enabled,
-                        oauth_configured=slack_oauth_ready,
+                        oauth_configured=readiness["slack"],
                     )
                 elif not settings_dialog or card["platform"] in {"email", "yandex_disk", "mailru_cloud", "max"}:
                     if platform == "gmail":
@@ -1558,6 +1558,18 @@ async def channel_update(
     return RedirectResponse(back, status_code=302)
 
 
+def _connection_form_id(raw: str | None) -> int | None:
+    """An omitted field starts a new connection. Invalid renewal IDs must never do that."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 10 or not raw.isascii() or not raw.isdecimal():
+        raise ValueError
+    connection_id = int(raw)
+    if not 1 <= connection_id <= 2_147_483_647:
+        raise ValueError
+    return connection_id
+
+
 @router.post("/workspace-connections")
 async def workspace_connection_save(request: Request):
     """Catalog fields only; duplicate/unknown form keys fail closed, secrets never echoed."""
@@ -1574,8 +1586,7 @@ async def workspace_connection_save(request: Request):
     try:
         if set(form) - allowed or any(len(form.getlist(key)) != 1 for key in form):
             raise InvalidConnectorInput("unknown_field")
-        raw_id = form.get("connection_id", "")
-        connection_id = int(raw_id) if raw_id else None
+        connection_id = _connection_form_id(form.get("connection_id"))
         await workspace_connections.save(
             tenant_id=tenant_id,
             actor_id=request.state.web_user.id,
@@ -2653,13 +2664,11 @@ async def yandex_calendar_connect(request: Request):
         return _private_redirect(_YCAL_SETTINGS)
     read_only = access_mode == "read_only"
     write_consent = form.get("write_consent") == "on"
-    raw_conn_id = (form.get("connection_id") or "").strip()
-    connection_id = None
-    if raw_conn_id:
-        if not raw_conn_id.isdigit() or int(raw_conn_id) <= 0:
-            add_flash(request, "error", "Некорректный идентификатор подключения календаря.")
-            return _private_redirect(_YCAL_SETTINGS)
-        connection_id = int(raw_conn_id)
+    try:
+        connection_id = _connection_form_id(form.get("connection_id"))
+    except ValueError:
+        add_flash(request, "error", "Некорректный идентификатор подключения календаря.")
+        return _private_redirect(_YCAL_SETTINGS)
     try:
         payload = YandexConnect(
             connection_id=connection_id,
@@ -2957,6 +2966,12 @@ async def mail_oauth_start(request: Request, provider_id: str):
         return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = _mail_oauth_back(provider_id, from_sources=from_sources)
+    try:
+        connection_id = _connection_form_id(form.get("connection_id"))
+    except ValueError:
+        return HTMLResponse("Некорректный идентификатор подключения почты", status_code=400)
+    if connection_id is not None and provider_id != "yandex_mail":
+        return HTMLResponse("Некорректный идентификатор подключения почты", status_code=400)
     set_current_user(request.state.web_user)
     try:
         with tenant_scope(request.state.tenant_id):
@@ -2965,6 +2980,7 @@ async def mail_oauth_start(request: Request, provider_id: str):
                 tenant_id=request.state.tenant_id,
                 actor_id=request.state.web_user.id,
                 session_id=session_id,
+                connection_id=connection_id,
             )
     except ConnectionDenied:
         return HTMLResponse("Подключение недоступно", status_code=403)
@@ -3024,6 +3040,10 @@ async def mail_oauth_callback(request: Request, provider_id: str):
             add_flash(request, "info", "Вход в почтовый аккаунт отменён.")
         elif exc.code == "invalid_state":
             add_flash(request, "error", "Сеанс подключения почты истёк. Начните заново.")
+        elif exc.code == "account_mismatch":
+            add_flash(request, "error", "Выбран другой почтовый ящик. Восстанавливаемое подключение не изменено.")
+        elif exc.code == "mail_check_failed":
+            add_flash(request, "error", "Не удалось проверить IMAP. Предыдущее подключение сохранено.")
         else:
             add_flash(request, "error", "Не удалось подтвердить OAuth-подключение почты. Попробуйте ещё раз.")
     except ConnectionDenied:
@@ -3065,20 +3085,13 @@ async def yandex_calendar_oauth_start(request: Request):
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = SOURCES + "yandex_calendar" if from_sources else _YCAL_SETTINGS
     access_mode = (form.get("access_mode") or "read_only").strip()
-    if access_mode not in {"read_only", "read_write"}:
-        add_flash(request, "error", "Выберите корректный режим доступа к календарю.")
+    if access_mode != "read_only" or form.get("write_consent"):
+        add_flash(request, "error", "Через Яндекс ID календарь подключается только для чтения.")
         return _private_redirect(fallback)
-    write_consent = "on" if form.get("write_consent") == "on" else ""
-    if access_mode == "read_write" and not write_consent:
-        add_flash(request, "error", "Для записи событий подтвердите согласие.")
-        return _private_redirect(fallback)
-    raw_conn_id = (form.get("connection_id") or "").strip()
-    connection_id = None
-    if raw_conn_id:
-        if not raw_conn_id.isdigit() or int(raw_conn_id) <= 0:
-            add_flash(request, "error", "Некорректный идентификатор подключения календаря.")
-            return _private_redirect(fallback)
-        connection_id = int(raw_conn_id)
+    try:
+        connection_id = _connection_form_id(form.get("connection_id"))
+    except ValueError:
+        return HTMLResponse("Некорректный идентификатор подключения календаря", status_code=400)
     set_current_user(user)
     try:
         with tenant_scope(tenant_id):
@@ -3088,7 +3101,7 @@ async def yandex_calendar_oauth_start(request: Request):
                 actor_id=user.id,
                 session_id=session_id,
                 connection_id=connection_id,
-                setup=(access_mode, write_consent),
+                setup=("read_only", ""),
             )
     except (ProviderOAuthError, PlannerUnavailable, PermissionError):
         add_flash(request, "error", "Вход через Яндекс ID для Календаря пока не настроен на сервере.")
@@ -3128,26 +3141,101 @@ async def yandex_calendar_oauth_callback(request: Request):
     set_current_user(user)
     try:
         with tenant_scope(tenant_id):
-            await complete_yandex_calendar_oauth(
+            result = await complete_yandex_calendar_oauth(
                 tenant_id=tenant_id,
                 actor_id=user.id,
                 session_id=session_id,
                 state=states[0],
                 code=codes[0] if codes else "",
                 cancelled=errors == ["access_denied"],
+                from_sources=from_sources,
             )
     except ProviderOAuthError as exc:
-        if exc.code == "cancelled":
-            add_flash(request, "info", "Вход через Яндекс ID отменён.")
-        elif exc.code == "calendar_not_found":
-            add_flash(request, "error", "В аккаунте Яндекса не найдены доступные календари.")
-        else:
-            add_flash(request, "error", "Не удалось подтвердить подключение Яндекс Календаря через Яндекс ID.")
+        _calendar_oauth_notice(request, exc.code)
     except (PlannerUnavailable, PermissionError):
-        add_flash(request, "error", "Подключение Яндекс Календаря недоступно.")
+        _calendar_oauth_notice(request, "connection_denied")
     else:
         _clear_yandex_calendar_discovery(tenant_id, user.id)
-        add_flash(request, "success", "Яндекс Календарь успешно подключён через Яндекс ID.")
+        if result.get("picker"):
+            from .deps import csrf_token, templates
+
+            response = templates.TemplateResponse(
+                request=request,
+                name="web/calendar_picker.html",
+                context={"csrf": csrf_token(request), "handle": result["picker"], "labels": result["labels"]},
+            )
+            return _private_file_response(response)
+        add_flash(request, "success", "Яндекс Календарь подключён.")
+    return _private_redirect(target)
+
+
+def _calendar_oauth_notice(request, code):
+    messages = {
+        "cancelled": "Вход через Яндекс ID отменён.",
+        "invalid_state": "Сеанс подключения истёк. Начните вход заново.",
+        "client_changed": "Настройки входа изменились. Подключите календарь заново.",
+        "calendar_already_connected": "Этот календарь уже подключён. Выберите его в списке.",
+        "calendar_not_found": "Календарь недоступен. Проверьте выбранный аккаунт Яндекса.",
+        "calendar_discovery_failed": "Яндекс не вернул список календарей. Повторите подключение позже.",
+        "calendar_rate_limited": "Яндекс временно ограничил запросы. Попробуйте позже.",
+        "connection_denied": "Нет доступа к подключению календаря в этом пространстве.",
+        "unexpected_scope": "Для подключения разрешите просмотр календарей и событий в Яндексе.",
+        "reauth": "Яндекс не разрешил чтение календарей. Проверьте доступ и войдите заново.",
+        "token_exchange_failed": "Яндекс не подтвердил код входа. Начните вход заново.",
+    }
+    kind = "info" if code in {"cancelled", "calendar_already_connected"} else "error"
+    add_flash(request, kind, messages.get(code, "Не удалось завершить вход. Повторите подключение Яндекс Календаря."))
+
+
+@router.post("/calendar-connections/yandex/pick")
+async def yandex_calendar_pick(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import SOURCES
+    from app.integrations.oauth.state import OAuthStateError
+    from app.services.calendar import yandex_picker
+    from app.services.connections.provider_oauth import ProviderOAuthError, save_yandex_calendar
+    from app.services.planner.tasks import PlannerUnavailable
+
+    scope = _calendar_actor_scope(request)
+    session_id = request.session.get(SESSION_ID_KEY)
+    try:
+        form = await _cloud_form(request, max_fields=3)
+        if set(form) != {"_csrf", "handle", "choice"} or len(form["handle"]) > 64:
+            raise ValueError
+        choice = form["choice"]
+        if choice != "cancel" and not (choice.isascii() and choice.isdecimal() and len(choice) <= 5):
+            raise ValueError
+    except ValueError:
+        return HTMLResponse("Некорректный выбор календаря", status_code=400)
+    if (
+        not scope
+        or not session_id
+        or not perms_can(request, "plannertask", "create")
+        or not ensure_csrf(request, form["_csrf"])
+    ):
+        return HTMLResponse("Доступ запрещён", status_code=403)
+    tenant_id, user = scope
+    target = _YCAL_SETTINGS
+    try:
+        grant = yandex_picker.consume(form["handle"], tenant_id=tenant_id, actor_id=user.id, session_id=session_id)
+        if grant.from_sources:
+            target = SOURCES + "yandex_calendar"
+        if choice == "cancel":
+            _calendar_oauth_notice(request, "cancelled")
+            return _private_redirect(target)
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await save_yandex_calendar(grant, int(choice))
+    except OAuthStateError:
+        _calendar_oauth_notice(request, "invalid_state")
+    except ProviderOAuthError as exc:
+        _calendar_oauth_notice(request, exc.code)
+    except (PlannerUnavailable, PermissionError):
+        _calendar_oauth_notice(request, "connection_denied")
+    else:
+        add_flash(request, "success", "Яндекс Календарь подключён.")
     return _private_redirect(target)
 
 

@@ -287,12 +287,16 @@ Every centered or utility modal dialog across `/web` (`#sources-dialog`,
   action buttons, a primary supported sign-in path, and secondary management on demand.
   Return to the named provider on Settings and reread authorized server state; a
   closed popup, a saved password, or an expired access token is not confirmation.
-- **Personal avatar:** the entire portrait is a button. Center a quiet plus-in-circle over
-  the initials, or the pencil over a saved image; show the glyph at full contrast on
-  hover/keyboard focus. Keep the square preview above a single file chooser; use
-  contain (never crop a logo) and show transparency inside the preview only. Keep
-  the neutral initials action and outlined Save in the footer. Show only a
-  server-validated preview; choosing a file does not update the account.
+- **Personal avatar:** the entire portrait is a button. The round plus or pencil
+  badge is centered on the top-right corner of the portrait, without dimming or
+  obscuring the portrait; its protruding part remains clickable. Keep the square
+  preview above a single file chooser; use contain (never crop a logo) and show
+  transparency inside the preview only. Keep the neutral initials action and
+  outlined Save in the footer. Show only a server-validated preview; choosing a
+  file does not update the account.
+- **External sign-in profiles:** linked status is noninteractive success text;
+  the connect action is an underlined link-style submit button, retaining the
+  existing POST, CSRF and provider flow.
 - **Slide-over task card drawer (`dialog.task-editor-dialog:not(.task-editor-dialog--centered)`):**
   keeps the right-to-left slide transition and left-arrow (`←`) close button in its
   header without a second divider inside the embedded iframe.

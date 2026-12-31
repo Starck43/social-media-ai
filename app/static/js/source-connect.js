@@ -15,6 +15,106 @@
         return scope ? {'X-App-Workspace': scope.dataset.connectorWorkspace, 'X-App-User': scope.dataset.connectorUser} : {};
     };
 
+    // The popup carries a short-lived, tab-local notification address, never OAuth credentials.
+    // OAuth state and authorization remain server-side. Only load() can project a connection.
+    const handoffKey = 'settings.connection.return';
+    const popupServices = new Set(['gmail', 'yandex_mail', 'mailru_mail', 'google_calendar', 'yandex_calendar']);
+    let stopWaiting;
+
+    function notifySettings() {
+        if (!['/web/settings', '/settings'].includes(location.pathname) || !location.hash.startsWith('#conn-ws-')) return;
+        let ticket;
+        try {
+            ticket = JSON.parse(sessionStorage.getItem(handoffKey));
+            if (!ticket || location.hash !== '#conn-ws-' + ticket.platform) return;
+            sessionStorage.removeItem(handoffKey);
+        } catch { return; }
+        if (Date.now() >= ticket.until || !popupServices.has(ticket.platform)) return;
+        const scope = document.querySelector('[data-connectors]');
+        if (!scope || scope.dataset.connectorUser !== ticket.user ||
+            scope.dataset.connectorWorkspace !== ticket.workspace) return;
+        const channel = new BroadcastChannel(ticket.name);
+        const notice = scope.querySelector('template[data-settings-connector-return]')?.content.querySelector('p');
+        channel.onmessage = event => {
+            if (event.data === 'received') window.close();
+        };
+        // Avoid a second dialog and status fetch in the returning popup. If its parent
+        // has gone away, keep the ordinary Settings return usable in this window.
+        dialog.dataset.connectReturning = location.hash;
+        channel.postMessage({notice: notice?.textContent || ''});
+        setTimeout(() => {
+            channel.close();
+            const target = dialog.dataset.connectReturning;
+            delete dialog.dataset.connectReturning;
+            if (location.hash === target) window.dispatchEvent(new Event('hashchange'));
+        }, 3000);
+    }
+    notifySettings();
+
+    function startPopup(form, submitter) {
+        const scope = dialog.shellLauncher?.closest('[data-connectors]');
+        const user = scope?.dataset.connectorUser;
+        const workspace = scope?.dataset.connectorWorkspace;
+        if (!popupServices.has(platform) || !user || !workspace || !window.BroadcastChannel ||
+            !window.crypto?.randomUUID || form.method !== 'post' || new URL(form.action).origin !== location.origin) return false;
+        const popup = window.open('about:blank', '_blank', 'popup,width=560,height=750');
+        if (!popup || popup.closed) return false;
+        const until = Date.now() + 600000;
+        let channel;
+        try {
+            popup.opener = null;
+            const name = crypto.randomUUID();
+            channel = new BroadcastChannel(name);
+            popup.sessionStorage.setItem(handoffKey, JSON.stringify({name, platform, user, workspace, until}));
+            // Submit the validated fields exactly once. Keep the provider away from the original tab.
+            const post = popup.document.createElement('form');
+            post.method = 'post';
+            post.action = form.action;
+            for (const [key, value] of new FormData(form, submitter)) {
+                const input = popup.document.createElement('input');
+                input.type = 'hidden';
+                input.name = key;
+                input.value = value;
+                post.append(input);
+            }
+            popup.document.body.append(post);
+            post.submit();
+        } catch {
+            channel?.close();
+            popup.close();
+            return false;
+        }
+        content.replaceChildren();
+        content.setAttribute('aria-busy', 'true');
+        progress.querySelector('[data-connect-message]').textContent = 'Ожидаем подтверждения в другом окне…';
+        progress.hidden = false;
+        let closedSince;
+        const timer = setInterval(() => {
+            if (Date.now() >= until) return finish('Время ожидания истекло. Проверьте подключение.');
+            if (popup.closed && document.hasFocus()) {
+                closedSince ??= Date.now();
+                if (Date.now() - closedSince > 800) finish('Окно входа закрыто. Проверьте подключение.');
+            }
+        }, 300);
+        stopWaiting = () => {
+            clearInterval(timer);
+            channel.close();
+            stopWaiting = null;
+            progress.hidden = true;
+            content.removeAttribute('aria-busy');
+        };
+        function finish(notice) {
+            stopWaiting();
+            if (dialog.open) load(endpoint, null, notice, false, true);
+        }
+        channel.onmessage = event => {
+            if (typeof event.data?.notice !== 'string') return;
+            channel.postMessage('received');
+            finish(event.data.notice);
+        };
+        return true;
+    }
+
     function syncStarterPanel() {
         const panel = document.querySelector('[data-services-panel]');
         const mobile = document.getElementById('empty-services-dialog');
@@ -56,7 +156,7 @@
         await load(endpoint, null, verified ? 'Вход не подтверждён. Попробуйте ещё раз.' : status.textContent, verified === true);
     }
 
-    async function load(url = endpoint, body = null, notice = null, verifiedVK = false) {
+    async function load(url = endpoint, body = null, notice = null, verifiedVK = false, providerReturn = false) {
         if (pending) return;
         // An in-flight mutation can invalidate the previously displayed mailbox state.
         dialog.shellLauncher?.closest('[data-mail-card]')?.dispatchEvent(
@@ -64,8 +164,12 @@
         const request = new AbortController();
         pending = request;
         returning.hidden = true;
-        progress.hidden = false;
-        progress.querySelector('[data-connect-message]').textContent = body ? 'Отправляем данные…' : 'Проверяем доступ…';
+        progress.hidden = !(body || providerReturn || verifiedVK);
+        progress.querySelector('[data-connect-message]').textContent = body ? 'Отправляем данные…' :
+            providerReturn || verifiedVK ? 'Проверяем доступ…' : 'Загружаем…';
+        const delayed = progress.hidden ? setTimeout(() => {
+            if (pending === request && dialog.open) progress.hidden = false;
+        }, 300) : undefined;
         content.setAttribute('aria-busy', 'true');
         content.replaceChildren();
         try {
@@ -101,6 +205,7 @@
             const unconfirmedReturn = settingsSurface && (settingsReturn?.length || (notice && !verifiedVK));
             if (unconfirmedReturn) {
                 step.querySelector('.source-connect-success')?.remove();
+                if (platform === 'vk') step.querySelector('.connector-summary')?.remove();
                 const retryOptions = step.querySelector('[data-vk-connect]')?.closest('details');
                 if (retryOptions) retryOptions.open = true;
             }
@@ -125,7 +230,7 @@
                 const state = response.ok && !unconfirmedReturn && (!notice || verifiedVK) && validState.has(step.dataset.serviceState)
                     ? step.dataset.serviceState : undefined;
                 const verified = state === 'connected';
-                if (settingsSurface && !mail && (body || verifiedVK || (attention && verified))) {
+                if (settingsSurface && !mail && (body || verifiedVK || providerReturn || (attention && verified))) {
                     card.dispatchEvent(new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified, state}}));
                 }
                 if (!settingsSurface && verified && !mail) {
@@ -169,6 +274,9 @@
                 step.prepend(...settingsReturn);
                 settingsReturn = null;
             }
+            if ((verifiedVK || (providerReturn && !notice)) && response.ok && step.dataset.serviceState === 'connected') {
+                step.classList.add('connector-just-verified');
+            }
             content.replaceChildren(step);
             content.dispatchEvent(new CustomEvent('shell:popover-mount', {bubbles:true}));
             const itemKey = dialog.shellLauncher?.dataset.todayPersonalVkOpen;
@@ -185,6 +293,7 @@
                 ? 'Результат не подтверждён. Проверьте состояние подключения перед повторной отправкой.'
                 : 'Сервис недоступен. Проверьте права и обновите страницу.');
         } finally {
+            clearTimeout(delayed);
             if (request === pending) {
                 pending = null;
                 progress.hidden = true;
@@ -195,6 +304,7 @@
     }
 
     dialog.addEventListener('app:shell-dialog-open', () => {
+        stopWaiting?.();
         pending?.abort();
         pending = null;
         platform = restoredPlatform || dialog.shellLauncher?.dataset.sourceConnect;
@@ -224,6 +334,7 @@
     });
     dialog.addEventListener('close', () => {
         if (dialog.open) return;
+        stopWaiting?.();
         pending?.abort();
         pending = null;
         content.replaceChildren();
@@ -240,7 +351,12 @@
         const form = event.target;
         // Native Settings navigation preserves the provider's authenticated redirect.
         // OAuth callbacks and folder pickers return to a named Settings dialog.
-        if (settingsSurface && form.matches('[data-connect-navigate]')) return;
+        if (settingsSurface && form.matches('[data-connect-navigate]')) {
+            if (event.defaultPrevented || stopWaiting || pending || startPopup(form, event.submitter)) {
+                event.preventDefault();
+            }
+            return;
+        }
         if (form.matches('[data-connect-external]')) {
             returning.hidden = false;
             // Native OAuth and isolated cloud folder pickers run in their own

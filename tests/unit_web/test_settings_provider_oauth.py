@@ -86,10 +86,13 @@ def test_provider_oauth_configured_rules(monkeypatch):
     monkeypatch.setattr(mod.settings, "SLACK_OAUTH_CLIENT_ID", "sl-id", raising=False)
     monkeypatch.setattr(mod.settings, "SLACK_OAUTH_CLIENT_SECRET", SimpleNamespace(get_secret_value=lambda: "sl-sec"), raising=False)
 
-    assert mod.yandex_mail_oauth_configured() is True
-    assert mod.yandex_calendar_oauth_configured() is True
+    assert mod.yandex_mail_oauth_configured() is False
+    assert mod.yandex_calendar_oauth_configured() is False
     assert mod.mailru_mail_oauth_configured() is True
     assert mod.slack_oauth_configured() is True
+
+    monkeypatch.setattr(mod.settings, "YANDEX_MAIL_CLIENT_ID", "mail-only")
+    monkeypatch.setattr(mod.settings, "YANDEX_MAIL_CLIENT_SECRET", "mail-secret")
 
     # Loopback HTTP allowed for Yandex & Mail.ru, forbidden for Slack.
     monkeypatch.setattr(mod.settings, "PUBLIC_BASE_URL", "http://localhost:8000", raising=False)

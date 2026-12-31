@@ -304,7 +304,15 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     from starlette.responses import HTMLResponse, RedirectResponse
 
     import app.models
+    from app.services.connections import provider_oauth
+    from app.services.file_workspace import yandex_oauth
+    from app.web import source_connect
 
+    for key in ("yandex_mail", "mailru_mail", "slack", "yandex_calendar"):
+        monkeypatch.setattr(provider_oauth, key + "_oauth_configured", lambda: True)
+    monkeypatch.setattr(source_connect, "google_calendar_oauth_configured", lambda: True)
+    monkeypatch.setattr(yandex_oauth, "oauth_configured", lambda: True)
+    monkeypatch.setattr(yandex_oauth, "write_configured", lambda: False)
     connections = _load_connections()
     source_path = ROOT / "app/web/settings.py"
     tree = ast.parse(source_path.read_text())
@@ -359,7 +367,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     gmail_mod = types.ModuleType("app.integrations.email.gmail_connection")
     gmail_mod.METHOD = "oauth2_metadata"
     gmail_mod.PROVIDER_ID = "gmail_api"
-    gmail_mod.gmail_configured = lambda: False
+    gmail_mod.gmail_configured = lambda: True
     monkeypatch.setitem(sys.modules, "app.integrations.email.gmail_connection", gmail_mod)
 
     workspace_mod = types.ModuleType("app.models.managers.workspace_connection_manager")

@@ -86,6 +86,11 @@ def test_invalid_or_ambiguous_local_time():
 def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provider):
     label = ("Яндекс" if provider == "yandex_calendar" else "Google") + " Календарь · Мой"
     renewal = theme == "dark"
+    calendar_id = "primary" if provider == "google_calendar" else "/calendars/owner@example.org/work/"
+    if provider == "google_calendar":
+        submit_name = "Подключить заново через Google" if renewal else "Подключить через Google"
+    else:
+        submit_name = "Обновить подключение Яндекс Календаря" if renewal else "Подключить Яндекс Календарь"
     detail = card()
     create = render("task_quick_create", timezone_name="Europe/Moscow", form_values={})
     calls = []
@@ -114,6 +119,7 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
             data = parse_qs(request.post_data)
             assert data["access_mode"] == ["read_write"] and data["write_consent"] == ["on"]
             assert data.get("connection_id") == (["4"] if renewal else None)
+            assert data["calendar_id"] == [calendar_id]
             assert data["_csrf"] == ["synthetic"] and "context" not in data and "start" not in data
             connected = True
             if provider == "google_calendar":
@@ -127,7 +133,8 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
             row = dict(
                 id=4,
                 provider=provider,
-                calendar_id="primary",
+                auth_method="app_password" if provider == "yandex_calendar" else "oauth2",
+                calendar_id=calendar_id,
                 read_only=False,
                 state="verified" if connected else "reauth",
             )
@@ -205,10 +212,10 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
                     connector.locator("[name=login]").fill("owner@example.org")
                     connector.locator("[name=app_password]").fill("synthetic")
                     if not renewal:
-                        connector.locator("[name=calendar_id]").fill("/calendars/owner@example.org/work/")
+                        connector.locator("[name=calendar_id]").fill(calendar_id)
                 connector.locator("[value=read_write]").check()
                 connector.locator("[name=write_consent]").press("Space")
-                submit = connector.locator("button.ui-button-primary").last
+                submit = connector.get_by_role("button", name=submit_name, exact=True)
                 if provider == "google_calendar":
                     with page.context.expect_page() as external:
                         submit.press("Enter")

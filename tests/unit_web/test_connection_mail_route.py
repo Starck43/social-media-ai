@@ -16,11 +16,20 @@ __source_only__ = True
 
 @pytest.mark.parametrize("settings_surface", [False, True])
 def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, settings_surface):
+    from app.admin import csrf
+    from app.integrations.email import gmail_connection
     from app.models.managers.user_credential_manager import user_credentials
     from app.models.managers.workspace_connection_manager import workspace_connections
+    from app.services.connections import provider_oauth
     from app.services.social import connections
     from app.web import settings as web
     from app.web import settings_connections
+
+    # Named providers have dedicated clients. Custom IMAP is the only password setup.
+    monkeypatch.setattr(provider_oauth, "yandex_mail_oauth_configured", lambda: True)
+    monkeypatch.setattr(provider_oauth, "mailru_mail_oauth_configured", lambda: True)
+    monkeypatch.setattr(gmail_connection, "gmail_configured", lambda: True)
+    monkeypatch.setattr(csrf, "issue_token", lambda request: "fixture-csrf")
 
     def mailbox(id_, provider, state):
         return dict(
@@ -88,7 +97,7 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
         return result, doc
 
     for key, state, accounts in [
-        ("gmail", "unavailable", {"1", "3"} if settings_surface else set()),
+        ("gmail", "add" if settings_surface else "unavailable", {"1", "3"} if settings_surface else set()),
         ("mailru_mail", "renew", {"2"}),
         ("custom_mail", "add", set()),
         ("email", "renew", {"1", "2", "3"}),
@@ -98,12 +107,13 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
         assert doc.section["data-connector-platform"] == key and doc.section["data-service-state"] == state
         assert {r["data-workspace-connection"] for r in doc.select("[data-workspace-connection]")} == accounts
         forms = {f["value"] for f in doc.select("form [name=provider_id]")}
-        expected_forms = set() if key == "gmail" else ({key} if key != "email" else {"yandex_mail", "mailru_mail", "custom_mail"})
-        assert forms == expected_forms
+        assert forms == ({"custom_mail"} if key in {"custom_mail", "email"} else set())
+        offers = {f["action"].split("/")[4] for f in doc.select('form[action*="/mail-connections/"]')}
+        assert offers == {"email": {"yandex_mail", "mailru_mail"}, "mailru_mail": {"mailru_mail"}}.get(key, set())
         if key == "gmail":
             assert not doc.select('input[type="password"], a[href*="accounts.google.com/o/oauth2"]')
     rows[2]["state"] = "verified"
-    assert fetch("gmail")[1].section["data-service-state"] == "unavailable"
+    assert fetch("gmail")[1].section["data-service-state"] == ("add" if settings_surface else "unavailable")
     assert fetch("email")[1].section["data-service-state"] == "renew"
     read.return_value = rows, False
     _, reader = fetch("mailru_mail")
@@ -113,10 +123,6 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
 
     # The configured Gmail API grant never becomes an IMAP account, and its
     # preview, verified profile and session CSRF only appear inside Settings.
-    from app.admin import csrf
-    from app.integrations.email import gmail_connection
-
-    monkeypatch.setattr(gmail_connection, "gmail_configured", lambda: True)
     issued_to = []
     monkeypatch.setattr(
         csrf, "issue_token", lambda request: issued_to.append(request.state.web_user.id) or "bound-csrf"

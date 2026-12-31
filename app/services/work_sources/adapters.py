@@ -10,11 +10,14 @@ Guarantees:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+import hmac
+import json
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.integrations.bitrix24.crm_read import CrmReadGate, resolve_gate
 from app.integrations.catalog.task_capabilities import Direction, ResourceKind
 from app.integrations.external_tasks.contract import (
@@ -25,8 +28,10 @@ from app.integrations.external_tasks.contract import (
 )
 from app.integrations.task_resource_pins import WorkspaceConnectionPin
 from app.integrations.task_resources import ResolutionIssue, ResourceSelection, ScopedResource, resolve_task_resource
-from app.models import CalendarEvent, SourceObject, WorkspaceConnection
+from app.models import WorkspaceConnection
+from app.services.calendar.service import calendar_service
 from app.services.planner.canonical_tasks import task_service
+from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
 
 from .contracts import (
@@ -77,6 +82,64 @@ def _paginate(
     return tuple(page), next_cursor, truncated
 
 
+async def _selected_events(session, identity, start, end):
+    """Keep provider IDs and event details out of shared TaskRun provenance."""
+    records = []
+    selected = None
+    availability = WorkSourceAvailability.AVAILABLE
+    while start < end:
+        stop = min(start + timedelta(days=30), end)
+        try:
+            page = await calendar_service.events_range(session=session, start=start, end=stop)
+        except PlannerConflict as exc:
+            if str(exc) != "calendar_choice_required":
+                raise
+            if selected is None:
+                return [], availability, False
+            raise WorkSourceUnavailable("calendar_choice_changed") from None
+        except PlannerUnavailable:
+            return [], WorkSourceAvailability.UNAVAILABLE, True
+        if page["state"] != "available":
+            # Legacy CalDAV inventory lacks occurrence dates and cannot prove range coverage.
+            if page["state"] == "reauth":
+                return [], WorkSourceAvailability.REAUTH_REQUIRED, True
+            return [], WorkSourceAvailability.UNAVAILABLE, True
+
+        if selected is not None and page["connection_id"] != selected:
+            raise WorkSourceUnavailable("calendar_choice_changed")
+        selected = page["connection_id"]
+        duplicates = {}
+        for item in page["items"]:
+            when = datetime.fromisoformat(item["when"].replace("Z", "+00:00"))
+            if not start <= when < stop:
+                raise WorkSourceUnavailable("invalid_calendar_response")
+            # Google projects starts and titles only. Distinguish simultaneous occurrences.
+            key = item.get("id")
+            if not key:
+                signature = (item["title"], item["when"])
+                duplicates[signature] = duplicates.get(signature, 0) + 1
+                key = (*signature, duplicates[signature])
+            payload = json.dumps(["calendar", *identity[:2], selected, key]).encode()
+            token = hmac.digest(settings.SECRET_KEY.encode(), payload, "sha256").hex()
+            records.append(
+                AuthorizedWorkRecord(
+                    provider_id="planner",
+                    source_kind="calendar_event",
+                    connection_id=selected,
+                    external_id=f"event:{token}",
+                    source_key=f"calendar:{token}",
+                    title=item["title"],
+                    status="active",
+                    due_at=when.astimezone(timezone.utc).isoformat(),
+                    evidence="live",
+                )
+            )
+        if not page["complete"]:
+            return records, availability, True
+        start = stop
+    return records, availability, False
+
+
 class FirstPartyPlannerCalendarAdapter:
     """Read-only discovery over existing first-party planner tasks and workspace calendar range."""
 
@@ -89,14 +152,22 @@ class FirstPartyPlannerCalendarAdapter:
         scope: Literal["planner:mine", "planner:team", "calendar:workspace"] = "planner:mine",
         filters: WorkDiscoveryFilter | None = None,
         window_days: int = 30,
+        window: tuple[datetime, datetime] | None = None,
+        principal: tuple[int, int] | None = None,
     ) -> WorkDiscoveryPage:
         flt = filters or WorkDiscoveryFilter()
-        tenant_id, actor_id, _ = await task_service.action_actor(session, ActionType.VIEW)
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        if principal is not None and principal != identity[:2]:
+            raise PermissionError("planner_scope_mismatch")
+        tenant_id = identity[0]
+        availability = WorkSourceAvailability.AVAILABLE
+        incomplete = False
         records: list[AuthorizedWorkRecord] = []
 
         if scope in ("planner:mine", "planner:team"):
             view = "mine" if scope == "planner:mine" else "team"
             page = await task_service.list(limit=100, view=view, session=session)
+            incomplete = bool(page.get("next_before_id"))
             for item in page["items"]:
                 due = item.due_at.isoformat() if item.due_at else (item.due_date.isoformat() if item.due_date else None)
                 rec = AuthorizedWorkRecord(
@@ -113,27 +184,28 @@ class FirstPartyPlannerCalendarAdapter:
                 )
                 if _matches_filter(rec, flt):
                     records.append(rec)
-        else:
-            # calendar:workspace — first-party scheduled tasks in range plus actor-owned synced calendar metadata.
-            now = datetime.now(timezone.utc)
-            clamped_days = max(1, min(int(window_days), 90))
-            end_date = (now + timedelta(days=clamped_days)).date()
-            months: list[tuple[date, date]] = []
-            cur_year, cur_month = now.year, now.month
-            while True:
-                first_day = date(cur_year, cur_month, 1)
-                next_year = cur_year + (1 if cur_month == 12 else 0)
-                next_month = 1 if cur_month == 12 else cur_month + 1
-                next_day = date(next_year, next_month, 1)
-                months.append((first_day, next_day))
-                if next_day > end_date or len(months) >= 4:
-                    break
-                cur_year, cur_month = next_year, next_month
+        elif scope == "calendar:workspace":
+            from app.services.task_execution_plans import _permits
 
-            seen_task_ids: set[int] = set()
-            for first_day, next_day in months:
-                start_utc = datetime(first_day.year, first_day.month, 1, tzinfo=timezone.utc) - timedelta(days=1)
-                end_utc = datetime(next_day.year, next_day.month, 1, tzinfo=timezone.utc) + timedelta(days=1)
+            # Query only the run's UTC interval. The planner API accepts calendar months,
+            # so narrow date-only deadlines after reading each intersecting month.
+            if window is None:
+                start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                end = start + timedelta(days=max(1, min(int(window_days), 90)))
+            else:
+                start, end = window
+            if end <= start:
+                raise ValueError("invalid_calendar_range")
+            if end - start > timedelta(days=90):
+                end = start + timedelta(days=90)
+                incomplete = True
+            first_day = start.date().replace(day=1)
+            while first_day < end.date():
+                next_day = first_day.replace(
+                    year=first_day.year + (first_day.month == 12), month=first_day.month % 12 + 1
+                )
+                start_utc = max(start, datetime.combine(first_day, datetime.min.time(), timezone.utc))
+                end_utc = min(end, datetime.combine(next_day, datetime.min.time(), timezone.utc))
                 cal_page = await task_service.calendar_range(
                     first_day=first_day,
                     next_day=next_day,
@@ -142,10 +214,11 @@ class FirstPartyPlannerCalendarAdapter:
                     limit=100,
                     session=session,
                 )
+                incomplete |= bool(cal_page.get("next_before_id"))
+                first_day = next_day
                 for item in cal_page["items"]:
-                    if item.id in seen_task_ids:
+                    if item.due_at is None and not (item.due_date and start.date() <= item.due_date < end.date()):
                         continue
-                    seen_task_ids.add(item.id)
                     due = (
                         item.due_at.isoformat()
                         if item.due_at
@@ -166,60 +239,24 @@ class FirstPartyPlannerCalendarAdapter:
                     if _matches_filter(rec, flt):
                         records.append(rec)
 
-            # Also expose non-deleted CalendarEvent provenance owned by the actor (read-only metadata, no remote fetch).
-            ev_rows = (
-                await session.execute(
-                    select(
-                        CalendarEvent.id,
-                        CalendarEvent.state,
-                        CalendarEvent.origin,
-                        SourceObject.connection_id,
-                        SourceObject.external_id,
-                    )
-                    .join(
-                        SourceObject,
-                        (SourceObject.id == CalendarEvent.source_object_id)
-                        & (SourceObject.tenant_id == CalendarEvent.tenant_id),
-                    )
-                    .join(
-                        WorkspaceConnection,
-                        (WorkspaceConnection.id == SourceObject.connection_id)
-                        & (WorkspaceConnection.tenant_id == SourceObject.tenant_id),
-                    )
-                    .where(
-                        CalendarEvent.tenant_id == tenant_id,
-                        CalendarEvent.state != "deleted",
-                        WorkspaceConnection.owner_user_id == actor_id,
-                        WorkspaceConnection.state == "verified",
-                    )
-                    .order_by(CalendarEvent.id)
-                    .limit(50)
-                )
-            ).all()
-            for ev_id, ev_state, ev_origin, conn_id, ext_id in ev_rows:
-                rec = AuthorizedWorkRecord(
-                    provider_id=self.provider_id,
-                    source_kind="calendar_event",
-                    connection_id=int(conn_id),
-                    external_id=f"event:{ev_id}",
-                    source_key=f"calendar:{conn_id}:{ext_id}",
-                    title=f"Событие календаря ({ev_origin}) #{ev_id}",
-                    status=str(ev_state or "active"),
-                    due_at=None,
-                    evidence="first_party",
-                    read_only=True,
-                )
-                if _matches_filter(rec, flt):
-                    records.append(rec)
+            # A workspace calendar is an optional projection of the current actor's
+            # primary calendar. It never authorizes enumerating other connections.
+            if _permits(identity, "source", ActionType.VIEW) and flt.status != "done":
+                events, availability, partial = await _selected_events(session, identity, start, end)
+                incomplete |= partial
+                records.extend(item for item in events if _matches_filter(item, flt))
+            records.sort(key=lambda item: (item.due_at or "", item.external_id))
+        else:
+            raise ValueError("invalid_work_scope")
 
         page_items, next_cursor, truncated = _paginate(records, cursor=flt.cursor, limit=flt.limit)
         return WorkDiscoveryPage(
             provider_id=self.provider_id,
             scope=scope,
-            availability=WorkSourceAvailability.AVAILABLE,
+            availability=availability,
             items=page_items,
             next_cursor=next_cursor,
-            truncated=truncated,
+            truncated=truncated or incomplete,
             read_only=True,
             evidence="first_party",
         )

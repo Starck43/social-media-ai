@@ -9,7 +9,7 @@
 {% if not card.plan_allowed and card.platform == 'telegram' %}
 <a class="ui-button ui-button-quiet" href="/web/settings/telegram-accounts">Управление доступом Telegram</a>
 {% endif %}
-{% set offer_history = card.plan_allowed and vk_linked and vk_history and workspace_connection_write|default(false) %}
+{% set offer_history = card.plan_allowed and not card.management_only|default(false) and vk_linked and vk_history and workspace_connection_write|default(false) %}
 {% set has_disable_history = vk_history and vk_history_active %}
 {% set has_old_keys = card.plan_allowed and old_keys %}
 {% set section_count = (1 if offer_history else 0) + (1 if has_disable_history else 0) + (1 if has_old_keys else 0) %}

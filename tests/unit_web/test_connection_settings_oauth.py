@@ -45,10 +45,14 @@ def test_google_callback_returns_to_named_settings_dialog(monkeypatch, error, ca
     assert received.await_count == (0 if error else 1)
 
 
-@pytest.mark.parametrize("outcome", ["success", "cancel", "failure"])
-def test_google_settings_action_navigates_natively_and_returns_to_same_dialog(outcome):
+@pytest.mark.parametrize("outcome", ["success", "cancel", "failure", "popup"])
+def test_google_settings_action_returns_to_same_dialog(outcome):
     env = environment()
     ctx = context("connections")
+    popup = outcome == "popup"
+    url = SETTINGS_URL.replace("http:", "https:") if popup else SETTINGS_URL
+    if popup:
+        ctx["request"].state = SimpleNamespace(tenant_id=7, web_user=SimpleNamespace(id=101))
     ctx["connections"].append(
         dict(
             platform="google_calendar",
@@ -79,14 +83,20 @@ def test_google_settings_action_navigates_natively_and_returns_to_same_dialog(ou
             flashes.append(dict(kind=kind, text=text))
         options = {**ctx, "flashes": flashes}
         if fragment:
+            verified = after_return and outcome not in notices
+            if verified:
+                options["calendar_connections"] = [
+                    dict(id=8, provider="google_calendar", calendar_id="primary", state="verified", read_only=True)
+                ]
             return env.get_template("web/_source_connect_card.html").render(
                 **options,
                 card=ctx["connections"][-1],
                 source_connect="google_calendar",
                 settings_dialog=True,
-                service_state="connected" if after_return else "add",
+                service_state="connected" if verified else "add",
             )
-        return offline(env.get_template("web/settings.html").render(**options))
+        html = offline(env.get_template("web/settings.html").render(**options))
+        return html.replace("http://fixture.test", "https://fixture.test") if popup else html
 
     def route_response(route):
         nonlocal after_return
@@ -132,19 +142,26 @@ def test_google_settings_action_navigates_natively_and_returns_to_same_dialog(ou
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 390, "height": 850})
         page.set_default_timeout(5000)
-        page.route("**/*", route_response)
-        page.goto(SETTINGS_URL)
+        page.context.route("**/*", route_response)
+        page.goto(url)
         page.locator("#conn-ws-google_calendar [data-source-connect]").click()
         dialog = page.locator("#source-connect-dialog")
         dialog.get_by_role("button", name="Подключить через Google").click()
         expect(dialog).to_be_visible()
         expect(dialog.locator("[data-connector-platform=google_calendar]")).to_be_visible()
-        if outcome == "success":
-            expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
+        if outcome not in notices:
+            expect(dialog.locator(".connector-summary").get_by_text("Основной календарь Google")).to_be_visible()
         else:
             expect(dialog.get_by_text(notices[outcome][1])).to_be_visible()
-            expect(dialog.get_by_text("Сервис подключён")).to_have_count(0)
-        assert page.url.startswith(SETTINGS_URL)
+            expect(dialog.locator(".connector-summary").get_by_text("Основной календарь Google")).to_have_count(0)
+        if popup:
+            assert page.url == url
+            page.keyboard.press("Escape")
+            tile = page.locator("#conn-ws-google_calendar")
+            expect(tile.locator(".settings-connector-pill")).to_have_text("Подключено")
+            expect(tile).to_have_attribute("data-connection-action", "Проверить")
+        else:
+            assert page.url.startswith(SETTINGS_URL)
         assert len(page.context.pages) == 1
         assert seen == [("start", "POST", True, ""), ("provider",), ("return",)]
         browser.close()
@@ -244,12 +261,12 @@ def test_vk_settings_popup_returns_to_origination_after_authenticated_reread(cal
         if callback == "check-stale":
             page.wait_for_timeout(400)
             expect(action).to_be_visible()
-            expect(dialog.locator(".source-connect-success")).to_have_count(0)
+            expect(dialog.locator(".connector-summary, .source-connect-success")).to_have_count(0)
             assert seen == [("read", False), ("authorize",), ("read", False)]
         elif callback == "check":
-            expect(dialog.locator(".source-connect-success")).to_be_visible()
+            expect(dialog.locator(".connector-summary [role=status]")).to_have_text("ВКонтакте подключён")
         else:
-            expect(dialog.locator(".source-connect-success")).to_have_count(0)
+            expect(dialog.locator(".connector-summary, .source-connect-success")).to_have_count(0)
             expect(dialog.get_by_role("alert")).to_contain_text(
                 "отменён" if callback.startswith("cancel") else "не подтверждён"
             )

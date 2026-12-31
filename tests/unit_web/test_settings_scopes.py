@@ -54,6 +54,7 @@ def extracted():
         "HTMLResponse": HTMLResponse,
         "RedirectResponse": RedirectResponse,
         "ROLE_LABELS": {"viewer": "Viewer"},
+        "ROLE_HINTS": {"viewer": "Read only"},
         "SELF_SERVICE_KINDS": {"vk": (("user_token", "Token"),)},
         "member_roles": NS(key_of=lambda m: "viewer"),
         "Tenant": NS(PLANS=["free"]),
@@ -529,7 +530,8 @@ async def test_platform_admin_does_not_gain_web_bypass_or_settings_mutation(gate
     assert operator.context["settings_manage"] is False
     assert "platforms" not in operator.context["visible_tabs"]
     assert "platforms" not in owner.context["visible_tabs"]
-    assert calls == []
+    # Each account page reads only the signed-in actor’s login bindings.
+    assert calls == [("social-signin", 101), ("social-signin", 101)]
 
 
 def test_member_templates_have_no_hidden_budget_team_or_agent_fields():

@@ -66,7 +66,7 @@
                                 <button type="button" class="ui-button ui-button-quiet" x-show="n.repeats" :aria-expanded="expanded.has(n.group)"
                                         @click="expanded.has(n.group) ? expanded.delete(n.group) : expanded.add(n.group)"
                                         x-text="expanded.has(n.group) ? 'Свернуть' : 'Ещё ' + n.repeats"></button>
-                                <button type="button" x-show="n.kind === 'connection' && n.action === 'open'" class="ui-button ui-button-soft mt-1"
+                                <button type="button" x-show="n.kind === 'connection' && n.action === 'open' && !{{ unconfigured_connectors|default([])|tojson|forceescape }}.includes(n.platform)" class="ui-button ui-button-soft mt-1"
                                     data-dialog-open="source-connect-dialog" :data-source-connect="n.platform">
                                     <span :data-service-state="n.state === 'reauth' ? 'renew' : 'new'" x-text="n.state === 'reauth' ? 'Обновить доступ' : 'Подключить'"></span>
                                 </button>

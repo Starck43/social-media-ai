@@ -1,9 +1,14 @@
 {% from "web/_macros.html" import choice_check %}
 {% set has_gcal = calendar_connections|default([])|selectattr('provider', 'equalto', 'google_calendar')|list or workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'google_calendar')|selectattr('is_active')|list %}
-<p class="settings-connector-hint">События выбранного календаря отображаются в планировщике. Запись событий включается только по явному согласию.</p>
+{% set compact = settings_dialog|default(false) %}
+{% if not compact %}<p class="settings-connector-hint">События выбранного календаря отображаются в планировщике. Запись событий включается только по явному согласию.</p>{% endif %}
 {% include 'web/_calendar_connection_rows.html' %}
 {% if calendar_can_create|default(false) %}
     {% if google_calendar_oauth_configured|default(false) %}
+    {% if compact and has_gcal %}
+    <details class="settings-connector-drawer" data-connector-add>
+        <summary class="settings-connector-summary">Добавить ещё календарь</summary>
+    {% endif %}
     <form method="post"
           action="/web/settings/calendar-connections/google/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
           {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
@@ -41,11 +46,12 @@
                 </label>
             </div>
         </details>
-        <button class="ui-button {{ 'ui-button-soft' if has_gcal else 'ui-button-primary' }}">{{ 'Добавить ещё календарь Google' if has_gcal else 'Подключить через Google' }}</button>
+        <button class="ui-button {{ 'ui-button-soft' if has_gcal else 'ui-button-primary' }}">{{ 'Добавить ещё календарь Google' if has_gcal and not compact else 'Подключить через Google' }}</button>
     </form>
+    {% if compact and has_gcal %}</details>{% endif %}
     {% else %}
     <p class="text-xs ui-muted" role="status">Подключение Google Calendar временно недоступно. Обратитесь к администратору.</p>
     {% endif %}
-{% else %}
+{% elif not compact or not has_gcal %}
 <p class="text-xs ui-muted" role="status">Подключать календари могут участники с правом создания задач планировщика.</p>
 {% endif %}

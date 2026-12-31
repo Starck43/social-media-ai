@@ -105,6 +105,7 @@ def encode_secret_bundle(
     expires_at: datetime,
     scope: str = "",
     token_type: str = "Bearer",
+    client_id: str | None = None,
 ) -> str:
     payload = {
         "access_token": access_token,
@@ -113,6 +114,8 @@ def encode_secret_bundle(
         "scope": scope,
         "token_type": token_type,
     }
+    if client_id is not None:
+        payload["client_id"] = client_id
     return encrypt_secret(json.dumps(payload, separators=(",", ":"), sort_keys=True))
 
 

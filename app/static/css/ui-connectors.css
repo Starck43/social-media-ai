@@ -325,6 +325,7 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     stroke-width: 2.4;
 }
 @media (prefers-reduced-motion: no-preference) {
+    .connector-just-verified .connector-summary strong > svg:first-child,
     .source-connect-success svg {
         animation: source-confirm .38s ease-out;
     }
@@ -412,6 +413,11 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     gap: .25rem;
     padding-top: .5rem;
     border-top: 1px solid var(--color-border);
+}
+.source-connect-dialog--settings [data-connector-platform] > .connector-items--compact {
+    border-top: 0;
+    padding-top: 0;
+    margin-top: 0;
 }
 .connector-row {
     display: grid;

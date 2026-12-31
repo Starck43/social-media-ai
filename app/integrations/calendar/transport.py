@@ -21,13 +21,39 @@ MAX_BODY = 8 * 1024 * 1024
 YANDEX_CALENDAR_API = "https://cloud-api.yandex.net/v1/calendar"
 # Restrict the initial REST integration to the documented UUID examples.
 YANDEX_REST_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+YANDEX_ITERATION = re.compile(r"[a-zA-Z0-9_+/=-]{1,2048}")
+YANDEX_RECURRENCE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z?")
 
 
-def _yandex_create_endpoint(method, url):
-    if method == "POST":
-        return url == YANDEX_CALENDAR_API + "/events"
-    prefix = YANDEX_CALENDAR_API + "/user-calendars/"
-    return method == "GET" and url.startswith(prefix) and YANDEX_REST_ID.fullmatch(url[len(prefix) :]) is not None
+def _yandex_read_endpoint(method, url, params, content):
+    if method != "GET" or content is not None or not url.startswith(YANDEX_CALENDAR_API + "/"):
+        return False
+    path = url[len(YANDEX_CALENDAR_API) :]
+    if params is None:
+        return any(
+            path.startswith(prefix) and YANDEX_REST_ID.fullmatch(path[len(prefix) :])
+            for prefix in ("/user-calendars/", "/events/")
+        )
+    if not isinstance(params, dict) or not all(isinstance(v, str) for k, v in params.items() if k != "limit"):
+        return False
+    if path.startswith("/events/"):
+        return (
+            YANDEX_REST_ID.fullmatch(path[len("/events/") :])
+            and params.keys() == {"recurrence_id"}
+            and YANDEX_RECURRENCE.fullmatch(params["recurrence_id"])
+        )
+    if params.get("limit") != 100 or not YANDEX_ITERATION.fullmatch(params.get("iteration_key", "0")):
+        return False
+    keys = params.keys() - {"limit", "iteration_key"}
+    if path == "/user-calendars":
+        return not keys
+    return (
+        path == "/events"
+        and keys == {"calendar_ids", "from", "to", "time_zone"}
+        and YANDEX_REST_ID.fullmatch(params["calendar_ids"])
+        and params["time_zone"] == "UTC"
+        and all(YANDEX_RECURRENCE.fullmatch(params[k]) and params[k].endswith("Z") for k in ("from", "to"))
+    )
 
 
 class CalendarTransport:
@@ -35,7 +61,8 @@ class CalendarTransport:
         parsed = urlsplit(url)
         if parsed.scheme != "https" or parsed.port not in (None, 443):
             raise CalendarError("invalid_calendar_url")
-        if parsed.hostname not in HOSTS and (params is not None or not _yandex_create_endpoint(method, url)):
+        create_event = method == "POST" and url == YANDEX_CALENDAR_API + "/events" and params is None and bool(content)
+        if parsed.hostname not in HOSTS and not create_event and not _yandex_read_endpoint(method, url, params, content):
             raise CalendarError("invalid_calendar_url")
         if parsed.username or parsed.password or parsed.fragment or "SSLKEYLOGFILE" in os.environ:
             raise CalendarError("invalid_calendar_url")

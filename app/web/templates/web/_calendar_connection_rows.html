@@ -1,5 +1,6 @@
 {% from "web/_macros.html" import choice_check %}
 {% from "web/_icons.html" import icon %}
+{% set compact = settings_dialog|default(false) %}
 {% set cal_rows = [] %}
 {% for item in calendar_connections|default([]) %}
     {% if item.provider|default('') == card.platform %}
@@ -8,7 +9,7 @@
 {% endfor %}
 {% if not cal_rows %}
     {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and row.is_active|default(false) %}
-        {% set _ = cal_rows.append({'id': row.id, 'provider': card.platform, 'state': row.state|default('unverified'), 'calendar_id': row.label|default(card.title), 'read_only': true}) %}
+        {% set _ = cal_rows.append({'id': row.id, 'provider': card.platform, 'state': row.state|default('unverified'), 'calendar_id': row.label|default(card.title), 'read_only': true, 'auth_method': row.auth_method|default('')}) %}
     {% endfor %}
 {% endif %}
 {% set cal_ctx = 'dialog' if source_connect|default(false) else 'settings' %}
@@ -16,12 +17,34 @@
 <p class="text-xs ui-muted" role="status">Выберите основной календарь для отображения событий в планировщике.</p>
 {% endif %}
 {% if cal_rows %}
-<div class="connector-items">
-    <p class="text-xs ui-muted">Подключённые календари · {{ cal_rows|length }}</p>
+<div class="connector-items{% if compact %} connector-items--compact{% endif %}">
+    {% if not compact %}<p class="text-xs ui-muted">Подключённые календари · {{ cal_rows|length }}</p>{% endif %}
     {% for row in cal_rows %}
     {% set is_selected = calendar_selected_connection_id is defined and calendar_selected_connection_id == row.id %}
     {% set is_reauth = row.state|default('') == 'reauth' %}
     <article class="connector-row" data-calendar-connection="{{ row.id }}" data-calendar-provider="{{ card.platform }}">
+        {% set verified = row.state|default('') == 'verified' %}
+        {% if compact %}
+        {% set calendar_name = row.calendar_label|default(none) or row.calendar_id %}
+        {% if card.platform == 'google_calendar' and calendar_name == 'primary' %}
+            {% set calendar_name = 'Основной календарь Google' %}
+        {% elif card.platform == 'yandex_calendar' and not row.calendar_label|default(none) and calendar_name.startswith('/calendars/') %}
+            {% set parts = calendar_name.strip('/').split('/') %}
+            {% if parts|length == 3 %}
+                {% set calendar_name = parts[1] if parts[2] == 'events-default' else parts[1] ~ ' · ' ~ parts[2] %}
+            {% endif %}
+        {% endif %}
+        <div class="connector-row-head{% if verified %} connector-summary{% endif %}">
+            <strong class="connector-row-title"{% if verified %} role="status" aria-label="Подключено"{% endif %}>
+                {% if verified %}{{ icon('circle-check') }}{% endif %}
+                <bdi>{{ calendar_name }}</bdi>
+            </strong>
+            <span class="connector-row-meta">{{ 'Только чтение' if row.read_only|default(true) else 'Чтение и запись' }}{% if is_selected %} · Выбран{% endif %}</span>
+        </div>
+        {% if not verified %}
+        <p class="text-xs ui-muted" role="status">{{ 'Требуется повторный вход.' if is_reauth else 'Доступ ещё не подтверждён.' }}</p>
+        {% endif %}
+        {% else %}
         <div class="connector-row-head">
             <span class="connector-row-title">{{ icon('calendar') }} <bdi class="font-mono text-xs">{{ row.calendar_id }}</bdi></span>
             <span class="connector-row-meta">{{ 'Только чтение' if row.read_only|default(true) else 'Чтение и запись' }}{% if is_selected %} · Основной{% endif %}</span>
@@ -29,7 +52,8 @@
         <p class="text-xs ui-muted" role="status">
             {% if row.state|default('') == 'verified' %}Подключено и проверено{% elif is_reauth %}Требуется повторная авторизация{% else %}Ожидает подтверждения подключения{% endif %}
         </p>
-        {% if row.state|default('') == 'verified' and calendar_can_update|default(false) %}
+        {% endif %}
+        {% if verified and calendar_can_update|default(false) %}
         <div class="connector-row-actions">
             {% if not is_selected %}
             <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/choose">
@@ -56,7 +80,7 @@
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <input type="hidden" name="connection_id" value="{{ row.id }}">
                     <input type="hidden" name="calendar_id" value="{{ row.calendar_id }}">
-                    <p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (идентификатор сохраняется при обновлении).</p>
+                    {% if not compact %}<p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (идентификатор сохраняется при обновлении).</p>{% endif %}
                     <fieldset class="connector-choice-group">
                         <legend>Режим доступа</legend>
                         <label class="ui-choice-control">
@@ -75,7 +99,7 @@
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить заново через Google' if is_reauth else 'Обновить доступ через Google' }}</button>
                 </form>
             </details>
-            {% elif card.platform == 'yandex_calendar' and yandex_calendar_oauth_configured|default(false) %}
+            {% elif card.platform == 'yandex_calendar' and row.auth_method|default('') == 'oauth2' and yandex_calendar_oauth_configured|default(false) %}
             <details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
                 <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить доступ Яндекс ID' }}</summary>
                 <form method="post"
@@ -84,26 +108,12 @@
                       autocomplete="off">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <input type="hidden" name="connection_id" value="{{ row.id }}">
-                    <p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (идентификатор сохраняется при обновлении).</p>
-                    <fieldset class="connector-choice-group">
-                        <legend>Режим доступа</legend>
-                        <label class="ui-choice-control">
-                            <input type="radio" name="access_mode" value="read_only"{% if row.read_only|default(true) %} checked{% endif %}>{{ choice_check() }}
-                            <span>Только чтение событий</span>
-                        </label>
-                        <label class="ui-choice-control">
-                            <input type="radio" name="access_mode" value="read_write"{% if not row.read_only|default(true) %} checked{% endif %}>{{ choice_check() }}
-                            <span>Чтение и запись событий</span>
-                        </label>
-                    </fieldset>
-                    <label class="ui-choice-control">
-                        <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
-                        <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
-                    </label>
+                    {% if not compact %}<p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (идентификатор сохраняется при обновлении).</p>{% endif %}
+                    <p class="text-xs ui-muted">После обновления через Яндекс ID этот календарь будет доступен только для чтения.</p>
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить заново через Яндекс ID' if is_reauth else 'Обновить доступ через Яндекс ID' }}</button>
                 </form>
             </details>
-            {% elif card.platform == 'yandex_calendar' %}
+            {% elif card.platform == 'yandex_calendar' and row.auth_method|default('') == 'app_password' %}
             <details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
                 <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить пароль и доступ CalDAV' }}</summary>
                 <form method="post"
@@ -112,7 +122,7 @@
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <input type="hidden" name="connection_id" value="{{ row.id }}">
                     <input type="hidden" name="calendar_id" value="{{ row.calendar_id }}">
-                    <p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (путь сохраняется при обновлении).</p>
+                    {% if not compact %}<p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (путь сохраняется при обновлении).</p>{% endif %}
                     <div class="connector-field">
                         <label for="ycal-renew-login-{{ cal_ctx }}-{{ row.id }}">Логин Яндекса</label>
                         <input class="ui-control w-full"
@@ -151,13 +161,15 @@
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Обновить подключение Яндекс Календаря' if is_reauth else 'Сохранить новый пароль CalDAV' }}</button>
                 </form>
             </details>
+            {% elif card.platform == 'yandex_calendar' %}
+            <p class="text-xs ui-muted" role="status">Восстановление этого подключения через Яндекс ID сейчас недоступно. Подключение сохранено.</p>
             {% endif %}
         {% endif %}
         {% if calendar_can_delete|default(false) %}
         <div class="connector-row-danger">
             <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/disconnect"
                   data-confirm-title="Отключить календарь?" data-confirm-label="Отключить"
-                  data-confirm="События «{{ row.calendar_id }}» больше не будут синхронизироваться. В самом календаре ничего не удалится.">
+                  data-confirm="События «{{ calendar_name if compact else row.calendar_id }}» больше не будут синхронизироваться. В самом календаре ничего не удалится.">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="provider" value="{{ card.platform }}">
                 <button class="ui-button ui-button-danger-quiet">Отключить</button>

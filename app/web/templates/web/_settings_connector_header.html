@@ -8,17 +8,24 @@
 
 {% set display_title = {'onec': '1С', 'local_gateway': 'Локальный диск'}.get(card_key, card.title) %}
 <div class="settings-connector-top">
+    {% set can_open = not card.show_unconfigured|default(false) or card.management_only|default(false) %}
+    {% if can_open %}
     <button type="button" class="settings-connector-toggle" aria-haspopup="dialog" aria-controls="source-connect-dialog"
             data-dialog-open="source-connect-dialog" data-source-connect="{{ card_key }}"
             {% if attention_reason %}aria-describedby="conn-reason-{{ card_key }}"{% endif %}>
         <span class="sr-only">Открыть: {{ display_title }}</span>
     </button>
+    {% endif %}
     {{ connector_mark(card_key) }}
     <div class="settings-connector-head-body">
         <h3 id="conn-{{ card_key }}" class="settings-connector-title">{{ display_title }}</h3>
         <p class="settings-connector-desc">{{ summaries.get(card_key, card.purpose) }}</p>
         <div class="settings-connector-badge-wrap">
-            {% if not card_plan_allowed and card.status is defined and card.status %}
+            {% if card.show_unconfigured|default(false) %}
+                <span class="settings-connector-pill settings-connector-pill--idle">Не настроен</span>
+            {% elif card.management_only|default(false) %}
+                <span class="settings-connector-pill settings-connector-pill--idle">Управление подключением</span>
+            {% elif not card_plan_allowed and card.status is defined and card.status %}
                 <span class="settings-connector-pill settings-connector-pill--{{ 'warn' if card.status.state == 'renewal_unverified' else card.status.tone }}">{{ card.status.label }}</span>
             {% elif not card_plan_allowed %}
                 <span class="settings-connector-pill settings-connector-pill--bad">Недоступно по тарифу</span>
@@ -89,5 +96,5 @@
     <span class="ui-button {{ 'ui-button-primary' if not groups.attention else 'ui-button-soft' }} settings-connector-attention-action"
           data-connector-attention-action aria-hidden="true">{{ icon('refresh' if card.platform == 'vk' else 'check') }}<span>{{ attention_action }}</span></span>
     {% endif %}
-    <span class="settings-connector-chevron" aria-hidden="true"></span>
+    {% if can_open %}<span class="settings-connector-chevron" aria-hidden="true"></span>{% endif %}
 </div>

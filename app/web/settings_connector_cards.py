@@ -1,4 +1,61 @@
-"""Settings presentation of the existing workspace IMAP catalog."""
+"""Settings presentation of the workspace connector catalog."""
+
+
+def connector_readiness():
+    """Deployment requirements only. Actor grants and product plans apply separately."""
+    from app.core.config import settings
+    from app.integrations.email.gmail_connection import gmail_configured
+    from app.services.connections.provider_oauth import (
+        mailru_mail_oauth_configured,
+        slack_oauth_configured,
+        yandex_calendar_oauth_configured,
+        yandex_mail_oauth_configured,
+    )
+    from app.services.file_workspace.yandex_oauth import oauth_configured
+    from app.web.source_connect import google_calendar_oauth_configured
+
+    return {
+        "vk": bool((settings.VK_APP_ID or "").strip()),
+        "gmail": gmail_configured(),
+        "yandex_mail": yandex_mail_oauth_configured(),
+        "mailru_mail": mailru_mail_oauth_configured(),
+        "google_calendar": google_calendar_oauth_configured(),
+        "yandex_calendar": yandex_calendar_oauth_configured(),
+        "yandex_disk": oauth_configured(),
+        "slack": slack_oauth_configured(),
+    }
+
+
+def visible_connector_cards(cards, *, readiness, superuser, workspace_rows, calendars, vk_state):
+    """Keep revocation available for the actor's saved connections even after configuration removal."""
+    active = {row["provider_id"] for row in workspace_rows if row.get("is_active")}
+    active.update(item["provider"] for item in calendars if item.get("provider") and item.get("is_active", True))
+    if vk_state in {"connected", "renewable", "renewal_unverified", "reauth"}:
+        active.add("vk")
+    if "gmail_api" in active:
+        active.add("gmail")
+
+    visible = []
+    for card in cards:
+        key = card.get("card_key", card["platform"])
+        if readiness.get(key, True):
+            visible.append(card)
+            continue
+        saved = key in active or any(
+            row.is_active and (key != "vk" or row.kind == "user_token") for row in card.get("rows", ())
+        )
+        if saved or superuser:
+            visible.append(
+                dict(
+                    card,
+                    show_unconfigured=superuser,
+                    management_only=saved,
+                    manual_kinds=(),
+                    mail_attention=False,
+                    provider_forms=(),
+                )
+            )
+    return visible
 
 
 def expand_mail_cards(cards, rows, can_write):

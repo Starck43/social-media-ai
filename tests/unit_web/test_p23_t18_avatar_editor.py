@@ -23,8 +23,11 @@ def account_server(request):
     # A real loopback 303 exercises native multipart navigation without a
     # database or user account. Playwright routing alone skips redirect hops.
     ctx = context("account")
-    if name := getattr(request, "param", None):
-        ctx["user"].display_name = name
+    variant = getattr(request, "param", None)
+    if isinstance(variant, str):
+        ctx["user"].display_name = variant
+    elif isinstance(variant, dict):
+        ctx.update(variant)
     ctx["account_csrf"] = "fixture-bound-account-csrf"
     env = environment()
     env.globals.update(static_v=lambda path: "/static/" + path, url_for=lambda name, path: "/static/" + path)
@@ -95,13 +98,19 @@ def account_server(request):
 def avatar_mark_fits(button):
     return button.evaluate(
         """el => {
-            const box = el.getBoundingClientRect();
-            const mark = el.querySelector('.settings-avatar-mark').getBoundingClientRect();
-            const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+            const box = el.querySelector(".shell-avatar").getBoundingClientRect();
+            const badge = el.querySelector(".settings-avatar-mark");
+            const mark = badge.getBoundingClientRect();
+            const style = getComputedStyle(badge);
+            const cx = mark.x + mark.width / 2, cy = mark.y + mark.height / 2;
+            const hit = (x, y) => el.contains(document.elementFromPoint(x, y));
             return box.width >= 44 && box.height >= 44 &&
-                Math.abs(mark.x + mark.width / 2 - cx) < 1 &&
-                Math.abs(mark.y + mark.height / 2 - cy) < 1 &&
-                el.contains(document.elementFromPoint(cx, cy));
+                Math.abs(cx - box.right) < 1 && Math.abs(cy - box.top) < 1 &&
+                Math.abs(mark.width - mark.height) < 1 && mark.width < box.width / 2 &&
+                style.borderTopLeftRadius === "50%" &&
+                hit(box.x + box.width / 2, box.y + box.height / 2) &&
+                hit(cx + mark.width / 4, cy - mark.height / 4) &&
+                mark.right <= document.documentElement.clientWidth;
         }"""
     )
 
@@ -183,8 +192,6 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         badge = opener.locator(".settings-avatar-mark")
         expect(badge.locator("svg path")).to_have_attribute("d", "M12 5v14M5 12h14")
         assert float(opener.locator(".shell-avatar").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")) >= 40
-        assert 0.6 <= badge.locator("svg").evaluate("el => +getComputedStyle(el).opacity") <= 0.75
-        opener.hover()
         expect(badge.locator("svg")).to_have_css("opacity", "1")
         assert avatar_mark_fits(opener)
         expect(file).to_be_hidden()
@@ -211,7 +218,7 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         keep_initials.click()
         expect(opener).to_be_focused()
         expect(dialog).to_be_hidden()
-        opener.click()
+        badge.click(position={"x": 18, "y": 6})
         expect(dialog.get_by_role("alert")).to_be_hidden()
         expect(save).to_be_disabled()
         assert posts == []
@@ -287,7 +294,7 @@ def test_avatar_add_replace_cancel_and_restore_initials(account_server, width, h
         dialog.get_by_role("button", name="Закрыть").click()
         expect(edit).to_be_focused()
         assert len(posts) == 1
-        edit.click()
+        pencil.click(position={"x": 18, "y": 6})
         expect(save).to_be_disabled()
         file.set_input_files({"name": "unreadable.png", "mimeType": "image/png", "buffer": b"not an image"})
         expect(dialog.get_by_role("alert")).to_be_visible()
@@ -372,12 +379,14 @@ def test_avatar_initials_fit_rendered_width_after_resize_and_font_change(account
         page.wait_for_function(fit, arg=preview)
         # Switch font metrics after the first paint. The fitter must observe
         # the changed intrinsic width even when the tile size is unchanged.
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             document.querySelectorAll("[data-avatar-initials]").forEach(el => {
                 el.style.fontFamily = "sans-serif";
                 el.style.letterSpacing = "12px";
             });
-        }""")
+        }"""
+        )
         page.wait_for_function(fit, arg=tile)
         page.wait_for_function(fit, arg=preview)
         page.set_viewport_size({"width": 844, "height": 390})
@@ -391,5 +400,114 @@ def test_avatar_initials_fit_rendered_width_after_resize_and_font_change(account
         page.wait_for_function(fit, arg=preview)
         expect(dialog.locator("[data-avatar-current]")).to_have_text(initials)
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        assert posts == [] and previews == []
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    ("account_server", "width", "height", "theme", "unlinked"),
+    [
+        (
+            {
+                "social_signin_profiles": [
+                    {"id": "google", "label": "Google", "linked": True, "configured": True},
+                    {"id": "yandex", "label": "Яндекс ID", "linked": False, "configured": True},
+                ]
+            },
+            1440,
+            900,
+            "dark",
+            "yandex",
+        ),
+        (
+            {
+                "social_signin_profiles": [
+                    {"id": "google", "label": "Google", "linked": False, "configured": True},
+                    {"id": "yandex", "label": "Яндекс ID", "linked": True, "configured": True},
+                ]
+            },
+            1440,
+            900,
+            "light",
+            "google",
+        ),
+        (
+            {
+                "social_signin_profiles": [
+                    {"id": "google", "label": "Google", "linked": True, "configured": True},
+                    {"id": "yandex", "label": "Яндекс ID", "linked": False, "configured": True},
+                ]
+            },
+            390,
+            844,
+            "light",
+            "yandex",
+        ),
+        (
+            {
+                "social_signin_profiles": [
+                    {"id": "google", "label": "Google", "linked": False, "configured": True},
+                    {"id": "yandex", "label": "Яндекс ID", "linked": True, "configured": False},
+                ]
+            },
+            390,
+            844,
+            "dark",
+            "google",
+        ),
+    ],
+    indirect=["account_server"],
+)
+def test_external_profiles_status_and_link_affordance(account_server, width, height, theme, unlinked):
+    account_url, posts, previews = account_server
+    captured = []
+
+    def intercept(route):
+        req, url = route.request, urlsplit(route.request.url)
+        if url.netloc != urlsplit(account_url).netloc:
+            return route.abort()
+        if url.path.startswith("/static/") and (asset := ROOT / "app" / url.path[1:]).is_file():
+            return route.fulfill(path=asset)
+        if req.method == "POST":
+            captured.append((url.path, parse_qs(req.post_data)))
+            return route.fulfill(content_type="text/html", body="<p>Offline sign-in request captured.</p>")
+        if req.is_navigation_request():
+            return route.continue_()
+        return route.fulfill(json={})
+
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None)
+        page = browser.new_page(viewport={"width": width, "height": height})
+        page.set_default_timeout(3500)
+        page.route("**/*", intercept)
+        page.goto(account_url)
+        page.evaluate("mode => window.AppTheme.setMode(mode)", theme)
+        status = page.get_by_text("Подключён", exact=True)
+        expect(status).to_be_visible()
+        assert status.evaluate(
+            """el => {
+            const probe = document.createElement("span");
+            probe.style.color = "var(--color-success)";
+            el.append(probe);
+            const result = getComputedStyle(el).color === getComputedStyle(probe).color &&
+                !el.closest("a, button, [role=button], [tabindex='0']") && el.tabIndex === -1;
+            probe.remove();
+            return result;
+        }"""
+        )
+        link = page.get_by_role("button", name="Подключить", exact=True)
+        expect(link).to_be_visible()
+        expect(link).to_have_css("text-decoration-line", "underline")
+        link.hover()
+        expect(link).to_have_css("text-decoration-line", "underline")
+        link.focus()
+        expect(link).to_be_focused()
+        expect(link).to_have_css("text-decoration-line", "underline")
+        assert link.evaluate("el => el.form.method === 'post' && el.form.dataset.socialWidget === '" + unlinked + "'")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        link.press("Enter")
+        assert captured == [
+            (f"/web/auth/oauth/{unlinked}/start", {"_csrf": ["fixture-bound-account-csrf"], "mode": ["link"]})
+        ]
         assert posts == [] and previews == []
         browser.close()

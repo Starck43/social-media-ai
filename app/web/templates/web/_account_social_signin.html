@@ -7,12 +7,12 @@
     <div class="settings-row">
         <span>{{ profile.label }}</span>
         {% if profile.linked %}
-        <span class="ui-muted">Подключён{% if not profile.configured %} · вход недоступен{% endif %}</span>
+        <span class="ui-muted"><span class="settings-social-linked">Подключён</span>{% if not profile.configured %} · вход недоступен{% endif %}</span>
         {% else %}
         <form method="post" action="/web/auth/oauth/{{ profile.id }}/start" data-social-widget="{{ profile.id }}" class="flex items-center gap-2">
             <input type="hidden" name="_csrf" value="{{ account_csrf|default('') }}">
             <input type="hidden" name="mode" value="link">
-            <button type="submit" class="ui-button ui-button-quiet">Подключить</button>
+            <button type="submit" class="ui-button ui-button-quiet settings-social-connect">Подключить</button>
         </form>
         {% endif %}
     </div>

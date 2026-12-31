@@ -2,7 +2,7 @@
 {% from "web/_source_service.html" import indicator %}
 {% set connected = service_state|default('') == 'connected' %}
 {% set unified_settings = settings_dialog|default(false) %}
-{% set self_summary = source_connect in ('yandex_disk', 'gmail') %}
+{% set self_summary = source_connect in ('yandex_disk', 'gmail', 'yandex_mail', 'mailru_mail', 'custom_mail', 'google_calendar', 'yandex_calendar') %}
 {% set management = connected and not unified_settings and (source_connect != 'vk') and (source_connect != 'telegram' or can_attach|default(false)) %}
 {% set telegram_hide_form = unified_settings and source_connect == 'telegram' and connected and not can_attach|default(false) %}
 <section class="settings-page" data-connector-platform="{{ source_connect }}" data-service-state="{{ service_state|default('', true) }}">
@@ -16,14 +16,9 @@
             'vk': 'ВКонтакте подключён',
             'telegram': 'Telegram подключён',
             'max': 'MAX подключён',
-            'yandex_mail': 'Яндекс Почта подключена',
-            'mailru_mail': 'Почта Mail.ru подключена',
-            'custom_mail': 'Почтовый ящик подключён',
             'email': 'Почта подключена',
             'onec': '1С подключена',
             'mailru_cloud': 'Облако Mail.ru подключено',
-            'google_calendar': 'Google Calendar подключён',
-            'yandex_calendar': 'Яндекс Календарь подключён',
             'slack': 'Slack подключён'
         }.get(source_connect, 'Сервис подключён') }}</strong>
         {% set summary_detail = {
@@ -33,8 +28,6 @@
             'email': 'Вход по IMAP проверен. Отправка писем выключена.',
             'onec': 'Доступ к 1С проверен.',
             'mailru_cloud': 'При подключении проверен доступ к выбранной папке.',
-            'google_calendar': 'Google Calendar подключён и доступен для синхронизации событий.',
-            'yandex_calendar': 'Яндекс Календарь подключён и проверен.',
             'slack': 'Рабочее пространство Slack подключено на чтение выбранных каналов.'
         }.get('email' if card is defined and card.platform|default('') == 'email' else source_connect, '') %}
         {% if summary_detail %}<p class="ui-muted">{{ summary_detail }}</p>{% endif %}
@@ -52,7 +45,7 @@
             'yandex_disk': 'При подключении проверен доступ к выбранной папке.',
             'mailru_cloud': 'При подключении проверен доступ к выбранной папке.',
             'google_calendar': 'Google Calendar подключён и доступен для синхронизации событий.',
-            'yandex_calendar': 'Яндекс Календарь подключён по CalDAV и проверен.',
+            'yandex_calendar': 'Доступ к Яндекс Календарю проверен.',
             'slack': 'Рабочее пространство Slack подключено на чтение выбранных каналов.'
         }.get('email' if card is defined and card.platform|default('') == 'email' else source_connect, '') }}</p>
     </div>

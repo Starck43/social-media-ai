@@ -629,6 +629,7 @@
                     {% for item in attention_sec['items'] %}
                     {% set _conn_plat = item.get('connect_platform') or '' %}
                     {% set _item_plat = item.get('platform') or _conn_plat %}
+                    {% set _disabled = (_conn_plat in unconfigured_connectors|default([]) or item.get('connect_provider') in unconfigured_connectors|default([])) %}
                     <li data-today-item="{{ item.item_key }}" class="today-connection-row"
                         {% if item.kind == 'personal_connection' and _item_plat == 'vk' %}data-today-personal-vk{% endif %}>
                         <div class="today-connection-lead">
@@ -648,12 +649,18 @@
                                 {% endif %}
                             </span>
                             <div class="today-connection-body">
+                                {% if _disabled %}
+                                <a href="/web/settings?tab=connections" class="today-row-title">{{ item.get('service_label') or item.title }}</a>
+                                {% else %}
                                 <a href="{{ item.href }}" class="today-row-title">{{ item.title }}</a>
                                 {% if item.summary %}<p class="today-row-meta mt-0.5">{{ item.summary }}</p>{% endif %}
+                                {% endif %}
                             </div>
                         </div>
                         <div class="today-connection-actions">
-                            {% if _conn_plat %}
+                            {% if _disabled %}
+                            <a href="/web/settings?tab=connections" class="ui-button ui-button-soft ui-button-small today-connection-btn">Управление подключениями</a>
+                            {% elif _conn_plat %}
                             <button type="button"
                                     class="ui-button ui-button-soft ui-button-small today-connection-btn"
                                     data-dialog-open="source-connect-dialog"

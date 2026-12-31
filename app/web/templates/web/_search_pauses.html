@@ -9,10 +9,12 @@
 {%- endmacro %}
 
 {% macro renew() -%}
+{% if 'vk' not in unconfigured_connectors|default([]) %}
 <button type="button" class="ui-button ui-button-soft" data-search-renew hidden
         data-source-connect="vk" data-service-state="renew" data-dialog-open="source-connect-dialog">
     {{ icon('refresh') }} Войти в VK заново
 </button>
+{% endif %}
 {%- endmacro %}
 
 {% macro dashboard_notice() -%}

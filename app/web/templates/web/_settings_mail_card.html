@@ -9,12 +9,17 @@
     (('warn', 'Доступ не проверен') if card.mail_unverified and key != 'gmail' else
     (('ok', 'Подключено через Google') if gmail_verified else
     (('ok', 'Подключено · ' ~ card.mail_count) if card.mail_count and key != 'gmail' else ('idle', 'Не подключён'))))) %}
+{% set management_only = card.management_only|default(false) %}
+{% set unconfigured = card.show_unconfigured|default(false) %}
+{% if unconfigured or management_only %}
+    {% set tone, state = 'idle', 'Не настроен' if unconfigured else 'Управление подключением' %}
+{% endif %}
 <section class="settings-connector-card ui-card{% if not allowed %} settings-connector-card--gated{% elif tone == 'ok' %} settings-connector-card--active{% endif %}"
          id="conn-ws-{{ key }}" data-connector-platform="{{ key }}" data-mail-card data-connector-category="mail"
          data-connector-search="{{ (card.title ~ ' ' ~ key ~ ' почта ящик ' ~ ('google oauth' if key == 'gmail' else 'imap'))|lower }}"
          data-plan-allowed="{{ 'true' if allowed else 'false' }}" aria-labelledby="conn-{{ key }}"
          {% if card.mail_attention and key != 'gmail' %}data-connector-attention{% endif %}
-         {% if allowed and workspace_connection_write|default(false) %}data-connection-action="{{ 'Проверить' if (card.mail_count and key != 'gmail') or gmail_verified else 'Подключить' }}"{% endif %}>
+         {% if allowed and not unconfigured and not management_only and workspace_connection_write|default(false) %}data-connection-action="{{ 'Проверить' if (card.mail_count and key != 'gmail') or gmail_verified else 'Подключить' }}"{% endif %}>
     <div class="settings-connector-top">
         {{ connector_mark(key) }}
         <div class="settings-connector-head-body">
@@ -26,6 +31,7 @@
             <div class="settings-connector-badge-wrap"><span class="settings-connector-pill settings-connector-pill--{{ tone }}">{{ state }}</span></div>
             {% endif %}
         </div>
+        {% if not unconfigured or management_only %}
         <button type="button" class="settings-connector-toggle" data-source-connect="{{ key }}" data-dialog-open="source-connect-dialog"
                 aria-controls="source-connect-dialog" aria-haspopup="dialog" {% if card.mail_attention and key != 'gmail' %}aria-describedby="conn-reason-{{ key }}"{% endif %}>
             <span class="sr-only">Открыть: {{ card.title }}</span>
@@ -34,5 +40,6 @@
         <span class="ui-button ui-button-soft settings-connector-attention-action" data-connector-attention-action aria-hidden="true">{{ icon('check') }}<span>Проверить доступ</span></span>
         {% endif %}
         {% if not card.mail_attention or key == 'gmail' %}<span class="settings-connector-chevron" aria-hidden="true"></span>{% endif %}
+        {% endif %}
     </div>
 </section>

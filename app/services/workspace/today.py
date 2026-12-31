@@ -1789,6 +1789,7 @@ class TodayProjection:
                             "kind": "workspace_connection",
                             "id": conn.id,
                             "platform": connect_plat or prov or plat,
+                            "connect_provider": "gmail" if prov == "gmail_api" else prov,
                             "connect_platform": connect_plat or "",
                             "connect_state": "renew" if connect_plat else "",
                             "connect_title": label,

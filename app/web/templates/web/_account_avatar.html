@@ -15,7 +15,7 @@
         aria-label="{{ 'Изменить аватар' if portrait_etag else 'Добавить аватар' }}"
         title="{{ 'Изменить аватар' if portrait_etag else 'Добавить аватар' }}">
     {{ portrait() }}
-    <span class="settings-avatar-mark{% if not portrait_etag %} settings-avatar-mark--add{% endif %}" aria-hidden="true">{{ icon('edit' if portrait_etag else 'plus') }}</span>
+    <span class="settings-avatar-mark" aria-hidden="true">{{ icon('edit' if portrait_etag else 'plus') }}</span>
 </button>
 
 <dialog id="account-avatar-dialog" class="shell-dialog settings-dialog settings-avatar-dialog"

@@ -1,0 +1,50 @@
+"""Temporary, single-use selection after Yandex has verified a calendar grant."""
+
+import asyncio
+import secrets
+from dataclasses import dataclass, field
+from time import monotonic
+
+from app.integrations.oauth.state import DEFAULT_STATE_TTL_SECONDS, OAuthStateError
+
+
+@dataclass(frozen=True)
+class CalendarGrant:
+    tenant_id: int
+    actor_id: int
+    session_id: str = field(repr=False)
+    client_id: str = field(repr=False)
+    encrypted_bundle: str = field(repr=False)
+    calendars: tuple[tuple[str, str], ...] = field(repr=False)
+    from_sources: bool = False
+
+
+_pending: dict[str, tuple[CalendarGrant, float, asyncio.TimerHandle]] = {}
+
+
+def discard(handle: str) -> None:
+    entry = _pending.pop(handle, None)
+    if entry:
+        entry[2].cancel()
+
+
+def offer(grant: CalendarGrant) -> str:
+    while len(_pending) >= 512:
+        discard(next(iter(_pending)))
+    handle = secrets.token_urlsafe(32)
+    timer = asyncio.get_running_loop().call_later(DEFAULT_STATE_TTL_SECONDS, discard, handle)
+    _pending[handle] = grant, monotonic() + DEFAULT_STATE_TTL_SECONDS, timer
+    return handle
+
+
+def consume(handle: str, *, tenant_id: int, actor_id: int, session_id: str) -> CalendarGrant:
+    entry = _pending.get(handle)
+    if not entry:
+        raise OAuthStateError("invalid_state")
+    grant, expires, _ = entry
+    if (grant.tenant_id, grant.actor_id, grant.session_id) != (tenant_id, actor_id, session_id):
+        raise OAuthStateError("invalid_state")
+    discard(handle)
+    if monotonic() >= expires:
+        raise OAuthStateError("invalid_state")
+    return grant

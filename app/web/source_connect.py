@@ -50,13 +50,13 @@ def workspace_state(platform, rows, can_write):
 
 def calendar_state(platform, rows, can_create, *, oauth_configured=True):
     active = {row["state"] for row in rows if row.get("is_active") and row.get("provider_id") == platform}
-    can_connect = can_create and (oauth_configured if platform == "google_calendar" else True)
+    can_connect = can_create and oauth_configured
     if "reauth" in active:
         return "renew" if can_connect else "unavailable"
     if active == {"verified"}:
         return "connected"
     if active:
-        return "saved" if can_create else "unavailable"
+        return "saved" if can_connect else "unavailable"
     return "add" if can_connect else "unavailable"
 
 
@@ -108,10 +108,14 @@ async def telegram_state(accounts, can_attach, **scope):
 
 
 async def panel_states(request):
+    from app.web.settings_connector_cards import connector_readiness
+
     actor = request.state.web_user.id
     tenant_id = request.state.tenant_id
     scope = {"tenant_id": tenant_id, "actor_id": actor}
-    states = {"vk": vk_state(await connection_status("vk", actor))}
+    vk = await connection_status("vk", actor)
+    states = {"vk": vk_state(vk)}
+    ready = connector_readiness()
     try:
         rows, write = await workspace_connections.list_for_actor(**scope)
     except ConnectionDenied:
@@ -119,29 +123,29 @@ async def panel_states(request):
     for platform in ("max", "email", "onec", "yandex_disk", "mailru_cloud"):
         states[platform] = workspace_state(platform, rows, write)
     can_calendar = perms_can(request, "plannertask", "create")
-    gcal_ready = google_calendar_oauth_configured()
-    states["google_calendar"] = calendar_state("google_calendar", rows, can_calendar, oauth_configured=gcal_ready)
-    states["yandex_calendar"] = calendar_state("yandex_calendar", rows, can_calendar)
+    for platform in ("google_calendar", "yandex_calendar"):
+        states[platform] = calendar_state(platform, rows, can_calendar, oauth_configured=ready[platform])
     slack_transport_enabled = (
         getattr(getattr(request, "app", None), "state", None) is not None
         and getattr(request.app.state, "task_provider_transport", None) is not None
     )
     slack_rows = await load_slack_connections_view(tenant_id, actor, rows, transport_enabled=slack_transport_enabled)
-    from app.services.connections.provider_oauth import slack_oauth_configured
-
     states["slack"] = slack_state(
         slack_rows,
         write,
         transport_enabled=slack_transport_enabled,
-        oauth_configured=slack_oauth_configured(),
+        oauth_configured=ready["slack"],
     )
     try:
         accounts, attach = await connector_authorizations.list_reusable(**scope)
         states["telegram"] = await telegram_state(accounts, attach, **scope)
     except ConnectionDenied:
         states["telegram"] = "unavailable"
+    missing = "unconfigured" if getattr(request.state.web_user, "is_superuser", False) else "unavailable"
     tenant = getattr(request.state, "tenant", None)
     for platform in states:
+        if not ready.get(platform, True) and states[platform] != "connected":
+            states[platform] = missing
         caps = connector_product_capabilities(platform)
         if caps and (tenant is None or hasattr(tenant, "plan")) and not decide(tenant, caps).allowed:
             states[platform] = "unavailable"

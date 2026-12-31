@@ -1,6 +1,10 @@
 """Authorization and stateless previews for changes to events created by a canonical task."""
 
+from contextlib import asynccontextmanager
 from datetime import datetime
+from zoneinfo import ZoneInfo
+from itsdangerous import BadData
+from app.core.database import with_db_session
 from typing import Literal
 
 from pydantic import Field, StrictInt
@@ -154,19 +158,8 @@ def preview_change(request, *, identity, destination, grant, receipt_id, version
     after = before if desired is None else request.model_dump(include=set(before))
     if desired is not None and before == after:
         raise ValueError("calendar_unchanged")
-    fingerprint = digest(
-        [
-            "task-change-v1",
-            *identity[:2],
-            request.model_dump(),
-            destination,
-            grant,
-            receipt_id,
-            version,
-            external_id,
-            snapshot,
-        ]
-    )
+    changed = [field for field in after if after[field] != before[field]]
+    fingerprint = [_binding(request, identity, destination, grant, receipt_id, version, external_id), snapshot["etag"], changed]
     return {
         **_display(after),
         "before": _display(before),
@@ -199,3 +192,129 @@ async def change_target(service, session, identity, request, context):
     if row.id != request.event_id:
         raise PlannerConflict("calendar_task_binding")
     return conn, row, source, receipt_id, grant
+
+
+def _binding(request, identity, destination, grant, proof, version, external_id):
+    return digest(["task-change-v1", *identity[:2], request.model_dump(), destination, grant, proof, version, external_id])
+
+
+async def _adapter(session, conn, source):
+    from app.integrations.calendar.yandex_event_changes import YandexEventChanges
+    from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle
+    from app.models import WorkspaceConnectionSecret
+    from app.services.calendar.contracts import ReauthRequired
+    from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
+
+    try:
+        token = await resolve_oauth_access_token(session, conn)
+        secret = await session.get(WorkspaceConnectionSecret, conn.id)
+        bundle = decode_secret_bundle(secret.secret_encrypted)
+        adapter = YandexEventChanges(token, conn.config["calendar_id"], source.external_id, scope=bundle.get("scope"))
+        return adapter, digest(secret.secret_encrypted)
+    except (ProviderOAuthError, OAuthFlowError):
+        conn.state = "reauth"
+        raise ReauthRequired() from None
+
+
+async def _observe(session, conn, source):
+    adapter, grant = await _adapter(session, conn, source)
+    snap = await adapter.snapshot()
+
+    def bound(value):
+        local, zone = value
+        instant = datetime.fromisoformat(local).replace(tzinfo=ZoneInfo(zone))
+        return {"dateTime": instant.isoformat(), "timeZone": zone}
+
+    return dict(
+        external_id=source.external_id, etag=snap.revision, deleted=False,
+        payload=dict(summary=snap.title, start=bound(snap.start), end=bound(snap.end))
+    ), grant
+
+
+async def editable_event(service, session, identity, task, context):
+    from app.services.calendar.task_events import _destination
+
+    if task.owner_user_id != identity[1]:
+        return None
+    link = (await session.execute(
+        select(CalendarEvent.id, SourceObject.connection_id)
+        .join(SourceObject, CalendarEvent.source_object_id == SourceObject.id)
+        .join(TaskSourceLink, TaskSourceLink.source_object_id == SourceObject.id)
+        .where(
+            TaskSourceLink.tenant_id == identity[0], TaskSourceLink.task_id == task.id,
+            TaskSourceLink.relation == RELATION, CalendarEvent.tenant_id == identity[0],
+            CalendarEvent.origin == "local", SourceObject.tenant_id == identity[0],
+        ).limit(1)
+    )).first()
+    if not link:
+        return None
+    target = ChangeRequest(task_id=task.id, expected_version=task.version, connection_id=link[1], event_id=link[0], change="delete")
+    conn, row, source, _, _ = await change_target(service, session, identity, target, context)
+    snap, _ = await _observe(session, conn, source)
+    return {**current_fields(snap, source.external_id), "connection_id": conn.id, "event_id": row.id, "destination": _destination(conn)}
+
+
+@with_db_session
+async def preview_task_change(service, request, context, session):
+    from app.services.calendar.task_events import _destination
+    from app.services.planner.canonical_tasks import task_service
+    from app.types import ActionType
+
+    identity = await task_service.action_actor(session, ActionType.UPDATE)
+    request.desired()
+    conn, row, source, proof, _ = await change_target(service, session, identity, request, context)
+    snap, grant = await _observe(session, conn, source)
+    result, _ = preview_change(request, identity=identity, destination=_destination(conn), grant=grant,
+        receipt_id=proof, version=row.version, external_id=source.external_id, snapshot=snap)
+    return result
+
+
+def _patch(request, fields):
+    if request.change == "delete":
+        if fields:
+            raise PlannerConflict("calendar_stale_preview")
+        return None
+    changes = {}
+    if "title" in fields:
+        changes["summary"] = request.title
+    for name in ("start", "end"):
+        if name in fields or "timezone" in fields:
+            changes[name] = {"date_time":getattr(request,name)+":00", "time_zone":request.timezone}
+    if not changes:
+        raise PlannerConflict("calendar_stale_preview")
+    return changes
+
+
+@asynccontextmanager
+async def confirm_change(service, session, identity, request, context, confirmation):
+    """Never replace the revision the user saw with one fetched at dispatch."""
+    from app.services.calendar.contracts import CalendarError, PreconditionFailed
+    from app.services.calendar.task_events import _destination
+    from app.services.commands.ledger import CommandError
+    from app.services.planner.tasks import PlannerUnavailable
+
+    request.desired()
+    conn, row, source, proof, grant = await change_target(service, session, identity, request, context)
+    try:
+        binding, expected, fields = _serializer().loads(confirmation, max_age=600)
+    except (BadData, TypeError, ValueError):
+        raise PlannerConflict("calendar_stale_preview") from None
+    if binding != _binding(request, identity, _destination(conn), grant, proof, row.version, source.external_id):
+        raise PlannerConflict("calendar_stale_preview")
+    patch = _patch(request, fields)
+    key = digest([binding, expected, fields])
+    try:
+        adapter, dispatch_grant = await _adapter(session, conn, source)
+        await adapter.prepare("patch" if request.change == "update" else "delete", expected=expected, changes=patch)
+        async with session.begin_nested():
+            command = await service._preview_command(
+                session, conn, row, request.change, "task-change:" + key, key, request.expected_version,
+                canonical_task_id=request.task_id,
+            )
+            await service.ledger.approve_command(command["id"], expected_payload_hash=command["payload_hash"],session=session)
+            yield command["id"], adapter, dispatch_grant
+    except (CalendarError, CommandError, PermissionError, PlannerConflict, PlannerUnavailable) as exc:
+        await session.commit()
+        if isinstance(exc, PreconditionFailed):
+            raise PlannerConflict("calendar_stale_preview") from None
+        raise

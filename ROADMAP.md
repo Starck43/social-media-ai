@@ -30,6 +30,7 @@ No open items.
 - [P23-T27](docs/tasks/p23-t27.md) Separate OAuth clients for Yandex Mail and Calendar — **IN_PROGRESS** · Astra (remote) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · [remote task branch](https://github.com/Starck43/social-media-ai/tree/codex/p23-t27-yandex-mail-calendar)
 - [P23-T31](docs/tasks/p23-t31.md) Confirmed Yandex Calendar event creation from manual tasks — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P23-T32](docs/tasks/p23-t32.md) Compact Mail and Calendar connection dialogs — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
+- [P23-T33](docs/tasks/p23-t33.md) Use OAuth mailboxes in read-only collection tasks — **TODO** · unassigned · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 
 
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`

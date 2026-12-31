@@ -85,7 +85,9 @@ def test_account_menu_expands_only_small_workspace_lists(count, expected_inline)
 
 def _editor_markup(embedded, **context_overrides):
     ctx = _common_ctx()
-    ctx["request"] = NS(query_params={"embedded": "1"} if embedded else {})
+    ctx["request"] = NS(
+        query_params={"embedded": "1"} if embedded else {}, state=NS(tenant_id=1, web_user=NS(id=8))
+    )
     ctx.update(context_overrides)
     return (
         _templates()

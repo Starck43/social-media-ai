@@ -2768,13 +2768,18 @@ async def calendar_connection_sync(request: Request, connection_id: int):
     try:
         set_current_user(user)
         with tenant_scope(tenant_id):
-            await calendar_service.sync(connection_id)
+            result = await calendar_service.sync(connection_id)
     except ReauthRequired:
         add_flash(request, "error", "Требуется повторная авторизация календаря.")
     except (CalendarError, PlannerUnavailable, PermissionError, ValueError):
         add_flash(request, "error", "Не удалось синхронизировать календарь. Повторите попытку позже.")
     else:
-        add_flash(request, "success", "Синхронизация календаря выполнена.")
+        if result.get("state") == "synced":
+            add_flash(request, "success", "Синхронизация календаря выполнена.")
+        elif result.get("state") == "reauth":
+            add_flash(request, "error", "Требуется повторная авторизация календаря.")
+        else:
+            add_flash(request, "error", "Не удалось синхронизировать календарь. Повторите попытку позже.")
     return _private_redirect(back)
 
 
@@ -3103,8 +3108,11 @@ async def yandex_calendar_oauth_start(request: Request):
                 connection_id=connection_id,
                 setup=("read_only", ""),
             )
-    except (ProviderOAuthError, PlannerUnavailable, PermissionError):
-        add_flash(request, "error", "Вход через Яндекс ID для Календаря пока не настроен на сервере.")
+    except ProviderOAuthError as exc:
+        _calendar_oauth_notice(request, exc.code)
+        return _private_redirect(fallback)
+    except (PlannerUnavailable, PermissionError):
+        _calendar_oauth_notice(request, "connection_denied")
         return _private_redirect(fallback)
     if from_sources:
         remember_source_return(request, "yandex_calendar", url)
@@ -3141,26 +3149,103 @@ async def yandex_calendar_oauth_callback(request: Request):
     set_current_user(user)
     try:
         with tenant_scope(tenant_id):
-            await complete_yandex_calendar_oauth(
+            result = await complete_yandex_calendar_oauth(
                 tenant_id=tenant_id,
                 actor_id=user.id,
                 session_id=session_id,
                 state=states[0],
                 code=codes[0] if codes else "",
                 cancelled=errors == ["access_denied"],
+                from_sources=from_sources,
             )
     except ProviderOAuthError as exc:
-        if exc.code == "cancelled":
-            add_flash(request, "info", "Вход через Яндекс ID отменён.")
-        elif exc.code == "calendar_not_found":
-            add_flash(request, "error", "В аккаунте Яндекса не найдены доступные календари.")
-        else:
-            add_flash(request, "error", "Не удалось подтвердить подключение Яндекс Календаря через Яндекс ID.")
+        _calendar_oauth_notice(request, exc.code)
     except (PlannerUnavailable, PermissionError):
-        add_flash(request, "error", "Подключение Яндекс Календаря недоступно.")
+        _calendar_oauth_notice(request, "connection_denied")
     else:
         _clear_yandex_calendar_discovery(tenant_id, user.id)
-        add_flash(request, "success", "Яндекс Календарь успешно подключён через Яндекс ID.")
+        if result.get("picker"):
+            from .deps import csrf_token, templates
+
+            response = templates.TemplateResponse(
+                request=request,
+                name="web/calendar_picker.html",
+                context={"csrf": csrf_token(request), "handle": result["picker"], "labels": result["labels"]},
+            )
+            return _private_file_response(response)
+        add_flash(request, "success", "Яндекс Календарь подключён.")
+    return _private_redirect(target)
+
+
+def _calendar_oauth_notice(request, code):
+    messages = {
+        "cancelled": "Вход через Яндекс ID отменён.",
+        "invalid_state": "Сеанс подключения истёк. Начните вход заново.",
+        "client_changed": "Настройки входа изменились. Подключите календарь заново.",
+        "calendar_reselect": "Подключите календарь заново и выберите его основным. Старое подключение сохранится.",
+        "not_configured": "Вход через Яндекс ID для Календаря пока не настроен на сервере.",
+        "calendar_already_connected": "Этот календарь уже подключён. Выберите его в списке.",
+        "calendar_not_found": "Календарь недоступен. Проверьте выбранный аккаунт Яндекса.",
+        "calendar_discovery_failed": "Яндекс не вернул список календарей. Повторите подключение позже.",
+        "calendar_rate_limited": "Яндекс временно ограничил запросы. Попробуйте позже.",
+        "connection_denied": "Нет доступа к подключению календаря в этом пространстве.",
+        "unexpected_scope": "Для подключения разрешите просмотр календарей и событий в Яндексе.",
+        "reauth": "Яндекс не разрешил чтение календарей. Проверьте доступ и войдите заново.",
+        "token_exchange_failed": "Яндекс не подтвердил код входа. Начните вход заново.",
+    }
+    kind = "info" if code in {"cancelled", "calendar_already_connected"} else "error"
+    add_flash(request, kind, messages.get(code, "Не удалось завершить вход. Повторите подключение Яндекс Календаря."))
+
+
+@router.post("/calendar-connections/yandex/pick")
+async def yandex_calendar_pick(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.source_return import SOURCES
+    from app.integrations.oauth.state import OAuthStateError
+    from app.services.calendar import yandex_picker
+    from app.services.connections.provider_oauth import ProviderOAuthError, save_yandex_calendar
+    from app.services.planner.tasks import PlannerUnavailable
+
+    scope = _calendar_actor_scope(request)
+    session_id = request.session.get(SESSION_ID_KEY)
+    try:
+        form = await _cloud_form(request, max_fields=3)
+        if set(form) != {"_csrf", "handle", "choice"} or len(form["handle"]) > 64:
+            raise ValueError
+        choice = form["choice"]
+        if choice != "cancel" and not (choice.isascii() and choice.isdecimal() and len(choice) <= 5):
+            raise ValueError
+    except ValueError:
+        return HTMLResponse("Некорректный выбор календаря", status_code=400)
+    if (
+        not scope
+        or not session_id
+        or not perms_can(request, "plannertask", "create")
+        or not ensure_csrf(request, form["_csrf"])
+    ):
+        return HTMLResponse("Доступ запрещён", status_code=403)
+    tenant_id, user = scope
+    target = _YCAL_SETTINGS
+    try:
+        grant = yandex_picker.consume(form["handle"], tenant_id=tenant_id, actor_id=user.id, session_id=session_id)
+        if grant.from_sources:
+            target = SOURCES + "yandex_calendar"
+        if choice == "cancel":
+            _calendar_oauth_notice(request, "cancelled")
+            return _private_redirect(target)
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await save_yandex_calendar(grant, int(choice))
+    except OAuthStateError:
+        _calendar_oauth_notice(request, "invalid_state")
+    except ProviderOAuthError as exc:
+        _calendar_oauth_notice(request, exc.code)
+    except (PlannerUnavailable, PermissionError):
+        _calendar_oauth_notice(request, "connection_denied")
+    else:
+        add_flash(request, "success", "Яндекс Календарь подключён.")
     return _private_redirect(target)
 
 

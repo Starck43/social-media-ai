@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.integrations.calendar.caldav import YandexCalendar
+from app.integrations.calendar.yandex_rest import YandexRestCalendar
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, SLACK
 from app.integrations.mail_check import check_mail
 from app.integrations.oauth.network import (
@@ -35,6 +35,7 @@ from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle,
 from app.integrations.oauth.state import OAuthStateError, oauth_state_store
 from app.models.calendar import CalendarChoice
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
+from app.services.calendar import yandex_picker
 from app.services.calendar.contracts import CalendarError
 
 REFRESH_SAFETY_WINDOW_SECONDS = 120
@@ -294,6 +295,8 @@ async def _yandex_oauth_target(
     row = await session.scalar(stmt.with_for_update() if lock else stmt)
     if row is None:
         raise ProviderOAuthError("connection_denied")
+    if provider_id == "yandex_calendar" and str((row.config or {}).get("calendar_id", "")).startswith("/"):
+        raise ProviderOAuthError("calendar_reselect")
     return row
 
 
@@ -606,6 +609,7 @@ async def complete_yandex_calendar_oauth(
     http_client: httpx.AsyncClient | None = None,
     resolver: ResolverCallable = default_dns_resolver,
     calendar_factory=None,
+    from_sources: bool = False,
 ) -> dict[str, Any]:
     spec = SPECS["yandex_calendar"]
     try:
@@ -644,20 +648,16 @@ async def complete_yandex_calendar_oauth(
     scope = _yandex_granted_scope(token_payload, spec.scope)
     expires_at = _compute_expires_at(token_payload)
 
-    adapter = (
-        calendar_factory(access_token)
-        if calendar_factory is not None
-        else YandexCalendar("", "", "/", oauth_token=access_token)
-    )
     try:
+        adapter = (calendar_factory or YandexRestCalendar)(access_token)
         calendars = await adapter.discover()
     except CalendarError as exc:
+        if exc.code in {"reauth", "calendar_rate_limited"}:
+            raise ProviderOAuthError(exc.code) from exc
         raise ProviderOAuthError("calendar_discovery_failed") from exc
     if not calendars:
         raise ProviderOAuthError("calendar_not_found")
 
-    chosen_path = calendars[0]["id"]
-    chosen_label = str(calendars[0].get("label") or "").strip()
     encrypted_bundle = encode_secret_bundle(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -667,6 +667,32 @@ async def complete_yandex_calendar_oauth(
         client_id=pending.client_id,
     )
 
+    grant = yandex_picker.CalendarGrant(
+        tenant_id,
+        actor_id,
+        session_id,
+        pending.client_id,
+        encrypted_bundle,
+        tuple((item["id"], str(item.get("label") or "Календарь")[:100]) for item in calendars),
+        from_sources,
+    )
+    if pending.connection_id is None and len(calendars) > 1:
+        return {"picker": yandex_picker.offer(grant), "labels": [label for _, label in grant.calendars]}
+    return await save_yandex_calendar(grant, 0, connection_id=pending.connection_id)
+
+
+async def save_yandex_calendar(
+    grant: yandex_picker.CalendarGrant, index: int, *, connection_id: int | None = None
+) -> dict[str, Any]:
+    """Persist one discovered calendar. A renewal never changes the bound calendar."""
+    tenant_id, actor_id = grant.tenant_id, grant.actor_id
+    if _client_credentials("yandex_calendar")[0] != grant.client_id:
+        raise ProviderOAuthError("client_changed")
+    if not 0 <= index < len(grant.calendars):
+        raise ProviderOAuthError("calendar_not_found")
+    chosen_path, chosen_label = grant.calendars[index]
+    encrypted_bundle = grant.encrypted_bundle
+
     from app.services.planner.tasks import planner_service
     from app.types import ActionType
 
@@ -674,23 +700,36 @@ async def complete_yandex_calendar_oauth(
         current = await planner_service._actor(session, ActionType.CREATE, member_channel="web")
         if current[:2] != (tenant_id, actor_id):
             raise ProviderOAuthError("connection_denied")
-        if pending.connection_id is not None:
-            conn = await _yandex_oauth_target(
-                session, tenant_id, actor_id, "yandex_calendar", pending.connection_id, lock=True
-            )
+        if connection_id is not None:
+            conn = await _yandex_oauth_target(session, tenant_id, actor_id, "yandex_calendar", connection_id, lock=True)
             existing_cal = (conn.config or {}).get("calendar_id")
-            if existing_cal not in {item["id"] for item in calendars}:
+            if existing_cal not in dict(grant.calendars):
                 raise ProviderOAuthError("calendar_not_found")
+            conn.label = dict(grant.calendars)[existing_cal]
             conn.auth_method = "oauth2"
             conn.is_active = True
             conn.state = "verified"
             conn.config = {
                 **(conn.config or {}),
+                "calendar_api": "rest",
                 "read_only": True,
                 "write_consent": False,
                 "consented_by": actor_id,
             }
         else:
+            duplicate = await session.scalar(
+                select(WorkspaceConnection.id)
+                .where(
+                    WorkspaceConnection.tenant_id == tenant_id,
+                    WorkspaceConnection.owner_user_id == actor_id,
+                    WorkspaceConnection.provider_id == "yandex_calendar",
+                    WorkspaceConnection.is_active.is_(True),
+                    WorkspaceConnection.config["calendar_id"].as_string() == chosen_path,
+                )
+                .limit(1)
+            )
+            if duplicate is not None:
+                raise ProviderOAuthError("calendar_already_connected")
             conn = WorkspaceConnection(
                 tenant_id=tenant_id,
                 owner_user_id=actor_id,
@@ -698,12 +737,13 @@ async def complete_yandex_calendar_oauth(
                 provider_id="yandex_calendar",
                 auth_method="oauth2",
                 schema_version=1,
-                label=f"Yandex Calendar · {chosen_label}"[:100] if chosen_label else "Yandex Calendar",
+                label=chosen_label,
                 account_key="calendar:" + uuid.uuid4().hex,
                 is_active=True,
                 state="verified",
                 config={
                     "calendar_id": chosen_path,
+                    "calendar_api": "rest",
                     "read_only": True,
                     "write_consent": False,
                     "consented_by": actor_id,

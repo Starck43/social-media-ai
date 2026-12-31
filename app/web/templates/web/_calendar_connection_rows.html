@@ -25,10 +25,10 @@
     <article class="connector-row" data-calendar-connection="{{ row.id }}" data-calendar-provider="{{ card.platform }}">
         {% set verified = row.state|default('') == 'verified' %}
         {% if compact %}
-        {% set calendar_name = row.calendar_id %}
+        {% set calendar_name = row.calendar_label|default(none) or row.calendar_id %}
         {% if card.platform == 'google_calendar' and calendar_name == 'primary' %}
             {% set calendar_name = 'Основной календарь Google' %}
-        {% elif card.platform == 'yandex_calendar' and calendar_name.startswith('/calendars/') %}
+        {% elif card.platform == 'yandex_calendar' and not row.calendar_label|default(none) and calendar_name.startswith('/calendars/') %}
             {% set parts = calendar_name.strip('/').split('/') %}
             {% if parts|length == 3 %}
                 {% set calendar_name = parts[1] if parts[2] == 'events-default' else parts[1] ~ ' · ' ~ parts[2] %}
@@ -46,7 +46,7 @@
         {% endif %}
         {% else %}
         <div class="connector-row-head">
-            <span class="connector-row-title">{{ icon('calendar') }} <bdi class="font-mono text-xs">{{ row.calendar_id }}</bdi></span>
+            <span class="connector-row-title">{{ icon('calendar') }} <bdi>{{ row.calendar_label|default(none) or row.calendar_id }}</bdi></span>
             <span class="connector-row-meta">{{ 'Только чтение' if row.read_only|default(true) else 'Чтение и запись' }}{% if is_selected %} · Основной{% endif %}</span>
         </div>
         <p class="text-xs ui-muted" role="status">
@@ -100,17 +100,21 @@
                 </form>
             </details>
             {% elif card.platform == 'yandex_calendar' and row.auth_method|default('') == 'oauth2' and yandex_calendar_oauth_configured|default(false) %}
+            {% set legacy_oauth = row.calendar_id.startswith('/') %}
             <details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
-                <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить доступ Яндекс ID' }}</summary>
+                <summary class="settings-connector-summary">{{ 'Выбрать календарь заново' if legacy_oauth else ('Подключить заново (сохранить выбор)' if is_reauth else 'Обновить доступ Яндекс ID') }}</summary>
                 <form method="post"
                       action="/web/settings/calendar-connections/yandex/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
                       {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
                       autocomplete="off">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    {% if legacy_oauth %}
+                    <p class="text-xs ui-muted">Создайте новое подключение и выберите его основным. Старое подключение сохранится.</p>
+                    {% else %}
                     <input type="hidden" name="connection_id" value="{{ row.id }}">
-                    {% if not compact %}<p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (идентификатор сохраняется при обновлении).</p>{% endif %}
+                    {% endif %}
                     <p class="text-xs ui-muted">После обновления через Яндекс ID этот календарь будет доступен только для чтения.</p>
-                    <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить заново через Яндекс ID' if is_reauth else 'Обновить доступ через Яндекс ID' }}</button>
+                    <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить через Яндекс ID' if legacy_oauth else ('Подключить заново через Яндекс ID' if is_reauth else 'Обновить доступ через Яндекс ID') }}</button>
                 </form>
             </details>
             {% elif card.platform == 'yandex_calendar' and row.auth_method|default('') == 'app_password' %}

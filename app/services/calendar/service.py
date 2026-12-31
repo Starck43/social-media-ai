@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker, with_db_session
 from app.integrations.calendar.caldav import YandexCalendar
 from app.integrations.calendar.google import GoogleCalendar
+from app.integrations.calendar.yandex_rest import YandexRestCalendar
 from app.integrations.oauth.google_origin import google_origin
 from app.integrations.oauth.service import OAuthFlowError, WorkspaceOAuthService, decode_secret_bundle
 from app.models import ActionAuditEvent, BusinessCommand, Tenant, WorkspaceConnection, WorkspaceConnectionSecret
@@ -113,6 +114,8 @@ class CalendarService:
             except ProviderOAuthError:
                 conn.state = "reauth"
                 raise ReauthRequired() from None
+            if conn.config.get("calendar_api") == "rest":
+                return YandexRestCalendar(access_token, conn.config["calendar_id"])
             return YandexCalendar("", "", conn.config["calendar_id"], oauth_token=access_token)
         bundle = json.loads(decrypt_secret(secret.secret_encrypted))
         return YandexCalendar(bundle["login"], bundle["password"], conn.config["calendar_id"])
@@ -293,6 +296,7 @@ class CalendarService:
                     "auth_method": r.auth_method,
                     "state": r.state,
                     "calendar_id": r.config["calendar_id"],
+                    "calendar_label": r.label if r.config.get("calendar_api") == "rest" else None,
                     "read_only": r.config["read_only"],
                 }
                 for r in rows
@@ -492,11 +496,7 @@ class CalendarService:
 
     @with_db_session
     async def events_range(self, session, *, start, end):
-        """Read a bounded Google month for the actor's selected connection.
-
-        Other providers retain the existing paginated view until their recurrence
-        semantics can be represented without asserting false completeness.
-        """
+        """Read a bounded range for the selected calendar. Manual CalDAV retains its paginated view."""
         identity = await planner_service._actor(session, ActionType.VIEW)
         choice = await session.scalar(
             select(CalendarChoice).where(
@@ -512,23 +512,29 @@ class CalendarService:
             return {"state": "reauth", "items": None, "complete": False}
         if conn.state != "verified":
             return {"state": "source_unavailable", "items": None, "complete": False}
-        if conn.provider_id != "google_calendar":
-            return {"state": "range_unavailable", "items": None, "complete": False}
+        if conn.provider_id != "google_calendar" and not (
+            conn.provider_id == "yandex_calendar"
+            and conn.auth_method == "oauth2"
+            and conn.config.get("calendar_api") == "rest"
+        ):
+            return {"state": "range_unavailable", "items": None, "complete": False, "connection_id": conn.id}
         try:
             adapter = await self._adapter(session, conn, identity)
             result = await adapter.range_events(start=start, end=end)
-            return {"state": "available", **result}
+            return {"state": "available", **result, "connection_id": conn.id}
         except ReauthRequired:
             conn.state = "reauth"
             return {"state": "reauth", "items": None, "complete": False}
         except CalendarError as exc:
-            state = "range_unavailable" if exc.code == "calendar_range_unavailable" else "source_unavailable"
-            return {"state": state, "items": None, "complete": False}
+            if exc.code == "calendar_range_unavailable":
+                return {"state": "range_unavailable", "items": None, "complete": False, "connection_id": conn.id}
+            return {"state": "source_unavailable", "items": None, "complete": False}
 
     @staticmethod
     def _writable(conn, identity):
         if (
-            conn.config.get("read_only", True)
+            conn.config.get("calendar_api") == "rest"
+            or conn.config.get("read_only", True)
             or conn.config.get("write_consent") is not True
             or conn.config.get("consented_by") != identity[1]
         ):

@@ -727,6 +727,28 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     )
 
 
+def _calendar_connectors(request, *, for_write=False):
+    """Offer only configured sign-ins that can grant the requested access."""
+    from app.integrations.catalog.task_capabilities import connector_product_capabilities
+    from app.services.connections.provider_oauth import yandex_calendar_oauth_configured
+    from app.services.tenancy.entitlements import decide
+    from app.web.source_connect import google_calendar_oauth_configured
+
+    if not perms_can(request, "plannertask", "create"):
+        return []
+    tenant = getattr(request.state, "tenant", None)
+    configured = (
+        ("google_calendar", google_calendar_oauth_configured()),
+        ("yandex_calendar", not for_write and yandex_calendar_oauth_configured()),
+    )
+    result = []
+    for provider, ready in configured:
+        required = connector_product_capabilities(provider)
+        if ready and (not required or decide(tenant, required).allowed):
+            result.append(provider)
+    return result
+
+
 @router.post("/tasks/{task_id}/event/{operation}")
 async def task_event(
     request: Request,
@@ -744,17 +766,9 @@ async def task_event(
     _form_checked(request, form)
     try:
         if operation == "destinations":
-            from app.services.connections.provider_oauth import yandex_calendar_oauth_configured
-            from app.web.source_connect import google_calendar_oauth_configured
-
             result = await destinations(task_id, expected_version, context)
             if "choices" in result:
-                result["connectors"] = []
-                if perms_can(request, "plannertask", "create"):
-                    if yandex_calendar_oauth_configured():
-                        result["connectors"].append("yandex_calendar")
-                    if google_calendar_oauth_configured():
-                        result["connectors"].append("google_calendar")
+                result["connectors"] = _calendar_connectors(request, for_write=True)
         else:
             event = TaskEvent(
                 task_id=task_id,
@@ -1876,7 +1890,6 @@ async def task_calendar(
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import calendar_view
     from app.tasks.cron import resolve_tz
-    from app.web.source_connect import google_calendar_oauth_configured
 
     active_filters = [item.strip() for item in (filter or []) if isinstance(item, str) and item.strip()]
 
@@ -1927,12 +1940,14 @@ async def task_calendar(
     event_provider = next((p for p in data.get("providers", []) if p.get("kind") == "event"), None)
     calendar_sync_offers: list[dict[str, str]] = []
     if event_provider and event_provider.get("status") == "not_configured":
-        if google_calendar_oauth_configured():
+        from app.services.calendar.task_events import PROVIDER_LABELS
+
+        for provider in _calendar_connectors(request):
             calendar_sync_offers.append(
                 {
-                    "provider": "google_calendar",
-                    "label": "Google Календарь",
-                    "href": "/web/settings?tab=connections#conn-ws-google_calendar",
+                    "provider": provider,
+                    "label": PROVIDER_LABELS[provider],
+                    "href": f"/web/settings?tab=connections#conn-ws-{provider}",
                 }
             )
     chrome = await _task_hub_chrome_context(request, scope=scope, status=status, priority=priority)

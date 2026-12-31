@@ -483,6 +483,12 @@ async def test_real_calendar_actor_contract_and_targeted_method(configured, acto
             setup=("read_only", ""),
         )
     row.auth_method = "oauth2"
+    with pytest.raises(oauth.ProviderOAuthError, match="calendar_reselect"):
+        await oauth.start_provider_oauth(
+            provider_id="yandex_calendar", tenant_id=6, actor_id=9, session_id="session", connection_id=72
+        )
+    assert secret.secret_encrypted == "original ciphertext"
+    row.config.update(calendar_id="019eb15f-5bb9-7a98-b605-e9a81961f7c4", calendar_api="rest")
     row.owner_user_id = 10
     with pytest.raises(oauth.ProviderOAuthError, match="connection_denied"):
         await oauth.start_provider_oauth(
@@ -530,7 +536,7 @@ async def test_real_calendar_actor_contract_and_targeted_method(configured, acto
             assert secret.secret_encrypted == "original ciphertext" and row.state == "reauth"
             return
         result = await completion
-    assert result == {"connection_id": 72, "calendar_id": "/calendars/fixture/work/", "state": "verified"}
+    assert result == {"connection_id": 72, "calendar_id": "019eb15f-5bb9-7a98-b605-e9a81961f7c4", "state": "verified"}
     assert row.owner_user_id == 9 and row.config["read_only"] is True and row.config["write_consent"] is False
     assert decode_secret_bundle(secret.secret_encrypted)["client_id"] == "fixture-calendar"
 

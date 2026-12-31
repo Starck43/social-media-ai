@@ -191,6 +191,7 @@ async def test_mixed_all_day_range_requests_inventory_not_partial_or_error(monke
     monkeypatch.setattr(svc, "_adapter", AsyncMock(return_value=adapter))
     assert await svc.events_range(session=Session(), start=START, end=END) == {
         "state": "range_unavailable",
+        "connection_id": 7,
         "items": None,
         "complete": False,
     }

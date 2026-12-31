@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from app.services.task_parameters import parse_step_parameters
-from app.services.task_run_operations import StepOutput
+from app.services.task_run_operations import StepOutput, date_window
 
 from .adapters import FirstPartyPlannerCalendarAdapter
 from .contracts import WorkDiscoveryFilter
@@ -18,11 +20,25 @@ _SCOPE_MAP = {
 async def read_planner_calendar(session, context, step, inputs, resources):
     """Execute read-only first-party planner/calendar discovery and emit provenance references."""
     params = parse_step_parameters("planner.read_calendar", step.parameters)
-    scope = _SCOPE_MAP.get(params.scope, "planner:mine")
+    scope = _SCOPE_MAP[params.scope]
+    window = None
+    if params.scope == "calendar":
+        effective = context.effective_at.astimezone(timezone.utc)
+        if params.window:
+            first, last = date_window(params.window, effective)
+        else:
+            first = effective.date()
+            last = first + timedelta(days=29)
+        window = (
+            datetime.combine(first, datetime.min.time(), timezone.utc),
+            datetime.combine(last + timedelta(days=1), datetime.min.time(), timezone.utc),
+        )
     adapter = FirstPartyPlannerCalendarAdapter()
     page = await adapter.discover(
         session,
         scope=scope,  # type: ignore[arg-type]
+        principal=(context.tenant_id, context.principal_id),
+        window=window,
         filters=WorkDiscoveryFilter(
             query=params.query,
             status=params.status,
@@ -58,4 +74,6 @@ async def read_planner_calendar(session, context, step, inputs, resources):
         "count": len(items_payload),
         "read_only": True,
     }
-    return StepOutput(items_payload, len(items_payload), references=(reference,), coverage=(coverage,))
+    return StepOutput(
+        items_payload, len(items_payload), references=(reference,), coverage=(coverage,), truncated=page.truncated
+    )

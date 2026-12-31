@@ -21,6 +21,7 @@ from app.models.managers.file_catalog_manager import _cloud_policy, _path, _poli
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
 from app.models.managers.yandex_disk_grant import _decode, access_token, disk_client, write_granted
 from app.models.planner import TaskRun
+from app.services.connections.visibility import provider_allowed
 from app.services.file_workspace.yandex_oauth import write_configured
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import authorize_task_run
@@ -81,6 +82,8 @@ def _write_root(connection):
 
 async def _folder_choices(session, task, actor):
     await _authorize(session, task.tenant_id, actor, write=True, require_source_view=True)
+    if not await provider_allowed(session, actor, "yandex_disk"):
+        raise ConnectionDenied()
     rows = await session.execute(
         select(WorkspaceConnection, WorkspaceConnectionSecret.secret_encrypted)
         .join(WorkspaceConnectionSecret, WorkspaceConnectionSecret.connection_id == WorkspaceConnection.id)

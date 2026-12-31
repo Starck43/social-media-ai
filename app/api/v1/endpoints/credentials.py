@@ -8,6 +8,7 @@ from app.api.deps import require_model_perm
 from app.models import User, UserCredential
 from app.schemas.connector_account import ConnectorAccountError
 from app.schemas.credential import CredentialLoginRequest, CredentialOauthRequest, CredentialResponse
+from app.services.connections.visibility import hidden_for_user
 from app.services.social.platform_config import load_platform_config
 from app.types import ActionType
 
@@ -23,9 +24,11 @@ async def list_credentials(
     """List the current user's personal credentials (secrets are encrypted, never returned)."""
     from app.models.managers.user_credential_manager import user_credentials
 
-    rows = (
-        await user_credentials.filter(user_id=current_user.id).order_by(UserCredential.id).limit(limit).offset(offset)
-    )
+    hidden = await hidden_for_user(current_user)
+    query = user_credentials.filter(user_id=current_user.id)
+    if hidden:
+        query = query.filter(UserCredential.platform.not_in(hidden))
+    rows = await query.order_by(UserCredential.id).limit(limit).offset(offset)
     return [
         CredentialResponse(
             id=r.id,
@@ -52,7 +55,7 @@ async def disable_credential(
     from app.models.managers.user_credential_manager import user_credentials
 
     row = await user_credentials.get(id=credential_id, user_id=current_user.id)
-    if row is None:
+    if row is None or row.platform in await hidden_for_user(current_user):
         raise HTTPException(status_code=404, detail="Credential not found")
 
     await user_credentials.update_by_id(row.id, is_active=False)

@@ -114,6 +114,7 @@ async def sources_search(
     from app.core.permissions import get_current_user
     from app.core.tenant_context import current_tenant_id
     from app.models import Platform
+    from app.services.connections.visibility import hidden_for_user
     from app.services.social.connector_authorizations import AuthorizationUnavailable
     from app.services.social.credentials import AuthorizationRequired
     from app.services.social.factory import get_social_client
@@ -183,6 +184,8 @@ async def sources_search(
     if platform_key != "vk":
         return {"error": "Поиск источников поддержан для ВКонтакте и Telegram"}
 
+    if "vk" in await hidden_for_user(get_current_user()):
+        return {"error": "Поиск во ВКонтакте недоступен", "code": "provider_unavailable"}
     plat = await Platform.objects.filter(platform_type="vk").first()
     if plat is None:
         return {"error": "Платформа ВКонтакте не настроена в этом окружении"}

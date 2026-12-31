@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from sqlalchemy import column
 
 ROOT = Path(__file__).resolve().parents[2]
 _HELPER_SPEC = importlib.util.spec_from_file_location(
@@ -41,12 +42,17 @@ class _CredentialOauthRequest(BaseModel):
 
 
 class _CredentialResponse(BaseModel):
-    pass
+    id: int
+    platform: str
 
 
-def _credential_api():
+def _credential_api(*, hidden=()):
     manager = SimpleNamespace(
-        get=AsyncMock(side_effect=lambda *, id, user_id: SimpleNamespace(id=id) if id == 7 and user_id == 3 else None),
+        get=AsyncMock(
+            side_effect=lambda *, id, user_id: (
+                SimpleNamespace(id=id, platform="vk") if id == 7 and user_id == 3 else None
+            )
+        ),
         update_by_id=AsyncMock(),
     )
 
@@ -63,15 +69,23 @@ def _credential_api():
         requested_permissions.append((model, action))
         return require_update
 
+    async def hidden_for_user(user):
+        assert user.id == 3
+        return hidden
+
     imports = {
         "app.api.deps": SimpleNamespace(require_model_perm=dependency_factory),
-        "app.models": SimpleNamespace(User=object, UserCredential=object),
+        "app.models": SimpleNamespace(
+            User=object, UserCredential=SimpleNamespace(id=column("id"), platform=column("platform"))
+        ),
         "app.schemas.connector_account": SimpleNamespace(ConnectorAccountError=BaseModel),
         "app.schemas.credential": SimpleNamespace(
             CredentialLoginRequest=_CredentialLoginRequest,
             CredentialOauthRequest=_CredentialOauthRequest,
             CredentialResponse=_CredentialResponse,
         ),
+        "app.services.connections.visibility": SimpleNamespace(hidden_for_user=hidden_for_user),
+        "app.services.social.platform_config": SimpleNamespace(load_platform_config=AsyncMock()),
         "app.types": SimpleNamespace(ActionType=_ActionType),
         "app.models.managers.user_credential_manager": SimpleNamespace(user_credentials=manager),
     }
@@ -155,3 +169,59 @@ def test_openapi_marks_only_legacy_disable_route_deprecated():
 
     assert paths["/api/v1/credentials/{credential_id}/disable"]["patch"].get("deprecated") is None
     assert paths["/api/v1/credentials/credentials/{credential_id}/disable"]["patch"]["deprecated"] is True
+
+
+@pytest.mark.parametrize("path", ROUTES)
+def test_hidden_credential_is_indistinguishable_from_missing(path):
+    client, manager = _credential_api(hidden={"vk"})
+
+    response = client.patch(path, headers={"Authorization": "Bearer permitted"})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Credential not found"}
+    manager.get.assert_awaited_once_with(id=7, user_id=3)
+    manager.update_by_id.assert_not_awaited()
+
+
+def test_hidden_credentials_are_filtered_before_pagination():
+    client, manager = _credential_api(hidden={"vk"})
+
+    class Query:
+        def filter(self, condition):
+            assert condition.left.name == "platform"
+            assert set(condition.right.value) == {"vk"}
+            return self
+
+        def order_by(self, field):
+            assert field.name == "id"
+            return self
+
+        def limit(self, count):
+            assert count == 1
+            return self
+
+        async def offset(self, count):
+            assert count == 0
+            return [
+                SimpleNamespace(
+                    id=8,
+                    user_id=3,
+                    platform="telegram",
+                    kind="token",
+                    label=None,
+                    expires_at=None,
+                    is_active=True,
+                    created_at=None,
+                    updated_at=None,
+                )
+            ]
+
+    def credentials_for_owner(**kwargs):
+        assert kwargs == {"user_id": 3}
+        return Query()
+
+    manager.filter = credentials_for_owner
+    response = client.get("/api/v1/credentials?limit=1", headers={"Authorization": "Bearer permitted"})
+
+    assert response.status_code == 200
+    assert response.json() == [{"id": 8, "platform": "telegram"}]

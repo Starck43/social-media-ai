@@ -17,7 +17,7 @@
 <p class="text-xs ui-muted" role="status">Выберите основной календарь для отображения событий в планировщике.</p>
 {% endif %}
 {% if cal_rows %}
-<div class="connector-items">
+<div class="connector-items{% if compact %} connector-items--compact{% endif %}">
     {% if not compact %}<p class="text-xs ui-muted">Подключённые календари · {{ cal_rows|length }}</p>{% endif %}
     {% for row in cal_rows %}
     {% set is_selected = calendar_selected_connection_id is defined and calendar_selected_connection_id == row.id %}

@@ -75,6 +75,7 @@ def test_healthy_mail_has_one_address_and_one_access_mode(key):
     )
     disable = doc.select_one('form[data-confirm][action$="/31/disable"]')
     assert disable.find_parent("details") is None
+    assert doc.select("form")[-1] == disable
     assert all(form["method"] == "post" and form.select_one('input[name="_csrf"]') for form in doc.select("form"))
 
 

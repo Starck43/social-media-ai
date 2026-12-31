@@ -230,7 +230,7 @@
                 const state = response.ok && !unconfirmedReturn && (!notice || verifiedVK) && validState.has(step.dataset.serviceState)
                     ? step.dataset.serviceState : undefined;
                 const verified = state === 'connected';
-                if (settingsSurface && !mail && (body || verifiedVK || (attention && verified))) {
+                if (settingsSurface && !mail && (body || verifiedVK || providerReturn || (attention && verified))) {
                     card.dispatchEvent(new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified, state}}));
                 }
                 if (!settingsSurface && verified && !mail) {

@@ -6,6 +6,17 @@
 {% set available_providers = card.provider_forms|rejectattr('id', 'equalto', 'gmail')|list %}
 {% set compact = settings_dialog|default(false) and scoped %}
 {% if compact %}{% set mail_rows = active_mail_rows %}{% endif %}
+{% set single_mailbox = compact and active_mail_rows|length == 1 %}
+{% macro disconnect_mail(row, footer=false) %}
+        <div class="{{ 'connector-danger-footer' if footer else 'connector-row-danger' }}">
+            <form method="post" class="inline" action="/web/settings/workspace-connections/{{ row.id }}/disable"
+                  data-confirm-title="Отключить почтовый ящик?" data-confirm-label="Отключить"
+                  data-confirm="Задачи потеряют доступ к «{{ row.account_login if compact else row.label }}». Письма в почтовом ящике сохранятся.">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="ui-button ui-button-danger-quiet">Отключить</button>
+            </form>
+        </div>
+{% endmacro %}
 {% set needs_login = compact and active_mail_rows|selectattr('state', 'equalto', 'reauth')|list %}
 {% set provider_login = (scoped == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (scoped == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
 {% if compact %}
@@ -17,7 +28,7 @@
 <p class="settings-connector-hint">{% if scoped == 'custom_mail' %}Сервер: imap.&lt;домен ящика&gt;. {% endif %}Отправка писем выключена — приложение работает только на чтение.</p>
 {% endif %}
 {% if mail_rows %}
-<div class="connector-items">
+<div class="connector-items{% if compact %} connector-items--compact{% endif %}">
     {% if not compact %}<p class="text-xs ui-muted">Подключённые ящики · {{ mail_rows|length }}</p>{% endif %}
     {% for row in mail_rows %}
     <article class="connector-row" data-workspace-connection="{{ row.id }}">
@@ -79,14 +90,7 @@
         </details>
         {% endif %}
         {% if scoped or not source_connect|default(false) %}
-        <div class="connector-row-danger">
-            <form method="post" class="inline" action="/web/settings/workspace-connections/{{ row.id }}/disable"
-                  data-confirm-title="Отключить почтовый ящик?" data-confirm-label="Отключить"
-                  data-confirm="Задачи потеряют доступ к «{{ row.account_login if compact else row.label }}». Письма в почтовом ящике сохранятся.">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button class="ui-button ui-button-danger-quiet">Отключить</button>
-            </form>
-        </div>
+        {% if not single_mailbox %}{{ disconnect_mail(row) }}{% endif %}
         {% endif %}
         {% endif %}
     </article>
@@ -96,7 +100,7 @@
 {% if workspace_connection_write|default(false) %}
     {% set wrap_add = available_providers and active_mail_rows and (not scoped or (compact and not (needs_login and provider_login))) %}
     {% if wrap_add %}
-    <details class="settings-connector-drawer settings-connector-drawer--dashed" data-connector-add>
+    <details{% if not compact %} class="settings-connector-drawer settings-connector-drawer--dashed"{% endif %} data-connector-add>
         <summary class="settings-connector-summary">{{ 'Добавить ещё ящик' if compact else 'Добавить почтовый ящик' }}</summary>
     {% endif %}
     <div class="space-y-3">
@@ -139,6 +143,7 @@
     {% endfor %}
     </div>
     {% if wrap_add %}</details>{% endif %}
+    {% if single_mailbox %}{{ disconnect_mail(active_mail_rows[0], true) }}{% endif %}
 {% elif not compact or not active_mail_rows %}
 <p class="text-xs ui-muted" role="status">Создавать и проверять свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>
 {% endif %}

@@ -56,13 +56,36 @@ def _yandex_read_endpoint(method, url, params, content):
     )
 
 
+def _yandex_event_change_endpoint(method, url, headers, params, content):
+    prefix = YANDEX_CALENDAR_API + "/events/"
+    if params is not None or not url.startswith(prefix):
+        return False
+    target = url[len(prefix) :]
+    if method == "GET" and target.endswith("/participants"):
+        target = target.removesuffix("/participants")
+    elif method not in {"PATCH", "DELETE"}:
+        return False
+    if not YANDEX_REST_ID.fullmatch(target):
+        return False
+    # Load this lane only for an exact new target; reuse the same narrow payload
+    # validation as the isolated adapter. Normal reads/create are unchanged.
+    from app.integrations.calendar.yandex_event_changes import permits_change_wire
+
+    return permits_change_wire(method, headers, content)
+
+
 class CalendarTransport:
     async def request(self, method, url, *, headers=None, content=None, params=None):
         parsed = urlsplit(url)
         if parsed.scheme != "https" or parsed.port not in (None, 443):
             raise CalendarError("invalid_calendar_url")
         create_event = method == "POST" and url == YANDEX_CALENDAR_API + "/events" and params is None and bool(content)
-        if parsed.hostname not in HOSTS and not create_event and not _yandex_read_endpoint(method, url, params, content):
+        if (
+            parsed.hostname not in HOSTS
+            and not create_event
+            and not _yandex_read_endpoint(method, url, params, content)
+            and not _yandex_event_change_endpoint(method, url, headers, params, content)
+        ):
             raise CalendarError("invalid_calendar_url")
         if parsed.username or parsed.password or parsed.fragment or "SSLKEYLOGFILE" in os.environ:
             raise CalendarError("invalid_calendar_url")
@@ -114,6 +137,10 @@ class CalendarTransport:
                         if len(result) > MAX_BODY:
                             raise CalendarError("calendar_response_too_large")
                     elif isinstance(event, h11.EndOfMessage):
+                        # This connection carries one request. h11 ends a 204 at the
+                        # headers, even when a forbidden body follows in a later read.
+                        if method in {"PATCH", "DELETE"} and (protocol.trailing_data[0] or await reader.read(1)):
+                            raise CalendarError()
                         return httpx.Response(status, headers=response_headers, content=bytes(result), request=request)
                     else:
                         raise CalendarError()

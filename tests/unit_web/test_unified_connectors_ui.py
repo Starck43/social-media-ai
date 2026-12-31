@@ -340,7 +340,7 @@ def test_yandex_calendar_renewals_preserve_auth_method(offered):
             "provider": "yandex_calendar",
             "auth_method": "oauth2",
             "state": "reauth",
-            "calendar_id": "/calendars/fixture/oauth/",
+            "calendar_id": "019eb15f-5bb9-7a98-b605-e9a81961f7c4",
             "read_only": True,
         },
         {

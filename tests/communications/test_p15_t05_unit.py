@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
+    ConnectorProvider,
     Contact,
     ContactConsent,
     ContactIdentity,
@@ -169,6 +170,9 @@ class Session:
         return rows[0] if rows else None
 
     async def scalars(self, query):
+        if query.column_descriptions[0]["entity"] is ConnectorProvider:
+            assert set(query.compile().params.values()) == {3, "superuser"}
+            return [] if getattr(self.db, "restricted", False) else ["mailru_mail"]
         return NS(all=lambda: self.select(query))
 
 
@@ -480,11 +484,13 @@ async def test_fail_closed_admission(change, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["role", "ttl", "credential", "consent"])
+@pytest.mark.parametrize("change", ["role", "ttl", "credential", "consent", "provider"])
 async def test_authority_rechecked_between_claim_and_io(change):
     db = seeded()
     dispatcher, sender = worker(db)
     ticket = await dispatcher.claim(NOW)
+    if change == "provider":
+        db.restricted = True
     if change == "role":
         db.data[WorkspaceRole][0].codename = "manager"
     if change == "ttl":

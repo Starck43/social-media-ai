@@ -25,10 +25,10 @@
     <article class="connector-row" data-calendar-connection="{{ row.id }}" data-calendar-provider="{{ card.platform }}">
         {% set verified = row.state|default('') == 'verified' %}
         {% if compact %}
-        {% set calendar_name = row.calendar_id %}
+        {% set calendar_name = row.calendar_label|default(none) or row.calendar_id %}
         {% if card.platform == 'google_calendar' and calendar_name == 'primary' %}
             {% set calendar_name = 'Основной календарь Google' %}
-        {% elif card.platform == 'yandex_calendar' and calendar_name.startswith('/calendars/') %}
+        {% elif card.platform == 'yandex_calendar' and not row.calendar_label|default(none) and calendar_name.startswith('/calendars/') %}
             {% set parts = calendar_name.strip('/').split('/') %}
             {% if parts|length == 3 %}
                 {% set calendar_name = parts[1] if parts[2] == 'events-default' else parts[1] ~ ' · ' ~ parts[2] %}

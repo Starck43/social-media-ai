@@ -1,0 +1,35 @@
+{% from 'web/_icons.html' import icon %}
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Выбор календаря · Яндекс Календарь</title>
+    {% for css in ['theme', 'ui', 'shell', 'cloud-folders'] %}
+    <link rel="stylesheet" href="{{ static_v('css/' ~ css ~ '.css') }}">
+    {% endfor %}
+</head>
+<body class="ui-shell">
+<main class="cloud-folders">
+    <header class="cloud-brand">{{ icon('calendar') }} Яндекс Календарь</header>
+    <h1>Какой календарь подключить?</h1>
+    <form method="post" action="/web/settings/calendar-connections/yandex/pick" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="handle" value="{{ handle }}">
+        <ul class="ui-card cloud-card">
+            {% for label in labels %}
+            <li>
+                <button class="ui-button ui-button-quiet cloud-open" name="choice" value="{{ loop.index0 }}">
+                    {{ icon('calendar') }}<bdi>{{ label }}</bdi>{{ icon('chevron-down', 'cloud-next') }}
+                </button>
+            </li>
+            {% endfor %}
+        </ul>
+        <div class="cloud-line cloud-paging">
+            <button class="ui-button ui-button-quiet" name="choice" value="cancel">Отмена</button>
+        </div>
+    </form>
+</main>
+</body>
+</html>

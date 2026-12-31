@@ -508,6 +508,7 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
             {
                 "id": 72,
                 "provider": "yandex_calendar",
+                "auth_method": "app_password",
                 "label": "Яндекс CalDAV",
                 "state": "reauth",
                 "selected": False,

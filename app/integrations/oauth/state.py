@@ -47,6 +47,7 @@ class OAuthPendingState:
     expires_at: datetime
     browser_session_id: str | None = None
     setup: tuple[str, str] | None = None
+    client_id: str | None = None
 
 
 def generate_pkce_pair() -> tuple[str, str]:
@@ -85,6 +86,7 @@ class OAuthStateStore:
         now: datetime | None = None,
         browser_session_id: str | None = None,
         setup: tuple[str, str] | None = None,
+        client_id: str | None = None,
     ) -> OAuthPendingState:
         if type(tenant_id) is not int or tenant_id <= 0 or type(actor_user_id) is not int or actor_user_id <= 0:
             raise OAuthStateError("invalid_state_context")
@@ -110,6 +112,7 @@ class OAuthStateStore:
             expires_at=current_time + timedelta(seconds=ttl_seconds),
             browser_session_id=browser_session_id,
             setup=setup,
+            client_id=client_id,
         )
         self._records[token] = pending
         return pending

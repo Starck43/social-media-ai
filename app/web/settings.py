@@ -2957,6 +2957,12 @@ async def mail_oauth_start(request: Request, provider_id: str):
         return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = _mail_oauth_back(provider_id, from_sources=from_sources)
+    raw_conn_id = (form.get("connection_id") or "").strip()
+    connection_id = None
+    if raw_conn_id:
+        if provider_id != "yandex_mail" or not raw_conn_id.isdigit() or int(raw_conn_id) <= 0:
+            return HTMLResponse("Некорректный идентификатор подключения почты", status_code=400)
+        connection_id = int(raw_conn_id)
     set_current_user(request.state.web_user)
     try:
         with tenant_scope(request.state.tenant_id):
@@ -2965,6 +2971,7 @@ async def mail_oauth_start(request: Request, provider_id: str):
                 tenant_id=request.state.tenant_id,
                 actor_id=request.state.web_user.id,
                 session_id=session_id,
+                connection_id=connection_id,
             )
     except ConnectionDenied:
         return HTMLResponse("Подключение недоступно", status_code=403)
@@ -3024,6 +3031,10 @@ async def mail_oauth_callback(request: Request, provider_id: str):
             add_flash(request, "info", "Вход в почтовый аккаунт отменён.")
         elif exc.code == "invalid_state":
             add_flash(request, "error", "Сеанс подключения почты истёк. Начните заново.")
+        elif exc.code == "account_mismatch":
+            add_flash(request, "error", "Выбран другой почтовый ящик. Восстанавливаемое подключение не изменено.")
+        elif exc.code == "mail_check_failed":
+            add_flash(request, "error", "Не удалось проверить IMAP. Предыдущее подключение сохранено.")
         else:
             add_flash(request, "error", "Не удалось подтвердить OAuth-подключение почты. Попробуйте ещё раз.")
     except ConnectionDenied:
@@ -3065,12 +3076,8 @@ async def yandex_calendar_oauth_start(request: Request):
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = SOURCES + "yandex_calendar" if from_sources else _YCAL_SETTINGS
     access_mode = (form.get("access_mode") or "read_only").strip()
-    if access_mode not in {"read_only", "read_write"}:
-        add_flash(request, "error", "Выберите корректный режим доступа к календарю.")
-        return _private_redirect(fallback)
-    write_consent = "on" if form.get("write_consent") == "on" else ""
-    if access_mode == "read_write" and not write_consent:
-        add_flash(request, "error", "Для записи событий подтвердите согласие.")
+    if access_mode != "read_only" or form.get("write_consent"):
+        add_flash(request, "error", "Через Яндекс ID календарь подключается только для чтения.")
         return _private_redirect(fallback)
     raw_conn_id = (form.get("connection_id") or "").strip()
     connection_id = None
@@ -3088,7 +3095,7 @@ async def yandex_calendar_oauth_start(request: Request):
                 actor_id=user.id,
                 session_id=session_id,
                 connection_id=connection_id,
-                setup=(access_mode, write_consent),
+                setup=("read_only", ""),
             )
     except (ProviderOAuthError, PlannerUnavailable, PermissionError):
         add_flash(request, "error", "Вход через Яндекс ID для Календаря пока не настроен на сервере.")

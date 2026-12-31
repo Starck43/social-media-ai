@@ -113,7 +113,7 @@ def test_gmail_keeps_preview_and_confirmation_without_repeating_success():
 @pytest.mark.parametrize("key", ["google_calendar", "yandex_calendar"])
 @pytest.mark.parametrize("read_only", [True, False])
 def test_calendar_mode_and_actions_survive_compact_view(key, read_only):
-    row = dict(id=25, provider=key, calendar_id="work@example.test", state="verified", read_only=read_only)
+    row = dict(id=25, provider=key, auth_method="oauth2", calendar_id="work@example.test", state="verified", read_only=read_only)
     doc = render(
         key,
         dict(platform=key, title="Calendar"),
@@ -135,10 +135,15 @@ def test_calendar_mode_and_actions_survive_compact_view(key, read_only):
     assert entry.select_one('form[data-confirm][action$="/disconnect"]').find_parent("details") is None
     renew = entry.select_one('details[data-calendar-renew="25"]:not([open]) form[data-connect-navigate]')
     assert renew.select_one('input[name="connection_id"]')["value"] == "25"
+    add = doc.select_one("details[data-connector-add]:not([open]) form[data-connect-navigate]")
+    assert not add.select_one('input[name="connection_id"]')
+    if key == "yandex_calendar":
+        for form in (add, renew):
+            assert not form.select('input[name="write_consent"], input[value="read_write"], input[type="password"]')
+            assert "только для чтения" in form.get_text() or "только чтение" in form.get_text()
+        return
     assert renew.select_one('input[name="access_mode"][checked]')["value"] == (
         "read_only" if read_only else "read_write"
     )
     assert renew.select_one('input[name="write_consent"]:not([checked])')
-    add = doc.select_one("details[data-connector-add]:not([open]) form[data-connect-navigate]")
     assert add.select_one('input[name="access_mode"][value="read_only"][checked]')
-    assert not add.select_one('input[name="connection_id"]')

@@ -2,14 +2,14 @@
 
 from contextlib import asynccontextmanager
 from datetime import datetime
-from zoneinfo import ZoneInfo
-from itsdangerous import BadData
-from app.core.database import with_db_session
 from typing import Literal
+from zoneinfo import ZoneInfo
 
+from itsdangerous import BadData
 from pydantic import Field, StrictInt
 from sqlalchemy import select
 
+from app.core.database import with_db_session
 from app.integrations.calendar.transport import YANDEX_REST_ID
 from app.models import BusinessCommand
 from app.models.actions.business_command import BusinessCommandTarget
@@ -159,7 +159,11 @@ def preview_change(request, *, identity, destination, grant, receipt_id, version
     if desired is not None and before == after:
         raise ValueError("calendar_unchanged")
     changed = [field for field in after if after[field] != before[field]]
-    fingerprint = [_binding(request, identity, destination, grant, receipt_id, version, external_id), snapshot["etag"], changed]
+    fingerprint = [
+        _binding(request, identity, destination, grant, receipt_id, version, external_id),
+        snapshot["etag"],
+        changed,
+    ]
     return {
         **_display(after),
         "before": _display(before),
@@ -195,7 +199,9 @@ async def change_target(service, session, identity, request, context):
 
 
 def _binding(request, identity, destination, grant, proof, version, external_id):
-    return digest(["task-change-v1", *identity[:2], request.model_dump(), destination, grant, proof, version, external_id])
+    return digest(
+        ["task-change-v1", *identity[:2], request.model_dump(), destination, grant, proof, version, external_id]
+    )
 
 
 async def _adapter(session, conn, source):
@@ -225,10 +231,15 @@ async def _observe(session, conn, source):
         instant = datetime.fromisoformat(local).replace(tzinfo=ZoneInfo(zone))
         return {"dateTime": instant.isoformat(), "timeZone": zone}
 
-    return dict(
-        external_id=source.external_id, etag=snap.revision, deleted=False,
-        payload=dict(summary=snap.title, start=bound(snap.start), end=bound(snap.end))
-    ), grant
+    return (
+        dict(
+            external_id=source.external_id,
+            etag=snap.revision,
+            deleted=False,
+            payload=dict(summary=snap.title, start=bound(snap.start), end=bound(snap.end)),
+        ),
+        grant,
+    )
 
 
 async def editable_event(service, session, identity, task, context):
@@ -236,22 +247,35 @@ async def editable_event(service, session, identity, task, context):
 
     if task.owner_user_id != identity[1]:
         return None
-    link = (await session.execute(
-        select(CalendarEvent.id, SourceObject.connection_id)
-        .join(SourceObject, CalendarEvent.source_object_id == SourceObject.id)
-        .join(TaskSourceLink, TaskSourceLink.source_object_id == SourceObject.id)
-        .where(
-            TaskSourceLink.tenant_id == identity[0], TaskSourceLink.task_id == task.id,
-            TaskSourceLink.relation == RELATION, CalendarEvent.tenant_id == identity[0],
-            CalendarEvent.origin == "local", SourceObject.tenant_id == identity[0],
-        ).limit(1)
-    )).first()
+    link = (
+        await session.execute(
+            select(CalendarEvent.id, SourceObject.connection_id)
+            .join(SourceObject, CalendarEvent.source_object_id == SourceObject.id)
+            .join(TaskSourceLink, TaskSourceLink.source_object_id == SourceObject.id)
+            .where(
+                TaskSourceLink.tenant_id == identity[0],
+                TaskSourceLink.task_id == task.id,
+                TaskSourceLink.relation == RELATION,
+                CalendarEvent.tenant_id == identity[0],
+                CalendarEvent.origin == "local",
+                SourceObject.tenant_id == identity[0],
+            )
+            .limit(1)
+        )
+    ).first()
     if not link:
         return None
-    target = ChangeRequest(task_id=task.id, expected_version=task.version, connection_id=link[1], event_id=link[0], change="delete")
+    target = ChangeRequest(
+        task_id=task.id, expected_version=task.version, connection_id=link[1], event_id=link[0], change="delete"
+    )
     conn, row, source, _, _ = await change_target(service, session, identity, target, context)
     snap, _ = await _observe(session, conn, source)
-    return {**current_fields(snap, source.external_id), "connection_id": conn.id, "event_id": row.id, "destination": _destination(conn)}
+    return {
+        **current_fields(snap, source.external_id),
+        "connection_id": conn.id,
+        "event_id": row.id,
+        "destination": _destination(conn),
+    }
 
 
 @with_db_session
@@ -264,8 +288,16 @@ async def preview_task_change(service, request, context, session):
     request.desired()
     conn, row, source, proof, _ = await change_target(service, session, identity, request, context)
     snap, grant = await _observe(session, conn, source)
-    result, _ = preview_change(request, identity=identity, destination=_destination(conn), grant=grant,
-        receipt_id=proof, version=row.version, external_id=source.external_id, snapshot=snap)
+    result, _ = preview_change(
+        request,
+        identity=identity,
+        destination=_destination(conn),
+        grant=grant,
+        receipt_id=proof,
+        version=row.version,
+        external_id=source.external_id,
+        snapshot=snap,
+    )
     return result
 
 
@@ -279,7 +311,7 @@ def _patch(request, fields):
         changes["summary"] = request.title
     for name in ("start", "end"):
         if name in fields or "timezone" in fields:
-            changes[name] = {"date_time":getattr(request,name)+":00", "time_zone":request.timezone}
+            changes[name] = {"date_time": getattr(request, name) + ":00", "time_zone": request.timezone}
     if not changes:
         raise PlannerConflict("calendar_stale_preview")
     return changes
@@ -308,10 +340,18 @@ async def confirm_change(service, session, identity, request, context, confirmat
         await adapter.prepare("patch" if request.change == "update" else "delete", expected=expected, changes=patch)
         async with session.begin_nested():
             command = await service._preview_command(
-                session, conn, row, request.change, "task-change:" + key, key, request.expected_version,
+                session,
+                conn,
+                row,
+                request.change,
+                "task-change:" + key,
+                key,
+                request.expected_version,
                 canonical_task_id=request.task_id,
             )
-            await service.ledger.approve_command(command["id"], expected_payload_hash=command["payload_hash"],session=session)
+            await service.ledger.approve_command(
+                command["id"], expected_payload_hash=command["payload_hash"], session=session
+            )
             yield command["id"], adapter, dispatch_grant
     except (CalendarError, CommandError, PermissionError, PlannerConflict, PlannerUnavailable) as exc:
         await session.commit()

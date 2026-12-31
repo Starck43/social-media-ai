@@ -142,12 +142,21 @@ async def _prepare_create(session, conn, event):
 
 
 @with_db_session
-async def destinations(task_id, version, context, session):
+async def destinations(task_id, version, context, session, *, inspect_link=False):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     _verify(context, [*identity[:2], task_id, version], 3600)
     task = await _task(session, identity, task_id, version)
     state = await _linked(session, identity[0], task_id)
     if state:
+        if inspect_link and state == "synced" and _is_capability_enabled(get_capability(CAPABILITY)):
+            from app.services.calendar.task_changes import editable_event
+
+            try:
+                editable = await editable_event(calendar_service, session, identity, task, context)
+            except (CalendarError, PermissionError, PlannerConflict, PlannerUnavailable, CommandError):
+                editable = None
+            if editable:
+                return {"linked": state, "editable": editable}
         return {"linked": state}
     if not _is_capability_enabled(get_capability(CAPABILITY)):
         return {"disabled": True}

@@ -79,3 +79,139 @@ async def test_only_an_intact_creation_authorizes_a_change(calendar_world, writa
                 await resolve()
             await session.rollback()
         assert calls == ["GET", "POST"]
+
+
+@pytest.mark.parametrize(
+    "operation,outcome",
+    [
+        ("update", "confirmed"),
+        ("delete", "confirmed"),
+        ("delete", "uncertain"),
+        ("update", "changed"),
+        ("delete", "rejected"),
+        ("update", "conflict"),
+    ],
+)
+async def test_confirmed_http_change(calendar_world, writable, monkeypatch, operation, outcome):
+    import json
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient, Response
+
+    from app.admin.csrf import CSRFTokenManager
+    from app.integrations.calendar.transport import YANDEX_CALENDAR_API, CalendarTransport
+    from app.models import BusinessCommand
+    from app.models.calendar import CalendarEvent
+    from app.web.task_surface import router
+    from tests.calendar.test_p23_t31_delivery_db import CALENDAR, TITLE
+
+    app = FastAPI()
+    app.state.csrf_manager = CSRFTokenManager("synthetic")
+    app.include_router(router, prefix="/web")
+    writes = []
+    remote = dict(
+        event_id=EVENT,
+        calendars=[{"calendar_id": CALENDAR}],
+        sequence=1,
+        relation_type="ORGANIZER",
+        organizer="owner@example.invalid",
+        ical_uid="synthetic@example.invalid",
+        updated_at="2026-09-28T08:00:00Z",
+        summary=TITLE,
+        description="hidden",
+        start={"date_time": "2027-02-03T10:00:00", "time_zone": "Europe/Moscow"},
+        end={"date_time": "2027-02-03T11:00:00", "time_zone": "Europe/Moscow"},
+    )
+
+    async def exchange(self, method, url, *, headers, content=None, params=None):
+        path = url.removeprefix(YANDEX_CALENDAR_API)
+        assert headers["Authorization"] == "OAuth synthetic-access"
+        if method == "GET":
+            return Response(
+                200,
+                json={
+                    "/user-calendars/" + CALENDAR: dict(calendar_id=CALENDAR, capabilities={"can_edit_events": True}),
+                    "/events/" + EVENT: remote,
+                    "/events/" + EVENT + "/participants": {"items": [], "limit": 10},
+                }[path],
+            )
+        assert path == "/events/" + EVENT
+        async with async_session_maker() as session:
+            command = (
+                await session.scalars(
+                    select(BusinessCommand).where(
+                        BusinessCommand.tenant_id == calendar_world.tenants[0].id,
+                        BusinessCommand.state == "claimed",
+                        BusinessCommand.connection_id == writable,
+                    )
+                )
+            ).one()
+            assert command.payload["operation"] == operation and command.approval_policy == "per_item"
+            assert (await session.get(CalendarEvent, command.payload["event_id"])).state == "unknown"
+        writes.append(method)
+        if outcome == "uncertain":
+            raise TimeoutError
+        if outcome == "rejected":
+            return Response(403)
+        if outcome == "conflict":
+            return Response(409)
+        if method == "DELETE":
+            assert content is None
+            return Response(204)
+        assert json.loads(content) == {"summary": "New title"}
+        return Response(200, json={**remote, "summary": "New title", "sequence": 2})
+
+    with scope(calendar_world):
+        provider(monkeypatch)
+        task, context, event = await manual(calendar_world, writable)
+        preview = await preview_task_event(calendar_service, event, context)
+        created = await calendar_service.execute(
+            None, task_event=event, context=context, confirmation=preview["confirmation"]
+        )
+        monkeypatch.setattr(CalendarTransport, "request", exchange)
+        data = dict(context=context, expected_version=task.version, _csrf=app.state.csrf_manager.generate_token())
+        url = f"/web/tasks/{task.id}/event/"
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="https://app.invalid") as client:
+            result = await client.post(url + "destinations", data=data)
+            assert result.status_code == 200 and result.json()["editable"]["title"] == TITLE
+            data.update(change=operation, event_id=created["event_id"], connection_id=writable)
+            if operation == "update":
+                data.update(
+                    title="New title", start="2027-02-03T10:00", end="2027-02-03T11:00", timezone="Europe/Moscow"
+                )
+            preview = await client.post(url + "preview", data=data)
+            assert preview.status_code == 200 and "hidden" not in preview.text and EVENT not in preview.text
+            data["confirmation"] = preview.json()["confirmation"]
+            assert (await client.post(url + "confirm", data=data)).status_code == 422
+            data["confirm"] = "yes"
+            assert (
+                await client.post(url + "confirm", data={**data, "event_id": created["event_id"] + 1})
+            ).status_code == 409
+            if outcome == "changed":
+                remote["sequence"] = 2
+                assert (await client.post(url + "confirm", data=data)).status_code == 409
+                assert not writes
+                return
+            response = await client.post(url + "confirm", data=data)
+            expected = {"confirmed": "succeeded", "rejected": "failed", "conflict": "failed", "uncertain": "unknown"}[
+                outcome
+            ]
+            assert response.status_code == 200 and response.json()["state"] == expected
+            assert (await client.post(url + "confirm", data=data)).status_code == 409
+            assert writes == ["DELETE" if operation == "delete" else "PATCH"]
+            assert await task_service.get(task.id) == task
+            async with async_session_maker() as session:
+                row = await session.get(CalendarEvent, created["event_id"])
+                assert row.state == (
+                    "unknown"
+                    if outcome == "uncertain"
+                    else "deleted" if outcome == "confirmed" and operation == "delete" else "synced"
+                )
+                target = await session.scalar(
+                    select(BusinessCommandTarget).where(
+                        BusinessCommandTarget.command_id == response.json()["command_id"]
+                    )
+                )
+                assert target.state == expected and target.provider_receipt == (
+                    EVENT if expected == "succeeded" else None
+                )

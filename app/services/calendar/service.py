@@ -744,6 +744,9 @@ class CalendarService:
         No caller-provided adapter, capability or raw event payload can reach I/O.
         An interrupted final receipt requires reconciliation, not automatic retry.
         """
+        from app.services.calendar.task_changes import ChangeRequest, confirm_change
+
+        changing = isinstance(task_event, ChangeRequest)
         dispatch_grant = None
         async with async_session_maker() as session, session.begin(), AsyncExitStack() as claim:
             identity = await planner_service._actor(session, ActionType.UPDATE)
@@ -752,7 +755,9 @@ class CalendarService:
 
                 try:
                     command_id, adapter, dispatch_grant = await claim.enter_async_context(
-                        confirm_task_event(self, session, identity, task_event, context, confirmation)
+                        (confirm_change if changing else confirm_task_event)(
+                            self, session, identity, task_event, context, confirmation
+                        )
                     )
                 except ReauthRequired:
                     # Preflight did not create an event. Preserve the connection's renewal state.
@@ -783,10 +788,12 @@ class CalendarService:
             ):
                 raise CommandDenied("calendar_approval_invalid")
             conn = await self._connection(session, cmd.connection_id, identity)
-            rest_create = conn.config.get("calendar_api") == "rest"
+            rest_create = not changing and conn.config.get("calendar_api") == "rest"
             if rest_create or cmd.payload.get("operation") != "resolve_remote":
                 self._writable(
-                    conn, identity, task_create=task_event is not None and cmd.payload.get("operation") == "upsert"
+                    conn,
+                    identity,
+                    task_create=changing or (task_event is not None and cmd.payload.get("operation") == "upsert"),
                 )
             if task_event is None:
                 if "canonical_task_id" in cmd.payload:
@@ -817,7 +824,10 @@ class CalendarService:
                     conn.state = "reauth"
                     return {"state": "reauth", "command_id": cmd.id}
             operation, external_id, etag = cmd.payload["operation"], source.external_id, cmd.payload["etag"]
-            if operation not in {"upsert", "delete", "resolve_local", "resolve_remote"}:
+            if changing:
+                if operation != task_event.change or row.id != task_event.event_id or row.state != "synced":
+                    raise PlannerConflict("calendar_task_binding")
+            elif operation not in {"upsert", "delete", "resolve_local", "resolve_remote"}:
                 raise CommandDenied("calendar_operation_invalid")
             event_id, connection_id = row.id, conn.id
             desired = EventInput.model_validate(value) if value else None
@@ -847,6 +857,14 @@ class CalendarService:
                     remote = {"deleted": True, "etag": etag, "payload": {}}
                 if remote.get("etag") != etag:
                     raise PreconditionFailed()
+            elif changing:
+                outcome = await adapter.dispatch()
+                if outcome.status == "confirmed":
+                    remote = {"deleted": operation == "delete", "etag": None}
+                elif outcome.status in {"conflict", "rejected"}:
+                    error = "change_conflict" if outcome.status == "conflict" else "change_refused"
+                else:
+                    error = "outcome_unconfirmed"
             elif rest_create:
                 remote = await adapter.dispatch()
             elif operation == "delete":
@@ -892,6 +910,11 @@ class CalendarService:
                 ).all()
             )
             receipt = None
+            if changing:
+                if source.external_id != external_id or row.state != "unknown" or row.version != cmd.payload["version"]:
+                    error = "calendar_receipt_conflict"
+                elif not error:
+                    receipt = external_id
             if rest_create and error is None:
                 receipt = remote["external_id"]
                 if not await self._bind_rest_receipt(session, row, source, receipt):
@@ -899,7 +922,12 @@ class CalendarService:
                 else:
                     remote["etag"] = row.etag
             cmd.executed_at, cmd.error_code = datetime.now(timezone.utc), error
-            if error == "write_refused":
+            if changing and error in {"change_refused", "change_conflict"}:
+                # No mutation was confirmed. Preserve the receipt and require a new snapshot.
+                cmd.state = "failed"
+                row.state = "synced"
+                row.version += 1
+            elif error == "write_refused" and not changing:
                 # This new external ID was never created. Keep the failed command and targets,
                 # release only its provisional source, event and task link in this transaction.
                 cmd.state = "failed"
@@ -951,7 +979,7 @@ class CalendarService:
             for target in targets:
                 target.state, target.error_code = cmd.state, error
                 target.executed_at = cmd.executed_at
-                target.provider_receipt = receipt if rest_create else (None if error else str(row.id))
+                target.provider_receipt = receipt if rest_create or changing else (None if error else str(row.id))
             return {"state": cmd.state, "command_id": cmd.id, "event_id": row.id, "error_code": error}
 
 

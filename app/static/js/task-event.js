@@ -107,7 +107,7 @@
                 return;
             }
             if (result.linked) {
-                finish(result.linked === "synced" ? "Событие уже добавлено." : unconfirmed);
+                finish(result.linked === "deleted" ? "Событие удалено из календаря." : result.linked === "synced" ? "Событие уже добавлено." : unconfirmed);
                 return;
             }
             if (result.disabled) {
@@ -270,6 +270,10 @@
                     connections.open = true;
                     connections.querySelector("summary").focus();
                 }
+            } else if (result.error_code === "change_conflict") {
+                finish("Событие изменилось или удалено. Откройте его заново.");
+            } else if (result.error_code === "change_refused") {
+                finish("Календарь отклонил изменение. Проверьте доступ к событию.");
             } else {
                 finish(result.state === "succeeded" ? outcomes[change] : unconfirmed);
             }

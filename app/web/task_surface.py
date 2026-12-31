@@ -766,9 +766,31 @@ async def task_event(
     _form_checked(request, form)
     try:
         if operation == "destinations":
-            result = await destinations(task_id, expected_version, context)
+            result = await destinations(task_id, expected_version, context, inspect_link=True)
             if "choices" in result:
                 result["connectors"] = _calendar_connectors(request, for_write=True)
+        elif "change" in form or "event_id" in form:
+            from app.services.calendar.task_changes import ChangeRequest, preview_task_change
+
+            change = ChangeRequest(
+                task_id=task_id,
+                expected_version=expected_version,
+                connection_id=int(form.get("connection_id", "")),
+                event_id=int(form.get("event_id", "")),
+                change=form.get("change"),
+                title=form.get("title"),
+                start=form.get("start"),
+                end=form.get("end"),
+                timezone=form.get("timezone"),
+            )
+            if operation == "preview":
+                result = await preview_task_change(calendar_service, change, context)
+            else:
+                if form.get("confirm") != "yes" or not form.get("confirmation"):
+                    raise HTTPException(422, "Подтвердите изменение события")
+                result = await calendar_service.execute(
+                    None, task_event=change, context=context, confirmation=form["confirmation"]
+                )
         else:
             event = TaskEvent(
                 task_id=task_id,

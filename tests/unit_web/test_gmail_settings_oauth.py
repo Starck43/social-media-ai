@@ -16,7 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 from tests.shared.settings_layout_fixtures import ROOT, context, environment, offline
 
 __source_only__ = True
-URL = "http://fixture.test/web/settings?tab=connections"
+URL = "https://fixture.test/web/settings?tab=connections"
 GMAIL = "/settings/oauth/gmail"
 BACK = "/web/settings?tab=connections#conn-ws-gmail"
 FAKE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth?state=fixture-state"
@@ -202,6 +202,7 @@ def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(w
     from app.web.settings_connector_cards import expand_mail_cards
 
     ctx = context("connections")
+    ctx["request"].state = NS(tenant_id=7, web_user=NS(id=101))
     conn = ctx["connections"][0]
     raw = dict(conn, platform="email", plan_allowed=True, status=None, provider_forms=WORKSPACE_PROVIDERS)
     ctx.update(workspace_connection_rows=[], workspace_connection_write=True, workspace_providers=WORKSPACE_PROVIDERS)
@@ -222,7 +223,8 @@ def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(w
             gmail_oauth_csrf="fixture-csrf",
         )
         if not fragment:
-            return offline(env.get_template("web/settings.html").render(**dict(ctx, connections=catalog)))
+            html = env.get_template("web/settings.html").render(**dict(ctx, connections=catalog))
+            return offline(html).replace("http://fixture.test", "https://fixture.test")
         return env.get_template("web/_source_connect_card.html").render(
             **ctx,
             card=gmail,
@@ -276,7 +278,7 @@ def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(w
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": width, "height": 880})
-        page.route("**/*", routes)
+        page.context.route("**/*", routes)
         page.goto(URL)
         page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
         gmail = page.locator("#conn-ws-gmail [data-source-connect]")
@@ -285,16 +287,15 @@ def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(w
         expect(dialog.get_by_role("button", name="Войти через Google")).to_be_visible()
         expect(dialog.locator("input[type=password]")).to_be_hidden()
         dialog.get_by_role("button", name="Войти через Google").click()
-        expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
         expect(dialog.get_by_text("fictional-mailbox@example.test")).to_be_visible()
-        assert page.url == "http://fixture.test" + BACK
+        assert page.url == URL
         assert dialog.bounding_box()["width"] <= min(545, width - 16)
         dialog.get_by_role("button", name="Посмотреть заголовки писем").click()
         expect(dialog.get_by_role("heading", name="Заголовки последних писем")).to_be_visible()
         expect(dialog.get_by_text("<script>not executable</script>", exact=True)).to_be_visible()
         expect(dialog.locator("script")).to_have_count(0)
         dialog.get_by_role("button", name="К настройкам Gmail").click()
-        expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
+        expect(dialog.get_by_text("fictional-mailbox@example.test")).to_be_visible()
         page.keyboard.press("Escape")
         expect(gmail).to_be_focused()
         assert sent == ["start", "google", "callback", "preview"]

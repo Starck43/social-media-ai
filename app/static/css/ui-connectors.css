@@ -325,6 +325,7 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     stroke-width: 2.4;
 }
 @media (prefers-reduced-motion: no-preference) {
+    .connector-just-verified .connector-summary strong > svg:first-child,
     .source-connect-success svg {
         animation: source-confirm .38s ease-out;
     }

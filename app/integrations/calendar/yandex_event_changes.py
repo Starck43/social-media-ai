@@ -16,7 +16,7 @@ from app.integrations.calendar.yandex_rest import YandexRestCalendar, _unique_ob
 from app.services.calendar.contracts import CalendarError, PreconditionFailed, ReauthRequired
 
 _LOCAL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
-_STAMP = re.compile(_LOCAL.pattern + r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+_STAMP = re.compile(_LOCAL.pattern + r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 _ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*")
 _REVISION = re.compile(r"[0-9a-f]{64}")
 _PATCH_LIMIT = 8192
@@ -158,6 +158,7 @@ class YandexEventChanges:
                 (placement_required or "calendars" in event)
                 and event.get("calendars") != [{"calendar_id": self._calendar_id}]
             )
+            or ("ical_uid" in event and not _valid_text(event["ical_uid"], 1024))
             or not _valid_text(event.get("organizer"), 320)
             or not re.fullmatch(r"[^\s@]+@[^\s@]+", event["organizer"])
             or not _valid_text(event.get("summary"), 500)
@@ -237,14 +238,17 @@ class YandexEventChanges:
         self._intent = (operation.upper(), expected, body)
 
     def _patch_confirmed(self, response, before, patch):
-        if response.status_code != 200 or not 0 < len(response.content) <= MAX_BODY:
+        media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if response.status_code != 200 or media_type != "application/json" or not 0 < len(response.content) <= MAX_BODY:
             return False
         try:
-            updated = json.loads(response.content, object_pairs_hook=_unique_object)
+            updated = json.loads(response.content.decode("utf-8"), object_pairs_hook=_unique_object)
             self._validate_event(updated, placement_required=False)
             return (
-                updated["organizer"] == before["organizer"]
-                and ("ical_uid" not in before or updated.get("ical_uid") == before["ical_uid"])
+                all(
+                    before.get(k) == updated.get(k)
+                    for k in ("organizer", "ical_uid", "created_at", "description", "location", "conference", "rules")
+                )
                 and ("sequence" not in before or updated.get("sequence", -1) >= before["sequence"])
                 and _stamp(updated["updated_at"]) >= _stamp(before["updated_at"])
                 and all(updated[k] == patch.get(k, before[k]) for k in ("summary", "start", "end"))

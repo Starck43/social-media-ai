@@ -122,6 +122,10 @@ async def test_public_flow_through_pinned_https(monkeypatch, op):
             assert wire.count(TOKEN.encode()) == 1
             method, path, _ = head.split(b"\r\n", 1)[0].decode().split()
             assert "?" not in path
+            sent_headers = httpx.Headers([line.split(b": ", 1) for line in head.split(b"\r\n")[1:]])
+            assert sent_headers["Authorization"] == AUTH["Authorization"]
+            assert sent_headers["Accept"] == "application/json"
+            assert (sent_headers.get("Content-Type") == "application/json") == (method == "PATCH")
             verify_target.append((method, path))
             reply = await provider.request(
                 method,
@@ -130,7 +134,9 @@ async def test_public_flow_through_pinned_https(monkeypatch, op):
                 content=body or None,
             )
             reader.feed_data(
-                f"HTTP/1.1 {reply.status_code} OK\r\nContent-Length: {len(reply.content)}\r\n\r\n".encode()
+                f"HTTP/1.1 {reply.status_code} OK\r\n".encode()
+                + (b"Content-Type: application/json\r\n" if reply.content else b"")
+                + f"Content-Length: {len(reply.content)}\r\n\r\n".encode()
                 + reply.content
             )
             reader.feed_eof()
@@ -196,6 +202,8 @@ async def test_constructor_rejects_unbound_ids_and_unverified_grant_shape(overri
         ("event", {"organizer": ""}),
         ("event", {"updated_at": "2026-02-30T00:00:00Z"}),
         ("event", {"updated_at": None}),
+        ("event", {"updated_at": "2026-10-03T10:00:00+01:70"}),
+        ("event", {"ical_uid": []}),
         ("event", {"repetition": {"freq": "WEEKLY"}}),
         ("event", {"recurrence_id": "2026-10-03T09:00:00"}),
         ("event", {"repetition": None}),
@@ -318,6 +326,8 @@ async def test_write_status_without_blind_retry(op, status, expected):
         ("patch", httpx.Response(200, json={**EVENT, **PATCH, "calendars": [{"calendar_id": O}]})),
         ("patch", httpx.Response(200, json={**EVENT, **PATCH, "organizer": "another@example.invalid"})),
         ("patch", httpx.Response(200, json={**EVENT, **PATCH, "summary": "wrong echo"})),
+        ("patch", httpx.Response(200, json={**EVENT, **PATCH, "description": "outside edit"})),
+        ("patch", httpx.Response(200, json={**EVENT, **PATCH}, headers={"Content-Type": "text/html"})),
         (
             "patch",
             httpx.Response(200, content=(json.dumps({**EVENT, **PATCH})[:-1] + ',"summary":"duplicate"}').encode()),
@@ -334,14 +344,78 @@ async def test_unproven_receipt_is_uncertain_not_success(op, answer):
 
 
 @pytest.mark.asyncio
-async def test_single_use_across_simultaneous_calls_and_immutable_request():
-    net = Network()
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_single_use_during_blocked_write_and_after_cancellation(cancel):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class PausedNetwork(Network):
+        async def request(self, method, url, **kwargs):
+            response = await super().request(method, url, **kwargs)
+            if method == "PATCH":
+                entered.set()
+                await release.wait()
+            return response
+
+    net = PausedNetwork()
     changes = {"summary": "Confirmed draft"}
     client = await prepared(net, changes=changes)
     changes["summary"] = "Unapproved replacement"
-    result = await asyncio.gather(client.dispatch(), client.dispatch(), return_exceptions=True)
-    assert sum(isinstance(r, CalendarError) for r in result) == 1
+    in_flight = asyncio.create_task(client.dispatch())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        with pytest.raises(CalendarError):
+            await client.dispatch()
+        if cancel:
+            in_flight.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await in_flight
+        else:
+            release.set()
+            assert (await in_flight).status == "confirmed"
+        with pytest.raises(CalendarError):
+            await client.dispatch()
+    finally:
+        release.set()
+        await asyncio.gather(in_flight, return_exceptions=True)
     assert [json.loads(body) for _, body in net.writes] == [{"summary": "Confirmed draft"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"summary": "Title only"},
+        {"start": bound("2026-10-03T06:00:01", "UTC")},
+        {"start": bound("2026-10-04T10:15:00", "UTC"), "end": bound("2026-10-04T13:45:00", "Europe/Moscow")},
+    ],
+)
+async def test_partial_changes_send_only_confirmed_keys(changes):
+    net = Network()
+    client = await prepared(net, changes=changes)
+    assert (await client.dispatch()).status == "confirmed"
+    assert [json.loads(body) for _, body in net.writes] == [changes]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad", [httpx.Response(429, text=TOKEN), httpx.Response(200, content=b"{"), TimeoutError(TOKEN)]
+)
+async def test_read_failure_at_point_of_dispatch_never_attempts_mutation(bad):
+    net = Network()
+    client = await prepared(net)
+    original = net.request
+
+    async def at_read(method, url, **kwargs):
+        if method == "GET" and url.endswith("/participants"):
+            if isinstance(bad, BaseException):
+                raise bad
+            return bad
+        return await original(method, url, **kwargs)
+
+    net.request = at_read
+    outcome = await client.dispatch()
+    assert (outcome.status, outcome.dispatched) == ("rejected", False)
+    assert TOKEN not in repr(outcome) and not net.writes
 
 
 @pytest.mark.asyncio

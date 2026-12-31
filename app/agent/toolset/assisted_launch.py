@@ -34,6 +34,7 @@ from app.integrations.catalog.task_capabilities import (
     task_operations,
 )
 from app.models.planner import TaskRun
+from app.services.connections.visibility import hidden_for_user, hidden_providers
 from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.dependencies import dependency_service
@@ -237,6 +238,7 @@ def _connection_links_for_operation(
     operation: str,
     *,
     direction: Direction = Direction.READ,
+    hidden: frozenset[str] = frozenset(),
     task_kind: TaskKind | None = None,
     capabilities: Mapping[str, Capability] | None = None,
     operation_specs: Mapping[str, OperationSpec] | None = None,
@@ -252,7 +254,7 @@ def _connection_links_for_operation(
     seen: set[str] = set()
     for _, cap, _ in ports:
         anchor = _PROVIDER_ANCHORS.get(cap.provider)
-        if not anchor or anchor in seen:
+        if not anchor or anchor in seen or cap.provider in hidden:
             continue
         seen.add(anchor)
         provider_info = PROVIDERS.get(cap.provider)
@@ -275,6 +277,7 @@ def _build_resource_handoff(
     task_id: int | None,
     spec: OperationSpec,
     can_edit_task: bool,
+    hidden: frozenset[str],
     missing_kinds: set[ResourceKind] | None = None,
     capabilities: Mapping[str, Capability] | None = None,
     operation_specs: Mapping[str, OperationSpec] | None = None,
@@ -285,6 +288,7 @@ def _build_resource_handoff(
     target = _resolve_handoff_target(spec, missing_kinds=missing_kinds)
     connection_links = _connection_links_for_operation(
         spec.operation,
+        hidden=hidden,
         capabilities=capabilities,
         operation_specs=operation_specs,
     )
@@ -639,6 +643,7 @@ async def _inspect_resource_handoff(
         task_id=task_id,
         spec=spec,
         can_edit_task=can_edit_task,
+        hidden=await hidden_for_user(get_current_user()),
         missing_kinds=missing_kinds or None,
         capabilities=capabilities,
         operation_specs=operation_specs,
@@ -830,6 +835,7 @@ async def _inspect_launch(
                     resource_handoff = _build_resource_handoff(
                         task_id=task.id,
                         spec=spec,
+                        hidden=await hidden_providers(session, identity[1]),
                         can_edit_task=True,
                     )
     else:
@@ -900,6 +906,7 @@ async def _inspect_launch(
                             resource_handoff = _build_resource_handoff(
                                 task_id=task.id,
                                 spec=operation_spec(operations[0]),
+                                hidden=await hidden_providers(session, identity[1]),
                                 can_edit_task=True,
                             )
                 except PermissionError:

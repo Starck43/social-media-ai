@@ -811,7 +811,7 @@ async def social_oauth_callback(
     else:
         response = await _finish_social_auth(request, identity, pending)
 
-    if channel and channel.widget and provider_id == channel.provider_id == "yandex":
+    if channel and channel.widget and provider_id == channel.provider_id == "yandex" and "location" in response.headers:
         # Change only Location to preserve workspace cookies and flashes.
         request.session["_widget_completion"] = [channel.state_token, response.headers["location"], int(time.time())]
         response.headers["location"] = "/web/auth/oauth/yandex/complete"

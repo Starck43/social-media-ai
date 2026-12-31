@@ -21,7 +21,7 @@ class ProviderAccessAdmin(BaseView):
 
     def is_accessible(self, request):
         actor = getattr(request.state, "admin_user", None)
-        return bool(actor and actor.is_superuser)
+        return bool(actor and actor.is_active and actor.is_superuser)
 
     is_visible = is_accessible
 

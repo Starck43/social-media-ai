@@ -185,6 +185,7 @@ class NotificationReceiptManager(BaseManager):
         """
         self._actor(user_id)
         from app.models import Notification, WorkspaceConnection
+        from app.services.connections.visibility import hidden_providers
         from app.types import NotificationType
 
         origin = current_tenant_id()
@@ -207,7 +208,8 @@ class NotificationReceiptManager(BaseManager):
             .group_by(WorkspaceConnection.id, WorkspaceConnection.provider_id)
         )
         async with self._get_owned_session() as session:
-            return dict((await session.execute(statement)).all())
+            hidden = await hidden_providers(session, user_id)
+            return dict((await session.execute(statement.where(WorkspaceConnection.provider_id.not_in(hidden)))).all())
 
     async def mark_read(self, user_id, notification_ids):
         self._actor(user_id)

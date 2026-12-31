@@ -596,7 +596,10 @@ async def eligible_sources(task_kind: str):
             crm_permitted = resolve_gate().permitted
             ext_sources: list[dict[str, Any]] = []
             if can_view_sources:
+                hidden = await hidden_providers(session, identity[1])
                 for key, cap, operation in ports:
+                    if cap.provider in hidden:
+                        continue
                     result["capabilities"].append(
                         {
                             "provider": cap.provider,
@@ -652,7 +655,10 @@ async def eligible_sources(task_kind: str):
             return result
         if not has_permission(actor, "source", ActionType.VIEW):
             raise PermissionError("source_view_denied")
+        hidden = await hidden_providers(session, identity[1])
         for key, cap, operation in ports:
+            if cap.provider in hidden:
+                continue
             result["capabilities"].append(
                 {
                     "provider": cap.provider,

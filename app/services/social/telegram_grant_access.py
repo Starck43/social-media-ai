@@ -19,6 +19,7 @@ from app.models import PersonalConnectorAuthorization as Authorization
 from app.models import Platform, Source, Tenant, TenantUser, User
 from app.models import WorkspaceAuthorizationGrant as Grant
 from app.models import WorkspaceRole
+from app.services.connections.visibility import provider_allowed
 from app.services.social.connector_authorizations import AuthorizationUnavailable, _decode_telegram_material
 from app.types import ActionType, PlatformType
 
@@ -68,6 +69,8 @@ def owned_actor_grants(tenant_id: int, actor_id: int, *columns):
 
 
 async def owned_actor_connections(session, tenant_id, actor_id):
+    if not await provider_allowed(session, actor_id, "telegram"):
+        return []
     rows = (
         await session.execute(
             owned_actor_grants(
@@ -170,6 +173,8 @@ async def _read_source_grant(
     refresh the identity map in a READ COMMITTED lock transaction.
     """
     _validate_selection_context(selection)
+    if not await provider_allowed(session, selection.owner_user_id, "telegram"):
+        raise AuthorizationUnavailable()
     statement = (
         select(
             Source,

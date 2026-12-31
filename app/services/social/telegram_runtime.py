@@ -22,6 +22,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import PersonalConnectorAuthorization as Authorization
 from app.models import WorkspaceAuthorizationGrant as Grant
+from app.services.connections.visibility import provider_allowed
 from app.services.social.connector_authorizations import (
     AuthorizationUnavailable,
     _decode_telegram_material,
@@ -710,6 +711,8 @@ class _ActorReadFence:
 
     async def _inspect(self):
         self._require_owner()
+        if not await provider_allowed(session, self._actor_id, "telegram"):
+            raise AuthorizationUnavailable()
         stmt = owned_actor_grants(self._tenant_id, self._actor_id, Grant.id).where(
             Grant.id == self._grant_id,
             Grant.authorization_id == self._authorization_id,
@@ -788,6 +791,8 @@ async def _locked_actor_telegram_client(
         # Unsupported database/lock failures must not silently permit transport.
         await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY"))
         await session.execute(text("SET LOCAL statement_timeout = '5s'"))
+        if not await provider_allowed(session, uid, "telegram"):
+            raise AuthorizationUnavailable()
         stmt = owned_actor_grants(tid, uid, Grant, Authorization).order_by(Grant.id).limit(2)
         if authorization_revision is not None:
             stmt = stmt.where(Grant.authorization_revision == _positive_id(authorization_revision))

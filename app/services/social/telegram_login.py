@@ -22,6 +22,7 @@ from app.core.database import async_engine, async_session_maker
 from app.models import TelegramLoginAttempt as Attempt
 from app.models import TelegramLoginRequestKey as RequestKey
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
+from app.services.connections.visibility import provider_allowed
 from app.services.social.connector_authorizations import (
     AuthorizationAlreadyExists,
     AuthorizationUnavailable,
@@ -164,6 +165,8 @@ class TelegramLoginManager:
             raise LoginRejected("invalid_login_input", 422)
         async with async_session_maker() as session, session.begin():
             await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+            if not await provider_allowed(session, actor_id, "telegram"):
+                raise ConnectionDenied()
             # Same actor across all workspaces, not a per-process mutex.
             await session.execute(text("SELECT pg_advisory_xact_lock(721214, :actor)"), {"actor": actor_id})
             now = await _now(session)
@@ -307,6 +310,8 @@ class TelegramLoginManager:
             raise LoginRejected("invalid_login_input", 422)
         async with async_session_maker() as session, session.begin():
             await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+            if not await provider_allowed(session, actor_id, "telegram"):
+                raise ConnectionDenied()
             row = await _row(session, tenant_id, actor_id, attempt_id)
             await _expire(session, row)
             if row.state == "expired":
@@ -355,6 +360,8 @@ class TelegramLoginManager:
         async with async_session_maker() as session, session.begin():
             try:
                 await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+                if not await provider_allowed(session, actor_id, "telegram"):
+                    raise ConnectionDenied()
                 allowed = True
             except ConnectionDenied:
                 allowed = False

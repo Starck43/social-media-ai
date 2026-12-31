@@ -82,6 +82,7 @@ from app.services.commands.registry import (
     canonical_payload_hash,
     get_capability,
 )
+from app.services.connections.visibility import provider_allowed
 from app.services.onec.metadata import (
     OneCEntitySetSpec,
     OneCFieldSpec,
@@ -854,6 +855,8 @@ class OneCCommandService:
             session=session,
         )
         await _authorize(session, tenant_id, actor_id, write=True)
+        if not await provider_allowed(session, actor_id, PROVIDER):
+            raise ConnectionDenied()
 
         row = (
             await session.execute(

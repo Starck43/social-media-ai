@@ -39,6 +39,7 @@ from app.integrations.task_resource_pins import (
 )
 from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
 from app.models import Platform, Source, WorkspaceConnection
+from app.services.connections.visibility import hidden_providers
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import source_grant_selection
@@ -68,8 +69,13 @@ def _binding_pin(pin: VKCredentialPin | TelegramGrantPin | WorkspaceAccountPin) 
 
 
 async def social_sources(session, identity, ids=None, *, limit=None):
+    hidden = await hidden_providers(session, identity[1])
     catalog = selectable_social_capabilities()
-    providers = {entry.platform_type: (provider, key, entry) for provider, (key, entry) in catalog.items()}
+    providers = {
+        entry.platform_type: (provider, key, entry)
+        for provider, (key, entry) in catalog.items()
+        if provider not in hidden
+    }
     query = (
         select(Source, Platform.platform_type)
         .join(Platform)
@@ -185,7 +191,8 @@ async def disk_choices(session, identity):
 
 
 async def _connection_choices(session, identity, ports):
-    providers = {cap.provider for _, cap, _ in ports}
+    hidden = await hidden_providers(session, identity[1])
+    providers = {cap.provider for _, cap, _ in ports} - hidden
     if not providers:
         return [], False
     rows = list(
@@ -299,6 +306,7 @@ def _port_descriptor(port: OperationInputPort) -> dict[str, Any]:
 
 async def _has_reauth_connection(session, identity, providers: set[str]) -> bool:
     """Check whether the actor's own connection requires reconnection without revealing any account details."""
+    providers = providers - await hidden_providers(session, identity[1])
     if not providers:
         return False
     rows = list(

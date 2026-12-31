@@ -240,6 +240,10 @@ async def _fresh_context(*, tenant_id: int, actor_id: int, canonical_read: bool 
     tenant = await Tenant.objects.get(id=tenant_id, is_active=True)
     if user is None or tenant is None:
         raise _deny("vk_access_actor_or_workspace_inactive")
+    from app.services.connections.visibility import hidden_for_user
+
+    if "vk" in await hidden_for_user(user):
+        raise _deny("vk_access_actor_or_workspace_inactive")
     memberships = await tenant_users.web_memberships(actor_id)
     membership = next((row for row in memberships if row.tenant_id == tenant_id and row.is_active), None)
     if membership is None:

@@ -18,6 +18,7 @@ from app.integrations.file_workspace.yandex_http import (
 from app.integrations.file_workspace.yandex_tls import OAUTH_HOST
 from app.integrations.oauth.state import OAuthStateError, oauth_state_store
 from app.models.managers.yandex_disk_grant import READ_SCOPE, WRITE_SCOPE, disk_client
+from app.services.connections.visibility import provider_allowed
 
 from .folder_picker import PendingFolder, get, issue
 
@@ -70,11 +71,13 @@ def _device(tenant_id: int, actor_id: int, write: bool) -> str:
     return hmac.digest(settings.SECRET_KEY.encode(), context.encode(), "sha256")[:16].hex()
 
 
-async def _authorize_setup(tenant_id: int, actor_id: int) -> None:
-    from app.models.managers.workspace_connection_manager import _authorize
+async def _authorize_setup(tenant_id: int, actor_id: int, *, provider: str = _PROVIDER) -> None:
+    from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
 
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+        if not await provider_allowed(session, actor_id, provider):
+            raise ConnectionDenied()
 
 
 def _needs_write(change: PendingFolder | None) -> bool:

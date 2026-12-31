@@ -30,6 +30,7 @@ from app.services.communications.vk_history import (
     vk_history_grant,
     vk_history_row_scope,
 )
+from app.services.connections.visibility import hidden_providers
 from app.services.contacts.audience import workspace_contact_predicate
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.task_parameters import parse_step_parameters
@@ -45,9 +46,11 @@ async def account_scope(session, tenant_id, principal_id, step, *, direct_mail_o
     """
     if direct_mail_only and step.account_scope != "selected":
         raise ExecutionPlanError("sink_unavailable")
+    hidden = await hidden_providers(session, principal_id)
     providers = {provider.id for provider in PROVIDERS.values() if provider.correspondence}
     query = select(WorkspaceConnection).where(
         *eligible_connection(tenant_id, principal_id),
+        WorkspaceConnection.provider_id.not_in(hidden),
         or_(
             WorkspaceConnection.provider_id.in_(providers),
             exists(
@@ -98,10 +101,12 @@ async def permitted_accounts(session, snapshot, tenant_id, actor_id):
     }
     if not pins:
         return set()
+    hidden = await hidden_providers(session, actor_id)
     connections = await session.scalars(
         select(WorkspaceConnection)
         .where(
             *eligible_connection(tenant_id, actor_id),
+            WorkspaceConnection.provider_id.not_in(hidden),
             WorkspaceConnection.id == any_(cast(sorted({pin[0] for pin in pins}), ARRAY(Integer))),
         )
         .execution_options(populate_existing=True)
@@ -278,10 +283,12 @@ async def read_connected(session, context, step, inputs, resources):
         start, end = date_window(parameters.window, context.effective_at)
         start_at = datetime.combine(start, time.min, tzinfo=timezone.utc)
         end_at = min(end_at, datetime.combine(end, time.max, tzinfo=timezone.utc))
+    hidden = await hidden_providers(session, context.principal_id)
     for saved in accounts:
         lookup = select(WorkspaceConnection).where(
             WorkspaceConnection.id == saved["id"],
             *eligible_connection(context.tenant_id, context.principal_id),
+            WorkspaceConnection.provider_id.not_in(hidden),
         )
         if saved.get("history_pin"):
             lookup = lookup.with_for_update()

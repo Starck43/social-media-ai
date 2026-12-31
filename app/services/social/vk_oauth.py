@@ -42,6 +42,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from app.core.config import settings
+from app.services.connections.visibility import provider_allowed
 from app.services.social.credential_diagnostics import credential_exception_status
 from app.services.social.credentials import resolve_token
 from app.services.social.platform_config import load_platform_config, require_config_param
@@ -137,6 +138,8 @@ async def _store_pending(*, user_id: int, state: str, verifier: str, tenant_id: 
 
     now = datetime.now(timezone.utc)
     async with user_credentials.locked_vk_owner(user_id=user_id) as session:
+        if not await provider_allowed(session, user_id, "vk"):
+            raise RuntimeError("VK OAuth unavailable")
         await user_credentials.delete(
             session=session, user_id=user_id, platform="vk", kind=_PENDING_KIND, expires_at__lt=now
         )
@@ -232,6 +235,11 @@ async def complete_authorization(code: str, state: str, device_id: Optional[str]
         raise OAuthStateExpired("Invalid, unknown, or expired OAuth state")
     user_id, verifier, attempt_id = consumed
     try:
+        from app.core.database import async_session_maker
+
+        async with async_session_maker() as session:
+            if not await provider_allowed(session, user_id, "vk"):
+                raise OAuthStateExpired("Invalid, unknown, or expired OAuth state")
         return await _exchange_login(code, state, device_id, user_id, verifier, attempt_id)
     except BaseException:
         await user_credentials.delete(
@@ -305,6 +313,8 @@ async def _store_vault_token(
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=DEFAULT_EXPIRES_IN)
 
     async with user_credentials.locked_vk_token(user_id=user_id) as (session, row):
+        if not await provider_allowed(session, user_id, "vk"):
+            raise OAuthStateExpired("OAuth attempt expired or disconnected")
         # The callback must still own the exact in-flight attempt. Disconnect
         # removes it under the same owner lock, including during provider IO.
         if attempt_id is not None:
@@ -391,6 +401,8 @@ async def _renew_user_token(
         lock_args["credential_id"] = credential_id
     attempt_id = secrets.token_urlsafe(24)
     async with user_credentials.locked_vk_token(**lock_args) as (session, row):
+        if not await provider_allowed(session, user_id, "vk"):
+            return None
         if row is None:
             return None
         meta = dict(row.meta or {})

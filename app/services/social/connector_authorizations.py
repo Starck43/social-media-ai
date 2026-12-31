@@ -20,6 +20,7 @@ from app.models import PersonalConnectorAuthorization as Authorization
 from app.models import User
 from app.models import WorkspaceAuthorizationGrant as Grant
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
+from app.services.connections.visibility import provider_allowed
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
 PROVIDER = "telegram"
@@ -143,6 +144,8 @@ async def _account(session, actor_id, authorization_id, *, include_secret=True):
 
 async def _attach(session, *, tenant_id, actor_id, account):
     _check_reusable(account)
+    if not await provider_allowed(session, actor_id, PROVIDER):
+        raise AuthorizationUnavailable()
     row = (
         await session.execute(
             select(Grant)
@@ -248,6 +251,8 @@ class ConnectorAuthorizationManager:
         """
         async with async_session_maker() as session, session.begin():
             can_write = await _authorize(session, tenant_id, actor_id, require_source_view=True)
+            if not await provider_allowed(session, actor_id, PROVIDER):
+                return [], False
             rows = (
                 (
                     await session.execute(
@@ -283,6 +288,8 @@ class ConnectorAuthorizationManager:
     async def list_grants(self, *, tenant_id, actor_id):
         async with async_session_maker() as session, session.begin():
             await _authorize(session, tenant_id, actor_id, require_source_view=True)
+            if not await provider_allowed(session, actor_id, PROVIDER):
+                return []
             rows = (
                 (
                     await session.execute(
@@ -335,6 +342,8 @@ async def _record_telegram_result(session, *, tenant_id, actor_id, result: Verif
     """Trusted completion in the caller's authorized transaction, including its attempt."""
     if not isinstance(result, VerifiedTelegramResult):
         raise AuthorizationUnavailable()
+    if not await provider_allowed(session, actor_id, PROVIDER):
+        raise AuthorizationUnavailable()
     _positive(result.subject_id)
     material = {"api_id": result.api_id, "api_hash": result.api_hash, "session": result.session}
     _validate_material(material)
@@ -374,6 +383,8 @@ async def _record_telegram_recovery(session, *, actor_id, authorization_id, expe
     needs a new login, not access to lost credentials. All writes are atomic.
     """
     if type(result) is not VerifiedTelegramResult:
+        raise AuthorizationUnavailable()
+    if not await provider_allowed(session, actor_id, PROVIDER):
         raise AuthorizationUnavailable()
     _positive(result.subject_id)
     _positive(expected_revision)

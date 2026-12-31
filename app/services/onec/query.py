@@ -54,6 +54,7 @@ from app.models.managers.base_manager import BaseManager
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
 from app.models.managers.workspace_outbound_host_manager import WorkspaceOutboundHostManager
 from app.services.cases.calculator import CalculationInputError, format_rub_human, quantize_money, to_exact_decimal
+from app.services.connections.visibility import provider_allowed
 from app.services.onec.metadata import (
     OneCEntitySetSpec,
     OneCFieldSpec,
@@ -978,6 +979,8 @@ class OneCReadQueryService:
                 session=session,
             )
             await _authorize(session, tenant_id, actor_id, require_source_view=True)
+            if not await provider_allowed(session, actor_id, PROVIDER):
+                raise ConnectionDenied()
             from sqlalchemy import select
 
             row = (

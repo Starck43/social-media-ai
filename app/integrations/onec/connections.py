@@ -22,6 +22,7 @@ from app.models.managers.workspace_connection_manager import (
     _connection,
 )
 from app.models.managers.workspace_outbound_host_manager import WorkspaceOutboundHostManager
+from app.services.connections.visibility import provider_allowed
 
 PROVIDER = "onec"
 METHOD = "odata_credentials"
@@ -101,6 +102,8 @@ class OneCConnectionService:
         endpoint = _endpoint(base_url, interface)
         try:
             async with self._sessions._get_owned_session() as session:
+                if not await provider_allowed(session, actor_id, PROVIDER):
+                    raise ConnectionDenied()
                 await self._hosts.require_approved(
                     session=session, tenant_id=tenant_id, actor_id=actor_id, host=endpoint.host
                 )
@@ -165,6 +168,8 @@ class OneCConnectionService:
     async def list_for_actor(self, *, tenant_id, actor_id):
         async with self._sessions._get_owned_session() as session:
             await _authorize(session, tenant_id, actor_id, require_source_view=True)
+            if not await provider_allowed(session, actor_id, PROVIDER):
+                return []
             rows = (
                 (
                     await session.execute(

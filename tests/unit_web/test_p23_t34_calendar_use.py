@@ -182,8 +182,27 @@ def test_calendar_launchers_distinguish_read_only_sign_in_and_confirmed_write(mo
     monkeypatch.setattr(settings, "YANDEX_CALENDAR_CLIENT_SECRET", SecretStr("synthetic"))
     monkeypatch.setattr(settings, "GOOGLE_CALENDAR_CLIENT_ID", "")
     request = NS(state=NS(web_perms=NS(can=lambda model, action: (model, action) == ("plannertask", "create"))))
-    assert _calendar_connectors(request) == ["yandex_calendar"]
-    assert _calendar_connectors(request, for_write=True) == []
-    assert _calendar_connectors(NS(state=NS())) == []
+    assert _calendar_connectors(request, hidden=frozenset()) == ["yandex_calendar"]
+    assert _calendar_connectors(request, hidden=frozenset(), for_write=True) == []
+    assert _calendar_connectors(NS(state=NS()), hidden=frozenset()) == []
     monkeypatch.setattr(settings, "YANDEX_CALENDAR_CLIENT_ID", "")
-    assert _calendar_connectors(request) == []
+    assert _calendar_connectors(request, hidden=frozenset()) == []
+
+
+@pytest.mark.parametrize("for_write", [False, True])
+def test_calendar_task_wizard_respects_each_service_policy(monkeypatch, for_write):
+    from app.services.connections import provider_oauth
+    from app.web import source_connect
+
+    monkeypatch.setattr(source_connect, "google_calendar_oauth_configured", lambda: True)
+    monkeypatch.setattr(provider_oauth, "yandex_calendar_oauth_configured", lambda: True)
+    monkeypatch.setattr(provider_oauth, "yandex_calendar_write_enabled", lambda: True)
+    request = NS(state=NS(web_perms=NS(can=lambda model, action: (model, action) == ("plannertask", "create"))))
+    for hidden in (
+        frozenset(),
+        frozenset({"google_calendar"}),
+        frozenset({"yandex_calendar"}),
+        frozenset({"google_calendar", "yandex_calendar"}),
+    ):
+        expected = [provider for provider in ("google_calendar", "yandex_calendar") if provider not in hidden]
+        assert _calendar_connectors(request, hidden=hidden, for_write=for_write) == expected

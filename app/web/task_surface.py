@@ -727,7 +727,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     )
 
 
-def _calendar_connectors(request, *, for_write=False, hidden=()):
+def _calendar_connectors(request, *, hidden: frozenset[str], for_write=False):
     """Offer only configured sign-ins that can grant the requested access."""
     from app.integrations.catalog.task_capabilities import connector_product_capabilities
     from app.services.connections.provider_oauth import yandex_calendar_oauth_configured, yandex_calendar_write_enabled
@@ -772,7 +772,9 @@ async def task_event(
             if "choices" in result:
                 from app.services.connections.visibility import hidden_for_user
 
-                result["connectors"] = _calendar_connectors(request, for_write=True, hidden=await hidden_for_user(request.state.web_user))
+                result["connectors"] = _calendar_connectors(
+                    request, for_write=True, hidden=await hidden_for_user(request.state.web_user)
+                )
         else:
             event = TaskEvent(
                 task_id=task_id,

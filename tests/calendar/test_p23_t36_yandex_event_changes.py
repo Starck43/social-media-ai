@@ -100,8 +100,8 @@ async def prepared(net, op="patch", changes=PATCH):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("op", ["patch", "delete"])
-async def test_public_flow_through_pinned_https(monkeypatch, op):
+@pytest.mark.parametrize("op,extra", [("patch", b""), ("delete", b""), ("delete", b"unexpected")])
+async def test_public_flow_through_pinned_https(monkeypatch, op, extra):
     provider = Network()
     wires = []
     verify_target = []
@@ -138,6 +138,7 @@ async def test_public_flow_through_pinned_https(monkeypatch, op):
                 + (b"Content-Type: application/json\r\n" if reply.content else b"")
                 + f"Content-Length: {len(reply.content)}\r\n\r\n".encode()
                 + reply.content
+                + (extra if method == "DELETE" else b"")
             )
             reader.feed_eof()
 
@@ -147,7 +148,7 @@ async def test_public_flow_through_pinned_https(monkeypatch, op):
     monkeypatch.setattr(asyncio, "open_connection", connect)
     client = await prepared(None, op)
     result = await client.dispatch()
-    assert (result.status, result.dispatched) == ("confirmed", True)
+    assert (result.status, result.dispatched) == ("uncertain" if extra else "confirmed", True)
     assert verify_target[-1] == (op.upper(), "/v1/calendar/events/" + E)
     assert len(provider.writes) == 1 and (
         json.loads(provider.writes[0][1]) if op == "patch" else provider.writes[0][1]
@@ -318,6 +319,17 @@ async def test_write_status_without_blind_retry(op, status, expected):
     [
         ("delete", TimeoutError(TOKEN)),
         ("patch", httpx.ReadTimeout(TOKEN)),
+        *[
+            (
+                "patch",
+                httpx.Response(
+                    200,
+                    content=(json.dumps({**EVENT, **PATCH})[:-1] + ',"extra":' + literal + "}").encode(),
+                    headers={"Content-Type": "application/json"},
+                ),
+            )
+            for literal in ("NaN", "Infinity", "-Infinity")
+        ],
         ("delete", httpx.Response(204, content=b"x")),
         ("delete", httpx.Response(204, headers={"Content-Length": "9"})),
         ("patch", httpx.Response(200, content=b"{")),

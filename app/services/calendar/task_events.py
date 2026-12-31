@@ -153,6 +153,8 @@ async def destinations(task_id, version, context, session, *, inspect_link=False
 
             try:
                 editable = await editable_event(calendar_service, session, identity, task, context)
+            except ReauthRequired:
+                return {"linked": state, "reauth": True}
             except (CalendarError, PermissionError, PlannerConflict, PlannerUnavailable, CommandError):
                 editable = None
             if editable:

@@ -744,7 +744,7 @@ class CalendarService:
         No caller-provided adapter, capability or raw event payload can reach I/O.
         An interrupted final receipt requires reconciliation, not automatic retry.
         """
-        from app.services.calendar.task_changes import ChangeRequest, confirm_change
+        from app.services.calendar.task_changes import ChangeRequest, ChangeRevoked, confirm_change
 
         changing = isinstance(task_event, ChangeRequest)
         dispatch_grant = None
@@ -861,6 +861,10 @@ class CalendarService:
                 outcome = await adapter.dispatch()
                 if outcome.status == "confirmed":
                     remote = {"deleted": operation == "delete", "etag": None}
+                elif outcome.code == "reauth":
+                    error = "change_reauth"
+                elif outcome.code == "rate_limited":
+                    error = "change_limited"
                 elif outcome.status in {"conflict", "rejected"}:
                     error = "change_conflict" if outcome.status == "conflict" else "change_refused"
                 else:
@@ -878,6 +882,8 @@ class CalendarService:
                 remote = await adapter.read(external_id)
             except CalendarError:
                 remote = {"external_id": external_id, "etag": etag, "source_unavailable": True}
+        except ChangeRevoked:
+            error = "change_refused"
         except WriteRefused:
             error = "write_refused" if task_event is not None else "reauth"
         except ReauthRequired:
@@ -922,7 +928,11 @@ class CalendarService:
                 else:
                     remote["etag"] = row.etag
             cmd.executed_at, cmd.error_code = datetime.now(timezone.utc), error
-            if changing and error in {"change_refused", "change_conflict"}:
+            if changing and error in {"change_refused", "change_conflict", "change_reauth", "change_limited"}:
+                if error == "change_reauth" and conn.is_active and conn.state == "verified":
+                    secret = await session.get(WorkspaceConnectionSecret, conn.id, with_for_update=True)
+                    if secret and secret.secret_encrypted and digest(secret.secret_encrypted) == dispatch_grant:
+                        conn.state = "reauth"
                 # No mutation was confirmed. Preserve the receipt and require a new snapshot.
                 cmd.state = "failed"
                 row.state = "synced"

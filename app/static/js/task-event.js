@@ -96,6 +96,11 @@
         try {
             const result = await post("destinations", body, readRequest.signal);
             if (!panel.open || readRequest.signal.aborted) return;
+            find("[data-event-reauth]").hidden = !result.reauth;
+            if (result.reauth) {
+                finish("Нужно снова войти в Яндекс Календарь.");
+                return;
+            }
             summary.textContent = result.linked ? "Событие в календаре" : "Добавить в календарь";
             if (result.linked === "synced" && result.editable && !result.disabled) {
                 editTarget(result.editable);
@@ -261,7 +266,12 @@
             body.set("confirm", "yes");
             finish(change === "delete" ? "Удаляем событие…" : "Отправляем событие…");
             const result = await post("confirm", body);
-            if (result.state === "reauth" || (result.state === "failed" && result.error_code === "write_refused")) {
+            if (result.error_code === "change_reauth") {
+                find("[data-event-reauth]").hidden = false;
+                finish("Нужно снова войти в Яндекс Календарь.");
+            } else if (result.error_code === "change_limited") {
+                finish("Яндекс временно ограничил запросы. Попробуйте позже.");
+            } else if (result.state === "reauth" || (result.state === "failed" && result.error_code === "write_refused")) {
                 pending = false;
                 refreshQueued = false;
                 await refresh();

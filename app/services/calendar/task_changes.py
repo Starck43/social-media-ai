@@ -1,7 +1,8 @@
 """Authorization and stateless previews for changes to events created by a canonical task."""
 
+import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -60,7 +61,7 @@ def check_receipt(command, task_id, event_id, actor):
         raise PlannerConflict("calendar_creation_proof")
 
 
-async def creation_proof(session, conn, task_id, actor):
+async def creation_proof(session, conn, task_id, actor, *, claimed=False):
     """A synced external event or a task link alone is never a write authorization."""
     rows = (
         await session.execute(
@@ -82,7 +83,7 @@ async def creation_proof(session, conn, task_id, actor):
         raise PlannerConflict("calendar_task_binding")
     row, source = rows[0]
     if (
-        row.state != "synced"
+        row.state != ("unknown" if claimed else "synced")
         or row.origin != "local"
         or row.task_id is not None
         or source.connection_id != conn.id
@@ -173,7 +174,7 @@ def preview_change(request, *, identity, destination, grant, receipt_id, version
     }, fingerprint
 
 
-async def change_target(service, session, identity, request, context):
+async def change_target(service, session, identity, request, context, *, claimed=False):
     """Recheck access in the actor's transaction on both preview and confirmation."""
     from app.services.calendar.task_events import _rest_grant, _task, _verify
     from app.services.commands.ledger import CommandDenied, _is_capability_enabled, _verify_member_grant
@@ -187,12 +188,18 @@ async def change_target(service, session, identity, request, context):
     if not _is_capability_enabled(spec):
         raise CommandDenied("calendar_capability_disabled")
     await _verify_member_grant(session, *identity[:2], spec)
-    conn = await service._connection(session, request.connection_id, identity)
+    from app.services.calendar.contracts import ReauthRequired
+
+    conn = await service._connection(session, request.connection_id, identity, verified=False)
+    if conn.is_active and conn.provider_id == "yandex_calendar" and conn.state == "reauth":
+        raise ReauthRequired()
+    if not conn.is_active or conn.state != "verified":
+        raise PermissionError("calendar_consent_required")
     if conn.config.get("calendar_api") != "rest" or not YANDEX_REST_ID.fullmatch(conn.config.get("calendar_id") or ""):
         raise PermissionError("calendar_consent_required")
     service._writable(conn, identity, task_create=True)
     grant = await _rest_grant(session, conn, task, identity, lock=True)
-    row, source, receipt_id = await creation_proof(session, conn, task.id, identity[1])
+    row, source, receipt_id = await creation_proof(session, conn, task.id, identity[1], claimed=claimed)
     if row.id != request.event_id:
         raise PlannerConflict("calendar_task_binding")
     return conn, row, source, receipt_id, grant
@@ -204,7 +211,7 @@ def _binding(request, identity, destination, grant, proof, version, external_id)
     )
 
 
-async def _adapter(session, conn, source):
+async def _adapter(session, conn, source, *, transport=None):
     from app.integrations.calendar.yandex_event_changes import YandexEventChanges
     from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle
     from app.models import WorkspaceConnectionSecret
@@ -215,7 +222,9 @@ async def _adapter(session, conn, source):
         token = await resolve_oauth_access_token(session, conn)
         secret = await session.get(WorkspaceConnectionSecret, conn.id)
         bundle = decode_secret_bundle(secret.secret_encrypted)
-        adapter = YandexEventChanges(token, conn.config["calendar_id"], source.external_id, scope=bundle.get("scope"))
+        adapter = YandexEventChanges(
+            token, conn.config["calendar_id"], source.external_id, scope=bundle.get("scope"), transport=transport
+        )
         return adapter, digest(secret.secret_encrypted)
     except (ProviderOAuthError, OAuthFlowError):
         conn.state = "reauth"
@@ -336,7 +345,10 @@ async def confirm_change(service, session, identity, request, context, confirmat
     patch = _patch(request, fields)
     key = digest([binding, expected, fields])
     try:
-        adapter, dispatch_grant = await _adapter(session, conn, source)
+        guard = _ChangeTransport(
+            service, request, context, identity[:2], proof, source.external_id, conn.config["calendar_id"]
+        )
+        adapter, dispatch_grant = await _adapter(session, conn, source, transport=guard)
         await adapter.prepare("patch" if request.change == "update" else "delete", expected=expected, changes=patch)
         async with session.begin_nested():
             command = await service._preview_command(
@@ -352,9 +364,91 @@ async def confirm_change(service, session, identity, request, context, confirmat
             await service.ledger.approve_command(
                 command["id"], expected_payload_hash=command["payload_hash"], session=session
             )
+            guard.claim = (command["id"], command["payload_hash"], dispatch_grant)
             yield command["id"], adapter, dispatch_grant
     except (CalendarError, CommandError, PermissionError, PlannerConflict, PlannerUnavailable) as exc:
         await session.commit()
         if isinstance(exc, PreconditionFailed):
             raise PlannerConflict("calendar_stale_preview") from None
         raise
+
+
+class ChangeRevoked(Exception):
+    """Local authorization was lost before mutation I/O."""
+
+
+class _ChangeTransport:
+    """Fence the actual mutation after the adapter's final provider reads."""
+
+    def __init__(self, service, change, context, actor, proof, event_id, calendar_id):
+        from app.integrations.calendar.transport import CalendarTransport
+
+        self.transport = CalendarTransport()
+        self.service, self.change, self.context = service, change, context
+        self.actor, self.proof = actor, proof
+        self.event_id, self.calendar_id = event_id, calendar_id
+        self.claim = None
+        self.last_read = None
+
+    async def request(self, method, url, **kwargs):
+        from app.core.database import async_session_maker
+        from app.integrations.calendar.transport import YANDEX_CALENDAR_API
+        from app.models import ConnectorProvider
+        from app.services.calendar.contracts import CalendarError
+        from app.services.commands.ledger import CommandError
+        from app.services.planner.canonical_tasks import task_service
+        from app.services.planner.tasks import PlannerUnavailable
+        from app.types import ActionType
+
+        if method == "GET":
+            # Separate the three preparation reads from the four dispatch requests.
+            if self.claim and self.last_read is not None:
+                await asyncio.sleep(max(0, 1.01 - (asyncio.get_running_loop().time() - self.last_read)))
+                self.last_read = None
+            response = await self.transport.request(method, url, **kwargs)
+            if not self.claim:
+                self.last_read = asyncio.get_running_loop().time()
+            return response
+
+        claim, self.claim = self.claim, None
+        if (
+            not claim
+            or url != YANDEX_CALENDAR_API + "/events/" + self.event_id
+            or method != ("PATCH" if self.change.change == "update" else "DELETE")
+        ):
+            raise ChangeRevoked()
+        command_id, expected_hash, expected_grant = claim
+        async with async_session_maker() as session, session.begin():
+            try:
+                identity = await task_service.action_actor(session, ActionType.UPDATE)
+                if identity[:2] != self.actor:
+                    raise ChangeRevoked()
+                await session.get(ConnectorProvider, "yandex_calendar", with_for_update={"read": True})
+                conn, row, source, proof, grant = await change_target(
+                    self.service, session, identity, self.change, self.context, claimed=True
+                )
+                cmd = await session.get(BusinessCommand, command_id, with_for_update=True)
+                if (
+                    not cmd
+                    or cmd.state != "claimed"
+                    or cmd.tenant_id != identity[0]
+                    or cmd.actor_user_id != identity[1]
+                    or cmd.approved_user_id != identity[1]
+                    or cmd.connection_id != conn.id
+                    or cmd.capability != CAPABILITY
+                    or cmd.approved_payload_hash != expected_hash
+                    or cmd.payload_hash != expected_hash
+                    or canonical_payload_hash(cmd.capability, cmd.target_refs, cmd.payload) != expected_hash
+                    or not cmd.approval_expires_at
+                    or cmd.approval_expires_at <= datetime.now(timezone.utc)
+                    or row.version != cmd.payload["version"]
+                    or source.external_id != self.event_id
+                    or proof != self.proof
+                    or conn.config["calendar_id"] != self.calendar_id
+                    or grant != expected_grant
+                ):
+                    raise ChangeRevoked()
+            except (CalendarError, CommandError, PermissionError, PlannerUnavailable, PlannerConflict):
+                raise ChangeRevoked() from None
+            # Keep the local locks through the bounded provider request.
+            return await self.transport.request(method, url, **kwargs)

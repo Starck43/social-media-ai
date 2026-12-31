@@ -4,6 +4,7 @@
     <summary class="ui-button ui-button-quiet">{{ icon('calendar') }} <span data-event-summary>Добавить в календарь</span></summary>
     <p class="task-editor-meta" data-event-create-note>Встреча, звонок или блок времени. Срок задачи останется прежним.</p>
     <p role="status" tabindex="-1" data-event-status></p>
+    <a href="/web/settings?tab=connections#conn-ws-yandex_calendar" data-event-reauth class="ui-button ui-button-soft" hidden>Подключить календарь заново</a>
     <form method="post" action="/web/tasks/{{ task.id }}/event/preview" class="space-y-3" data-event-form hidden>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="context" value="{{ event_context }}">

@@ -90,6 +90,9 @@ async def test_only_an_intact_creation_authorizes_a_change(calendar_world, writa
         ("update", "changed"),
         ("delete", "rejected"),
         ("update", "conflict"),
+        ("delete", "revoked"),
+        ("update", "disconnect"),
+        ("delete", "reauth"),
     ],
 )
 async def test_confirmed_http_change(calendar_world, writable, monkeypatch, operation, outcome):
@@ -109,6 +112,7 @@ async def test_confirmed_http_change(calendar_world, writable, monkeypatch, oper
     app.state.csrf_manager = CSRFTokenManager("synthetic")
     app.include_router(router, prefix="/web")
     writes = []
+    reads = []
     remote = dict(
         event_id=EVENT,
         calendars=[{"calendar_id": CALENDAR}],
@@ -127,6 +131,13 @@ async def test_confirmed_http_change(calendar_world, writable, monkeypatch, oper
         path = url.removeprefix(YANDEX_CALENDAR_API)
         assert headers["Authorization"] == "OAuth synthetic-access"
         if method == "GET":
+            reads.append(path)
+            # Three discovery reads, three preview reads, three preparation reads.
+            if len(reads) == 10:
+                if outcome == "revoked":
+                    monkeypatch.setattr(settings, "CALENDAR_EVENT_WRITE_ENABLED", False)
+                if outcome == "disconnect":
+                    await calendar_service.disconnect(writable)
             return Response(
                 200,
                 json={
@@ -151,6 +162,8 @@ async def test_confirmed_http_change(calendar_world, writable, monkeypatch, oper
         writes.append(method)
         if outcome == "uncertain":
             raise TimeoutError
+        if outcome == "reauth":
+            return Response(401)
         if outcome == "rejected":
             return Response(403)
         if outcome == "conflict":
@@ -193,6 +206,15 @@ async def test_confirmed_http_change(calendar_world, writable, monkeypatch, oper
                 assert not writes
                 return
             response = await client.post(url + "confirm", data=data)
+            if outcome in {"revoked", "disconnect"}:
+                assert response.status_code == 200 and response.json()["state"] == "failed"
+                assert len(reads) == 12 and not writes
+                return
+            if outcome == "reauth":
+                assert response.json()["error_code"] == "change_reauth"
+                assert (await client.post(url + "destinations", data=data)).json()["reauth"] is True
+                assert writes == ["DELETE"]
+                return
             expected = {"confirmed": "succeeded", "rejected": "failed", "conflict": "failed", "uncertain": "unknown"}[
                 outcome
             ]

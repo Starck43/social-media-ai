@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.core.config import settings
 from app.models.tenancy.tenant import Tenant
+from app.services.connections.visibility import hidden_for_user
 from app.services.tenancy import member_roles
 
 from .deps import action_tenant_id, add_flash, ensure_csrf, perms_can, render
@@ -477,6 +478,10 @@ async def settings_page(request: Request):
         ):
             return HTMLResponse("Аккаунт или пространство изменились.", status_code=409)
 
+        hidden = await hidden_for_user(user)
+        if platform in hidden:
+            return HTMLResponse("Сервис недоступен", status_code=404)
+        visible_mail = tuple(p for p in WORKSPACE_PROVIDERS if p.id not in hidden)
         credentials = await user_credentials.web_metadata_for_user(user_id=user.id)
         statuses = {status.platform: status for status in await connection_statuses(user.id)}
         # One card per connector: the P12 catalog decides which connectors exist
@@ -549,7 +554,7 @@ async def settings_page(request: Request):
             mailru_mail_oauth_configured=can_configure and readiness["mailru_mail"],
             yandex_calendar_oauth_configured=readiness["yandex_calendar"],
             yandex_calendar_write_enabled=yandex_calendar_write_enabled(),
-            workspace_providers=WORKSPACE_PROVIDERS,
+            workspace_providers=visible_mail,
             yandex_browse_csrf=(
                 _yandex_browse_csrf(request)
                 if can_configure
@@ -564,6 +569,8 @@ async def settings_page(request: Request):
         connection_status_cls = getattr(conn_module, "ConnectionStatus", None) if conn_module else None
         connection_cards = []
         for spec in CONNECTIONS:
+            if spec.platform in hidden or (spec.platform == "email" and not visible_mail):
+                continue
             card_status = statuses.get(spec.platform)
             card_manual_kinds = SELF_SERVICE_KINDS.get(spec.platform, ())
             plan_allowed = True
@@ -614,7 +621,7 @@ async def settings_page(request: Request):
                     "unavailable_reason": unavailable_reason,
                     "required_capabilities": required_caps,
                     "manual_kinds": card_manual_kinds,
-                    "provider_forms": WORKSPACE_PROVIDERS if spec.platform == "email" else (),
+                    "provider_forms": visible_mail if spec.platform == "email" else (),
                     "rows": [
                         row
                         for row in credentials
@@ -1126,6 +1133,8 @@ async def credential_store(
 
     from app.models.managers.user_credential_manager import user_credentials
 
+    if norm_platform in await hidden_for_user(user):
+        return HTMLResponse("Сервис недоступен", status_code=403)
     await user_credentials.store(
         user_id=user_id,
         platform=norm_platform,
@@ -1164,6 +1173,8 @@ async def credential_disable(
         add_flash(request, "error", "Ключ не найден")
         return RedirectResponse(BACK, status_code=302)
 
+    if row.platform in await hidden_for_user(user):
+        return HTMLResponse("Сервис недоступен", status_code=403)
     await user_credentials.update_by_id(row.id, is_active=False)
     add_flash(request, "success", "Личный ключ отключён")
     return RedirectResponse(f"{BACK}?tab=connections", status_code=302)
@@ -2280,6 +2291,8 @@ async def _show_folder_picker(
     except PickerExpired:
         add_flash(request, "error", "Сеанс подключения истёк. Начните подключение заново.")
         return _yandex_oauth_redirect("/web/sources#connect" if from_sources else _YANDEX_SETTINGS)
+    if pending.provider in await hidden_for_user(request.state.web_user):
+        return _private_file_response(HTMLResponse("Сервис недоступен", status_code=403))
     mailru = pending.provider == "mailru_cloud"
     destination = _MAILRU_SETTINGS if mailru else _YANDEX_SETTINGS
     if from_sources:
@@ -2316,7 +2329,7 @@ async def _show_folder_picker(
         )
 
     try:
-        await _authorize_setup(tenant, actor)
+        await _authorize_setup(tenant, actor, provider=pending.provider)
         if action == "save":
             from dataclasses import replace
 
@@ -2458,6 +2471,8 @@ async def mailru_cloud_start(request: Request):
     if not binding or not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
         return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
     from_sources = request.query_params.get("from_sources") == "1"
+    if "mailru_cloud" in await hidden_for_user(request.state.web_user):
+        return _private_file_response(HTMLResponse("Сервис недоступен", status_code=403))
     try:
         account, password = credentials(form["account"], form["password"])
     except ValueError:
@@ -2845,6 +2860,8 @@ async def slack_connection_update_channels(request: Request, connection_id: int)
     if scope is None or not _personal_access(request):
         return HTMLResponse("Недостаточно прав", status_code=403)
     tenant_id, user = scope
+    if "slack" in await hidden_for_user(user):
+        return HTMLResponse("Сервис недоступен", status_code=403)
     raw_channels = (form.get("channels") or "").strip()
     channel_ids: list[str] = []
     if raw_channels:

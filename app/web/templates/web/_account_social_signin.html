@@ -16,6 +16,10 @@
         </form>
         {% endif %}
     </div>
+    {% if profile.id == 'google' and profile.linked and profile.configured %}
+    <p class="ui-muted">После выхода в этом браузере откройте <code>/web/auth/oauth/google/owner</code>.
+        В новом браузере сначала войдите привычным способом.</p>
+    {% endif %}
     {% endif %}
     {% endfor %}
 </div>

@@ -152,10 +152,11 @@ class SocialAuthStateStore:
         if provider_id not in SOCIAL_AUTH_SPECS or not browser_session_id:
             raise SocialAuthError("invalid_state")
         if (
-            mode not in {"login", "register", "link", "challenge", "reauth", "resume"}
+            mode not in {"login", "register", "link", "challenge", "reauth", "resume", "owner"}
+            or (mode == "owner" and (provider_id != "google" or widget))
             or (widget and mode in {"challenge", "resume"})
             or (widget and mode == "reauth") != bool(widget_challenge)
-            or (mode in {"link", "challenge", "reauth", "resume"}) != bool(link_user_id)
+            or (mode in {"link", "challenge", "reauth", "resume", "owner"}) != bool(link_user_id)
             or (mode in {"link", "resume"}) != bool(link_nonce)
             or (mode == "reauth") != bool(resume_provider_id)
             or (
@@ -539,11 +540,14 @@ async def social_signin_profiles(user_id: int) -> list[dict[str, Any]]:
     from sqlalchemy import select
 
     from app.core.database import async_session_maker
-    from app.models import SocialAuthBinding
+    from app.models import SocialAuthBinding, User
 
     if type(user_id) is not int or user_id <= 0:
         return []
     async with async_session_maker() as session:
+        owner = await session.scalar(
+            select(User.id).where(User.id == user_id, User.is_active.is_(True), User.role.has(codename="superuser"))
+        )
         linked = set(
             (
                 await session.scalars(select(SocialAuthBinding.provider_id).where(SocialAuthBinding.user_id == user_id))
@@ -552,5 +556,6 @@ async def social_signin_profiles(user_id: int) -> list[dict[str, Any]]:
     return [
         {"id": provider, "label": label, "linked": provider in linked, "configured": configured}
         for provider, label in (("google", "Google"), ("yandex", "Яндекс ID"))
+        if provider != "google" or owner is not None
         if (configured := social_auth_configured(provider)) or provider in linked
     ]

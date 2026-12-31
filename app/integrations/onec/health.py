@@ -27,6 +27,7 @@ from app.models.integrations.connection import WorkspaceConnection, WorkspaceCon
 from app.models.managers.base_manager import BaseManager
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
 from app.models.managers.workspace_outbound_host_manager import WorkspaceOutboundHostManager
+from app.services.connections.visibility import provider_allowed
 
 
 class OneCHealthService:
@@ -40,6 +41,8 @@ class OneCHealthService:
             raise ConnectionDenied()
         async with self._sessions._get_owned_session() as session:
             await _authorize(session, tenant_id, actor_id, write=True)
+            if not await provider_allowed(session, actor_id, PROVIDER):
+                raise ConnectionDenied()
             row = (
                 await session.execute(
                     select(WorkspaceConnection)

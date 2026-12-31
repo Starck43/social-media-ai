@@ -73,7 +73,7 @@ def test_catalog_and_pinned_account_agree_on_supported_mail_methods(mailbox, pro
     assert _account_issue(mailbox, cap, pin) is not None
 
 
-async def run_reader(row, scope, *, client_id="fixture-mail", ttl=7200):
+async def run_reader(row, scope, *, client_id="fixture-mail", ttl=7200, enabled=True):
     secret = WorkspaceConnectionSecret(
         connection_id=row.id,
         secret_encrypted=encode_secret_bundle(
@@ -85,17 +85,21 @@ async def run_reader(row, scope, *, client_id="fixture-mail", ttl=7200):
         ),
     )
 
+    async def scalars(statement):
+        assert statement.get_final_froms()[0].name == "connector_providers"
+        return [row.provider_id] if enabled else []
+
     async def scalar(statement):
         table = statement.get_final_froms()[0].name
         if table == "workspace_connections":
             params = statement.compile().params
             assert (params["tenant_id_1"], params["owner_user_id_1"], params["id_1"]) == (1, 2, 7)
             return row
-        assert table == "workspace_connection_secrets"
+        assert enabled and table == "workspace_connection_secrets"
         return secret.secret_encrypted
 
     async def get(cls, pk):
-        assert cls == WorkspaceConnectionSecret and pk == 7
+        assert enabled and cls == WorkspaceConnectionSecret and pk == 7
         return secret
 
     selection = ResourceSelection(
@@ -108,7 +112,11 @@ async def run_reader(row, scope, *, client_id="fixture-mail", ttl=7200):
     )
     step = SimpleNamespace(bindings=["box"], parameters=None, max_items=20, window=None)
     return await read_headers(
-        SimpleNamespace(scalar=scalar, get=get), context, step, {}, [ScopedResource(1, 2, capability, selection)]
+        SimpleNamespace(scalar=scalar, scalars=scalars, get=get),
+        context,
+        step,
+        {},
+        [ScopedResource(1, 2, capability, selection)],
     )
 
 
@@ -238,7 +246,12 @@ async def test_discovery_checks_issuer_and_refresh_shape_only_when_due(mailbox, 
         )
 
     monkeypatch.setattr(oauth, "post_oauth_form", lambda *_a, **_kw: pytest.fail("unexpected refresh"))
-    session = SimpleNamespace(get=get)
+
+    async def scalars(statement):
+        assert statement.get_final_froms()[0].name == "connector_providers"
+        return [mailbox.provider_id]
+
+    session = SimpleNamespace(get=get, scalars=scalars)
     assert await imap_sync.has_header_grant(session, mailbox) is (not due)
     if due:
         with pytest.raises(imap_sync.ImapSyncError, match="^secret_unavailable$"):
@@ -282,3 +295,18 @@ def test_incremental_header_read_probes_one_extra_byte_and_refuses_oversize(size
     else:
         _, _, batches, _, complete = read()
         assert complete and batches[0][1] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider,method", [("gmail", "app_password"), ("yandex_mail", "oauth2")])
+async def test_existing_imap_grant_stops_before_secret_or_transport(mailbox, monkeypatch, provider, method):
+    mailbox.provider_id = provider
+    mailbox.auth_method = method
+    monkeypatch.setattr(imap_sync, "acquire_outbound_target", lambda *_a, **_kw: pytest.fail("unexpected egress"))
+    monkeypatch.setattr(oauth, "post_oauth_form", lambda *_a, **_kw: pytest.fail("unexpected refresh"))
+
+    with pytest.raises(PermissionError, match="^resource_unavailable$"):
+        await run_reader(mailbox, oauth.YANDEX_MAIL_SCOPE, enabled=False)
+
+    assert mailbox.is_active
+    assert mailbox.state == "verified"

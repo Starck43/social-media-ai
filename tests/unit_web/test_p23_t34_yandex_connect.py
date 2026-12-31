@@ -32,6 +32,15 @@ SESSION = "synthetic-browser-session"
 BINDING = dict(tenant_id=6, actor_id=9, session_id=SESSION)
 
 
+async def visible_calendar_providers(statement, actor_id):
+    """Return the allowed provider rows for the synthetic web actor."""
+    assert statement.get_final_froms()[0].name == "connector_providers"
+    assert [column.key for column in statement.selected_columns] == ["provider_id"]
+    params = statement.compile().params
+    assert (params["id_1"], params["codename_1"]) == (actor_id, "superuser")
+    return ("yandex_calendar",)
+
+
 class Database:
     """In-memory SQL boundary for the web owner and a new connection only."""
 
@@ -47,6 +56,9 @@ class Database:
 
     def begin(self):
         return self
+
+    async def scalars(self, statement):
+        return await visible_calendar_providers(statement, BINDING["actor_id"])
 
     async def scalar(self, statement):
         table = statement.get_final_froms()[0].name

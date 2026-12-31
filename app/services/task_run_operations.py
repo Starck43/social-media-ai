@@ -28,6 +28,7 @@ from app.integrations.email.imap_sync import (
 )
 from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import WorkspaceConnection, WorkspaceConnectionSecret
+from app.services.connections.visibility import provider_allowed
 from app.services.task_parameters import parse_step_parameters
 from app.types import ActionType
 from app.utils.crypto import decrypt_secret
@@ -216,6 +217,8 @@ async def read_headers(session, context, step, inputs, resources):
     ):
         raise PermissionError("resource_unavailable")
     (folder,) = validate_folder_list([selection.path])
+    if not await provider_allowed(session, context.principal_id, connection.provider_id, config=connection.config):
+        raise PermissionError("resource_unavailable")
     if connection.auth_method == "oauth2":
         try:
             password = await header_access_token(session, connection)

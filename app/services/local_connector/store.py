@@ -19,6 +19,7 @@ from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import ActionAuditEvent, Tenant, TenantUser, User, WorkspaceRole
 from app.models.integrations.local_connector import LocalConnector, LocalConnectorPairing, LocalConnectorRequest
 from app.models.managers.base_manager import BaseManager
+from app.services.connections.visibility import provider_allowed
 from app.types import ActionType
 
 from .wire import REPLAY_CAPACITY, REPLAY_SECONDS, ConnectorUnavailable
@@ -82,6 +83,8 @@ class LocalConnectorStore(BaseManager):
             )
         ).first()
         if row is None or ("localconnector", action) not in workspace_grants(row[1]):
+            raise ConnectorUnavailable()
+        if not await provider_allowed(session, owner_id, "local_gateway"):
             raise ConnectorUnavailable()
         return tenant
 

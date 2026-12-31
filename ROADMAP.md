@@ -25,7 +25,6 @@ No open items.
 
 ### Priority P2
 
-- [P23-T35](docs/tasks/p23-t35.md) Provider visibility and superuser Google identity — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P23-T36](docs/tasks/p23-t36.md) Yandex Calendar REST event edit and delete adapter — **IN_PROGRESS** · Remote agent (reserved) · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P23-T37](docs/tasks/p23-t37.md) Local calendar integration and live acceptance — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P22-T185](docs/tasks/p22-t185.md) Reconcile retained schedules in shared test_schema — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
@@ -57,6 +56,8 @@ No open items.
 
 ### Maintenance and coverage
 
+* [P23-T35](docs/audit/p23/p23-t35.md#reservations) — Align the pre-existing source_add query argument test with the current tool contract.
+
 * [P23-T33](docs/audit/p23/p23-t33.md#operator-follow-up) — Reconcile retained schedules before adopting the shared historical test schema.
 
 * [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
@@ -86,6 +87,8 @@ No open items.
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T35](docs/audit/p23/p23-t35.md#reservations) — Verify owner Google linking and return in the actual browser. Service visibility never enables Google login for ordinary accounts.
 
 * [P23-T27](docs/audit/p23/p23-t27.md#operator-follow-up) / [T34](docs/audit/p23/p23-t34.md#operator-follow-up) / [T33](docs/audit/p23/p23-t33.md#operator-follow-up) — Verify Calendar consent, selection and sync with the dedicated client. Live Mail header collection requires separately scoped owner consent.
 * [P23-T31](docs/audit/p23/p23-t31.md#operator-follow-up) — Keep create disabled until operator activation, a fresh write grant and a confirmed test event.

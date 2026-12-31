@@ -54,6 +54,7 @@ from app.services.communications.attachments import (
 )
 from app.services.communications.followups import adjust_for_quiet_hours
 from app.services.communications.outbox_contracts import DraftIn, ScheduleIn
+from app.services.connections.visibility import provider_allowed
 from app.types import ActionType
 from app.utils.crypto import decrypt_secret
 
@@ -365,6 +366,7 @@ async def resolve_route(session, message, target, now, *, consent=True):
         or connection.state != "verified"
         or connection.provider_id not in {"mailru_mail", "yandex_mail"}
         or connection.auth_method != "app_password"
+        or not await provider_allowed(session, message.author_id, connection.provider_id)
     ):
         raise OutboxUnavailable("outbox_connection_unavailable")
     secret = await session.scalar(

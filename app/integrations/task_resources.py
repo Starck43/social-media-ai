@@ -26,6 +26,7 @@ from app.integrations.task_resource_pins import (
 )
 from app.models import Platform, SocialSource, WorkspaceConnectionSecret
 from app.models.managers.workspace_connection_manager import _authorize, _connection
+from app.services.connections.visibility import provider_allowed
 from app.services.file_workspace.yandex_reader import _stored_policy
 from app.services.local_connector.runtime import get_gateway
 from app.services.local_connector.wire import ConnectorUnavailable
@@ -243,6 +244,8 @@ async def resolve_task_resource(
             return ResolutionIssue.UNSUPPORTED
         if direction != capability.direction:
             return ResolutionIssue.READ_ONLY
+        if not await provider_allowed(session, actor_id, capability.provider):
+            return ResolutionIssue.UNAVAILABLE
         if operation is not None:
             ports = _available_ports(operation, direction, task_kind, operation_specs)
             if not any(key == capability_id for key, _, _ in ports):

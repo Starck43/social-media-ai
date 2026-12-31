@@ -47,6 +47,7 @@ from app.services.communications.ingest import (
     ingest,
     mark_message_unavailable,
 )
+from app.services.connections.visibility import provider_allowed
 from app.utils.crypto import decrypt_secret
 
 DEFAULT_IMAP_FOLDERS: tuple[str, ...] = ("INBOX", "Sent")
@@ -152,6 +153,8 @@ def _header_renewal_due(conn: WorkspaceConnection, secret: WorkspaceConnectionSe
 
 async def has_header_grant(session, conn: WorkspaceConnection) -> bool:
     """Check local eligibility without contacting a provider or rotating a token."""
+    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
+        return False
     secret = await session.get(WorkspaceConnectionSecret, conn.id)
     try:
         _header_renewal_due(conn, secret, datetime.now(timezone.utc))
@@ -165,6 +168,8 @@ async def header_access_token(session, conn: WorkspaceConnection) -> str:
     from app.core.database import async_session_maker
     from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
 
+    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
+        raise ImapSyncError("connection_unavailable")
     secret = await session.get(WorkspaceConnectionSecret, conn.id)
     now = datetime.now(timezone.utc)
     try:
@@ -181,8 +186,9 @@ async def header_access_token(session, conn: WorkspaceConnection) -> str:
             token = await resolve_oauth_access_token(renewal, conn, now=now)
         session.expire(secret)
         return token
-    except ProviderOAuthError:
-        raise ImapSyncError("secret_unavailable") from None
+    except ProviderOAuthError as exc:
+        code = "connection_unavailable" if exc.code == "connection_denied" else "secret_unavailable"
+        raise ImapSyncError(code) from None
 
 
 def _resolve_imap_target(
@@ -405,6 +411,8 @@ async def configure_imap_folders(
         )
     ).scalar_one_or_none()
     if conn is None:
+        raise ImapSyncError("connection_unavailable")
+    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
         raise ImapSyncError("connection_unavailable")
     if conn.auth_method == "oauth2":
         await _authorize_oauth_mailbox(session, tenant_id, conn, write=True)
@@ -660,6 +668,8 @@ class ImapSyncService:
             raise ImapSyncError("connection_unavailable")
         if not supports_header_read(conn):
             raise ImapSyncError("unsupported_provider")
+        if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
+            raise ImapSyncError("connection_unavailable")
 
         config = dict(conn.config) if isinstance(conn.config, dict) else {}
         account_login = str(config.get("account_login") or conn.account_key)
@@ -675,7 +685,9 @@ class ImapSyncService:
                 raise ImapSyncError("connection_unavailable")
             try:
                 password = await header_access_token(session, conn)
-            except ImapSyncError:
+            except ImapSyncError as exc:
+                if exc.code == "connection_unavailable":
+                    raise
                 password = ""
         else:
             secret_row = (

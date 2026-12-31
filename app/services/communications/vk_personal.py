@@ -17,6 +17,7 @@ from app.models.managers.user_credential_manager import user_credentials
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
 from app.services.communications.vk_history import VK_HISTORY_METHOD, VKHistoryUnavailable, vk_history_grant
 from app.services.communications.vk_transport import fetch_history, probe_history
+from app.services.connections.visibility import provider_allowed
 from app.services.social.vk_connections import _account_id
 from app.services.social.vk_oauth import renew_if_expiring
 from app.services.tenancy.entitlements import decide
@@ -28,6 +29,8 @@ async def _access(session, tenant_id, actor_id):
         if is_bypass() or require_message_permission(ActionType.VIEW) != tenant_id:
             raise ConnectionDenied()
         await _authorize(session, tenant_id, actor_id, write=True)
+        if not await provider_allowed(session, actor_id, "vk"):
+            raise ConnectionDenied()
     except PermissionError:
         raise VKHistoryUnavailable("vk_history_actor_unavailable") from None
     tenant = await session.get(Tenant, tenant_id, populate_existing=True)
@@ -160,12 +163,10 @@ async def enable_history(tenant_id, actor_id):
             raise VKHistoryUnavailable("vk_history_reauth")
         # A local instance may still be on the pre-VK schema.
         checks = await session.scalar(
-            text(
-                """SELECT count(*) FROM pg_constraint c
+            text("""SELECT count(*) FROM pg_constraint c
             JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace
             WHERE n.nspname=:schema AND t.relname IN ('message_threads','unified_messages','contact_channel_stats')
-            AND c.conname='ck_'||t.relname||'_channel' AND pg_get_constraintdef(c.oid) LIKE '%''vk''%'"""
-            ),
+            AND c.conname='ck_'||t.relname||'_channel' AND pg_get_constraintdef(c.oid) LIKE '%''vk''%'"""),
             {"schema": settings.DB_SCHEMA},
         )
         if checks != 3:

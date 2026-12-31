@@ -637,14 +637,14 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     app.add_middleware(SessionMiddleware, secret_key="synthetic-only-session")
     app.state.csrf_manager = CSRFTokenManager("synthetic-only-oauth-tests")
     app.include_router(web_auth.router, prefix="/web")
-    active = NS(id=9, is_active=True, display_name="Local name")
+    active = NS(id=9, is_active=True, is_superuser=True, display_name="Local name")
     actor = None
     rows = []
     sql = []
     inserted = []
     workspaces = []
     subject = "provider-subject"
-    identity = social_login.SocialAuthIdentity("google", subject, "alice@example.com", "alice", "Alice")
+    identity = social_login.SocialAuthIdentity("yandex", subject, "alice@example.com", "alice", "Alice")
     store = social_login.social_auth_state_store
 
     @app.middleware("http")
@@ -705,6 +705,8 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
     monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "http://localhost")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-client")
     monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "synthetic-secret")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_SECRET", "synthetic-secret")
     monkeypatch.setattr(web_auth, "create_tokens_pair", lambda subject: {"access_token": f"jwt-{subject}"})
     monkeypatch.setattr(web_auth.Role.objects, "get", AsyncMock(return_value=NS(id=2)))
     monkeypatch.setattr(web_auth, "_unique_username", AsyncMock(return_value="alice"))
@@ -723,7 +725,7 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
 
     def start(client, mode):
         response = client.post(
-            "/web/auth/oauth/google/start",
+            f"/web/auth/oauth/{identity.provider_id}/start",
             data={"_csrf": token(client), "mode": mode, "next": "/web/settings"},
             follow_redirects=False,
         )
@@ -731,7 +733,9 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
 
     def callback(client, state):
         return client.get(
-            "/web/auth/oauth/google/callback", params={"state": state, "code": "synthetic-code"}, follow_redirects=False
+            f"/web/auth/oauth/{identity.provider_id}/callback",
+            params={"state": state, "code": "synthetic-code"},
+            follow_redirects=False,
         )
 
     with (
@@ -765,7 +769,7 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         assert not inserted and not workspaces
 
         rows[:] = [None, 42]
-        assert callback(client, start(client, "register")).headers["location"] == "/web/login"
+        assert callback(client, start(client, "register")).headers["location"] == "/web/login?next=/web/settings"
         assert client.get("/test/session").json()["signed_in"] is None
         assert not inserted and not workspaces
 
@@ -774,8 +778,8 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         state = start(client, "register")
         assert callback(client, state).status_code == 303
         assert client.get("/test/session").json()["signed_in"] == "jwt-55"
-        assert inserted == [(55, "google", subject)]
-        assert workspaces == [(55, "Alice")]
+        assert inserted == [(55, "yandex", subject)]
+        assert workspaces == [(55, "alice")]
         assert created.display_name == "Alice"
         assert callback(client, state).status_code == 303
         assert len(inserted) == len(workspaces) == 1
@@ -794,7 +798,9 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
 
     with TestClient(app, base_url="http://localhost") as client:
         # Personal link requires both recent sign-in and explicit CSRF-protected intent.
+        identity = social_login.SocialAuthIdentity("google", subject, "alice@example.com", "alice", "Alice")
         actor = active
+        rows[:] = [active.id]
         before_login = token(client)
         response = client.post(
             "/web/auth/oauth/google/start", data={"_csrf": before_login, "mode": "link"}, follow_redirects=False
@@ -831,7 +837,7 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         # Switching actors between start and callback cannot attach a binding.
         state = start(client, "link")
         actor = NS(id=10, is_active=True)
-        assert callback(client, state).status_code == 303
+        assert callback(client, state).status_code == 403
         assert inserted.count((9, "google", subject)) == 1
         actor = active
         state = start(client, "link")
@@ -841,6 +847,16 @@ def test_social_oauth_callback_route_existing_inactive_and_first_signin(monkeypa
         assert callback(client, state).status_code == 303
         assert client.get("/test/session").json()["signed_in"] is None
         assert inserted.count((9, "google", subject)) == 1
+        # Logout leaves only the owner hint, never a login token or a reusable grant.
+        for matching in (False, True):
+            rows[:] = [101, active if matching else None]
+            start_url = client.get("/web/auth/oauth/google/owner", follow_redirects=False).headers["location"]
+            assert urlsplit(start_url).hostname == "accounts.google.com"
+            state = parse_qs(urlsplit(start_url).query)["state"][0]
+            assert callback(client, state).status_code == 303
+            assert client.get("/test/session").json()["signed_in"] == ("jwt-9" if matching else None)
+            assert "provider_subject" in sql[-1] and "codename" in sql[-1]
+            assert "lower(" not in sql[-1]
 
 
 # ----------------------------------------- middleware & template contracts ----
@@ -915,10 +931,10 @@ def test_login_and_register_routes_and_templates_provider_matrix(monkeypatch, go
     asyncio.run(web_auth.login_page(req))
     asyncio.run(web_auth.register_page(req))
     assert rendered[0][0] == "web/login.html"
-    assert rendered[0][1]["google_auth_configured"] is google_on
+    assert "google_auth_configured" not in rendered[0][1]
     assert rendered[0][1]["yandex_auth_configured"] is yandex_on
     assert rendered[1][0] == "web/register.html"
-    assert rendered[1][1]["google_auth_configured"] is google_on
+    assert "google_auth_configured" not in rendered[1][1]
     assert rendered[1][1]["yandex_auth_configured"] is yandex_on
 
     env = Environment(
@@ -941,7 +957,7 @@ def test_login_and_register_routes_and_templates_provider_matrix(monkeypatch, go
             yandex_auth_configured=yandex_on,
             **extra,
         )
-        assert ("/web/auth/oauth/google/start" in html) is google_on
+        assert "/web/auth/oauth/google" not in html and "accounts.google.com" not in html
         assert ("/web/auth/oauth/yandex/start" in html) is yandex_on
         assert "reset-password" not in html
 

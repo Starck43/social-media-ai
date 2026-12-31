@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import sys
+from contextlib import asynccontextmanager
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -301,12 +302,23 @@ class _SearchClient:
         return []
 
 
-def _install_search(monkeypatch, client):
+def _install_search(monkeypatch, client, *, visible=True):
     from app.agent.toolset import sources
-    from app.core import tenant_context
+    from app.core import database, permissions, tenant_context
     from app.models import Platform
     from app.services.social import factory, owner
 
+    @asynccontextmanager
+    async def session_maker():
+        async def scalars(statement):
+            assert statement.get_final_froms()[0].name == "connector_providers"
+            assert statement.compile().params["id_1"] == 17
+            return ["vk"] if visible else []
+
+        yield SimpleNamespace(scalars=scalars)
+
+    monkeypatch.setattr(database, "async_session_maker", session_maker)
+    monkeypatch.setattr(permissions, "get_current_user", lambda: SimpleNamespace(id=17, is_active=True))
     monkeypatch.setattr(tenant_context, "current_tenant_id", lambda: 9)
     monkeypatch.setattr(Platform, "objects", _PlatformRows(SimpleNamespace(id=3, params={})), raising=False)
 
@@ -316,6 +328,19 @@ def _install_search(monkeypatch, client):
     monkeypatch.setattr(owner, "resolve_source_owner", source_owner)
     monkeypatch.setattr(factory, "get_social_client", lambda platform: client)
     return sources
+
+
+async def test_hidden_vk_search_stops_before_platform_access(monkeypatch) -> None:
+    from app.models import Platform
+
+    client = _SearchClient()
+    sources = _install_search(monkeypatch, client, visible=False)
+    monkeypatch.setattr(Platform, "objects", _PlatformRows(None), raising=False)
+
+    result = await sources.sources_search("vk", "home repair")
+
+    assert result["code"] == "provider_unavailable"
+    assert client.search_calls == []
 
 
 async def test_ambiguous_city_stops_before_vk_search(monkeypatch) -> None:

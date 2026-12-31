@@ -2,13 +2,17 @@
 
 import json
 from hashlib import sha256
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from app.core.permissions import permission_scope
+from app.core.tenant_context import tenant_scope
 from app.integrations.file_workspace.yandex_create import YandexCreateClient
 from app.integrations.file_workspace.yandex_disk import MetadataError
-from app.services.file_workspace.disk_create import DiskCreateRequest
+from app.models.managers.workspace_connection_manager import ConnectionDenied
+from app.services.file_workspace.disk_create import DiskCreateRequest, _folder_choices
 from app.services.file_workspace.queued_actions import (
     FileWorkspaceMutationDisabledError,
     disk_create,
@@ -233,3 +237,33 @@ async def test_grant_expiring_during_uploader_open_closes_socket_without_put():
         await YandexCreateClient(_opener=open_and_expire).create(TOKEN, PATH, PAYLOAD, before_put=check)
     assert expired and wire.closed
     assert [method for method, _ in wire.calls] == ["GET"]
+
+
+@pytest.mark.asyncio
+async def test_hidden_disk_provider_stops_before_saved_folder_query():
+    class Session:
+        async def execute(self, statement):
+            table = statement.get_final_froms()[0].name
+            params = statement.compile().params
+            if table == "users":
+                assert params["id_1"] == 17
+                value = 17
+            elif table == "tenants":
+                assert params["id_1"] == 5
+                value = 5
+            elif table == "tenant_users":
+                assert (params["tenant_id_1"], params["user_id_1"], params["channel_1"]) == (5, 17, "web")
+                value = SimpleNamespace(role_id=1)
+            else:
+                assert table == "workspace_roles"
+                value = "owner"
+            return SimpleNamespace(scalar_one_or_none=lambda: value)
+
+        async def scalars(self, statement):
+            assert statement.get_final_froms()[0].name == "connector_providers"
+            assert statement.compile().params["id_1"] == 17
+            return []
+
+    with tenant_scope(5), permission_scope(SimpleNamespace(id=17, is_active=True)):
+        with pytest.raises(ConnectionDenied, match="connection_unavailable"):
+            await _folder_choices(Session(), SimpleNamespace(tenant_id=5), 17)

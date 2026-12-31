@@ -105,7 +105,9 @@ def test_widget_fallback_and_completion(mode):
         entry = "http://fixture.test/entry"
         page.goto(entry)
         forms = page.locator("[data-social-widget]")
-        expect(forms).to_have_count(1 if mode == "reauth" else 2)
+        expect(forms).to_have_count(2 if mode == "link" else 1)
+        if mode in ("login", "register"):
+            expect(page.locator('[data-social-widget="google"]')).to_have_count(0)
         expect(forms.first.locator("iframe")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         frame = forms.first.locator("iframe").element_handle().content_frame()
@@ -126,7 +128,7 @@ def test_widget_fallback_and_completion(mode):
             expect(forms.first.locator("button")).to_be_visible()
             page.reload()
         expect(forms.first.locator("iframe")).to_be_visible()
-        if mode == "login":
+        if mode in ("login", "register"):
             expect(forms.last.locator("iframe")).to_be_visible()
             popup = page.context.new_page()
             popup.goto("http://fixture.test/complete")

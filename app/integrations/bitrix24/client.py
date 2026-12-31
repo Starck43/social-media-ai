@@ -44,6 +44,7 @@ from app.models.integrations.connection import WorkspaceConnection, WorkspaceCon
 from app.models.tenancy.tenant import Tenant
 from app.models.tenancy.tenant_user import TenantUser
 from app.models.tenancy.workspace_role import WorkspaceRole
+from app.services.connections.visibility import provider_allowed
 from app.types import ActionType
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
@@ -146,6 +147,8 @@ async def _require_workspace_role(session, tenant_id: int, actor_id: int, *, req
         )
     ).scalar_one_or_none()
     if user is None or tenant is None or member is None or member.role_id is None:
+        raise Bitrix24Error("connection_denied", status_code=403)
+    if not await provider_allowed(session, actor_id, "bitrix24"):
         raise Bitrix24Error("connection_denied", status_code=403)
     role_code = (
         await session.execute(select(WorkspaceRole.codename).where(WorkspaceRole.id == member.role_id))
@@ -382,6 +385,8 @@ class Bitrix24Service:
         ).scalar_one_or_none()
         if row is None or not row.is_active or row.provider_id != "bitrix24":
             raise Bitrix24Error("connection_not_found", status_code=404)
+        if not await provider_allowed(session, row.owner_user_id, "bitrix24"):
+            raise Bitrix24Error("connection_denied", status_code=403)
 
         portal_domain = str((row.config or {}).get("portal_domain") or row.account_key)
         # Re-checked per attempt: a host removed from the registry fails closed here.

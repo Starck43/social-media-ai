@@ -42,8 +42,15 @@ def session_for(*, role="owner", contact=True, pair=(10, 20), stat=True):
     contact_row = SimpleNamespace(preferred_channel="email") if contact else None
     stats = SimpleNamespace(inbound_count=3, outbound_count=2, last_inbound_at=NOW) if stat else None
     values = [9, 7, SimpleNamespace(role_id=2), role, contact_row, stats]
+
+    async def allowed_providers(statement):
+        assert statement.get_final_froms()[0].name == "connector_providers"
+        assert set(statement.compile().params.values()) == {9, "superuser"}
+        return {"mailru_mail", "yandex_mail"}
+
     return SimpleNamespace(
         scalar=AsyncMock(side_effect=values),
+        scalars=allowed_providers,
         execute=AsyncMock(return_value=SimpleNamespace(first=lambda: pair)),
     )
 

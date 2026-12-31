@@ -17,6 +17,7 @@ from app.models import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.calendar import CalendarChoice
 from app.services.calendar import yandex_picker
 from app.services.connections import provider_oauth as oauth
+from tests.unit_web.test_p23_t34_yandex_connect import visible_calendar_providers
 
 pytestmark = pytest.mark.asyncio
 BINDING = dict(tenant_id=6, actor_id=9, session_id="test-browser")
@@ -62,6 +63,9 @@ class Boundary:
 
     def begin(self):
         return self
+
+    async def scalars(self, statement):
+        return await visible_calendar_providers(statement, BINDING["actor_id"])
 
     async def scalar(self, stmt):
         table = stmt.get_final_froms()[0].name

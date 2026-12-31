@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.core.config import settings
+from app.core.database import async_session_maker
+from app.services.connections.visibility import hidden_providers, provider_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +161,12 @@ async def resolve_token(
     applies. `allow_env=False` restricts a personal selection to its own vault.
     `tenant_id` is accepted for backward compatibility but is no longer consulted — there is no workspace-scoped vault anymore.
     """
+    if owner_user_id is not None:
+        async with async_session_maker() as session:
+            if not await provider_allowed(session, owner_user_id, platform):
+                if required:
+                    raise CredentialMissing("Connector unavailable", platform=platform)
+                return None
     wanted = kinds or KIND_PREFERENCE.get(platform, ())
 
     for kind in wanted:
@@ -187,7 +195,13 @@ async def credential_status(*, owner_user_id: Optional[int] = None) -> dict[str,
     secret itself. Values: `user-vault`, `env` or `missing`.
     """
     status: dict[str, str] = {}
+    hidden = frozenset()
+    if owner_user_id is not None:
+        async with async_session_maker() as session:
+            hidden = await hidden_providers(session, owner_user_id)
     for platform, kinds in KIND_PREFERENCE.items():
+        if platform in hidden:
+            continue
         source = "missing"
         for kind in kinds:
             if owner_user_id is not None and await _from_user_vault(owner_user_id, platform, kind):

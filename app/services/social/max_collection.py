@@ -11,6 +11,7 @@ from app.integrations.catalog import CATALOG_VERSION, MAX
 from app.integrations.task_resource_pins import WorkspaceAccountPin
 from app.models import Platform, Source, Tenant, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
+from app.services.connections.visibility import provider_allowed
 from app.services.social.base import _end_of_day_if_date_only
 from app.services.tenancy.entitlements import decide
 from app.services.tenancy.limits import check_source_limit
@@ -104,6 +105,8 @@ async def connection_active(source):
     if type(connection_id) is not int:
         return False
     async with async_session_maker() as session:
+        if not await provider_allowed(session, source.owner_user_id, "max"):
+            return False
         row = await session.scalar(
             select(WorkspaceConnection).where(
                 WorkspaceConnection.tenant_id == source.tenant_id,
@@ -119,6 +122,8 @@ async def connection_active(source):
 
 async def connect(session, tenant_id, actor_id, token, address):
     await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+    if not await provider_allowed(session, actor_id, "max"):
+        raise ConnectionDenied()
     tenant = await session.get(Tenant, tenant_id)
     if not decide(tenant, ("connector.max.read",)).allowed:
         raise ConnectionDenied()

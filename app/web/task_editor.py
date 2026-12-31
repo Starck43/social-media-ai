@@ -353,6 +353,7 @@ async def connection_options():
     from app.integrations.catalog import PROVIDERS
     from app.integrations.catalog.crm_gate import CRM_PROVIDERS
     from app.models import WorkspaceConnection
+    from app.services.connections.visibility import connection_visible_clause, hidden_providers
 
     can_read_messages = _allowed("unifiedmessage", ActionType.VIEW)
     can_select_profile = can_read_messages and getattr(settings, "CONTACT_PROFILE_SHARING_ENABLED", False)
@@ -372,6 +373,7 @@ async def connection_options():
             select(WorkspaceConnection).where(
                 WorkspaceConnection.tenant_id == identity[0],
                 WorkspaceConnection.owner_user_id == identity[1],
+                connection_visible_clause(await hidden_providers(session, identity[1])),
                 WorkspaceConnection.is_active.is_(True),
             )
         )
@@ -1920,6 +1922,7 @@ async def crm_plan(session, identity, form):
     from app.integrations.catalog.crm_gate import CRM_PROVIDERS
     from app.integrations.task_resource_pins import WorkspaceConnectionPin
     from app.models import WorkspaceConnection
+    from app.services.connections.visibility import hidden_providers
     from app.services.task_parameters import crm_parameters_from_scenario
 
     rows = list(
@@ -1928,7 +1931,7 @@ async def crm_plan(session, identity, form):
             .where(
                 WorkspaceConnection.tenant_id == identity[0],
                 WorkspaceConnection.owner_user_id == identity[1],
-                WorkspaceConnection.provider_id.in_(CRM_PROVIDERS),
+                WorkspaceConnection.provider_id.in_(CRM_PROVIDERS - await hidden_providers(session, identity[1])),
                 WorkspaceConnection.is_active.is_(True),
                 WorkspaceConnection.state == "verified",
                 WorkspaceConnection.schema_version == CATALOG_VERSION,

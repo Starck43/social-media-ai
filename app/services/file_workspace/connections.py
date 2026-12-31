@@ -10,7 +10,8 @@ from app.core.database import async_session_maker
 from app.integrations.catalog import CATALOG_VERSION
 from app.integrations.file_workspace.policy import ReadOnlyFolderPolicy, _components, _within
 from app.models import WorkspaceConnection, WorkspaceConnectionSecret
-from app.models.managers.workspace_connection_manager import _authorize
+from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
+from app.services.connections.visibility import provider_allowed
 from app.utils.crypto import encrypt_secret
 
 
@@ -162,6 +163,8 @@ async def _create_folder_connections(
 ) -> list[dict]:
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=verified)
+        if not await provider_allowed(session, actor_id, provider):
+            raise ConnectionDenied()
         key = "file-conn:" + secrets.token_hex(16)
         rows = []
         for index, (root, access) in enumerate(folders):

@@ -39,6 +39,7 @@ from app.models.calendar import CalendarChoice
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.services.calendar import yandex_picker
 from app.services.calendar.contracts import CalendarError
+from app.services.connections.visibility import provider_allowed
 
 REFRESH_SAFETY_WINDOW_SECONDS = 120
 DEFAULT_NON_EXPIRING_DAYS = 365
@@ -280,11 +281,13 @@ async def _get_oauth_json(
     return payload
 
 
-async def _authorize_workspace_write(tenant_id: int, actor_id: int) -> None:
+async def _authorize_workspace_write(tenant_id: int, actor_id: int, provider_id: str) -> None:
     from app.models.managers.workspace_connection_manager import _authorize
 
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+        if not await provider_allowed(session, actor_id, provider_id):
+            raise ProviderOAuthError("connection_denied")
 
 
 async def _authorize_calendar_create() -> tuple[int, int]:
@@ -293,6 +296,8 @@ async def _authorize_calendar_create() -> tuple[int, int]:
 
     async with async_session_maker() as session, session.begin():
         tenant_id, actor_id, _role = await planner_service._actor(session, ActionType.CREATE, member_channel="web")
+        if not await provider_allowed(session, actor_id, "yandex_calendar"):
+            raise ProviderOAuthError("connection_denied")
         return tenant_id, actor_id
 
 
@@ -351,7 +356,7 @@ async def start_provider_oauth(
         if await _authorize_calendar_create() != (tenant_id, actor_id):
             raise ProviderOAuthError("connection_denied")
     else:
-        await _authorize_workspace_write(tenant_id, actor_id)
+        await _authorize_workspace_write(tenant_id, actor_id, provider_id)
     target = await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connection_id)
     write = provider_id == "yandex_calendar" and setup == ("read_write", "")
     if write:
@@ -514,7 +519,7 @@ async def complete_mail_oauth(
         raise ProviderOAuthError("invalid_state")
     clean_code = _validate_code(code)
 
-    await _authorize_workspace_write(tenant_id, actor_id)
+    await _authorize_workspace_write(tenant_id, actor_id, provider_id)
     await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, pending.connection_id)
     token_payload = await _exchange_code(
         spec,
@@ -534,9 +539,7 @@ async def complete_mail_oauth(
     )
     expires_at = _compute_expires_at(token_payload)
 
-    email, display_name = await _resolve_mail_identity(
-        spec, access_token, http_client=http_client, resolver=resolver
-    )
+    email, display_name = await _resolve_mail_identity(spec, access_token, http_client=http_client, resolver=resolver)
     if provider_id == "yandex_mail" and pending.connection_id is not None:
         expected_email = await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, pending.connection_id)
         if expected_email != email:
@@ -560,6 +563,8 @@ async def complete_mail_oauth(
 
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+        if not await provider_allowed(session, actor_id, provider_id):
+            raise ProviderOAuthError("connection_denied")
         if provider_id == "yandex_mail" and pending.connection_id is not None:
             existing = await _yandex_oauth_target(
                 session, tenant_id, actor_id, provider_id, pending.connection_id, lock=True
@@ -750,6 +755,8 @@ async def save_yandex_calendar(
         current = await planner_service._actor(session, ActionType.CREATE, member_channel="web")
         if current[:2] != (tenant_id, actor_id):
             raise ProviderOAuthError("connection_denied")
+        if not await provider_allowed(session, actor_id, "yandex_calendar"):
+            raise ProviderOAuthError("connection_denied")
         if connection_id is not None:
             conn = await _yandex_oauth_target(session, tenant_id, actor_id, "yandex_calendar", connection_id, lock=True)
             existing_cal = (conn.config or {}).get("calendar_id")
@@ -838,7 +845,7 @@ async def complete_slack_oauth(
         raise ProviderOAuthError("invalid_state")
     clean_code = _validate_code(code)
 
-    await _authorize_workspace_write(tenant_id, actor_id)
+    await _authorize_workspace_write(tenant_id, actor_id, "slack")
     token_payload = await _exchange_code(
         spec,
         code=clean_code,
@@ -896,6 +903,8 @@ async def complete_slack_oauth(
 
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+        if not await provider_allowed(session, actor_id, "slack"):
+            raise ProviderOAuthError("connection_denied")
         existing = (
             await session.execute(
                 select(WorkspaceConnection)
@@ -987,6 +996,8 @@ async def resolve_oauth_access_token(
     now: datetime | None = None,
 ) -> str:
     """Return a valid access token for an OAuth-backed workspace connection, refreshing if near expiry."""
+    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
+        raise ProviderOAuthError("connection_denied")
     secret_row = await session.get(WorkspaceConnectionSecret, conn.id)
     if secret_row is None or not secret_row.secret_encrypted:
         conn.state = "reauth"

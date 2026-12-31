@@ -17,6 +17,7 @@ from app.models import SocialAuthBinding, User
 from app.models.identity.login_attempt import LoginAttempt
 from app.services.auth import social_login, yandex_profile
 from app.web import auth
+from tests.shared.social_owner import platform_owner
 from tests.web.test_p23_t18_social_auth_db import _client, _form_csrf
 from tests.web.test_p23_t26_yandex_profile_db import _png
 from tests.web.test_web_settings import PASSWORD, _cleanup, _csrf, _register
@@ -142,36 +143,45 @@ async def test_stale_password_link_enforces_csrf_credentials_and_replay(external
                 assert registered.status_code == 302 and owner.username == username
             else:
                 owner, _ = await _register(client, "T28Owner")
-            monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
-            page = await client.get(_ACCOUNT)
-            assert "Войдите заново для подключения" not in page.text and "import_profile" not in page.text
-            prompt = await _start(client, _GOOGLE, "link")
-            assert prompt.status_code == 200 and owner.username in prompt.text
-            data = _challenge(prompt, _GOOGLE, "password")
+            assert _GOOGLE not in (await client.get(_ACCOUNT)).text
+            account_token = await _form_csrf(client, _ACCOUNT, "/web/settings/account/avatar")
             denied = await client.post(
-                _GOOGLE + "/reauth", data={**data, "password": PASSWORD, "_csrf": "foreign"}, follow_redirects=False
+                _GOOGLE + "/start", data={"_csrf": account_token, "mode": "link"}, follow_redirects=False
             )
-            assert denied.headers["location"] == _SECURITY and not await _providers(owner.id)
-            denied = await client.post(
-                _GOOGLE + "/reauth", data={**data, "password": "invalid-password"}, follow_redirects=False
-            )
-            assert denied.status_code == 400 and not await _providers(owner.id)
-            retry = _challenge(denied, _GOOGLE, "password")
-            assert retry["challenge"] != data["challenge"]
-            replay = await client.post(_GOOGLE + "/reauth", data={**data, "password": PASSWORD}, follow_redirects=False)
-            assert replay.headers["location"] == _SECURITY
-            valid = {**retry, "password": PASSWORD}
-            redirect = await client.post(_GOOGLE + "/reauth", data=valid, follow_redirects=False)
-            assert redirect.status_code == 303 and not await _providers(owner.id)
-            replay = await client.post(_GOOGLE + "/reauth", data=valid, follow_redirects=False)
-            assert replay.headers["location"] == _SECURITY
-            linked = await _complete(client, _GOOGLE, redirect)
-            assert linked.headers["location"] == _SECURITY and await _providers(owner.id) == {"google"}
-            current = await User.objects.get(id=owner.id)
-            assert current.display_name == "Лев Яковлев" and current.email == owner.email
-            assert current.avatar_data and len(external.portraits) == 1
-            assert b"GET /a-/opaque_photo=s96-c " in external.portraits[0]
-            assert "opaque_photo" not in (await client.get(_ACCOUNT)).text
+            assert denied.status_code == 403 and not await _providers(owner.id)
+            async with platform_owner(owner):
+                monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
+                page = await client.get(_ACCOUNT)
+                assert "Войдите заново для подключения" not in page.text and "import_profile" not in page.text
+                prompt = await _start(client, _GOOGLE, "link")
+                assert prompt.status_code == 200 and owner.username in prompt.text
+                data = _challenge(prompt, _GOOGLE, "password")
+                denied = await client.post(
+                    _GOOGLE + "/reauth", data={**data, "password": PASSWORD, "_csrf": "foreign"}, follow_redirects=False
+                )
+                assert denied.headers["location"] == _SECURITY and not await _providers(owner.id)
+                denied = await client.post(
+                    _GOOGLE + "/reauth", data={**data, "password": "invalid-password"}, follow_redirects=False
+                )
+                assert denied.status_code == 400 and not await _providers(owner.id)
+                retry = _challenge(denied, _GOOGLE, "password")
+                assert retry["challenge"] != data["challenge"]
+                replay = await client.post(
+                    _GOOGLE + "/reauth", data={**data, "password": PASSWORD}, follow_redirects=False
+                )
+                assert replay.headers["location"] == _SECURITY
+                valid = {**retry, "password": PASSWORD}
+                redirect = await client.post(_GOOGLE + "/reauth", data=valid, follow_redirects=False)
+                assert redirect.status_code == 303 and not await _providers(owner.id)
+                replay = await client.post(_GOOGLE + "/reauth", data=valid, follow_redirects=False)
+                assert replay.headers["location"] == _SECURITY
+                linked = await _complete(client, _GOOGLE, redirect)
+                assert linked.headers["location"] == _SECURITY and await _providers(owner.id) == {"google"}
+                current = await User.objects.get(id=owner.id)
+                assert current.display_name == "Лев Яковлев" and current.email == owner.email
+                assert current.avatar_data and len(external.portraits) == 1
+                assert b"GET /a-/opaque_photo=s96-c " in external.portraits[0]
+                assert "opaque_photo" not in (await client.get(_ACCOUNT)).text
     finally:
         if owner:
             async with async_session_maker() as session, session.begin():
@@ -183,34 +193,49 @@ async def test_stale_password_link_enforces_csrf_credentials_and_replay(external
 
 
 async def test_bound_provider_reauth_checks_subject_before_resuming_target(external, monkeypatch):
-    email = external.google["email"]
+    owner = None
     try:
         async with await _client() as client:
-            await _complete(client, _GOOGLE, await _start(client, _GOOGLE, "register"))
-            owner = await User.objects.get(email=email)
-            assert owner.display_name == "Лев Яковлев" and owner.avatar_data and len(external.portraits) == 1
-            monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
-            subject = external.google["sub"]
-            for verified in (False, True):
-                prompt = await _start(client, _YANDEX, "link")
-                assert prompt.status_code == 200 and "Подключение Яндекс ID" in prompt.text
-                data = _challenge(prompt, _YANDEX, "google")
-                redirect = await client.post(_YANDEX + "/reauth", data=data, follow_redirects=False)
-                # The wrong subject has the exact same verified email.
-                external.google["sub"] = subject if verified else subject + "-other"
-                resumed = await _complete(client, _GOOGLE, redirect)
-                assert await _providers(owner.id) == {"google"}
-                if not verified:
-                    assert resumed.headers["location"] == _SECURITY
-                    continue
-                linked = await _complete(client, _YANDEX, resumed)
-                assert linked.headers["location"] == _SECURITY and await _providers(owner.id) == {"google", "yandex"}
+            owner, _ = await _register(client, "T28Subject")
+            async with platform_owner(owner):
+                await _complete(client, _GOOGLE, await _start(client, _GOOGLE, "link"))
+                owner = await User.objects.get(id=owner.id)
+                assert owner.display_name == "Лев Яковлев" and owner.avatar_data and len(external.portraits) == 1
+                monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
+                subject = external.google["sub"]
+                for verified in (False, True):
+                    prompt = await _start(client, _YANDEX, "link")
+                    assert prompt.status_code == 200 and "Подключение Яндекс ID" in prompt.text
+                    data = _challenge(prompt, _YANDEX, "google")
+                    redirect = await client.post(_YANDEX + "/reauth", data=data, follow_redirects=False)
+                    # The wrong subject has the exact same verified email.
+                    external.google["sub"] = subject if verified else subject + "-other"
+                    resumed = await _complete(client, _GOOGLE, redirect)
+                    assert await _providers(owner.id) == {"google"}
+                    if not verified:
+                        assert resumed.headers["location"] == _SECURITY
+                        continue
+                    linked = await _complete(client, _YANDEX, resumed)
+                    assert linked.headers["location"] == _SECURITY and await _providers(owner.id) == {
+                        "google",
+                        "yandex",
+                    }
+                    assert len(external.portraits) == 1
+                    current = await User.objects.get(id=owner.id)
+                    assert current.display_name == owner.display_name and current.avatar_data == owner.avatar_data
+                logged_out = await client.post(
+                    "/web/logout", data={"_csrf": await _csrf(client, _ACCOUNT)}, follow_redirects=False
+                )
+                assert logged_out.status_code == 302
+                returned = await client.get(_GOOGLE + "/owner", follow_redirects=False)
+                await _complete(client, _GOOGLE, returned)
+                assert (await client.get(_ACCOUNT, follow_redirects=False)).status_code == 200
                 assert len(external.portraits) == 1
-                current = await User.objects.get(id=owner.id)
-                assert current.display_name == owner.display_name and current.avatar_data == owner.avatar_data
-        async with await _client() as fresh:
-            await _complete(fresh, _GOOGLE, await _start(fresh, _GOOGLE, "login"))
-            assert (await fresh.get(_ACCOUNT, follow_redirects=False)).status_code == 200
-            assert len(external.portraits) == 1
+                await client.post("/web/logout", data={"_csrf": await _csrf(client, _ACCOUNT)}, follow_redirects=False)
+                pending = await client.get(_GOOGLE + "/owner", follow_redirects=False)
+            # Role revoked between authorization and the provider response.
+            await _complete(client, _GOOGLE, pending)
+            assert (await client.get(_ACCOUNT, follow_redirects=False)).status_code != 200
+            assert (await client.get(_GOOGLE + "/owner", follow_redirects=False)).status_code == 404
     finally:
-        await _cleanup(await User.objects.get(email=email))
+        await _cleanup(owner)

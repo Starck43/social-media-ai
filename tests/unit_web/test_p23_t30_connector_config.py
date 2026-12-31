@@ -35,19 +35,36 @@ def test_no_calendar_launcher_without_configuration(provider):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("superuser", [True, False])
 async def test_source_sidebar_missing_calendar_has_no_button(monkeypatch, superuser):
+    from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     from bs4 import BeautifulSoup
 
+    from app.core import database
+    from app.integrations.catalog import PROVIDERS
     from app.web import source_connect
     from tests.shared.settings_layout_fixtures import environment
 
     request = SimpleNamespace(
-        state=SimpleNamespace(web_user=SimpleNamespace(id=5, is_superuser=superuser), tenant_id=2, tenant=object())
+        state=SimpleNamespace(
+            web_user=SimpleNamespace(id=5, is_active=True, is_superuser=superuser),
+            tenant_id=2,
+            tenant=object(),
+        )
     )
     monkeypatch.setattr(oauth.settings, "PUBLIC_BASE_URL", "http://localhost")
     monkeypatch.setattr(oauth.settings, "YANDEX_CALENDAR_CLIENT_ID", "")
+
+    async def catalog_policy(statement):
+        assert statement.get_final_froms()[0].name == "connector_providers"
+        return set(PROVIDERS) if superuser else set(PROVIDERS) - {"gmail", "google_calendar"}
+
+    @asynccontextmanager
+    async def policy_session():
+        yield SimpleNamespace(scalars=catalog_policy)
+
+    monkeypatch.setattr(database, "async_session_maker", policy_session)
     monkeypatch.setattr(source_connect, "perms_can", lambda *args: True)
     monkeypatch.setattr(
         source_connect,

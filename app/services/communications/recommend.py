@@ -113,6 +113,7 @@ async def recommend_channel(session, contact_id: int, purpose: str, *, now: date
     from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
     from app.models.managers.contact_manager import ContactUnavailable
     from app.services.communications.outbox_store import OutboxConflict, OutboxUnavailable, resolve_route
+    from app.services.connections.visibility import hidden_providers
     from app.types import ActionType
 
     now = now or datetime.now(timezone.utc)
@@ -168,6 +169,7 @@ async def recommend_channel(session, contact_id: int, purpose: str, *, now: date
     # The only currently evidenced sender route is email (P15-T06). Identity
     # alone and recorded consent never imply a usable route. Telegram/MAX bot
     # evidence is not in the current model; do not infer it from identifiers.
+    send_providers = {"mailru_mail", "yandex_mail"} - await hidden_providers(session, actor.id)
     pair = (
         await session.execute(
             select(ContactIdentity.id, WorkspaceConnection.id)
@@ -189,7 +191,7 @@ async def recommend_channel(session, contact_id: int, purpose: str, *, now: date
                 ContactIdentity.verified.is_(True),
                 WorkspaceConnection.is_active.is_(True),
                 WorkspaceConnection.state == "verified",
-                WorkspaceConnection.provider_id.in_(("mailru_mail", "yandex_mail")),
+                WorkspaceConnection.provider_id.in_(send_providers),
                 WorkspaceConnection.auth_method == "app_password",
                 WorkspaceConnection.config["send_enabled"].as_boolean().is_(True),
                 WorkspaceConnection.config["account_login"].as_string() != "",

@@ -771,15 +771,22 @@ class TodayRepository:
         return await statuses_needing_action(user_id)
 
     async def personal_connections_overview(self, user_id: int) -> list[Any]:
+        from app.core.permissions import get_current_user
+        from app.services.connections.visibility import hidden_for_user
         from app.services.social.connections import connection_statuses
 
-        return await connection_statuses(user_id)
+        hidden = await hidden_for_user(get_current_user())
+        return [row for row in await connection_statuses(user_id) if row.platform not in hidden]
 
     async def workspace_connections(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
+        from app.core.permissions import get_current_user
         from app.models import WorkspaceConnection
+        from app.services.connections.visibility import hidden_for_user
 
+        hidden = await hidden_for_user(get_current_user())
         return (
             await WorkspaceConnection.objects.filter(
+                WorkspaceConnection.provider_id.not_in(hidden),
                 tenant_id=workspace_id,
                 is_active=True,
             )

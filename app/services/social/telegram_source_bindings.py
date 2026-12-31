@@ -16,6 +16,7 @@ from app.models import Platform, Source, TenantUser
 from app.models import WorkspaceAuthorizationGrant as Grant
 from app.models import WorkspaceRole
 from app.models.managers.workspace_connection_manager import _authorize
+from app.services.connections.visibility import provider_allowed
 from app.services.social.connector_authorizations import AuthorizationUnavailable, _account, _check_reusable, _positive
 from app.services.social.telegram_grant_access import _read_source_grant, source_grant_selection
 from app.types import ActionType, PlatformType, SourceType
@@ -55,6 +56,8 @@ async def create_telegram_for_actor(
     from app.services.social.telegram_grant_access import owned_actor_grants
 
     await _rights(session, tenant_id, actor_id)
+    if not await provider_allowed(session, actor_id, "telegram"):
+        raise ValueError("telegram_grant_required")
     authorized = await session.scalar(
         owned_actor_grants(tenant_id, actor_id, Grant.id)
         .where(Grant.id == grant["grant_id"], Grant.authorization_revision == grant["authorization_revision"])

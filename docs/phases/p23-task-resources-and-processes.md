@@ -46,6 +46,8 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T31](../audit/p23/p23-t31.md) — DONE 2026-12-31. Confirmed Yandex event creation for timed tasks (498cf980b).
 - [P23-T33](../audit/p23/p23-t33.md) — DONE 2026-12-31. Read-only collection of OAuth mailbox headers (498cf980b).
 
+- [P23-T35](../audit/p23/p23-t35.md) — DONE 2026-12-31. Owner-only Google identity and configurable service visibility, local 0019 (48446af77).
+
 ## First wave handoff
 
 Each first-wave card is independently deliverable on current dev. Read its scope and the [delivery rules](#delivery-rules). No access to the planning chat or sibling branches is needed. T01 uses existing reads, T02 keeps existing consumers compatible, T03 uses existing card data. Do not depend on unmerged sibling branches. Each first-wave change must work on its own, including when a sibling has already landed. Document any shared-file conflict before expanding scope.

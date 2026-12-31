@@ -29,6 +29,8 @@ def settings_request(monkeypatch):
     from app.services.social import connections
     from app.web import settings_connections, source_connect
 
+    # Readiness scenarios use an explicitly open service catalog.
+    monkeypatch.setattr(web, "hidden_for_user", AsyncMock(return_value=frozenset()))
     rows = AsyncMock()
     vault = AsyncMock(return_value=[])
     statuses = AsyncMock()
@@ -96,7 +98,12 @@ def settings_request(monkeypatch):
         request.state.web_perms = NS(
             can_manage_workspace=lambda tid: True, is_superuser_role=True, can=lambda *_: writable
         )
+        before = rows.await_count, vault.await_count, statuses.await_count
         result = asyncio.run(web.settings_page(request))
+        if key in web.hidden_for_user.return_value:
+            assert (rows.await_count, vault.await_count, statuses.await_count) == before
+            assert result.status_code == expected == 404
+            return BeautifulSoup(result.body, "html.parser")
         rows.assert_awaited_with(
             tenant_id=7,
             actor_id=11,
@@ -128,6 +135,18 @@ def test_unconfigured_services_have_no_launchers_or_dialogs(settings_request, su
     mail = settings_request("email", superuser=superuser, active="yandex_mail")
     assert [item["value"] for item in mail.select("[name=provider_id]")] == ["custom_mail"]
     assert not mail.select("[data-workspace-connection], [action*=oauth]")
+
+
+def test_hidden_google_services_cannot_be_restored_by_readiness_or_saved_grants(settings_request, monkeypatch):
+    policy = AsyncMock(return_value=frozenset({"gmail", "gmail_api", "google_calendar"}))
+    monkeypatch.setattr(web, "hidden_for_user", policy)
+    doc = settings_request(ready=OAUTH, active="gmail")
+    assert not doc.select("#conn-ws-gmail, #conn-ws-google_calendar, [data-source-connect=gmail]")
+    assert doc.select_one("#conn-ws-yandex_calendar") and doc.select_one("#conn-ws-yandex_mail")
+    for key in ("gmail", "google_calendar"):
+        settings_request(key, ready=OAUTH, active=key, expected=404)
+    policy.return_value = frozenset()
+    assert settings_request(ready=OAUTH).select_one("#conn-ws-gmail")
 
 
 def test_configured_services_visible_without_create_rights(settings_request):
@@ -199,12 +218,16 @@ def test_connector_visibility_in_browser(settings_request):
 @pytest.mark.parametrize("picker_id", ["new", 12])
 @pytest.mark.parametrize("ready", [False, True])
 def test_task_folder_launchers(picker_id, ready):
-    html = environment().get_template("web/_task_folder_panel.html").render(
-        values={"task_type": "documents"},
-        automation={},
-        picker_id=picker_id,
-        task=None if picker_id == "new" else {"id": picker_id},
-        unconfigured_connectors=[] if ready else ["yandex_disk"],
+    html = (
+        environment()
+        .get_template("web/_task_folder_panel.html")
+        .render(
+            values={"task_type": "documents"},
+            automation={},
+            picker_id=picker_id,
+            task=None if picker_id == "new" else {"id": picker_id},
+            unconfigured_connectors=[] if ready else ["yandex_disk"],
+        )
     )
     dom = BeautifulSoup(html, "html.parser")
     assert bool(dom.select_one('[data-source-connect="yandex_disk"]')) == ready

@@ -56,8 +56,8 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
     identity = None
 
     monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "https://testserver")
-    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-signin-client")
-    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "synthetic-signin-secret")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_ID", "synthetic-signin-client")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_SECRET", "synthetic-signin-secret")
 
     async def exchange(**kwargs):
         pending = social_login.social_auth_state_store.consume(
@@ -72,15 +72,15 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
             "/web/settings?tab=account" if mode == "link" else "/web/register" if mode == "register" else "/web/login"
         )
         csrf = await _form_csrf(
-            client, path, "/web/settings/account/avatar" if already_linked else "/web/auth/oauth/google/start"
+            client, path, "/web/settings/account/avatar" if already_linked else "/web/auth/oauth/yandex/start"
         )
         start = await client.post(
-            "/web/auth/oauth/google/start", data={"_csrf": csrf, "mode": mode}, follow_redirects=False
+            "/web/auth/oauth/yandex/start", data={"_csrf": csrf, "mode": mode}, follow_redirects=False
         )
         assert start.status_code == 303
         state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
         callback = await client.get(
-            "/web/auth/oauth/google/callback", params={"state": state, "code": "synthetic-code"}, follow_redirects=False
+            "/web/auth/oauth/yandex/callback", params={"state": state, "code": "synthetic-code"}, follow_redirects=False
         )
         assert callback.status_code == 303
         return callback
@@ -102,23 +102,23 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
         async with await _client() as first, await _client() as second, await _client() as third:
             owner, _ = await _register(first, "T18Owner")
             other, _ = await _register(second, "T18Other")
-            identity = social_login.SocialAuthIdentity("google", subject, owner.email.lower(), "t18", "T18")
+            identity = social_login.SocialAuthIdentity("yandex", subject, owner.email.lower(), "t18", "T18")
 
             # The local email cannot authenticate this new external identity.
-            assert (await oauth(third, "login")).headers["location"] == "/web/login"
-            assert (await oauth(third, "register")).headers["location"] == "/web/login"
+            assert (await oauth(third, "login")).headers["location"] == "/web/login?next=/web/settings"
+            assert (await oauth(third, "register")).headers["location"] == "/web/login?next=/web/settings"
             assert not await signed_in(third) and not await bindings()
 
             # Owner authenticated by password; explicit link is stored exactly once.
-            assert 'action="/web/auth/oauth/google/start"' in (await first.get("/web/settings?tab=account")).text
+            assert 'action="/web/auth/oauth/yandex/start"' in (await first.get("/web/settings?tab=account")).text
             assert (await oauth(first, "link")).headers["location"].endswith("#account-security")
             # The linked UI hides its start form. Repeat with the current bound
             # account token from the avatar form, never a generic page token.
-            assert 'action="/web/auth/oauth/google/start"' not in (await first.get("/web/settings?tab=account")).text
+            assert 'action="/web/auth/oauth/yandex/start"' not in (await first.get("/web/settings?tab=account")).text
             assert (await oauth(first, "link", already_linked=True)).headers["location"].endswith("#account-security")
             assert [(row.user_id, row.provider_subject) for row in await bindings()] == [(owner.id, subject)]
-            assert 'action="/web/auth/oauth/google/start"' not in (await first.get("/web/settings?tab=account")).text
-            assert 'action="/web/auth/oauth/google/start"' in (await second.get("/web/settings?tab=account")).text
+            assert 'action="/web/auth/oauth/yandex/start"' not in (await first.get("/web/settings?tab=account")).text
+            assert 'action="/web/auth/oauth/yandex/start"' in (await second.get("/web/settings?tab=account")).text
             await oauth(second, "link")
             assert [(row.user_id, row.provider_subject) for row in await bindings()] == [(owner.id, subject)]
 
@@ -141,7 +141,7 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
             assert (await first.get(portrait_url)).status_code == 404
 
             # Bound subject continues working if provider contact metadata changes.
-            identity = social_login.SocialAuthIdentity("google", subject, other.email.lower(), "t18", "T18")
+            identity = social_login.SocialAuthIdentity("yandex", subject, other.email.lower(), "t18", "T18")
             await oauth(third, "login")
             account = await third.get("/web/settings?tab=account")
             assert owner.username in account.text and await signed_in(third)
@@ -174,14 +174,14 @@ async def test_p23_t18_identity_and_portrait_persistence(monkeypatch):
                 await session.execute(update(User).where(User.id == owner.id).values(is_active=True))
 
             # Registration creates one account, one workspace, one binding.
-            identity = social_login.SocialAuthIdentity("google", new_subject, new_email, new_username, "T18 new")
+            identity = social_login.SocialAuthIdentity("yandex", new_subject, new_email, new_username, "T18 new")
             async with await _client() as sign_up:
                 await oauth(sign_up, "register")
                 new_user = await User.objects.get(email=new_email)
                 assert new_user is not None and await signed_in(sign_up)
                 assert len(await TenantUserManager().web_memberships(new_user.id)) == 1
             async with await _client() as repeat:
-                assert (await oauth(repeat, "register")).headers["location"] == "/web/login"
+                assert (await oauth(repeat, "register")).headers["location"] == "/web/login?next=/web/settings"
                 assert not await signed_in(repeat)
             assert sorted((row.user_id, row.provider_subject) for row in await bindings()) == sorted(
                 [(owner.id, subject), (new_user.id, new_subject)]
@@ -205,11 +205,11 @@ async def test_p23_t18_concurrent_case_variant_registration_is_atomic(monkeypatc
     oauth_username = f"oa{nonce}"
     subject = f"t18race-{nonce}"
     password_workspace = f"Password race {nonce}"
-    oauth_workspace = f"OAuth race {nonce}"
-    identity = social_login.SocialAuthIdentity("google", subject, address, oauth_username, oauth_workspace)
+    oauth_workspace = oauth_username
+    identity = social_login.SocialAuthIdentity("yandex", subject, address, oauth_username, oauth_workspace)
     monkeypatch.setattr(social_login.settings, "PUBLIC_BASE_URL", "https://testserver")
-    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_ID", "synthetic-signin-client")
-    monkeypatch.setattr(social_login.settings, "GOOGLE_AUTH_CLIENT_SECRET", "synthetic-signin-secret")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_ID", "synthetic-signin-client")
+    monkeypatch.setattr(social_login.settings, "YANDEX_AUTH_CLIENT_SECRET", "synthetic-signin-secret")
 
     async def exchange(**kwargs):
         pending = social_login.social_auth_state_store.consume(
@@ -233,9 +233,9 @@ async def test_p23_t18_concurrent_case_variant_registration_is_atomic(monkeypatc
     try:
         async with await _client() as password_client, await _client() as oauth_client:
             password_csrf = await _csrf(password_client, "/web/register")
-            oauth_csrf = await _form_csrf(oauth_client, "/web/register", "/web/auth/oauth/google/start")
+            oauth_csrf = await _form_csrf(oauth_client, "/web/register", "/web/auth/oauth/yandex/start")
             start = await oauth_client.post(
-                "/web/auth/oauth/google/start", data={"_csrf": oauth_csrf, "mode": "register"}, follow_redirects=False
+                "/web/auth/oauth/yandex/start", data={"_csrf": oauth_csrf, "mode": "register"}, follow_redirects=False
             )
             state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
             pending_tasks["password"] = asyncio.create_task(
@@ -253,7 +253,7 @@ async def test_p23_t18_concurrent_case_variant_registration_is_atomic(monkeypatc
             )
             pending_tasks["oauth"] = asyncio.create_task(
                 oauth_client.get(
-                    "/web/auth/oauth/google/callback",
+                    "/web/auth/oauth/yandex/callback",
                     params={"state": state, "code": "synthetic-code"},
                     follow_redirects=False,
                 )

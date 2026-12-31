@@ -16,8 +16,9 @@ from app.models import SocialAuthBinding, User
 from app.services.auth import social_login
 from app.web import auth
 from tests.shared.google_widget import google_widget  # noqa: F401
+from tests.shared.social_owner import platform_owner
 from tests.web.test_p23_t18_social_auth_db import _client, _form_csrf
-from tests.web.test_web_settings import _cleanup, _register
+from tests.web.test_web_settings import _cleanup, _csrf, _register
 
 pytestmark = pytest.mark.tenancy
 GOOGLE = "/web/auth/oauth/google"
@@ -103,23 +104,14 @@ async def bindings(uid):
 
 
 async def test_google_widget_registration_login_and_csrf(google_widget):
-    try:
-        async with await _client() as client:
-            blocked = await client.post(GOOGLE + "/widget", data={"mode": "register", "_csrf": "invalid"})
-            assert blocked.status_code == 403
-            config, csrf = await configure(client, GOOGLE, "register", next="https://outside.example/")
-            assert await post_google(client, google_widget, config, "foreign") == "/web/login"
-            assert await User.objects.get(email=google_widget.email) is None
-            assert await post_google(client, google_widget, config, csrf) == "/web/"
-            owner = await User.objects.get(email=google_widget.email)
-            assert owner.display_name == "Лев Яковлев" and await bindings(owner.id) == {"google": google_widget.subject}
-        async with await _client() as fresh:
-            config, csrf = await configure(fresh, GOOGLE, "login", next="/web/settings")
-            assert await post_google(fresh, google_widget, config, csrf, email="another@example.com") == "/web/settings"
-            assert (await fresh.get(ACCOUNT, follow_redirects=False)).status_code == 200
-            assert (await User.objects.get(id=owner.id)).email == google_widget.email
-    finally:
-        await _cleanup(await User.objects.get(email=google_widget.email))
+    async with await _client() as client:
+        for mode in ("login", "register"):
+            assert GOOGLE not in (await client.get("/web/" + mode)).text
+            for token in ("invalid", await _csrf(client, "/web/" + mode)):
+                blocked = await client.post(GOOGLE + "/widget", data={"mode": mode, "_csrf": token})
+                assert blocked.status_code == 403
+        assert await User.objects.get(email=google_widget.email) is None
+        assert not google_widget.hosts
 
 
 async def test_google_link_only_after_local_auth_and_bound_reauth(google_widget, yandex, monkeypatch):
@@ -127,30 +119,36 @@ async def test_google_link_only_after_local_auth_and_bound_reauth(google_widget,
     try:
         async with await _client() as client, await _client() as stranger:
             owner, _ = await _register(client, "T29Owner")
-            config, csrf = await configure(stranger, GOOGLE, "login")
-            assert await post_google(stranger, google_widget, config, csrf, email=owner.email) == "/web/login"
+            for browser, mode, page in ((stranger, "login", "/web/login"), (client, "link", ACCOUNT)):
+                denied = await browser.post(
+                    GOOGLE + "/widget", data={"mode": mode, "_csrf": await _csrf(browser, page)}
+                )
+                assert denied.status_code == 403
             assert not await bindings(owner.id)
-            config, csrf = await configure(client, GOOGLE, "link")
-            assert await post_google(client, google_widget, config, csrf) == SECURITY
-            assert await bindings(owner.id) == {"google": google_widget.subject}
-            monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
-            denied = await client.post(YANDEX + "/widget", data={"_csrf": csrf, "mode": "link"})
-            assert denied.status_code == 409 and denied.json()["error"] == "reauth_required"
-            prompt = await client.post(YANDEX + "/start", data={"_csrf": csrf, "mode": "link"})
-            challenge = BeautifulSoup(prompt.text, "html.parser").find("input", attrs={"name": "challenge"})["value"]
-            config, _ = await configure(client, GOOGLE, "reauth", _csrf=csrf, challenge=challenge)
-            assert await post_google(client, google_widget, config, csrf, sub="unknown") == SECURITY
-            assert await bindings(owner.id) == {"google": google_widget.subject}
-            config, _ = await configure(client, GOOGLE, "reauth", _csrf=csrf, challenge=challenge)
-            target = await post_google(client, google_widget, config, csrf)
-            assert urlsplit(target).hostname == "oauth.yandex.ru"
-            result = await client.get(
-                YANDEX + "/callback",
-                params={"state": parse_qs(urlsplit(target).query)["state"][0], "code": "synthetic-code"},
-                follow_redirects=False,
-            )
-            assert result.headers["location"] == SECURITY
-            assert await bindings(owner.id) == {"google": google_widget.subject, "yandex": yandex["id"]}
+            async with platform_owner(owner):
+                config, csrf = await configure(client, GOOGLE, "link")
+                assert await post_google(client, google_widget, config, csrf) == SECURITY
+                assert await bindings(owner.id) == {"google": google_widget.subject}
+                monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
+                denied = await client.post(YANDEX + "/widget", data={"_csrf": csrf, "mode": "link"})
+                assert denied.status_code == 409 and denied.json()["error"] == "reauth_required"
+                prompt = await client.post(YANDEX + "/start", data={"_csrf": csrf, "mode": "link"})
+                challenge = BeautifulSoup(prompt.text, "html.parser").find("input", attrs={"name": "challenge"})[
+                    "value"
+                ]
+                config, _ = await configure(client, GOOGLE, "reauth", _csrf=csrf, challenge=challenge)
+                assert await post_google(client, google_widget, config, csrf, sub="unknown") == SECURITY
+                assert await bindings(owner.id) == {"google": google_widget.subject}
+                config, _ = await configure(client, GOOGLE, "reauth", _csrf=csrf, challenge=challenge)
+                target = await post_google(client, google_widget, config, csrf)
+                assert urlsplit(target).hostname == "oauth.yandex.ru"
+                result = await client.get(
+                    YANDEX + "/callback",
+                    params={"state": parse_qs(urlsplit(target).query)["state"][0], "code": "synthetic-code"},
+                    follow_redirects=False,
+                )
+                assert result.headers["location"] == SECURITY
+                assert await bindings(owner.id) == {"google": google_widget.subject, "yandex": yandex["id"]}
     finally:
         await _cleanup(owner)
 
@@ -162,16 +160,19 @@ async def test_yandex_widget_clean_popup_and_single_use_reauth_resume(google_wid
             assert await callback(client, config, code="synthetic-code") == "/web/"
             owner = await User.objects.get(email=yandex["default_email"])
             assert await bindings(owner.id) == {"yandex": yandex["id"]}
-            monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
-            csrf = await _form_csrf(client, ACCOUNT, GOOGLE + "/start")
-            prompt = await client.post(GOOGLE + "/start", data={"_csrf": csrf, "mode": "link"})
-            challenge = BeautifulSoup(prompt.text, "html.parser").find("input", attrs={"name": "challenge"})["value"]
-            config, _ = await configure(client, YANDEX, "reauth", _csrf=csrf, challenge=challenge)
-            assert await callback(client, config, code="synthetic-code") == YANDEX + "/continue"
-            next_step = await client.get(YANDEX + "/continue", follow_redirects=False)
-            assert urlsplit(next_step.headers["location"]).hostname == "accounts.google.com"
-            again = await client.get(YANDEX + "/continue", follow_redirects=False)
-            assert again.headers["location"] == SECURITY and await bindings(owner.id) == {"yandex": yandex["id"]}
+            async with platform_owner(owner):
+                monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + 601))
+                csrf = await _form_csrf(client, ACCOUNT, GOOGLE + "/start")
+                prompt = await client.post(GOOGLE + "/start", data={"_csrf": csrf, "mode": "link"})
+                challenge = BeautifulSoup(prompt.text, "html.parser").find("input", attrs={"name": "challenge"})[
+                    "value"
+                ]
+                config, _ = await configure(client, YANDEX, "reauth", _csrf=csrf, challenge=challenge)
+                assert await callback(client, config, code="synthetic-code") == YANDEX + "/continue"
+                next_step = await client.get(YANDEX + "/continue", follow_redirects=False)
+                assert urlsplit(next_step.headers["location"]).hostname == "accounts.google.com"
+                again = await client.get(YANDEX + "/continue", follow_redirects=False)
+                assert again.headers["location"] == SECURITY and await bindings(owner.id) == {"yandex": yandex["id"]}
         async with await _client() as fresh:
             config, _ = await configure(fresh, YANDEX, "login")
             assert await callback(fresh, config, error="access_denied") == "/web/login"

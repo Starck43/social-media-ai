@@ -249,12 +249,12 @@ def test_vk_settings_popup_returns_to_origination_after_authenticated_reread(cal
         if callback == "check-stale":
             page.wait_for_timeout(400)
             expect(action).to_be_visible()
-            expect(dialog.locator(".source-connect-success")).to_have_count(0)
+            expect(dialog.locator(".connector-summary, .source-connect-success")).to_have_count(0)
             assert seen == [("read", False), ("authorize",), ("read", False)]
         elif callback == "check":
-            expect(dialog.locator(".source-connect-success")).to_be_visible()
+            expect(dialog.locator(".connector-summary [role=status]")).to_have_text("ВКонтакте подключён")
         else:
-            expect(dialog.locator(".source-connect-success")).to_have_count(0)
+            expect(dialog.locator(".connector-summary, .source-connect-success")).to_have_count(0)
             expect(dialog.get_by_role("alert")).to_contain_text(
                 "отменён" if callback.startswith("cancel") else "не подтверждён"
             )

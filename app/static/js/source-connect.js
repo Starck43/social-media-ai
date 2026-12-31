@@ -205,6 +205,7 @@
             const unconfirmedReturn = settingsSurface && (settingsReturn?.length || (notice && !verifiedVK));
             if (unconfirmedReturn) {
                 step.querySelector('.source-connect-success')?.remove();
+                if (platform === 'vk') step.querySelector('.connector-summary')?.remove();
                 const retryOptions = step.querySelector('[data-vk-connect]')?.closest('details');
                 if (retryOptions) retryOptions.open = true;
             }
@@ -273,7 +274,7 @@
                 step.prepend(...settingsReturn);
                 settingsReturn = null;
             }
-            if (providerReturn && !notice && response.ok && step.dataset.serviceState === 'connected') {
+            if ((verifiedVK || (providerReturn && !notice)) && response.ok && step.dataset.serviceState === 'connected') {
                 step.classList.add('connector-just-verified');
             }
             content.replaceChildren(step);

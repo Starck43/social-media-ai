@@ -40,7 +40,9 @@ def connector_browser():
         request = route.request
         url = urlsplit(request.url)
         if request.url == PROVIDER:
-            return route.fulfill(content_type="text/html", body=f'<a href="{APP}{CALLBACK}">Ответить провайдеру</a>')
+            return route.fulfill(
+                content_type="text/html; charset=utf-8", body=f'<a href="{APP}{CALLBACK}">Ответить провайдеру</a>'
+            )
         if url.netloc != "fixture.test":
             return route.abort()
         if url.path.startswith("/static/js/") and url.path.rsplit("/", 1)[-1] in SCRIPTS:

@@ -41,6 +41,10 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T29](../audit/p23/p23-t29.md) — DONE 2026-12-31. Google and Yandex ID buttons with isolated SDK hosting and OAuth fallback (bcea2e810).
 - [P23-T30](../audit/p23/p23-t30.md) — DONE 2026-12-31. Hide unconfigured connectors and retain saved-account management (af6a94b00).
 - [P23-T32](../audit/p23/p23-t32.md) — DONE 2026-12-31. Compact Mail and Calendar dialogs and in-place provider return (41c00886e).
+- [P23-T27](../audit/p23/p23-t27.md) — DONE 2026-12-31. Dedicated Yandex Mail and Calendar OAuth clients (498cf980b).
+- [P23-T34](../audit/p23/p23-t34.md) — DONE 2026-12-31. Yandex Calendar connection and use in planning (498cf980b).
+- [P23-T31](../audit/p23/p23-t31.md) — DONE 2026-12-31. Confirmed Yandex event creation for timed tasks (498cf980b).
+- [P23-T33](../audit/p23/p23-t33.md) — DONE 2026-12-31. Read-only collection of OAuth mailbox headers (498cf980b).
 
 ## First wave handoff
 

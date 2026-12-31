@@ -25,14 +25,6 @@ No open items.
 
 ### Priority P2
 
-**[P23 dispatch order](docs/phases/p23-task-resources-and-processes.md)** · T01 through T16 are accepted. T15 delivered the disabled service.
-
-- [P23-T27](docs/tasks/p23-t27.md) Separate OAuth clients for Yandex Mail and Calendar — **READY** · Astra (remote) · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3` · [remote task branch](https://github.com/Starck43/social-media-ai/tree/codex/p23-t27-yandex-mail-calendar)
-- [P23-T34](docs/tasks/p23-t34.md) Connect Yandex Calendar and use connected calendars — **READY** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
-- [P23-T31](docs/tasks/p23-t31.md) Confirmed Yandex Calendar event creation from manual tasks — **READY** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
-- [P23-T33](docs/tasks/p23-t33.md) Use OAuth mailboxes in read-only collection tasks — **READY** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
-
-
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
@@ -61,6 +53,7 @@ No open items.
 
 ### Maintenance and coverage
 
+* [P23-T33](docs/audit/p23/p23-t33.md#operator-follow-up) — Reconcile retained schedules before adopting the shared historical test schema.
 
 * [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
 
@@ -90,6 +83,8 @@ No open items.
 
 ### Owner or provider gates
 
+* [P23-T27](docs/audit/p23/p23-t27.md#operator-follow-up) / [T34](docs/audit/p23/p23-t34.md#operator-follow-up) / [T33](docs/audit/p23/p23-t33.md#operator-follow-up) — Verify Calendar consent, selection and sync with the dedicated client. Live Mail header collection requires separately scoped owner consent.
+* [P23-T31](docs/audit/p23/p23-t31.md#operator-follow-up) — Keep create disabled until operator activation, a fresh write grant and a confirmed test event.
 * [P23-T18](docs/audit/p23/p23-t18.md#rollout-boundaries) — Before activating external sign-in, verify separately registered Google/Yandex sign-in callbacks and the live account/link flows. Resolve pre-existing mixed-case email collisions or unbound OAuth-only accounts only through separately verified owner recovery; never auto-link by email.
 
 * [P22-T85](docs/audit/p22/p22-t85.md#operational-holds) — Preserve unconfirmed outcomes and historical receipts. Require independent evidence before release or replay. Keep the two [T105 test sources](docs/audit/p22/p22-t105.md) inactive and separate from new searches.

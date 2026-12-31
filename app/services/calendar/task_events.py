@@ -15,7 +15,7 @@ from app.models import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.calendar import CalendarEvent
 from app.models.planner import TaskPlanRevision, TaskSourceLink
 from app.schemas.business import BusinessSchema
-from app.services.calendar.contracts import EventInput, ReauthRequired
+from app.services.calendar.contracts import CalendarError, EventInput, ReauthRequired
 from app.services.calendar.service import CAPABILITY, calendar_service, digest
 from app.services.commands.ledger import CommandDenied, _is_capability_enabled, _verify_member_grant
 from app.services.commands.registry import get_capability
@@ -108,13 +108,13 @@ def _destination(conn):
     return f"{PROVIDER_LABELS[conn.provider_id]} · {calendar} · #{conn.id}"
 
 
-async def _rest_grant(session, conn, task, identity):
+async def _rest_grant(session, conn, task, identity, *, lock=False):
     """Bind a preview to the owner's current grant without refreshing or dispatching."""
     from app.services.connections.provider_oauth import ProviderOAuthError, validate_yandex_calendar_grant
 
     if task.owner_user_id != identity[1]:
         raise PermissionError("calendar_owner_required")
-    secret = await session.get(WorkspaceConnectionSecret, conn.id)
+    secret = await session.get(WorkspaceConnectionSecret, conn.id, with_for_update=lock)
     if secret is None:
         raise ReauthRequired()
     try:
@@ -123,6 +123,10 @@ async def _rest_grant(session, conn, task, identity):
     except (ProviderOAuthError, OAuthFlowError):
         raise ReauthRequired() from None
     return digest(secret.secret_encrypted)
+
+
+class TaskEventPreflightError(CalendarError):
+    """The grant may have rotated, but no task link or command exists yet."""
 
 
 async def _prepare_create(session, conn, event):
@@ -134,10 +138,12 @@ async def _prepare_create(session, conn, event):
         bundle = decode_secret_bundle(secret.secret_encrypted)
         creator = YandexEventCreator(token, conn.config["calendar_id"], scope=bundle.get("scope"))
         await creator.prepare(event)
-        return creator
+        return creator, digest(secret.secret_encrypted)
     except (ProviderOAuthError, OAuthFlowError, ReauthRequired):
         conn.state = "reauth"
         raise ReauthRequired() from None
+    except CalendarError as exc:
+        raise TaskEventPreflightError(exc.code) from None
 
 
 @with_db_session
@@ -188,7 +194,7 @@ async def checked_event(service, session, identity, request, context):
     grant = None
     if conn.config.get("calendar_api") == "rest":
         try:
-            grant = await _rest_grant(session, conn, task, identity)
+            grant = await _rest_grant(session, conn, task, identity, lock=True)
         except ReauthRequired:
             conn.state = "reauth"
             raise
@@ -230,9 +236,10 @@ async def confirm_task_event(service, session, identity, request, context, confi
     conn, event, fingerprint = await checked_event(service, session, identity, request, context)
     _verify(confirmation, fingerprint, 600)
     if conn.config.get("calendar_api") == "rest":
-        adapter = await _prepare_create(session, conn, event)
+        adapter, dispatch_grant = await _prepare_create(session, conn, event)
     else:
         adapter = await service._adapter(session, conn, identity)
+        dispatch_grant = None
     row = await service._new_event(session, conn, task_version=request.expected_version)
     session.add(
         TaskSourceLink(
@@ -253,4 +260,4 @@ async def confirm_task_event(service, session, identity, request, context, confi
         request.expected_version,
         canonical_task_id=request.task_id,
     )
-    return command["id"], adapter
+    return command["id"], adapter, dispatch_grant

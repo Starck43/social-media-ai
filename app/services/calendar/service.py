@@ -743,15 +743,21 @@ class CalendarService:
         No caller-provided adapter, capability or raw event payload can reach I/O.
         An interrupted final receipt requires reconciliation, not automatic retry.
         """
+        dispatch_grant = None
         async with async_session_maker() as session, session.begin():
             identity = await planner_service._actor(session, ActionType.UPDATE)
             if task_event is not None:
-                from app.services.calendar.task_events import confirm_task_event
+                from app.services.calendar.task_events import TaskEventPreflightError, confirm_task_event
 
                 try:
-                    command_id, adapter = await confirm_task_event(
+                    command_id, adapter, dispatch_grant = await confirm_task_event(
                         self, session, identity, task_event, context, confirmation
                     )
+                except TaskEventPreflightError:
+                    # Preserve a rotated refresh token even if the subsequent capability
+                    # check failed. This error can only precede command/link creation.
+                    await session.commit()
+                    raise
                 except ReauthRequired:
                     # Preflight did not create an event. Preserve the connection's renewal state.
                     return {"state": "reauth"}
@@ -875,9 +881,9 @@ class CalendarService:
                 .with_for_update()
             )
             conn = await session.scalar(
-                select(WorkspaceConnection).where(
-                    WorkspaceConnection.tenant_id == identity[0], WorkspaceConnection.id == connection_id
-                )
+                select(WorkspaceConnection)
+                .where(WorkspaceConnection.tenant_id == identity[0], WorkspaceConnection.id == connection_id)
+                .with_for_update()
             )
             row, source = await self._event(session, event_id, conn)
             targets = list(
@@ -901,7 +907,14 @@ class CalendarService:
                 # This new external ID was never created. Keep the failed command and targets,
                 # release only its provisional source, event and task link in this transaction.
                 cmd.state = "failed"
-                conn.state = "reauth"
+                if not rest_create:
+                    conn.state = "reauth"
+                elif conn.is_active and conn.state == "verified" and conn.owner_user_id == identity[1]:
+                    # A reconnect or disconnect can complete while the POST is in flight.
+                    # A late refusal applies only to the grant used for this dispatch.
+                    secret = await session.get(WorkspaceConnectionSecret, conn.id, with_for_update=True)
+                    if secret and secret.secret_encrypted and digest(secret.secret_encrypted) == dispatch_grant:
+                        conn.state = "reauth"
                 await session.delete(source)
             elif error == "calendar_conflict":
                 cmd.state = "failed"

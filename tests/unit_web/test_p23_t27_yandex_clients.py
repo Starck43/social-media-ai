@@ -265,6 +265,7 @@ class _DatabaseBoundary:
         self.row = row
         self.secret = secret
         self.role = "owner"
+        self.web_member = True
 
     async def __aenter__(self):
         return self
@@ -280,6 +281,7 @@ class _DatabaseBoundary:
 
     async def scalar(self, stmt):
         from types import SimpleNamespace
+
         from sqlalchemy.sql import operators
 
         table = stmt.get_final_froms()[0].name
@@ -289,6 +291,9 @@ class _DatabaseBoundary:
         if table == "tenants":
             return 6 if params["id_1"] == 6 else None
         if table == "tenant_users":
+            # A non-web membership remains authorized when the web membership is revoked.
+            if params.get("channel_1") == "web" and not self.web_member:
+                return None
             return SimpleNamespace(role_id=1) if (params["tenant_id_1"], params["user_id_1"]) == (6, 9) else None
         if table == "workspace_roles":
             return self.role
@@ -316,6 +321,7 @@ class _DatabaseBoundary:
 @pytest.fixture
 def actor_scope(configured):
     from types import SimpleNamespace
+
     from app.core.permissions import set_current_user
     from app.core.tenant_context import tenant_scope
 
@@ -331,8 +337,9 @@ def actor_scope(configured):
     "case", ["same_account", "different_account", "imap_rejected", "disabled", "different_owner", "role_revoked"]
 )
 async def test_targeted_mail_login_never_rebinds_existing_account(configured, actor_scope, case):
-    from app.integrations.mail_check import CheckResult
     from urllib.parse import urlsplit
+
+    from app.integrations.mail_check import CheckResult
 
     row = WorkspaceConnection(
         id=72,
@@ -427,10 +434,12 @@ async def test_targeted_mail_login_never_rebinds_existing_account(configured, ac
                 assert not hits and not row.is_active
 
 
-async def test_real_calendar_actor_contract_and_targeted_method(configured, actor_scope):
+@pytest.mark.parametrize("revoke_web", [False, True])
+async def test_real_calendar_actor_contract_and_targeted_method(configured, actor_scope, revoke_web):
     from urllib.parse import urlsplit
-    from app.services.calendar.service import CalendarService
+
     from app.services.calendar.contracts import YandexConnect
+    from app.services.calendar.service import CalendarService
     from app.services.planner.tasks import PlannerConflict
 
     row = WorkspaceConnection(
@@ -498,12 +507,13 @@ async def test_real_calendar_actor_contract_and_targeted_method(configured, acto
 
     class CalendarBoundary:
         async def discover(self):
+            db.web_member = not revoke_web
             return [{"id": row.config["calendar_id"], "label": "Fixture"}]
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"access_token": "new-synthetic-access"}))
     ) as client:
-        result = await oauth.complete_yandex_calendar_oauth(
+        completion = oauth.complete_yandex_calendar_oauth(
             tenant_id=6,
             actor_id=9,
             session_id="session",
@@ -514,6 +524,78 @@ async def test_real_calendar_actor_contract_and_targeted_method(configured, acto
             resolver=dns_boundary,
             calendar_factory=lambda token: CalendarBoundary(),
         )
+        if revoke_web:
+            with pytest.raises(PermissionError, match="planner_denied"):
+                await completion
+            assert secret.secret_encrypted == "original ciphertext" and row.state == "reauth"
+            return
+        result = await completion
     assert result == {"connection_id": 72, "calendar_id": "/calendars/fixture/work/", "state": "verified"}
     assert row.owner_user_id == 9 and row.config["read_only"] is True and row.config["write_consent"] is False
     assert decode_secret_bundle(secret.secret_encrypted)["client_id"] == "fixture-calendar"
+
+
+async def test_calendar_requires_web_membership_before_start(configured, actor_scope):
+    db = _DatabaseBoundary(None, None)
+    db.web_member = False
+    configured.setattr(oauth, "async_session_maker", lambda: db)
+    with pytest.raises(PermissionError, match="planner_denied"):
+        await oauth.start_provider_oauth(provider_id="yandex_calendar", tenant_id=6, actor_id=9, session_id="session")
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize(
+    "raw_id",
+    ["", "0", "-1", "+1", " 1 ", "²", "١", "2147483648", "9" * 5000, "2147483647"],
+    ids=["empty", "zero", "negative", "plus", "spaces", "superscript", "arabic", "overflow", "oversized", "maximum"],
+)
+async def test_oauth_web_form_rejects_invalid_id_before_database(configured, actor_scope, provider, raw_id):
+    from types import SimpleNamespace
+    from urllib.parse import urlencode
+
+    from starlette.requests import Request
+
+    from app.admin.csrf import SESSION_ID_KEY, CSRFTokenManager
+    from app.web import settings as web
+
+    valid = raw_id == "2147483647"
+    row = WorkspaceConnection(
+        id=2147483647,
+        tenant_id=6,
+        owner_user_id=9,
+        provider_id=provider,
+        auth_method="oauth2",
+        state="reauth",
+        is_active=True,
+        account_key="fixture",
+    )
+    db = _DatabaseBoundary(row, None)
+    configured.setattr(oauth, "async_session_maker", lambda: db if valid else pytest.fail("Unexpected database read"))
+    manager = CSRFTokenManager("fixture-secret")
+    data = urlencode({"connection_id": raw_id, "_csrf": manager.generate_token("session")}).encode()
+
+    async def receive():
+        return {"type": "http.request", "body": data, "more_body": False}
+
+    request = Request(
+        dict(
+            type="http",
+            method="POST",
+            query_string=b"",
+            session={SESSION_ID_KEY: "session"},
+            headers=[(b"content-type", b"application/x-www-form-urlencoded")],
+            app=SimpleNamespace(state=SimpleNamespace(csrf_manager=manager)),
+        ),
+        receive=receive,
+    )
+    request.state.web_user = SimpleNamespace(id=9, is_active=True)
+    request.state.tenant_id = 6
+    request.state.web_perms = SimpleNamespace(can=lambda model, action: (model, action) == ("plannertask", "create"))
+    if provider == "yandex_mail":
+        response = await web.mail_oauth_start(request, provider)
+    else:
+        response = await web.yandex_calendar_oauth_start(request)
+    if valid:
+        assert response.status_code == 303 and response.headers["location"].startswith("https://oauth.yandex.ru/")
+    else:
+        assert response.status_code == 400 and "location" not in response.headers

@@ -114,6 +114,7 @@ class Boundary:
 @pytest.fixture
 def boundary(monkeypatch):
     env = Boundary()
+    monkeypatch.setattr(oauth.settings, "CALENDAR_EVENT_WRITE_ENABLED", True)
     monkeypatch.setattr(oauth.settings, "PUBLIC_BASE_URL", "https://app.example.test")
     monkeypatch.setattr(oauth.settings, "CREDENTIALS_KEY", Fernet.generate_key().decode())
     for kind in ("AUTH", "DISK", "DISK_WRITE", "MAIL", "CALENDAR"):
@@ -226,7 +227,7 @@ async def test_changed_target_or_caldav_path_never_receives_a_write_grant(bounda
     with pytest.raises(oauth.ProviderOAuthError, match="connection_denied"):
         await complete(state)
     boundary.row.config["calendar_id"] = "/calendars/fixture/work/"
-    with pytest.raises(oauth.ProviderOAuthError, match="connection_denied"):
+    with pytest.raises(oauth.ProviderOAuthError, match="calendar_reselect"):
         await start(WRITE, 72)
     assert not boundary.calls and boundary.secret.secret_encrypted == "previous-ciphertext"
 
@@ -278,3 +279,24 @@ async def test_existing_caldav_token_remains_separate_from_rest_grant_validation
     with pytest.raises(oauth.ProviderOAuthError, match="reauth_required"):
         oauth.validate_yandex_calendar_grant(boundary.row, decode_secret_bundle(boundary.secret.secret_encrypted))
     assert not boundary.calls
+
+
+@pytest.mark.parametrize("step", ["start", "callback", "pick"])
+async def test_runtime_kill_blocks_pending_write_grants(boundary, monkeypatch, step):
+    from app.services.commands.ledger import RUNTIME_KILL_SWITCHES
+
+    if step != "start":
+        state = await start(WRITE)
+    if step == "pick":
+        result = await complete(state)
+        grant = yandex_picker.consume(result["picker"], **BINDING)
+    monkeypatch.setitem(RUNTIME_KILL_SWITCHES, "calendar.event_write.v1", True)
+    with pytest.raises(oauth.ProviderOAuthError, match="calendar_write_disabled"):
+        if step == "start":
+            await start(WRITE)
+        elif step == "callback":
+            await complete(state)
+        else:
+            await oauth.save_yandex_calendar(grant, 0)
+    assert boundary.row is None and boundary.secret is None
+    assert boundary.calls == (["authorization_code", "discover"] if step == "pick" else [])

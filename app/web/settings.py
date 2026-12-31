@@ -503,11 +503,11 @@ async def settings_page(request: Request):
         from app.web.settings_connections import load_calendar_connections_view as _load_calendar_view
         from app.web.settings_connections import load_slack_connections_view as _load_slack_view
         from app.web.settings_connections import read_yandex_calendar_discovery as _read_ycal_discovery
+        from app.services.connections.provider_oauth import yandex_calendar_write_enabled
         from app.web.settings_connector_cards import (
             connector_readiness,
             expand_mail_cards,
             visible_connector_cards,
-            yandex_calendar_write_enabled,
         )
 
         readiness = connector_readiness()
@@ -3095,7 +3095,7 @@ async def yandex_calendar_oauth_start(request: Request):
     tenant_id, user = scope
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = SOURCES + "yandex_calendar" if from_sources else _YCAL_SETTINGS
-    from app.web.settings_connector_cards import yandex_calendar_write_enabled
+    from app.services.connections.provider_oauth import yandex_calendar_write_enabled
 
     access_mode = form.get("access_mode", "read_only")
     consent = form.get("write_consent")
@@ -3200,6 +3200,7 @@ def _calendar_oauth_notice(request, code):
         "cancelled": "Вход через Яндекс ID отменён.",
         "invalid_state": "Сеанс подключения истёк. Начните вход заново.",
         "client_changed": "Настройки входа изменились. Подключите календарь заново.",
+        "calendar_write_disabled": "Запись событий сейчас отключена. Подключите календарь для чтения.",
         "calendar_not_writable": "Выберите календарь, в котором можно создавать события.",
         "calendar_reselect": "Подключите календарь заново и выберите его основным. Старое подключение сохранится.",
         "not_configured": "Вход через Яндекс ID для Календаря пока не настроен на сервере.",

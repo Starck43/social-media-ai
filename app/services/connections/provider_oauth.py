@@ -214,6 +214,19 @@ def mailru_mail_oauth_configured() -> bool:
     return provider_oauth_configured("mailru_mail")
 
 
+def yandex_calendar_write_enabled() -> bool:
+    from app.services.calendar.service import CAPABILITY
+    from app.services.commands.ledger import _is_capability_enabled
+    from app.services.commands.registry import get_capability
+
+    return settings.CALENDAR_EVENT_WRITE_ENABLED and _is_capability_enabled(get_capability(CAPABILITY))
+
+
+def _require_calendar_write() -> None:
+    if not yandex_calendar_write_enabled():
+        raise ProviderOAuthError("calendar_write_disabled")
+
+
 def yandex_calendar_oauth_configured() -> bool:
     return provider_oauth_configured("yandex_calendar")
 
@@ -341,6 +354,8 @@ async def start_provider_oauth(
         await _authorize_workspace_write(tenant_id, actor_id)
     target = await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connection_id)
     write = provider_id == "yandex_calendar" and setup == ("read_write", "")
+    if write:
+        _require_calendar_write()
     if write and connection_id is not None:
         if not isinstance(target, str) or not YANDEX_REST_ID.fullmatch(target):
             raise ProviderOAuthError("connection_denied")
@@ -644,6 +659,8 @@ async def complete_yandex_calendar_oauth(
         raise ProviderOAuthError("connection_denied")
     target = await _check_yandex_oauth_target(tenant_id, actor_id, "yandex_calendar", pending.connection_id)
     write = pending.setup == ("read_write", target or "")
+    if write:
+        _require_calendar_write()
     if not write and pending.setup not in {("read_only", ""), ("oauth2", "")}:
         raise ProviderOAuthError("connection_denied")
 
@@ -673,6 +690,7 @@ async def complete_yandex_calendar_oauth(
     if not calendars:
         raise ProviderOAuthError("calendar_not_found")
     if write:
+        _require_calendar_write()
         calendars = [item for item in calendars if item.get("can_create_events") is True]
         if not calendars:
             raise ProviderOAuthError("calendar_not_writable")
@@ -710,6 +728,8 @@ async def save_yandex_calendar(
 ) -> dict[str, Any]:
     """Persist one discovered calendar. A renewal never changes the bound calendar."""
     tenant_id, actor_id = grant.tenant_id, grant.actor_id
+    if grant.write_consent:
+        _require_calendar_write()
     if _client_credentials("yandex_calendar")[0] != grant.client_id:
         raise ProviderOAuthError("client_changed")
     if not 0 <= index < len(grant.calendars):
@@ -771,6 +791,8 @@ async def save_yandex_calendar(
             await session.flush()
 
         secret_row = await session.get(WorkspaceConnectionSecret, conn.id)
+        if grant.write_consent:
+            _require_calendar_write()
         if secret_row is None:
             session.add(WorkspaceConnectionSecret(connection_id=conn.id, secret_encrypted=encrypted_bundle))
         else:

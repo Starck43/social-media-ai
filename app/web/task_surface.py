@@ -730,9 +730,8 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
 def _calendar_connectors(request, *, for_write=False):
     """Offer only configured sign-ins that can grant the requested access."""
     from app.integrations.catalog.task_capabilities import connector_product_capabilities
-    from app.services.connections.provider_oauth import yandex_calendar_oauth_configured
+    from app.services.connections.provider_oauth import yandex_calendar_oauth_configured, yandex_calendar_write_enabled
     from app.services.tenancy.entitlements import decide
-    from app.web.settings_connector_cards import yandex_calendar_write_enabled
     from app.web.source_connect import google_calendar_oauth_configured
 
     if not perms_can(request, "plannertask", "create"):

@@ -137,6 +137,10 @@ class CalendarTransport:
                         if len(result) > MAX_BODY:
                             raise CalendarError("calendar_response_too_large")
                     elif isinstance(event, h11.EndOfMessage):
+                        # This connection carries one request. h11 ends a 204 at the
+                        # headers, even when a forbidden body follows in a later read.
+                        if method in {"PATCH", "DELETE"} and (protocol.trailing_data[0] or await reader.read(1)):
+                            raise CalendarError()
                         return httpx.Response(status, headers=response_headers, content=bytes(result), request=request)
                     else:
                         raise CalendarError()

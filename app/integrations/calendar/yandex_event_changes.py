@@ -23,6 +23,10 @@ _PATCH_LIMIT = 8192
 _INVALID = "invalid_calendar_response"
 
 
+def _reject_constant(value: str):
+    raise ValueError(_INVALID)
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class EventSnapshot:
     """Safe fields for a preview, plus a version for this exact calendar and receipt event.
@@ -242,7 +246,9 @@ class YandexEventChanges:
         if response.status_code != 200 or media_type != "application/json" or not 0 < len(response.content) <= MAX_BODY:
             return False
         try:
-            updated = json.loads(response.content.decode("utf-8"), object_pairs_hook=_unique_object)
+            updated = json.loads(
+                response.content.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant
+            )
             self._validate_event(updated, placement_required=False)
             return (
                 all(

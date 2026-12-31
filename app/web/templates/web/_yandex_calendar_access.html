@@ -1,0 +1,19 @@
+{% if yandex_calendar_write_enabled|default(false) %}
+<fieldset class="connector-choice-group">
+    <legend>Доступ к календарю</legend>
+    <label class="ui-choice-control">
+        <input type="radio" name="access_mode" value="read_only" checked>{{ choice_check() }}
+        <span>Только чтение</span>
+    </label>
+    <label class="ui-choice-control">
+        <input type="radio" name="access_mode" value="read_write">{{ choice_check() }}
+        <span>Чтение и запись</span>
+    </label>
+</fieldset>
+<label class="ui-choice-control">
+    <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
+    <span>Разрешаю создавать события из задач после моего подтверждения</span>
+</label>
+{% else %}
+<p class="text-xs ui-muted">После подключения доступно только чтение календаря и событий.</p>
+{% endif %}

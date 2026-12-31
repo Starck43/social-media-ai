@@ -1,6 +1,15 @@
 """Settings presentation of the workspace connector catalog."""
 
 
+def yandex_calendar_write_enabled() -> bool:
+    from app.core.config import settings
+    from app.services.calendar.service import CAPABILITY
+    from app.services.commands.ledger import _is_capability_enabled
+    from app.services.commands.registry import get_capability
+
+    return settings.CALENDAR_EVENT_WRITE_ENABLED and _is_capability_enabled(get_capability(CAPABILITY))
+
+
 def connector_readiness():
     """Deployment requirements only. Actor grants and product plans apply separately."""
     from app.core.config import settings

@@ -503,7 +503,12 @@ async def settings_page(request: Request):
         from app.web.settings_connections import load_calendar_connections_view as _load_calendar_view
         from app.web.settings_connections import load_slack_connections_view as _load_slack_view
         from app.web.settings_connections import read_yandex_calendar_discovery as _read_ycal_discovery
-        from app.web.settings_connector_cards import connector_readiness, expand_mail_cards, visible_connector_cards
+        from app.web.settings_connector_cards import (
+            connector_readiness,
+            expand_mail_cards,
+            visible_connector_cards,
+            yandex_calendar_write_enabled,
+        )
 
         readiness = connector_readiness()
         can_use_yandex_oauth = can_configure and readiness["yandex_disk"]
@@ -543,6 +548,7 @@ async def settings_page(request: Request):
             yandex_mail_oauth_configured=can_configure and readiness["yandex_mail"],
             mailru_mail_oauth_configured=can_configure and readiness["mailru_mail"],
             yandex_calendar_oauth_configured=readiness["yandex_calendar"],
+            yandex_calendar_write_enabled=yandex_calendar_write_enabled(),
             workspace_providers=WORKSPACE_PROVIDERS,
             yandex_browse_csrf=(
                 _yandex_browse_csrf(request)
@@ -3084,9 +3090,16 @@ async def yandex_calendar_oauth_start(request: Request):
     tenant_id, user = scope
     from_sources = request.query_params.get("from_sources") == "1"
     fallback = SOURCES + "yandex_calendar" if from_sources else _YCAL_SETTINGS
-    access_mode = (form.get("access_mode") or "read_only").strip()
-    if access_mode != "read_only" or form.get("write_consent"):
-        add_flash(request, "error", "Через Яндекс ID календарь подключается только для чтения.")
+    from app.web.settings_connector_cards import yandex_calendar_write_enabled
+
+    access_mode = form.get("access_mode", "read_only")
+    consent = form.get("write_consent")
+    if access_mode == "read_write":
+        if consent != "on" or not yandex_calendar_write_enabled():
+            add_flash(request, "error", "Для записи событий нужен доступ на запись и ваше согласие.")
+            return _private_redirect(fallback)
+    elif access_mode != "read_only" or consent is not None:
+        add_flash(request, "error", "Проверьте выбранный режим доступа к календарю.")
         return _private_redirect(fallback)
     try:
         connection_id = _connection_form_id(form.get("connection_id"))
@@ -3101,7 +3114,7 @@ async def yandex_calendar_oauth_start(request: Request):
                 actor_id=user.id,
                 session_id=session_id,
                 connection_id=connection_id,
-                setup=("read_only", ""),
+                setup=(access_mode, ""),
             )
     except (ProviderOAuthError, PlannerUnavailable, PermissionError):
         add_flash(request, "error", "Вход через Яндекс ID для Календаря пока не настроен на сервере.")
@@ -3162,7 +3175,12 @@ async def yandex_calendar_oauth_callback(request: Request):
             response = templates.TemplateResponse(
                 request=request,
                 name="web/calendar_picker.html",
-                context={"csrf": csrf_token(request), "handle": result["picker"], "labels": result["labels"]},
+                context={
+                    "csrf": csrf_token(request),
+                    "handle": result["picker"],
+                    "labels": result["labels"],
+                    "write_consent": result.get("write_consent", False),
+                },
             )
             return _private_file_response(response)
         add_flash(request, "success", "Яндекс Календарь подключён.")
@@ -3174,6 +3192,7 @@ def _calendar_oauth_notice(request, code):
         "cancelled": "Вход через Яндекс ID отменён.",
         "invalid_state": "Сеанс подключения истёк. Начните вход заново.",
         "client_changed": "Настройки входа изменились. Подключите календарь заново.",
+        "calendar_not_writable": "Выберите календарь, в котором можно создавать события.",
         "calendar_already_connected": "Этот календарь уже подключён. Выберите его в списке.",
         "calendar_not_found": "Календарь недоступен. Проверьте выбранный аккаунт Яндекса.",
         "calendar_discovery_failed": "Яндекс не вернул список календарей. Повторите подключение позже.",

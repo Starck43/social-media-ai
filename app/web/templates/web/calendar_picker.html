@@ -13,7 +13,7 @@
 <body class="ui-shell">
 <main class="cloud-folders">
     <header class="cloud-brand">{{ icon('calendar') }} Яндекс Календарь</header>
-    <h1>Какой календарь подключить?</h1>
+    <h1>Какой календарь подключить{% if write_consent|default(false) %} для записи событий{% endif %}?</h1>
     <form method="post" action="/web/settings/calendar-connections/yandex/pick" autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="handle" value="{{ handle }}">

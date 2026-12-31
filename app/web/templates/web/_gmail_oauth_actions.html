@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_ui_components.html" import disclosure %}
 {% macro gmail_scope() -%}
     <input type="hidden" name="_csrf" value="{{ card.gmail_oauth_csrf }}">
     <input type="hidden" name="tenant_id" value="{{ card.gmail_oauth_tenant }}">
@@ -6,12 +7,12 @@
 {%- endmacro %}
 {% set verified = card.gmail_oauth_state|default('') == 'verified' and card.gmail_oauth_account|default('') %}
 {% if verified %}
-<div class="connector-summary">
-    <strong role="status">{{ icon('circle-check') }} Gmail подключён</strong>
-    <p class="ui-muted">{{ card.gmail_oauth_account }} · Доступны только заголовки писем. Отправка писем выключена.</p>
+<div class="connector-row-head connector-summary">
+    <strong class="connector-row-title" role="status" aria-label="Gmail подключён">{{ icon('circle-check') }}<bdi>{{ card.gmail_oauth_account }}</bdi></strong>
+    <span class="connector-row-meta">Только чтение · заголовки писем</span>
 </div>
 {% elif not card.management_only|default(false) %}
-<p class="settings-connector-hint">Войдите через аккаунт Google, чтобы видеть темы, отправителей и даты. Тексты писем и вложения недоступны.</p>
+<p class="settings-connector-hint">Только чтение заголовков писем. Тексты и вложения недоступны.</p>
 {% endif %}
 {% if card.gmail_oauth_offer|default(false) %}
     {% if verified %}
@@ -29,6 +30,10 @@
 <p class="text-xs ui-muted" role="status">Подключение Gmail через Google временно недоступно. Обратитесь к администратору.</p>
 {% endif %}
 {% if card.gmail_oauth_state|default('') %}
+{% call disclosure('Доступ приложений в Google') %}
+    <a class="ui-button ui-button-quiet" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Открыть настройки Google</a>
+    <p class="w-full text-xs ui-muted">Отзыв разрешения в аккаунте Google может отключить Gmail и в других пространствах.</p>
+{% endcall %}
 <div class="connector-danger-footer">
     <form method="post" action="/settings/oauth/gmail/disconnect"
           data-confirm="Связь с Gmail будет удалена только в этом пространстве. Письма и другие подключения не изменятся."
@@ -36,7 +41,5 @@
         {{ gmail_scope() }}
         <button class="ui-button ui-button-danger-quiet">Отключить Google</button>
     </form>
-    <a class="ui-button ui-button-quiet" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Доступ приложений в Google</a>
-    <p class="w-full text-xs ui-muted">Отзыв разрешения в аккаунте Google может отключить Gmail и в других пространствах.</p>
 </div>
 {% endif %}

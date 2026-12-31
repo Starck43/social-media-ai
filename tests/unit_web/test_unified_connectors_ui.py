@@ -91,7 +91,8 @@ def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, 
     doc = BeautifulSoup(html, "html.parser")
     assert not doc.select('input[type="password"], input[name="app_password"], input[name="account_login"]')
     assert not doc.select('form[action="/web/settings/workspace-connections"]')
-    assert not doc.select("details")
+    assert not doc.select("details[open], details form")
+    assert bool(doc.select_one('details a[href="https://myaccount.google.com/connections"]')) is bool(state)
     assert doc.select_one("template[data-settings-mail-projection] #conn-ws-gmail")
     forms = doc.select("form")
     expected = []
@@ -109,7 +110,7 @@ def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, 
         }
     if state == "verified":
         assert doc.select_one(".connector-summary") is not None
-        assert "Gmail подключён" in doc.get_text()
+        assert doc.select_one('.connector-summary [role="status"][aria-label="Gmail подключён"] bdi').get_text() == account
     if state:
         assert forms[-1]["action"] == "/settings/oauth/gmail/disconnect"
         assert forms[-1].find_parent(class_="connector-danger-footer") is not None

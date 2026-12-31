@@ -213,3 +213,72 @@ async def test_legacy_tokens_cannot_refresh_or_expand_mail_access(mailbox, monke
     monkeypatch.setattr(imap_sync, "acquire_outbound_target", lambda *_a, **_kw: pytest.fail("unexpected egress"))
     with pytest.raises(TaskRunStopped, match="^reauth_required$"):
         await run_reader(mailbox, scope, client_id=client_id, ttl=ttl)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("problem", ["wrong_client", "missing_pair", "shared_client", "empty", "invalid", "large"])
+@pytest.mark.parametrize("due", [True, False])
+async def test_discovery_checks_issuer_and_refresh_shape_only_when_due(mailbox, monkeypatch, problem, due):
+    if problem == "missing_pair":
+        monkeypatch.setattr(settings, "YANDEX_MAIL_CLIENT_SECRET", "")
+    elif problem == "shared_client":
+        monkeypatch.setattr(settings, "YANDEX_DISK_CLIENT_ID", "fixture-mail")
+
+    async def get(cls, pk):
+        assert cls == WorkspaceConnectionSecret and pk == mailbox.id
+        return WorkspaceConnectionSecret(
+            connection_id=pk,
+            secret_encrypted=encode_secret_bundle(
+                access_token=TOKEN,
+                refresh_token={"empty": "", "invalid": "not\nvalid", "large": "x" * 4097}.get(problem, "refresh"),
+                expires_at=datetime.now(UTC) + timedelta(seconds=30 if due else 7200),
+                scope=oauth.YANDEX_MAIL_SCOPE,
+                client_id="different" if problem == "wrong_client" else "fixture-mail",
+            ),
+        )
+
+    monkeypatch.setattr(oauth, "post_oauth_form", lambda *_a, **_kw: pytest.fail("unexpected refresh"))
+    session = SimpleNamespace(get=get)
+    assert await imap_sync.has_header_grant(session, mailbox) is (not due)
+    if due:
+        with pytest.raises(imap_sync.ImapSyncError, match="^secret_unavailable$"):
+            await imap_sync.header_access_token(session, mailbox)
+    else:
+        assert await imap_sync.header_access_token(session, mailbox) == TOKEN
+
+
+@pytest.mark.parametrize("size", [8192, 8193, 20000])
+def test_incremental_header_read_probes_one_extra_byte_and_refuses_oversize(size):
+    class Client:
+        untagged_responses = {"UIDVALIDITY": [b"25"]}
+
+        def select(self, folder, *, readonly):
+            assert folder == "Archive" and readonly is True
+            return "OK", [b"1"]
+
+        def uid(self, command, *args):
+            if command == "SEARCH":
+                return "OK", [b"1"]
+            assert command == "FETCH"
+            assert args == (
+                "1",
+                "(UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]<0.8193>)",
+            )
+            return "OK", [(b"1 (UID 1 FLAGS ())", b"Subject: " + b"x" * (size - 9))]
+
+    def read():
+        return imap_sync._fetch_folder_batches_sync(
+            Client(),
+            folder="Archive",
+            stored_uidvalidity=None,
+            last_uid=0,
+            max_messages=100,
+            max_header_bytes=imap_sync.MAX_OAUTH_HEADER_BYTES,
+        )
+
+    if size > 8192:
+        with pytest.raises(imap_sync.ImapSyncError, match="^invalid_header_response$"):
+            read()
+    else:
+        _, _, batches, _, complete = read()
+        assert complete and batches[0][1] == 1

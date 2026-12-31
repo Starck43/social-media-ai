@@ -52,6 +52,8 @@ from app.utils.crypto import decrypt_secret
 DEFAULT_IMAP_FOLDERS: tuple[str, ...] = ("INBOX", "Sent")
 MAX_FOLDERS_PER_CONNECTION = 16
 DEFAULT_BATCH_SIZE = 50
+MAX_OAUTH_HEADERS_PER_FOLDER = 100
+MAX_OAUTH_HEADER_BYTES = 8192
 _FOLDER_NAME_RE = re.compile(r"^[\w./ -]{1,120}$")
 _UID_RE = re.compile(rb"UID\s+(\d+)", re.IGNORECASE)
 _FLAGS_RE = re.compile(rb"FLAGS\s+\(([^)]*)\)", re.IGNORECASE)
@@ -94,13 +96,14 @@ def supports_header_read(conn: WorkspaceConnection) -> bool:
     )
 
 
-async def has_header_grant(session, conn: WorkspaceConnection) -> bool:
-    """Inspect the actor's encrypted grant locally. Never refresh during discovery."""
+def _header_renewal_due(conn: WorkspaceConnection, secret: WorkspaceConnectionSecret | None, now: datetime) -> bool:
+    """Validate the stored Mail grant, including the issuing client only at renewal."""
     from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle
     from app.services.connections.provider_oauth import (
         REFRESH_SAFETY_WINDOW_SECONDS,
         YANDEX_MAIL_SCOPE,
         ProviderOAuthError,
+        _client_credentials,
         _validate_token,
     )
 
@@ -110,37 +113,74 @@ async def has_header_grant(session, conn: WorkspaceConnection) -> bool:
         or not isinstance(conn.config, dict)
         or not conn.account_key
         or conn.config.get("account_login", conn.account_key) != conn.account_key
+        or secret is None
     ):
-        return False
-    secret = await session.get(WorkspaceConnectionSecret, conn.id)
-    if secret is None:
-        return False
+        raise ImapSyncError("secret_unavailable")
     try:
         bundle = decode_secret_bundle(secret.secret_encrypted)
         _validate_token(bundle.get("access_token"))
         expires = datetime.fromisoformat(bundle.get("expires_at"))
+        scope = bundle.get("scope")
+        if (
+            not isinstance(scope, str)
+            or expires.utcoffset() is None
+            or str(bundle.get("token_type")).lower() != "bearer"
+        ):
+            raise ImapSyncError("secret_unavailable")
+        granted = set(scope.split())
+        due = expires <= now + timedelta(seconds=REFRESH_SAFETY_WINDOW_SECONDS)
+        if granted != set(YANDEX_MAIL_SCOPE.split()):
+            # Before T27 Mail also granted profile info and did not bind the
+            # issuing client. The old access token can never be renewed here.
+            if granted == {"login:email", "login:info", "mail:imap_ro"} and not bundle.get("client_id") and not due:
+                return False
+            raise ImapSyncError("secret_unavailable")
+        if due:
+            client_id, client_secret = _client_credentials(conn.provider_id)
+            refresh = bundle.get("refresh_token")
+            if (
+                not client_id
+                or not client_secret
+                or bundle.get("client_id") != client_id
+                or _validate_token(refresh) != refresh
+            ):
+                raise ImapSyncError("secret_unavailable")
+        return due
     except (OAuthFlowError, ProviderOAuthError, ValueError, TypeError):
+        raise ImapSyncError("secret_unavailable") from None
+
+
+async def has_header_grant(session, conn: WorkspaceConnection) -> bool:
+    """Check local eligibility without contacting a provider or rotating a token."""
+    secret = await session.get(WorkspaceConnectionSecret, conn.id)
+    try:
+        _header_renewal_due(conn, secret, datetime.now(timezone.utc))
+    except ImapSyncError:
         return False
-    scope = bundle.get("scope")
-    if not isinstance(scope, str) or expires.utcoffset() is None or str(bundle.get("token_type")).lower() != "bearer":
-        return False
-    granted = set(scope.split())
-    renewal_due = expires <= datetime.now(timezone.utc) + timedelta(seconds=REFRESH_SAFETY_WINDOW_SECONDS)
-    if granted == set(YANDEX_MAIL_SCOPE.split()):
-        return not renewal_due or bool(bundle.get("client_id") and bundle.get("refresh_token"))
-    # Before T27, Yandex Mail also granted profile info and did not store the
-    # issuing client. Use that existing token only until renewal is due.
-    return granted == {"login:email", "login:info", "mail:imap_ro"} and not bundle.get("client_id") and not renewal_due
+    return True
 
 
 async def header_access_token(session, conn: WorkspaceConnection) -> str:
-    """Only the authorized read operation may renew the stored IMAP grant."""
+    """Use the caller's authorized connection lock throughout the read."""
+    from app.core.database import async_session_maker
     from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
 
-    if not await has_header_grant(session, conn):
-        raise ImapSyncError("secret_unavailable")
+    secret = await session.get(WorkspaceConnectionSecret, conn.id)
+    now = datetime.now(timezone.utc)
     try:
-        return await resolve_oauth_access_token(session, conn)
+        if not _header_renewal_due(conn, secret, now):
+            # The same instant prevents crossing the refresh window in the outer transaction.
+            return await resolve_oauth_access_token(session, conn, now=now)
+        # A rotated refresh token invalidates its predecessor even when the
+        # IMAP read or task checkpoint later rolls back. Only lock and commit
+        # the secret here. The outer transaction already holds the account.
+        async with async_session_maker() as renewal, renewal.begin():
+            latest = await renewal.get(WorkspaceConnectionSecret, conn.id, with_for_update=True, populate_existing=True)
+            now = datetime.now(timezone.utc)
+            _header_renewal_due(conn, latest, now)
+            token = await resolve_oauth_access_token(renewal, conn, now=now)
+        session.expire(secret)
+        return token
     except ProviderOAuthError:
         raise ImapSyncError("secret_unavailable") from None
 
@@ -400,6 +440,7 @@ def _fetch_folder_batches_sync(
     batch_size: int = DEFAULT_BATCH_SIZE,
     reset_pending: bool = False,
     max_messages: int | None = None,
+    max_header_bytes: int | None = None,
 ) -> tuple[int, bool, list[tuple[list[ImapEnvelope], int]], set[int], bool]:
     """Read-only folder UID scan using `BODY.PEEK` only.
 
@@ -409,6 +450,9 @@ def _fetch_folder_batches_sync(
     if "BODY.PEEK[" not in FETCH_SPEC:
         raise ImapSyncError("non_peek_fetch_forbidden")
 
+    # Probe one additional byte so oversized headers cannot be mistaken for
+    # complete metadata and advance the cursor past the rejected message.
+    fetch_spec = FETCH_SPEC if max_header_bytes is None else f"{FETCH_SPEC[:-1]}<0.{max_header_bytes + 1}>)"
     status, select_data = client.select(folder, readonly=True)
     if status != "OK":
         raise ImapSyncError("folder_unavailable")
@@ -444,7 +488,7 @@ def _fetch_folder_batches_sync(
     for idx in range(0, len(candidate_uids), batch_size):
         batch = candidate_uids[idx : idx + batch_size]
         uid_set = ",".join(str(u) for u in batch)
-        fetch_status, fetch_data = client.uid("FETCH", uid_set, FETCH_SPEC)
+        fetch_status, fetch_data = client.uid("FETCH", uid_set, fetch_spec)
         if fetch_status != "OK" or not fetch_data:
             if idx == 0:
                 raise ImapSyncError("fetch_failed")
@@ -465,6 +509,10 @@ def _fetch_folder_batches_sync(
             if not isinstance(item, tuple) or len(item) < 2:
                 batch_ok = False
                 break
+            if max_header_bytes is not None and (
+                len(batch_envelopes) >= len(batch) or not isinstance(item[1], bytes) or len(item[1]) > max_header_bytes
+            ):
+                raise ImapSyncError("invalid_header_response")
             meta_bytes = item[0] if isinstance(item[0], bytes) else str(item[0]).encode("utf-8")
             header_bytes = item[1] if isinstance(item[1], bytes) else str(item[1]).encode("utf-8")
             uid_match = _UID_RE.search(meta_bytes)
@@ -472,6 +520,8 @@ def _fetch_folder_batches_sync(
                 batch_ok = False
                 break
             msg_uid = int(uid_match.group(1))
+            if max_header_bytes is not None and msg_uid not in batch:
+                raise ImapSyncError("invalid_header_response")
             if msg_uid <= effective_last_uid:
                 continue
             flags_match = _FLAGS_RE.search(meta_bytes)
@@ -614,8 +664,13 @@ class ImapSyncService:
         config = dict(conn.config) if isinstance(conn.config, dict) else {}
         account_login = str(config.get("account_login") or conn.account_key)
         selected_folders = validate_folder_list(folders) if folders is not None else get_imap_folders(conn)
+        max_header_bytes = None
         if conn.auth_method == "oauth2":
             await _authorize_oauth_mailbox(session, tenant_id, conn)
+            max_header_bytes = MAX_OAUTH_HEADER_BYTES
+            max_messages_per_folder = min(
+                max_messages_per_folder or MAX_OAUTH_HEADERS_PER_FOLDER, MAX_OAUTH_HEADERS_PER_FOLDER
+            )
             if not selected_folders or not set(selected_folders).issubset(get_imap_folders(conn)):
                 raise ImapSyncError("connection_unavailable")
             try:
@@ -662,6 +717,7 @@ class ImapSyncService:
                         batch_size=self._batch_size,
                         reset_pending=reset_pending,
                         max_messages=max_messages_per_folder,
+                        max_header_bytes=max_header_bytes,
                     )
                 return out
             finally:

@@ -269,7 +269,11 @@ State per source on this revision:
 
 Existing unbound Yandex Mail tokens with exactly `login:email login:info mail:imap_ro` can read
 headers until renewal is due. Reconnect with the dedicated Mail client at that point. Discovery
-checks the stored grant locally, and only the authorized reader can refresh a bound token.
+checks the stored grant locally. When renewal is due, eligibility requires the issuing Mail
+client, its dedicated credentials and a valid refresh token. The authorized reader commits
+credential rotation separately so a failed IMAP request or checkpoint preserves the new token.
+Incremental OAuth sync reads up to 100 headers per folder, keeps the last completed UID for the
+next page, and rejects headers over 8192 bytes without advancing past them.
 
 Two honest consequences. **1C** is a described provider with an auth method and no capability at
 all: it is not a source a task can select, and making it one is catalog, operation and sink work,

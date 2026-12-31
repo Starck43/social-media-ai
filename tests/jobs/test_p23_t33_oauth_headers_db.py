@@ -1,5 +1,6 @@
 """Real task publication, worker, encrypted renewal and IMAP cursor with synthetic provider I/O."""
 
+import asyncio
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,7 @@ from app.models import (
 )
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun
+from app.services import task_run_worker
 from app.services.connections import provider_oauth as oauth
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
@@ -42,6 +44,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
 LOGIN = "synthetic@example.test"
 TOKEN = "fixture-renewed-access"
 REFRESH = "fixture-refresh-token"
+ROTATED = "fixture-rotated-refresh"
 
 
 @pytest.fixture(autouse=True)
@@ -68,6 +71,9 @@ async def world(personal_world, monkeypatch):
     data = personal_world
     tenants = [t.id for t in data.tenants]
     data.calls = []
+    data.uids = [7]
+    data.oversized = False
+    data.reject_imap = False
     data.refuse_refresh = False
 
     async def refresh(url, *, data: dict, **kwargs):
@@ -76,7 +82,12 @@ async def world(personal_world, monkeypatch):
         personal_world.calls.append("refresh")
         if personal_world.refuse_refresh:
             return 400, {"error_description": REFRESH}
-        return 200, {"access_token": TOKEN, "scope": oauth.YANDEX_MAIL_SCOPE, "expires_in": 7200}
+        return 200, {
+            "access_token": TOKEN,
+            "refresh_token": ROTATED,
+            "scope": oauth.YANDEX_MAIL_SCOPE,
+            "expires_in": 7200,
+        }
 
     def target(host, port, *, policy):
         assert (host, port) == ("imap.yandex.ru", 993)
@@ -100,15 +111,22 @@ async def world(personal_world, monkeypatch):
         def uid(self, command, *args):
             if command == "SEARCH":
                 assert args[0] is None and args[1] in {"SINCE", "UID 1:*"}
-                return "OK", [b"7"]
-            assert command == "FETCH" and args[0] == "7" and "BODY.PEEK[HEADER.FIELDS" in args[1]
+                return "OK", [" ".join(map(str, data.uids)).encode()]
+            assert command == "FETCH" and "BODY.PEEK[HEADER.FIELDS" in args[1]
+            assert args[1].endswith("<0.8193>)" if "FLAGS" in args[1] else "<0.8192>)")
             data.calls.append("fetch")
-            return "OK", [
-                (
-                    b"1 (UID 7 FLAGS ())",
-                    b"From: Sender <author@example.test>\r\nSubject: Header example\r\nMessage-ID: <mail7@example.test>\r\n\r\n",
-                )
-            ]
+            if data.reject_imap:
+                return "NO", [b"[AUTHENTICATIONFAILED] " + TOKEN.encode()]
+            out = []
+            for raw in args[0].split(","):
+                uid = int(raw)
+                assert uid in data.uids
+                header = (
+                    f"From: Sender <author@example.test>\r\nSubject: Header example\r\n"
+                    f"Message-ID: <mail{uid}@example.test>\r\n\r\n"
+                ).encode()
+                out.append((f"1 (UID {uid} FLAGS ())".encode(), b"x" * 8193 if data.oversized else header))
+            return "OK", out
 
         def shutdown(self):
             data.calls.append("closed")
@@ -276,3 +294,85 @@ async def test_incremental_sync_cannot_override_account_or_folder(world, user, t
                 with pytest.raises(imap_sync.ImapSyncError, match="^connection_unavailable$"):
                     await imap_sync.configure_imap_folders(session, connection_id=world.mailbox, folders=["Other"])
     assert not world.calls
+
+
+@pytest.mark.parametrize("failure", ["imap", "checkpoint"])
+async def test_successful_rotation_survives_rollback_and_restart(world, monkeypatch, failure, caplog):
+    first = await admit(world)
+    with monkeypatch.context() as patch:
+        if failure == "imap":
+            patch.setattr(world, "reject_imap", True)
+        else:
+            patch.setattr(task_run_worker, "MAX_CHECKPOINT_BYTES", 1)
+        assert await dispatch(first) == "failed"
+    assert world.calls == ["refresh", "XOAUTH2", "fetch", "closed"]
+    with actor(world):
+        async with async_session_maker() as session:
+            row = await session.get(WorkspaceConnectionSecret, world.mailbox)
+            bundle = decode_secret_bundle(row.secret_encrypted)
+            assert (bundle["access_token"], bundle["refresh_token"]) == (TOKEN, ROTATED)
+            run = await session.get(TaskRun, first.run_id)
+            assert run.result["code"] == ("reauth_required" if failure == "imap" else "task_checkpoint_limit")
+            assert all(value not in repr(run.result) + caplog.text for value in (TOKEN, REFRESH, ROTATED))
+            assert (
+                await session.scalar(select(UnifiedMessage.id).where(UnifiedMessage.connection_id == world.mailbox))
+                is None
+            )
+        second = await task_run_service.admit_manual(
+            first.task_id, expected_revision=first.revision, request_key="retry-after-failure"
+        )
+    assert await dispatch(second) == "done"
+    assert world.calls == ["refresh", "XOAUTH2", "fetch", "closed", "XOAUTH2", "fetch", "closed"]
+
+
+async def test_competing_readers_recheck_the_committed_secret_under_lock(world):
+    from app.models.managers.workspace_connection_manager import _authorize
+
+    ready = asyncio.Barrier(2)
+
+    async def read():
+        with actor(world):
+            async with async_session_maker() as session, session.begin():
+                await _authorize(session, world.tenants[0].id, world.users[0].id, require_source_view=True)
+                conn = await session.get(WorkspaceConnection, world.mailbox, with_for_update={"read": True})
+                assert conn.owner_user_id == world.users[0].id and conn.state == "verified"
+                previous = await session.get(WorkspaceConnectionSecret, world.mailbox)
+                assert decode_secret_bundle(previous.secret_encrypted)["refresh_token"] == REFRESH
+                await ready.wait()
+                assert await imap_sync.header_access_token(session, conn) == TOKEN
+                current = await session.get(WorkspaceConnectionSecret, world.mailbox)
+                assert decode_secret_bundle(current.secret_encrypted)["refresh_token"] == ROTATED
+
+    async with asyncio.timeout(20), asyncio.TaskGroup() as group:
+        group.create_task(read())
+        group.create_task(read())
+    assert world.calls == ["refresh"]
+
+
+@pytest.mark.parametrize("requested,cap", [(None, 2), (1000, 2), (1, 1)])
+async def test_incremental_limit_and_oversized_header_keep_last_safe_cursor(world, monkeypatch, requested, cap):
+    assert imap_sync.MAX_OAUTH_HEADERS_PER_FOLDER == 100
+    monkeypatch.setattr(imap_sync, "MAX_OAUTH_HEADERS_PER_FOLDER", 2)
+    world.uids = list(range(1, cap + 2))
+
+    async def sync():
+        async with async_session_maker() as session, session.begin():
+            summary = await imap_sync.imap_sync_service.sync_connection(
+                session, connection_id=world.mailbox, folders=("Archive",), max_messages_per_folder=requested
+            )
+            return summary["folders"][0]
+
+    with actor(world):
+        first = await sync()
+        assert first["batch_incomplete"] and (first["last_uid"], first["created"]) == (cap, cap)
+        world.oversized = True
+        with pytest.raises(imap_sync.ImapSyncError, match="^invalid_header_response$"):
+            await sync()
+        async with async_session_maker() as session:
+            conn = await session.get(WorkspaceConnection, world.mailbox)
+            assert conn.config["imap_sync_state"]["Archive"]["last_uid"] == cap
+        world.oversized = False
+        final = await sync()
+        assert not final["batch_incomplete"] and (final["last_uid"], final["created"]) == (cap + 1, 1)
+        assert (await sync())["created"] == 0
+        assert world.calls.count("refresh") == 1 and world.calls.count("fetch") == 3

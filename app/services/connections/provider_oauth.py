@@ -21,6 +21,8 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.integrations.calendar.transport import YANDEX_REST_ID
+from app.integrations.calendar.yandex_api import CREATE_SCOPE
 from app.integrations.calendar.yandex_rest import YandexRestCalendar
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, SLACK
 from app.integrations.mail_check import check_mail
@@ -304,6 +306,8 @@ async def _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connectio
             raise ProviderOAuthError("connection_denied")
         async with async_session_maker() as session, session.begin():
             row = await _yandex_oauth_target(session, tenant_id, actor_id, provider_id, connection_id)
+            if provider_id == "yandex_calendar":
+                return (row.config or {}).get("calendar_id")
             return row.account_key
 
 
@@ -327,13 +331,19 @@ async def start_provider_oauth(
         raise ProviderOAuthError("invalid_session")
 
     if provider_id == "yandex_calendar":
-        if setup not in {("read_only", ""), ("oauth2", "")}:
+        if setup not in {("read_only", ""), ("oauth2", ""), ("read_write", "")}:
             raise ProviderOAuthError("read_only_required")
         if await _authorize_calendar_create() != (tenant_id, actor_id):
             raise ProviderOAuthError("connection_denied")
     else:
         await _authorize_workspace_write(tenant_id, actor_id)
-    await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connection_id)
+    target = await _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connection_id)
+    write = provider_id == "yandex_calendar" and setup == ("read_write", "")
+    if write and connection_id is not None:
+        if not isinstance(target, str) or not YANDEX_REST_ID.fullmatch(target):
+            raise ProviderOAuthError("connection_denied")
+        # The second setup field is server-owned. Bind consent to this exact destination.
+        setup = ("read_write", target)
 
     try:
         pending = oauth_state_store.issue(
@@ -359,7 +369,7 @@ async def start_provider_oauth(
     if provider_id == "slack":
         params["user_scope"] = spec.scope
     else:
-        params["scope"] = spec.scope
+        params["scope"] = CREATE_SCOPE if write else spec.scope
     if provider_id in {"yandex_mail", "yandex_calendar"}:
         params["force_confirm"] = "yes"
     elif provider_id == "mailru_mail":
@@ -630,7 +640,10 @@ async def complete_yandex_calendar_oauth(
     identity = await _authorize_calendar_create()
     if identity != (tenant_id, actor_id):
         raise ProviderOAuthError("connection_denied")
-    await _check_yandex_oauth_target(tenant_id, actor_id, "yandex_calendar", pending.connection_id)
+    target = await _check_yandex_oauth_target(tenant_id, actor_id, "yandex_calendar", pending.connection_id)
+    write = pending.setup == ("read_write", target or "")
+    if not write and pending.setup not in {("read_only", ""), ("oauth2", "")}:
+        raise ProviderOAuthError("connection_denied")
 
     token_payload = await _exchange_code(
         spec,
@@ -643,7 +656,7 @@ async def complete_yandex_calendar_oauth(
     )
     access_token = _validate_token(token_payload.get("access_token"))
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
-    scope = _yandex_granted_scope(token_payload, spec.scope)
+    scope = _yandex_granted_scope(token_payload, CREATE_SCOPE if write else spec.scope)
     expires_at = _compute_expires_at(token_payload)
 
     try:
@@ -653,8 +666,14 @@ async def complete_yandex_calendar_oauth(
         if exc.code in {"reauth", "calendar_rate_limited"}:
             raise ProviderOAuthError(exc.code) from exc
         raise ProviderOAuthError("calendar_discovery_failed") from exc
+    if pending.connection_id is not None:
+        calendars = [item for item in calendars if item["id"] == target]
     if not calendars:
         raise ProviderOAuthError("calendar_not_found")
+    if write:
+        calendars = [item for item in calendars if item.get("can_create_events") is True]
+        if not calendars:
+            raise ProviderOAuthError("calendar_not_writable")
 
     encrypted_bundle = encode_secret_bundle(
         access_token=access_token,
@@ -672,10 +691,15 @@ async def complete_yandex_calendar_oauth(
         pending.client_id,
         encrypted_bundle,
         tuple((item["id"], str(item.get("label") or "Календарь")[:100]) for item in calendars),
-        from_sources,
+        from_sources=from_sources,
+        write_consent=write,
     )
-    if pending.connection_id is None and len(calendars) > 1:
-        return {"picker": yandex_picker.offer(grant), "labels": [label for _, label in grant.calendars]}
+    if pending.connection_id is None and (write or len(calendars) > 1):
+        return {
+            "picker": yandex_picker.offer(grant),
+            "labels": [label for _, label in grant.calendars],
+            "write_consent": write,
+        }
     return await save_yandex_calendar(grant, 0, connection_id=pending.connection_id)
 
 
@@ -690,6 +714,12 @@ async def save_yandex_calendar(
         raise ProviderOAuthError("calendar_not_found")
     chosen_path, chosen_label = grant.calendars[index]
     encrypted_bundle = grant.encrypted_bundle
+    access = {
+        "calendar_api": "rest",
+        "read_only": not grant.write_consent,
+        "write_consent": grant.write_consent,
+        "consented_by": actor_id,
+    }
 
     from app.services.planner.tasks import planner_service
     from app.types import ActionType
@@ -701,19 +731,13 @@ async def save_yandex_calendar(
         if connection_id is not None:
             conn = await _yandex_oauth_target(session, tenant_id, actor_id, "yandex_calendar", connection_id, lock=True)
             existing_cal = (conn.config or {}).get("calendar_id")
-            if existing_cal not in dict(grant.calendars):
+            if existing_cal != chosen_path or (grant.write_consent and conn.config.get("calendar_api") != "rest"):
                 raise ProviderOAuthError("calendar_not_found")
-            conn.label = dict(grant.calendars)[existing_cal]
+            conn.label = chosen_label
             conn.auth_method = "oauth2"
             conn.is_active = True
             conn.state = "verified"
-            conn.config = {
-                **(conn.config or {}),
-                "calendar_api": "rest",
-                "read_only": True,
-                "write_consent": False,
-                "consented_by": actor_id,
-            }
+            conn.config = {**(conn.config or {}), **access}
         else:
             duplicate = await session.scalar(
                 select(WorkspaceConnection.id)
@@ -739,13 +763,7 @@ async def save_yandex_calendar(
                 account_key="calendar:" + uuid.uuid4().hex,
                 is_active=True,
                 state="verified",
-                config={
-                    "calendar_id": chosen_path,
-                    "calendar_api": "rest",
-                    "read_only": True,
-                    "write_consent": False,
-                    "consented_by": actor_id,
-                },
+                config={"calendar_id": chosen_path, **access},
             )
             session.add(conn)
             await session.flush()
@@ -912,6 +930,30 @@ async def complete_slack_oauth(
         return {"connection_id": conn.id, "hostname": hostname, "state": conn.state}
 
 
+def validate_yandex_calendar_grant(conn: WorkspaceConnection, bundle: dict) -> None:
+    """Check the grant against its connection. A valid read grant never authorizes a write."""
+    config = conn.config or {}
+    if conn.provider_id != "yandex_calendar" or config.get("calendar_api") != "rest":
+        raise ProviderOAuthError("reauth_required")
+    write = config.get("write_consent") is True
+    expected = CREATE_SCOPE if write else YANDEX_CALENDAR_SCOPE
+    try:
+        _yandex_granted_scope({"scope": bundle.get("scope")}, expected)
+    except ProviderOAuthError:
+        raise ProviderOAuthError("reauth_required") from None
+    if write and (
+        conn.auth_method != "oauth2"
+        or config.get("read_only") is not False
+        or type(config.get("consented_by")) is not int
+        or config["consented_by"] != conn.owner_user_id
+        or not isinstance(config.get("calendar_id"), str)
+        or not YANDEX_REST_ID.fullmatch(config["calendar_id"])
+        or not bundle.get("client_id")
+        or bundle["client_id"] != _client_credentials(conn.provider_id)[0]
+    ):
+        raise ProviderOAuthError("reauth_required")
+
+
 async def resolve_oauth_access_token(
     session,
     conn: WorkspaceConnection,
@@ -935,6 +977,14 @@ async def resolve_oauth_access_token(
     if not access_token:
         conn.state = "reauth"
         raise ProviderOAuthError("secret_unavailable")
+
+    # Existing CalDAV grants have different scopes and never enter the REST creator.
+    if conn.provider_id == "yandex_calendar" and (conn.config or {}).get("calendar_api") == "rest":
+        try:
+            validate_yandex_calendar_grant(conn, bundle)
+        except ProviderOAuthError:
+            conn.state = "reauth"
+            raise
 
     current = now or datetime.now(timezone.utc)
     exp_raw = bundle.get("expires_at")

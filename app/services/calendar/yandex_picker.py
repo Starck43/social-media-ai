@@ -17,6 +17,7 @@ class CalendarGrant:
     encrypted_bundle: str = field(repr=False)
     calendars: tuple[tuple[str, str], ...] = field(repr=False)
     from_sources: bool = False
+    write_consent: bool = False
 
 
 _pending: dict[str, tuple[CalendarGrant, float, asyncio.TimerHandle]] = {}

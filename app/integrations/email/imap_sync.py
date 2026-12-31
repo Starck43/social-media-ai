@@ -153,7 +153,7 @@ def _header_renewal_due(conn: WorkspaceConnection, secret: WorkspaceConnectionSe
 
 async def has_header_grant(session, conn: WorkspaceConnection) -> bool:
     """Check local eligibility without contacting a provider or rotating a token."""
-    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id):
+    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
         return False
     secret = await session.get(WorkspaceConnectionSecret, conn.id)
     try:
@@ -168,6 +168,8 @@ async def header_access_token(session, conn: WorkspaceConnection) -> str:
     from app.core.database import async_session_maker
     from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
 
+    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
+        raise ImapSyncError("connection_unavailable")
     secret = await session.get(WorkspaceConnectionSecret, conn.id)
     now = datetime.now(timezone.utc)
     try:
@@ -410,7 +412,7 @@ async def configure_imap_folders(
     ).scalar_one_or_none()
     if conn is None:
         raise ImapSyncError("connection_unavailable")
-    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id):
+    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
         raise ImapSyncError("connection_unavailable")
     if conn.auth_method == "oauth2":
         await _authorize_oauth_mailbox(session, tenant_id, conn, write=True)
@@ -666,7 +668,7 @@ class ImapSyncService:
             raise ImapSyncError("connection_unavailable")
         if not supports_header_read(conn):
             raise ImapSyncError("unsupported_provider")
-        if not await provider_allowed(session, conn.owner_user_id, conn.provider_id):
+        if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
             raise ImapSyncError("connection_unavailable")
 
         config = dict(conn.config) if isinstance(conn.config, dict) else {}

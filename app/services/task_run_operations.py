@@ -217,7 +217,7 @@ async def read_headers(session, context, step, inputs, resources):
     ):
         raise PermissionError("resource_unavailable")
     (folder,) = validate_folder_list([selection.path])
-    if not await provider_allowed(session, context.principal_id, connection.provider_id):
+    if not await provider_allowed(session, context.principal_id, connection.provider_id, config=connection.config):
         raise PermissionError("resource_unavailable")
     if connection.auth_method == "oauth2":
         try:

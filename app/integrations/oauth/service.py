@@ -566,7 +566,11 @@ class WorkspaceOAuthService:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if row is None or not row.is_active or not await provider_allowed(session, actor_id, row.provider_id):
+        if (
+            row is None
+            or not row.is_active
+            or not await provider_allowed(session, actor_id, row.provider_id, config=row.config)
+        ):
             raise OAuthFlowError("connection_denied")
         if row.state == "reauth":
             raise OAuthFlowError("oauth_reauth_required")
@@ -693,7 +697,7 @@ class WorkspaceOAuthService:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if row is None or not await provider_allowed(session, actor_id, row.provider_id):
+        if row is None or not await provider_allowed(session, actor_id, row.provider_id, config=row.config):
             raise OAuthFlowError("connection_denied")
 
         secret_row = await session.get(WorkspaceConnectionSecret, row.id)

@@ -39,7 +39,7 @@ from app.integrations.task_resource_pins import (
 )
 from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
 from app.models import Platform, Source, WorkspaceConnection
-from app.services.connections.visibility import hidden_providers
+from app.services.connections.visibility import connection_visible_clause, hidden_providers
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import source_grant_selection
@@ -201,6 +201,7 @@ async def _connection_choices(session, identity, ports):
             .where(
                 *eligible_connection(identity[0], identity[1]),
                 WorkspaceConnection.provider_id.in_(providers),
+                connection_visible_clause(hidden),
             )
             .order_by(WorkspaceConnection.id)
             .limit(MAX_CHOICES + 1)
@@ -306,7 +307,8 @@ def _port_descriptor(port: OperationInputPort) -> dict[str, Any]:
 
 async def _has_reauth_connection(session, identity, providers: set[str]) -> bool:
     """Check whether the actor's own connection requires reconnection without revealing any account details."""
-    providers = providers - await hidden_providers(session, identity[1])
+    hidden = await hidden_providers(session, identity[1])
+    providers = providers - hidden
     if not providers:
         return False
     rows = list(
@@ -318,6 +320,7 @@ async def _has_reauth_connection(session, identity, providers: set[str]) -> bool
                 WorkspaceConnection.is_active.is_(True),
                 WorkspaceConnection.state == "reauth",
                 WorkspaceConnection.provider_id.in_(providers),
+                connection_visible_clause(hidden),
             )
             .limit(1)
         )

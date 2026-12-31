@@ -21,7 +21,7 @@ from app.integrations.catalog.task_capabilities import Direction, ResourceKind
 from app.integrations.task_resource_pins import WorkspaceConnectionPin
 from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
 from app.models import WorkspaceConnection, WorkspaceConnectionSecret
-from app.services.connections.visibility import hidden_providers
+from app.services.connections.visibility import connection_visible_clause, hidden_providers
 from app.services.planner.canonical_tasks import task_service
 from app.types import ActionType
 
@@ -147,6 +147,7 @@ async def inventory_work_and_calendar_providers(
                     WorkspaceConnection.tenant_id == tenant_id,
                     WorkspaceConnection.owner_user_id == actor_id,
                     WorkspaceConnection.provider_id.in_(all_aliases),
+                    connection_visible_clause(hidden),
                 )
                 .order_by(WorkspaceConnection.id)
             )

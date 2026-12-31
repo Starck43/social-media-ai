@@ -1,14 +1,14 @@
 {% from "web/_macros.html" import choice_check %}
 {% from "web/_icons.html" import icon %}
 <details class="task-drawer-section" data-task-event {% if plan_event|default(false) %}open{% endif %}>
-    <summary class="ui-button ui-button-quiet">{{ icon('calendar') }} Добавить в календарь</summary>
-    <p class="task-editor-meta">Встреча, звонок или блок времени. Срок задачи останется прежним.</p>
+    <summary class="ui-button ui-button-quiet">{{ icon('calendar') }} <span data-event-summary>Добавить в календарь</span></summary>
+    <p class="task-editor-meta" data-event-create-note>Встреча, звонок или блок времени. Срок задачи останется прежним.</p>
     <p role="status" tabindex="-1" data-event-status></p>
     <form method="post" action="/web/tasks/{{ task.id }}/event/preview" class="space-y-3" data-event-form hidden>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="context" value="{{ event_context }}">
         <input type="hidden" name="expected_version" value="{{ task.version }}">
-        <fieldset>
+        <fieldset data-event-create-target>
             <legend class="task-editor-label">Календарь для записи</legend>
             <div data-event-destinations></div>
             <template data-event-choice>
@@ -29,6 +29,12 @@
                 {% endfor %}
             </div>
         </details>
+        <p class="break-all" data-event-edit-target hidden></p>
+        <div data-event-edit-title hidden>
+            <label class="task-editor-label">Название
+                <input class="ui-control task-editor-input" name="title" maxlength="500" disabled>
+            </label>
+        </div>
         <div class="task-editor-fields">
             <label class="task-editor-label">Начало
                 <input class="ui-control task-editor-input" name="start" type="datetime-local" required>
@@ -41,14 +47,23 @@
             <input class="ui-control task-editor-input" name="timezone" maxlength="100" required
                    value="{{ task.timezone }}" placeholder="Например, Europe/Moscow">
         </label>
-        <button class="ui-button ui-button-soft" data-event-preview disabled>Проверить событие</button>
+        <div class="task-editor-actions">
+            <button class="ui-button ui-button-soft" data-event-preview disabled>Проверить событие</button>
+            <button type="button" class="ui-button ui-button-danger-quiet" data-event-delete hidden>Удалить событие</button>
+        </div>
     </form>
     <section data-event-review hidden aria-labelledby="event-review-heading">
         <h3 class="task-drawer-section-label" id="event-review-heading" tabindex="-1">Что получит календарь</h3>
         <p class="break-all" data-event-to></p>
+        <div data-event-before hidden>
+            <p class="task-editor-label">Сейчас</p>
+            <p class="break-words" data-event-before-title></p>
+            <p data-event-before-time></p>
+        </div>
+        <p data-event-after-label hidden>После изменения</p>
         <p class="break-words" data-event-title></p>
         <p data-event-time></p>
-        <p class="task-editor-meta">Только название и время. Без описания, приглашений и повторов.</p>
+        <p class="task-editor-meta" data-event-review-note>Только название и время. Без описания, приглашений и повторов.</p>
         <div class="task-editor-actions">
             <button type="button" class="ui-button ui-button-soft" data-event-confirm>Подтвердить отправку</button>
             <button type="button" class="ui-button" data-event-back>Изменить</button>

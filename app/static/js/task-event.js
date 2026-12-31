@@ -8,11 +8,48 @@
     const review = find("[data-event-review]");
     const preview = find("[data-event-preview]");
     const confirm = find("[data-event-confirm]");
+    const remove = find("[data-event-delete]");
+    const title = form.elements.title;
     const cancel = find("[data-event-cancel]");
     const connections = find("[data-event-connections]");
     const choices = find("[data-event-destinations]");
     const unconfirmed = "Результат не подтверждён. Проверьте календарь. Повторной отправки не будет.";
-    let pending, approved, previewRequest;
+    const reviewHeading = find("#event-review-heading");
+    const summary = find("[data-event-summary]");
+    const outcomes = {
+        create: "Событие добавлено в календарь.",
+        update: "Событие в календаре изменено.",
+        delete: "Событие удалено из календаря.",
+    };
+    let pending, approved, readRequest, editable, refreshQueued;
+
+    function editTarget(target) {
+        editable = target;
+        find("[data-event-create-target]").hidden = Boolean(target);
+        find("[data-event-create-target]").disabled = Boolean(target);
+        find("[data-event-create-note]").hidden = Boolean(target);
+        find("[data-event-edit-target]").hidden = !target;
+        find("[data-event-edit-title]").hidden = !target;
+        title.disabled = !target;
+        title.required = Boolean(target);
+        remove.hidden = !target;
+        if (!target) return;
+        title.value = target.title;
+        for (const name of ["start", "end", "timezone"]) form.elements[name].value = target[name];
+        find("[data-event-edit-target]").textContent = target.destination;
+        preview.textContent = "Проверить изменения";
+    }
+
+    function resume() {
+        pending = false;
+        if (!refreshQueued) return;
+        refreshQueued = false;
+        refresh();
+    }
+
+    function describeTime(event) {
+        return event.start + " – " + event.end + " · " + event.timezone;
+    }
 
     async function post(operation, body, signal) {
         const response = await fetch(form.action.replace(/preview$/, operation), {
@@ -42,14 +79,33 @@
     }
 
     async function refresh() {
-        if (pending || !panel.open) return;
+        if (!panel.open) return;
+        if (pending) {
+            refreshQueued = true;
+            return;
+        }
         pending = true;
         preview.disabled = true;
+        approved = null;
+        review.hidden = true;
+        remove.disabled = true;
+        readRequest = new AbortController();
         status.textContent = "Проверяем календари…";
         const body = new FormData();
         for (const name of ["_csrf", "context", "expected_version"]) body.set(name, form.elements[name].value);
         try {
-            const result = await post("destinations", body);
+            const result = await post("destinations", body, readRequest.signal);
+            if (!panel.open || readRequest.signal.aborted) return;
+            summary.textContent = result.linked ? "Событие в календаре" : "Добавить в календарь";
+            if (result.linked === "synced" && result.editable && !result.disabled) {
+                editTarget(result.editable);
+                connections.hidden = true;
+                edit();
+                status.textContent = "";
+                preview.disabled = remove.disabled = false;
+                cancel.textContent = "Отмена";
+                return;
+            }
             if (result.linked) {
                 finish(result.linked === "synced" ? "Событие уже добавлено." : unconfirmed);
                 return;
@@ -58,6 +114,13 @@
                 finish("Запись в календарь выключена. Задача сохранена.");
                 return;
             }
+            if (editable) {
+                for (const name of ["title", "start", "end", "timezone"]) {
+                    form.elements[name].value = form.elements[name].defaultValue;
+                }
+            }
+            editTarget(null);
+            preview.textContent = "Проверить событие";
             const selected = choices.querySelector("input:checked")?.value;
             choices.replaceChildren();
             for (const item of result.choices) {
@@ -79,15 +142,18 @@
             preview.disabled = !result.choices.length;
             cancel.textContent = "Отмена";
         } catch (error) {
-            finish(error.messageForUser || "Не удалось получить список календарей. Задача сохранена.");
+            if (!readRequest.signal.aborted) {
+                finish(error.messageForUser || "Не удалось получить список календарей. Задача сохранена.");
+            }
         } finally {
-            pending = false;
+            readRequest = null;
+            resume();
         }
     }
 
     function abandonPreview() {
         approved = null;
-        previewRequest?.abort();
+        readRequest?.abort();
         form.hidden = review.hidden = true;
     }
 
@@ -95,7 +161,7 @@
         if (panel.open) refresh();
         else abandonPreview();
     });
-    document.getElementById("source-connect-dialog").addEventListener("close", refresh);
+    document.getElementById("source-connect-dialog")?.addEventListener("close", refresh);
     cancel.addEventListener("click", () => {
         abandonPreview();
         preview.disabled = true;
@@ -103,49 +169,101 @@
         find("summary").focus();
     });
     find("[data-event-back]").addEventListener("click", () => {
+        const backTo = approved?.get("change") === "delete" ? remove : preview;
         edit();
-        preview.focus();
+        backTo.focus();
     });
     form.addEventListener("submit", async event => {
         event.preventDefault();
-        if (pending || preview.disabled) return;
+        showPreview(editable ? "update" : "create");
+    });
+    remove.addEventListener("click", () => {
+        if (editable) showPreview("delete");
+    });
+
+    async function showPreview(change) {
+        if (pending || preview.disabled || !panel.open) return;
         pending = true;
-        preview.disabled = true;
+        preview.disabled = remove.disabled = true;
         const body = new FormData(form);
-        previewRequest = new AbortController();
+        if (editable) {
+            body.set("change", change);
+            body.set("event_id", editable.event_id);
+            body.set("connection_id", editable.connection_id);
+        }
+        if (change === "delete") {
+            for (const name of ["title", "start", "end", "timezone"]) body.delete(name);
+        }
+        readRequest = new AbortController();
         status.textContent = "Проверяем событие…";
         try {
-            const result = await post("preview", body, previewRequest.signal);
-            if (!panel.open || !result.confirmation) return;
+            const result = await post("preview", body, readRequest.signal);
+            if (!panel.open || readRequest.signal.aborted) return;
+            const editing = change !== "create";
+            if (!result.confirmation || (editing && (result.change !== change || !result.before))) {
+                throw new Error("Invalid event preview");
+            }
+            const deleting = change === "delete";
             status.textContent = "";
+            reviewHeading.textContent = deleting ? "Какое событие будет удалено" :
+                editing ? "Проверка изменений" : "Что получит календарь";
             find("[data-event-to]").textContent = result.destination;
-            find("[data-event-title]").textContent = result.title;
-            find("[data-event-time]").textContent = result.start + " – " + result.end + " · " + result.timezone;
+            find("[data-event-before]").hidden = !editing;
+            if (editing) {
+                find("[data-event-before-title]").textContent = result.before.title;
+                find("[data-event-before-time]").textContent = describeTime(result.before);
+            }
+            find("[data-event-after-label]").hidden = change !== "update";
+            find("[data-event-title]").hidden = find("[data-event-time]").hidden = deleting;
+            if (!deleting) {
+                find("[data-event-title]").textContent = result.title;
+                find("[data-event-time]").textContent = describeTime(result);
+            }
+            find("[data-event-review-note]").hidden = editing;
+            confirm.textContent = deleting ? "Удалить событие" :
+                editing ? "Подтвердить изменения" : "Подтвердить отправку";
+            confirm.classList.toggle("ui-button-danger-quiet", deleting);
+            confirm.classList.toggle("ui-button-soft", !deleting);
+            find("[data-event-back]").textContent = deleting ? "Назад" : "Изменить";
             body.set("confirmation", result.confirmation);
             approved = body;
             form.hidden = true;
             review.hidden = false;
-            find("#event-review-heading").focus();
+            reviewHeading.focus();
         } catch (error) {
-            if (!previewRequest.signal.aborted) {
+            if (!readRequest.signal.aborted) {
                 status.textContent = error.messageForUser || "Проверка недоступна. Задача сохранена.";
             }
         } finally {
-            previewRequest = null;
-            pending = false;
-            preview.disabled = false;
+            readRequest = null;
+            preview.disabled = remove.disabled = false;
+            resume();
         }
-    });
+    }
+
     confirm.addEventListener("click", async () => {
         if (pending || !approved) return;
         pending = true;
         const body = approved;
-        body.set("confirm", "yes");
-        finish("Отправляем событие…");
+        const change = body.get("change") || "create";
         try {
+            if (change === "delete") {
+                const target = find("[data-event-to]").textContent;
+                const name = find("[data-event-before-title]").textContent;
+                const time = find("[data-event-before-time]").textContent;
+                const accepted = await globalThis.uiConfirm?.({
+                    title: "Удалить событие из календаря?",
+                    message: `«${name}» · ${time} · ${target}. Событие будет удалено. Задача останется без изменений.`,
+                    label: "Удалить событие",
+                });
+                if (!accepted || approved !== body || !panel.open || !panel.isConnected) return;
+            }
+            body.set("confirm", "yes");
+            finish(change === "delete" ? "Удаляем событие…" : "Отправляем событие…");
             const result = await post("confirm", body);
             if (result.state === "reauth" || (result.state === "failed" && result.error_code === "write_refused")) {
                 pending = false;
+                refreshQueued = false;
                 await refresh();
                 if (!form.hidden && !connections.hidden) {
                     status.textContent = "Войдите в календарь заново. Задача сохранена.";
@@ -153,12 +271,12 @@
                     connections.querySelector("summary").focus();
                 }
             } else {
-                finish(result.state === "succeeded" ? "Событие добавлено в календарь." : unconfirmed);
+                finish(result.state === "succeeded" ? outcomes[change] : unconfirmed);
             }
         } catch (error) {
             finish(error.messageForUser || unconfirmed);
         } finally {
-            pending = false;
+            resume();
         }
     });
     if (panel.open) {

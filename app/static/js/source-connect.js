@@ -38,8 +38,16 @@
         channel.onmessage = event => {
             if (event.data === 'received') window.close();
         };
+        // Avoid a second dialog and status fetch in the returning popup. If its parent
+        // has gone away, keep the ordinary Settings return usable in this window.
+        dialog.dataset.connectReturning = location.hash;
         channel.postMessage({notice: notice?.textContent || ''});
-        setTimeout(() => channel.close(), 3000);
+        setTimeout(() => {
+            channel.close();
+            const target = dialog.dataset.connectReturning;
+            delete dialog.dataset.connectReturning;
+            if (location.hash === target) window.dispatchEvent(new Event('hashchange'));
+        }, 3000);
     }
     notifySettings();
 

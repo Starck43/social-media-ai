@@ -418,6 +418,7 @@
     if (opener && !connectionDialog?.open) opener.click();
   };
   const openConnector = () => {
+    if (connectionDialog?.dataset.connectReturning === location.hash) return;
     // The old email link names no provider. Offer the authorized mail cards;
     // do not guess an account or open a provider flow on the user's behalf.
     if (["#conn-ws-email", "#add-email-account"].includes(location.hash) && cards.some(card => card.hasAttribute("data-mail-card"))) {

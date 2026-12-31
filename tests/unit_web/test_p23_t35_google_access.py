@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import asynccontextmanager, closing
+from importlib import import_module
 from types import SimpleNamespace as NS
 
 import pytest
@@ -19,7 +20,8 @@ from app.services.calendar.service import calendar_service
 from app.services.connections.visibility import hidden_providers, provider_allowed
 from app.services.planner.tasks import PlannerUnavailable
 from app.web import auth
-from migrations.current.p23t35_provider_access import DEFAULTS
+
+DEFAULTS = import_module("migrations.current.0019_p23t35_provider_access").DEFAULTS
 
 __source_only__ = True
 

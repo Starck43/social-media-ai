@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p23t35_provider_access"
+revision = "0019"
 down_revision = "0018"
 branch_labels = None
 depends_on = None

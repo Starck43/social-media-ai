@@ -25,6 +25,7 @@ from app.models import SourceObject, Task, TaskSourceLink, WorkspaceConnection, 
 from app.models.managers.workspace_connection_manager import _authorize, _connection
 from app.services.commands.ledger import _is_capability_enabled, command_ledger
 from app.services.commands.registry import get_capability
+from app.services.connections.visibility import hidden_providers
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.types import ActionType
 
@@ -128,12 +129,13 @@ async def installations(transport):
     async with async_session_maker() as session, session.begin():
         tenant, actor, _ = await task_service.action_actor(session, ActionType.VIEW)
         await _authorize(session, tenant, actor, require_source_view=True)
+        visible = {JIRA_CLOUD.id, SLACK.id} - await hidden_providers(session, actor)
         rows = await session.scalars(
             select(WorkspaceConnection)
             .where(
                 WorkspaceConnection.tenant_id == tenant,
                 WorkspaceConnection.owner_user_id == actor,
-                WorkspaceConnection.provider_id.in_([JIRA_CLOUD.id, SLACK.id]),
+                WorkspaceConnection.provider_id.in_(visible),
                 WorkspaceConnection.is_active.is_(True),
             )
             .order_by(WorkspaceConnection.id)

@@ -20,15 +20,17 @@ async def connected_provider_ids(tenant_id: int | None, actor_id: int | None) ->
 
     from app.core.database import async_session_maker
     from app.models.integrations.connection import WorkspaceConnection
+    from app.services.connections.visibility import hidden_providers
 
     async with async_session_maker() as session:
+        visible = CRM_PROVIDERS - await hidden_providers(session, actor_id)
         rows = await session.execute(
             select(WorkspaceConnection.provider_id).where(
                 WorkspaceConnection.tenant_id == tenant_id,
                 WorkspaceConnection.owner_user_id == actor_id,
                 WorkspaceConnection.is_active.is_(True),
                 WorkspaceConnection.state == "verified",
-                WorkspaceConnection.provider_id.in_(sorted(CRM_PROVIDERS)),
+                WorkspaceConnection.provider_id.in_(sorted(visible)),
             )
         )
         return [row[0] for row in rows]

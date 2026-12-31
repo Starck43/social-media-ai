@@ -274,3 +274,27 @@ async def test_cancelled_and_malformed_callbacks_do_not_exchange_code(browser):
         assert result.status_code == 303 and result.headers["location"] == SETTINGS
         assert browser.session["_flashes"][-1]["kind"] == "error"
     assert not browser.calls and not browser.db.added
+
+
+@pytest.mark.parametrize(
+    ("state", "kind", "text"),
+    [
+        ("synced", "success", "выполнена"),
+        ("reauth", "error", "повторная авторизация"),
+        ("source_unavailable", "error", "Не удалось"),
+    ],
+)
+async def test_settings_sync_reports_actual_service_result(browser, monkeypatch, state, kind, text):
+    from unittest.mock import AsyncMock
+
+    from app.services.calendar.service import calendar_service
+
+    sync = AsyncMock(return_value={"state": state, "events": 0})
+    monkeypatch.setattr(calendar_service, "sync", sync)
+    req = request(browser, form={"_csrf": browser.csrf.generate_token(), "provider": "yandex_calendar"})
+    req.state.web_perms.can = lambda model, action: (model, action) == ("plannertask", "update")
+    response = await web.calendar_connection_sync(req, 77)
+    sync.assert_awaited_once_with(77)
+    assert response.status_code == 303
+    flash = browser.session["_flashes"][-1]
+    assert flash["kind"] == kind and text in flash["text"]

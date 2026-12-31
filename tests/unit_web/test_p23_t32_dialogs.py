@@ -154,3 +154,26 @@ def test_calendar_mode_and_actions_survive_compact_view(key, read_only):
     )
     assert renew.select_one('input[name="write_consent"]:not([checked])')
     assert add.select_one('input[name="access_mode"][value="read_only"][checked]')
+
+
+def test_legacy_oauth_path_offers_a_fresh_selection_without_overwriting_existing_calendar():
+    doc = render(
+        "yandex_calendar",
+        dict(platform="yandex_calendar", title="Calendar"),
+        calendar_connections=[
+            dict(
+                id=25,
+                provider="yandex_calendar",
+                auth_method="oauth2",
+                calendar_id="/calendars/fixture/work/",
+                state="reauth",
+                read_only=True,
+            )
+        ],
+        calendar_can_create=True,
+        yandex_calendar_oauth_configured=True,
+    )
+    panel = doc.select_one('details[data-calendar-renew="25"][open]')
+    assert "Старое подключение сохранится" in panel.get_text()
+    assert not panel.select_one('input[name="connection_id"]')
+    assert panel.select_one('form[action$="/yandex/oauth/start"] input[name="_csrf"]')

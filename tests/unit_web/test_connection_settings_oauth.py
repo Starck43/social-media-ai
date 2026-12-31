@@ -79,12 +79,17 @@ def test_google_settings_action_navigates_natively_and_returns_to_same_dialog(ou
             flashes.append(dict(kind=kind, text=text))
         options = {**ctx, "flashes": flashes}
         if fragment:
+            verified = after_return and outcome == "success"
+            if verified:
+                options["calendar_connections"] = [
+                    dict(id=8, provider="google_calendar", calendar_id="primary", state="verified", read_only=True)
+                ]
             return env.get_template("web/_source_connect_card.html").render(
                 **options,
                 card=ctx["connections"][-1],
                 source_connect="google_calendar",
                 settings_dialog=True,
-                service_state="connected" if after_return else "add",
+                service_state="connected" if verified else "add",
             )
         return offline(env.get_template("web/settings.html").render(**options))
 
@@ -140,10 +145,10 @@ def test_google_settings_action_navigates_natively_and_returns_to_same_dialog(ou
         expect(dialog).to_be_visible()
         expect(dialog.locator("[data-connector-platform=google_calendar]")).to_be_visible()
         if outcome == "success":
-            expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
+            expect(dialog.locator(".connector-summary").get_by_text("Основной календарь Google")).to_be_visible()
         else:
             expect(dialog.get_by_text(notices[outcome][1])).to_be_visible()
-            expect(dialog.get_by_text("Сервис подключён")).to_have_count(0)
+            expect(dialog.locator(".connector-summary").get_by_text("Основной календарь Google")).to_have_count(0)
         assert page.url.startswith(SETTINGS_URL)
         assert len(page.context.pages) == 1
         assert seen == [("start", "POST", True, ""), ("provider",), ("return",)]

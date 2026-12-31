@@ -5,6 +5,7 @@ requires the project's redirected, isolated DB and the normal root conftest.
 """
 
 import json
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,11 +14,14 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import SecretStr
 
+from app.core import database
 from app.core.config import settings
+from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS
 from app.integrations.email import imap_sync as imap
-from app.models import WorkspaceConnection, WorkspaceConnectionSecret
+from app.integrations.oauth.service import encode_secret_bundle
+from app.models import Tenant, TenantUser, User, WorkspaceConnection, WorkspaceConnectionSecret, WorkspaceRole
 from app.services.connections import provider_oauth as oauth
 from app.utils.crypto import encrypt_secret
 
@@ -48,19 +52,12 @@ def mailbox(method="oauth2"):
 
 
 def token(expired=False):
-    # Exact T27 bundle shape, including the dedicated Mail client binding.
-    # The optional client_id argument to encode_secret_bundle is not yet on dev.
-    return encrypt_secret(
-        json.dumps(
-            {
-                "access_token": "synthetic-expired-token" if expired else ACCESS,
-                "refresh_token": REFRESH,
-                "token_type": "Bearer",
-                "expires_at": (datetime.now(UTC) + timedelta(hours=-1 if expired else 1)).isoformat(),
-                "scope": oauth.YANDEX_MAIL_SCOPE,
-                "client_id": "t33-test-mail-client",
-            }
-        )
+    return encode_secret_bundle(
+        access_token="synthetic-expired-token" if expired else ACCESS,
+        refresh_token=REFRESH,
+        expires_at=datetime.now(UTC) + timedelta(hours=-1 if expired else 1),
+        scope=oauth.YANDEX_MAIL_SCOPE,
+        client_id="t33-test-mail-client",
     )
 
 
@@ -69,6 +66,8 @@ def wire(monkeypatch):
     """Replace DNS/TLS/HTTP only. Never issue a request, including on failure paths."""
     calls = []
     monkeypatch.setattr(settings, "CREDENTIALS_KEY", Fernet.generate_key().decode())
+    for kind in ("AUTH", "DISK", "DISK_WRITE", "CALENDAR"):
+        monkeypatch.setattr(settings, f"YANDEX_{kind}_CLIENT_ID", f"t33-test-{kind.lower()}")
     monkeypatch.setattr(settings, "YANDEX_MAIL_CLIENT_ID", "t33-test-mail-client")
     monkeypatch.setattr(settings, "YANDEX_MAIL_CLIENT_SECRET", SecretStr("t33-test-only"))
     monkeypatch.setattr(oauth, "post_oauth_form", AsyncMock(side_effect=AssertionError("unexpected token exchange")))
@@ -88,6 +87,7 @@ def wire(monkeypatch):
             assert mechanism == "XOAUTH2"
             assert respond(b"") == f"user={LOGIN}\x01auth=Bearer {ACCESS}\x01\x01".encode()
             calls.append("oauth")
+            return "OK", [b"authenticated"]
 
         def login(self, name, value):
             assert name == LOGIN and value == "synthetic-app-password"
@@ -126,13 +126,61 @@ class OneMailbox:
         self.secret = WorkspaceConnectionSecret(connection_id=row.id, secret_encrypted=ciphertext)
         self.flush = AsyncMock()
 
+    @contextmanager
+    def scope(self, monkeypatch):
+        actor = User(id=self.row.owner_user_id, is_active=True)
+        monkeypatch.setattr(database, "async_session_maker", self.renewal)
+        with tenant_scope(self.row.tenant_id), permission_scope(actor, is_owner=True):
+            yield
+
     async def execute(self, query):
         entity = query.column_descriptions[0]["entity"]
         if entity is imap.UnifiedMessage:
             return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
-        assert entity in (WorkspaceConnection, WorkspaceConnectionSecret)
-        row = self.row if entity is WorkspaceConnection else self.secret
+        params = query.compile().params
+        if entity is TenantUser:
+            assert (params["tenant_id_1"], params["user_id_1"], params["channel_1"]) == (
+                self.row.tenant_id,
+                self.row.owner_user_id,
+                "web",
+            )
+            row = TenantUser(
+                tenant_id=self.row.tenant_id, user_id=self.row.owner_user_id, channel="web", is_active=True, role_id=3
+            )
+        elif entity in (User, Tenant, WorkspaceRole):
+            key = {User: self.row.owner_user_id, Tenant: self.row.tenant_id, WorkspaceRole: 3}[entity]
+            assert params["id_1"] == key
+            row = "owner" if entity is WorkspaceRole else key
+        else:
+            assert entity in (WorkspaceConnection, WorkspaceConnectionSecret)
+            row = self.row if entity is WorkspaceConnection else self.secret
         return SimpleNamespace(scalar_one_or_none=lambda: row)
+
+    @asynccontextmanager
+    async def renewal(self):
+        # Renewal locks the latest secret in a separate short transaction.
+        pending = WorkspaceConnectionSecret(connection_id=self.row.id, secret_encrypted=self.secret.secret_encrypted)
+        locked = False
+
+        async def get(model, key, **kwargs):
+            nonlocal locked
+            assert model is WorkspaceConnectionSecret and key == self.row.id
+            if not locked:
+                assert kwargs == {"with_for_update": True, "populate_existing": True}
+                locked = True
+            return pending
+
+        @asynccontextmanager
+        async def begin():
+            yield
+            assert locked
+            self.secret.secret_encrypted = pending.secret_encrypted
+
+        yield SimpleNamespace(get=get, begin=begin)
+
+    def expire(self, secret):
+        # The in-memory row already reflects the independent commit.
+        assert secret is self.secret
 
     async def get(self, model, key):
         assert model is WorkspaceConnectionSecret and key == self.row.id
@@ -146,7 +194,7 @@ async def test_header_sync_restarts_without_reingesting_same_uid(wire, monkeypat
     db = OneMailbox(row, token() if method == "oauth2" else encrypt_secret("synthetic-app-password"))
     persist = AsyncMock(return_value=SimpleNamespace(created=True, uid_rebound=False))
     monkeypatch.setattr(imap, "ingest", persist)
-    with tenant_scope(row.tenant_id):
+    with db.scope(monkeypatch):
         first = await imap.ImapSyncService().sync_connection(db, connection_id=row.id, folders=(FOLDER,))
         restarted = await imap.ImapSyncService().sync_connection(db, connection_id=row.id, folders=(FOLDER,))
     assert (first["total_created"], restarted["total_created"]) == (1, 0)
@@ -157,11 +205,11 @@ async def test_header_sync_restarts_without_reingesting_same_uid(wire, monkeypat
 
 
 @pytest.mark.parametrize("provider", ["gmail", "custom_mail"])
-async def test_unsupported_oauth_mail_stays_off_imap(wire, provider):
+async def test_unsupported_oauth_mail_stays_off_imap(wire, provider, monkeypatch):
     row = mailbox()
     row.id, row.provider_id, row.platform = 29, provider, PROVIDERS[provider].platform
     db = OneMailbox(row, token())
-    with tenant_scope(row.tenant_id), pytest.raises(imap.ImapSyncError):
+    with db.scope(monkeypatch), pytest.raises(imap.ImapSyncError):
         await imap.ImapSyncService().sync_connection(db, connection_id=row.id, folders=(FOLDER,))
     assert not wire
     oauth.post_oauth_form.assert_not_awaited()
@@ -177,7 +225,7 @@ async def test_expired_grant_rotates_once_and_reuses_new_token(wire, monkeypatch
     monkeypatch.setattr(oauth, "post_oauth_form", fresh)
     persist = AsyncMock(return_value=SimpleNamespace(created=True, uid_rebound=False))
     monkeypatch.setattr(imap, "ingest", persist)
-    with tenant_scope(row.tenant_id):
+    with db.scope(monkeypatch):
         for _ in range(2):
             await imap.ImapSyncService().sync_connection(db, connection_id=row.id, folders=(FOLDER,))
     fresh.assert_awaited_once()
@@ -193,7 +241,7 @@ async def test_denied_refresh_stops_before_mail_transport(wire, monkeypatch, cap
     db = OneMailbox(row, token(expired=True))
     denied = AsyncMock(return_value=(400, {"error": "invalid_grant"}))
     monkeypatch.setattr(oauth, "post_oauth_form", denied)
-    with tenant_scope(row.tenant_id), pytest.raises(imap.ImapSyncError) as failure:
+    with db.scope(monkeypatch), pytest.raises(imap.ImapSyncError) as failure:
         await imap.ImapSyncService().sync_connection(db, connection_id=row.id, folders=(FOLDER,))
     denied.assert_awaited_once()
     assert denied.await_args.args[0] == oauth.SPECS["yandex_mail"].token_url

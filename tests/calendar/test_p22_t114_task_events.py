@@ -32,11 +32,12 @@ from tests.calendar.test_p16_t03_t04_service_db import (  # noqa: F401
     calendar_test_schema_gate,
     calendar_world,
     connection,
+    google_calendar_for_members,
     personal_world,
     scope,
 )
 
-pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures("google_calendar_for_members")]
 
 
 class CalendarSink:
@@ -246,6 +247,7 @@ async def test_local_save_and_explicit_http_confirmation(calendar_world, enabled
     async def tenant(request, call_next):
         request.state.tenant_id = world.tenants[0].id
         request.state.tenant = world.tenants[0]
+        request.state.web_user = world.users[0]
         return await call_next(request)
 
     with scope(world):

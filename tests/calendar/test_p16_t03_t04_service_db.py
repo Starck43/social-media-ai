@@ -20,6 +20,7 @@ from app.models import (
     ActionAuditEvent,
     BusinessCommand,
     BusinessCommandTarget,
+    ConnectorProvider,
     Tenant,
     TenantUser,
     User,
@@ -48,7 +49,22 @@ from app.utils.crypto import encrypt_secret
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.support.schema_guard import require_isolated_schema
 
-pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures("google_calendar_for_members")]
+
+
+@pytest.fixture
+async def google_calendar_for_members(calendar_test_schema_gate):
+    """Exercise the supported operator opt-in with ordinary workspace members."""
+    async with async_session_maker() as session, session.begin():
+        provider = await session.get(ConnectorProvider, "google_calendar", with_for_update=True)
+        original = provider.superuser_only
+        provider.superuser_only = False
+    try:
+        yield
+    finally:
+        async with async_session_maker() as session, session.begin():
+            provider = await session.get(ConnectorProvider, "google_calendar", with_for_update=True)
+            provider.superuser_only = original
 
 
 @pytest.fixture(autouse=True)

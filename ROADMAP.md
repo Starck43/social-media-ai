@@ -25,7 +25,6 @@ No open items.
 
 ### Priority P2
 
-- [P23-T37](docs/tasks/p23-t37.md) Local calendar integration and live acceptance — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P22-T185](docs/tasks/p22-t185.md) Reconcile retained schedules in shared test_schema — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
@@ -54,6 +53,8 @@ No open items.
 [Claim separately](docs/process/COLLABORATION.md#acceptance) before resuming. Remove only when resolved or tracked by an open item.
 
 ### Maintenance and coverage
+
+* [P23-T37](docs/audit/p23/p23-t37.md#reservations) — Existing isort spacing discrepancy in task_surface.py predates the calendar controls.
 
 * [P23-T35](docs/audit/p23/p23-t35.md#reservations) — Align the pre-existing source_add query argument test with the current tool contract.
 
@@ -86,6 +87,8 @@ No open items.
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T37](docs/audit/p23/p23-t37.md#reservations) — Verify OAuth renewal and create, edit and delete one designated test event only after owner consent for write activation.
 
 * [P23-T35](docs/audit/p23/p23-t35.md#reservations) — Verify owner Google linking and return in the actual browser. Service visibility never enables Google login for ordinary accounts.
 

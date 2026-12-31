@@ -48,6 +48,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 
 - [P23-T35](../audit/p23/p23-t35.md) — DONE 2026-12-31. Owner-only Google identity and configurable service visibility, local 0019 (48446af77).
 - [P23-T36](../audit/p23/p23-t36.md) — DONE 2026-12-31. Single-event Yandex Calendar edit and delete adapter (dd4aa02a9).
+- [P23-T37](../audit/p23/p23-t37.md) — DONE 2026-12-31. Task event edit and delete integration (24092a094). Live activation tracked separately.
 
 ## First wave handoff
 

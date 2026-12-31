@@ -262,3 +262,17 @@ async def test_incremental_imap_sync_keeps_the_configured_folder_and_cursor(worl
                 )
                 assert result["total_created"] == expected and result["folders"][0]["last_uid"] == 7
     assert world.calls == ["refresh", "XOAUTH2", "fetch", "closed", "XOAUTH2", "closed"]
+
+
+@pytest.mark.parametrize("user,tenant,folder", [(1, 0, "Archive"), (0, 1, "Archive"), (0, 0, "Other")])
+async def test_incremental_sync_cannot_override_account_or_folder(world, user, tenant, folder):
+    with actor(world, user=user, tenant=tenant):
+        async with async_session_maker() as session, session.begin():
+            with pytest.raises(imap_sync.ImapSyncError, match="^connection_unavailable$"):
+                await imap_sync.imap_sync_service.sync_connection(
+                    session, connection_id=world.mailbox, folders=(folder,)
+                )
+            if user or tenant:
+                with pytest.raises(imap_sync.ImapSyncError, match="^connection_unavailable$"):
+                    await imap_sync.configure_imap_folders(session, connection_id=world.mailbox, folders=["Other"])
+    assert not world.calls

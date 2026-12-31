@@ -73,6 +73,11 @@ class Capability:
     # alone never make a connector a source for an execution plan.
     task_ports: tuple[TaskPort, ...] = ()
 
+    alternate_methods: tuple[str, ...] = ()
+
+    def permits_method(self, method: str) -> bool:
+        return self.method is None or method == self.method or method in self.alternate_methods
+
     def supports(
         self, operation: str, resource_kind: ResourceKind, direction: Direction, *, task_kind: TaskKind | None = None
     ) -> bool:
@@ -110,7 +115,12 @@ CAPABILITIES = MappingProxyType(
             "mailru_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password", task_ports=_MAIL
         ),
         "yandex_mail.headers.read": Capability(
-            "yandex_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password", task_ports=_MAIL
+            "yandex_mail",
+            ResourceKind.MAIL_FOLDER,
+            "imap_sync",
+            "app_password",
+            task_ports=_MAIL,
+            alternate_methods=("oauth2",),
         ),
         "gmail.headers.read": Capability(
             "gmail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password", task_ports=_MAIL

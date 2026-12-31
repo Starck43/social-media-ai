@@ -27,7 +27,7 @@ import imaplib
 import re
 import ssl
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from email.utils import getaddresses, parsedate_to_datetime
 from typing import Any, Callable, Mapping
@@ -37,6 +37,7 @@ from sqlalchemy import select
 from app.core.outbound import OutboundRefusal, StaticPolicy, acquire_outbound_target
 from app.core.tenant_context import TenantContextError, current_tenant_id
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, WORKSPACE_PROVIDER_IDS
+from app.integrations.catalog.task_capabilities import CAPABILITIES
 from app.integrations.mail_check import _PinnedIMAP, build_xoauth2_string
 from app.models.communications.message import UnifiedMessage
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
@@ -81,6 +82,67 @@ class ImapEnvelope:
     references: tuple[str, ...]
     is_seen: bool
     header_hash: str
+
+
+def supports_header_read(conn: WorkspaceConnection) -> bool:
+    capability = CAPABILITIES.get(f"{conn.provider_id}.headers.read")
+    return bool(
+        conn.provider_id in WORKSPACE_PROVIDER_IDS
+        and conn.schema_version == CATALOG_VERSION
+        and capability
+        and capability.permits_method(conn.auth_method)
+    )
+
+
+async def has_header_grant(session, conn: WorkspaceConnection) -> bool:
+    """Inspect the actor's encrypted grant locally. Never refresh during discovery."""
+    from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle
+    from app.services.connections.provider_oauth import (
+        REFRESH_SAFETY_WINDOW_SECONDS,
+        YANDEX_MAIL_SCOPE,
+        ProviderOAuthError,
+        _validate_token,
+    )
+
+    if (
+        conn.provider_id != "yandex_mail"
+        or conn.auth_method != "oauth2"
+        or not isinstance(conn.config, dict)
+        or not conn.account_key
+        or conn.config.get("account_login", conn.account_key) != conn.account_key
+    ):
+        return False
+    secret = await session.get(WorkspaceConnectionSecret, conn.id)
+    if secret is None:
+        return False
+    try:
+        bundle = decode_secret_bundle(secret.secret_encrypted)
+        _validate_token(bundle.get("access_token"))
+        expires = datetime.fromisoformat(bundle.get("expires_at"))
+    except (OAuthFlowError, ProviderOAuthError, ValueError, TypeError):
+        return False
+    scope = bundle.get("scope")
+    if not isinstance(scope, str) or expires.utcoffset() is None or str(bundle.get("token_type")).lower() != "bearer":
+        return False
+    granted = set(scope.split())
+    renewal_due = expires <= datetime.now(timezone.utc) + timedelta(seconds=REFRESH_SAFETY_WINDOW_SECONDS)
+    if granted == set(YANDEX_MAIL_SCOPE.split()):
+        return not renewal_due or bool(bundle.get("client_id") and bundle.get("refresh_token"))
+    # Before T27, Yandex Mail also granted profile info and did not store the
+    # issuing client. Use that existing token only until renewal is due.
+    return granted == {"login:email", "login:info", "mail:imap_ro"} and not bundle.get("client_id") and not renewal_due
+
+
+async def header_access_token(session, conn: WorkspaceConnection) -> str:
+    """Only the authorized read operation may renew the stored IMAP grant."""
+    from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
+
+    if not await has_header_grant(session, conn):
+        raise ImapSyncError("secret_unavailable")
+    try:
+        return await resolve_oauth_access_token(session, conn)
+    except ProviderOAuthError:
+        raise ImapSyncError("secret_unavailable") from None
 
 
 def _resolve_imap_target(
@@ -137,7 +199,10 @@ def _open_pinned_imap_client(
         client = _PinnedIMAP(host, address) if port == 993 else _PinnedIMAP(host, address, port)
         if auth_method == "oauth2":
             xoauth2 = build_xoauth2_string(login, password)
-            client.authenticate("XOAUTH2", lambda _challenge: xoauth2)
+            # An error challenge must receive an empty response, never a second copy of the token.
+            status, _ = client.authenticate("XOAUTH2", lambda challenge: b"" if challenge else xoauth2)
+            if status != "OK":
+                raise imaplib.IMAP4.error("authentication_failed")
         else:
             auth_login = (
                 login.split("@", 1)[0]
@@ -146,22 +211,22 @@ def _open_pinned_imap_client(
             )
             client.login(auth_login, password)
         return client
-    except ssl.SSLError as exc:
+    except ssl.SSLError:
         if client is not None:
             _close_imap_client(client)
-        raise ImapSyncError("tls_failed") from exc
-    except imaplib.IMAP4.abort as exc:
+        raise ImapSyncError("tls_failed") from None
+    except imaplib.IMAP4.abort:
         if client is not None:
             _close_imap_client(client)
-        raise ImapSyncError("service_unavailable") from exc
-    except imaplib.IMAP4.error as exc:
+        raise ImapSyncError("service_unavailable") from None
+    except imaplib.IMAP4.error:
         if client is not None:
             _close_imap_client(client)
-        raise ImapSyncError("authentication_failed") from exc
-    except (OSError, ValueError, UnicodeError) as exc:
+        raise ImapSyncError("authentication_failed") from None
+    except (OSError, ValueError, UnicodeError):
         if client is not None:
             _close_imap_client(client)
-        raise ImapSyncError("connection_failed") from exc
+        raise ImapSyncError("connection_failed") from None
 
 
 def _close_imap_client(client: Any) -> None:
@@ -273,7 +338,10 @@ def get_imap_folders(connection: WorkspaceConnection) -> tuple[str, ...]:
         try:
             return validate_folder_list(raw)
         except ValueError:
-            return DEFAULT_IMAP_FOLDERS
+            pass
+    if "imap_folders" in config and getattr(connection, "auth_method", None) == "oauth2":
+        # A damaged explicit selection must not silently widen to the defaults.
+        return ()
     return DEFAULT_IMAP_FOLDERS
 
 
@@ -298,6 +366,8 @@ async def configure_imap_folders(
     ).scalar_one_or_none()
     if conn is None:
         raise ImapSyncError("connection_unavailable")
+    if conn.auth_method == "oauth2":
+        await _authorize_oauth_mailbox(session, tenant_id, conn, write=True)
     updated_config = dict(conn.config) if isinstance(conn.config, dict) else {}
     updated_config["imap_folders"] = list(validated)
     conn.config = updated_config
@@ -486,6 +556,17 @@ def _infer_direction_and_contact_email(
     return direction, None, None
 
 
+async def _authorize_oauth_mailbox(session, tenant_id: int, conn: WorkspaceConnection, *, write=False) -> None:
+    from app.models.managers.workspace_connection_manager import _authorize
+
+    if not supports_header_read(conn) or not conn.is_active or conn.state != "verified":
+        raise ImapSyncError("connection_unavailable")
+    try:
+        await _authorize(session, tenant_id, conn.owner_user_id, write=write, require_source_view=True)
+    except PermissionError:
+        raise ImapSyncError("connection_unavailable") from None
+
+
 class ImapSyncService:
     """Incremental read-only IMAP folder synchronizer feeding P15-T02 `ingest()`."""
 
@@ -527,44 +608,36 @@ class ImapSyncService:
         ).scalar_one_or_none()
         if conn is None or not conn.is_active or conn.state == "disabled":
             raise ImapSyncError("connection_unavailable")
-        if (
-            conn.provider_id not in WORKSPACE_PROVIDER_IDS
-            or conn.schema_version != CATALOG_VERSION
-            or conn.auth_method != "app_password"
-        ):
+        if not supports_header_read(conn):
             raise ImapSyncError("unsupported_provider")
-
-        secret_row = (
-            await session.execute(
-                select(WorkspaceConnectionSecret).where(
-                    WorkspaceConnectionSecret.connection_id == conn.id,
-                )
-            )
-        ).scalar_one_or_none()
-        if conn.auth_method == "oauth2":
-            from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
-
-            try:
-                password = await resolve_oauth_access_token(session, conn)
-            except ProviderOAuthError:
-                conn.state = "reauth"
-                conn.check_code = "secret_unavailable"
-                await session.flush()
-                raise ImapSyncError("secret_unavailable") from None
-        else:
-            try:
-                password = decrypt_secret(secret_row.secret_encrypted) if secret_row else ""
-            except (ValueError, RuntimeError):
-                password = ""
-            if not password:
-                conn.state = "reauth"
-                conn.check_code = "secret_unavailable"
-                await session.flush()
-                raise ImapSyncError("secret_unavailable")
 
         config = dict(conn.config) if isinstance(conn.config, dict) else {}
         account_login = str(config.get("account_login") or conn.account_key)
         selected_folders = validate_folder_list(folders) if folders is not None else get_imap_folders(conn)
+        if conn.auth_method == "oauth2":
+            await _authorize_oauth_mailbox(session, tenant_id, conn)
+            if not selected_folders or not set(selected_folders).issubset(get_imap_folders(conn)):
+                raise ImapSyncError("connection_unavailable")
+            try:
+                password = await header_access_token(session, conn)
+            except ImapSyncError:
+                password = ""
+        else:
+            secret_row = (
+                await session.execute(
+                    select(WorkspaceConnectionSecret).where(WorkspaceConnectionSecret.connection_id == conn.id)
+                )
+            ).scalar_one_or_none()
+            try:
+                password = decrypt_secret(secret_row.secret_encrypted) if secret_row else ""
+            except (ValueError, RuntimeError):
+                password = ""
+        if not password:
+            conn.state = "reauth"
+            conn.check_code = "secret_unavailable"
+            await session.flush()
+            raise ImapSyncError("secret_unavailable")
+
         sync_state: dict[str, Any] = dict(config.get("imap_sync_state") or {})
 
         def _poll_all_folders() -> dict[str, tuple[int, bool, list[tuple[list[ImapEnvelope], int]], set[int], bool]]:

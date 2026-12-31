@@ -2,7 +2,8 @@
 
 A recommendation is not an execution token. Preview, publication and run
 admission each reparse the plan and resolve the pin against current authority.
-No network reads, credential decryption or automatic connection are required.
+OAuth mail scope checks stay inside the connector. Discovery never refreshes,
+contacts a provider or projects credentials.
 """
 
 import hashlib

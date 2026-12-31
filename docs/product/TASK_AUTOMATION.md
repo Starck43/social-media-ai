@@ -260,12 +260,16 @@ State per source on this revision:
 | VK | personal token / OAuth | `vk.posts.read` | social | yes | `social.collect`, `social.cached` | `CollectedItem` |
 | Telegram session | session | `telegram.session.read` | social | yes | same | `CollectedItem` |
 | Telegram bot | bot token | `telegram.bot.read`, `handler=None` | social | refused | same | `CollectedItem` |
-| Mail.ru / Yandex / Gmail / custom | app password | `*.headers.read` | mail folder | yes | `mail.read_headers`, `mail.group_by_sender` | `UnifiedMessage` |
+| Mail.ru / Yandex / Gmail / custom | app password, or Yandex OAuth with `login:email mail:imap_ro` | `*.headers.read` | mail folder | yes | `mail.read_headers`, `mail.group_by_sender` | `UnifiedMessage` |
 | Yandex Disk / Mail.ru Cloud | OAuth / WebDAV | `*.folders.list` | disk folder | yes | `disk.list_folder` | File catalog metadata |
 | Bitrix24 | OAuth / webhook | **none** | — | — | **none** | none — CRM/messaging connector, client cards planned |
 | 1C | OData credentials | **none** | — | — | **none** | none |
 | Local gateway | mTLS fingerprint | `local_gateway.search`, handler `connector_gateway` | paired root | yes, behind two off-by-default flags | **none** | **none** |
 | Web search | no connection | — | not a `ResourceKind` | — | **none** | evidence snapshots in `WebResearchService` |
+
+Existing unbound Yandex Mail tokens with exactly `login:email login:info mail:imap_ro` can read
+headers until renewal is due. Reconnect with the dedicated Mail client at that point. Discovery
+checks the stored grant locally, and only the authorized reader can refresh a bound token.
 
 Two honest consequences. **1C** is a described provider with an auth method and no capability at
 all: it is not a source a task can select, and making it one is catalog, operation and sink work,

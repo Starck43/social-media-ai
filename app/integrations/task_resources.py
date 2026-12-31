@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, task_capabilities
 from app.integrations.catalog.task_capabilities import Direction, OperationSpec, PinKind, ResourceKind, TaskKind
-from app.integrations.email.imap_sync import get_imap_folders
+from app.integrations.email.imap_sync import get_imap_folders, has_header_grant
 from app.integrations.file_workspace.policy import FileOperation
 from app.integrations.task_resource_pins import (
     PIN_TYPES,
@@ -182,7 +182,7 @@ def _account_issue(row, capability, pin, *, source_id=None):
     if (
         row.provider_id != capability.provider
         or row.schema_version != CATALOG_VERSION
-        or (capability.method is not None and row.auth_method != capability.method)
+        or not capability.permits_method(row.auth_method)
         or not row.is_active
     ):
         return ResolutionIssue.UNAVAILABLE
@@ -325,6 +325,8 @@ async def resolve_task_resource(
             elif capability.kind == ResourceKind.MAIL_FOLDER:
                 if selection.path not in get_imap_folders(row):
                     return ResolutionIssue.SELECT_RESOURCE
+                if row.auth_method == "oauth2" and not await has_header_grant(session, row):
+                    return ResolutionIssue.REAUTH
             elif capability.kind == ResourceKind.DISK_FOLDER:
                 if row.platform != capability.provider:
                     return ResolutionIssue.UNAVAILABLE

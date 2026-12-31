@@ -21,6 +21,7 @@ from app.services.task_run_worker import TaskRunStopped
 __source_only__ = True
 LOGIN = "synthetic@example.test"
 TOKEN = "synthetic-imap-grant"
+LEGACY_SCOPE = "login:email login:info mail:imap_ro"
 
 
 @pytest.fixture
@@ -54,6 +55,8 @@ def mailbox(monkeypatch):
     [
         ("yandex_mail", "oauth2", True),
         ("yandex_mail", "app_password", True),
+        ("mailru_mail", "oauth2", False),
+        ("mailru_mail", "app_password", True),
         ("gmail", "oauth2", False),
         ("custom_mail", "oauth2", False),
         ("gmail", "app_password", True),
@@ -70,15 +73,15 @@ def test_catalog_and_pinned_account_agree_on_supported_mail_methods(mailbox, pro
     assert _account_issue(mailbox, cap, pin) is not None
 
 
-async def run_reader(row, scope):
+async def run_reader(row, scope, *, client_id="fixture-mail", ttl=7200):
     secret = WorkspaceConnectionSecret(
         connection_id=row.id,
         secret_encrypted=encode_secret_bundle(
             access_token=TOKEN,
             refresh_token="synthetic-refresh",
-            expires_at=datetime.now(UTC) + timedelta(hours=2),
+            expires_at=datetime.now(UTC) + timedelta(seconds=ttl),
             scope=scope,
-            client_id="fixture-mail",
+            client_id=client_id,
         ),
     )
 
@@ -111,7 +114,10 @@ async def run_reader(row, scope):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rejected", [False, True])
-async def test_oauth_never_uses_password_login_or_retrieves_bodies(mailbox, monkeypatch, caplog, rejected):
+@pytest.mark.parametrize("scope,client_id", [(oauth.YANDEX_MAIL_SCOPE, "fixture-mail"), (LEGACY_SCOPE, None)])
+async def test_oauth_never_uses_password_login_or_retrieves_bodies(
+    mailbox, monkeypatch, caplog, rejected, scope, client_id
+):
     calls = []
 
     def target(host, port, *, policy):
@@ -130,6 +136,7 @@ async def test_oauth_never_uses_password_login_or_retrieves_bodies(mailbox, monk
         def authenticate(self, mechanism, callback):
             calls.append(mechanism)
             assert callback(b"") == f"user={LOGIN}\x01auth=Bearer {TOKEN}\x01\x01".encode()
+            assert callback(b"provider-error") == b""
             if rejected:
                 raise imaplib.IMAP4.error(TOKEN)
             return "OK", []
@@ -155,13 +162,14 @@ async def test_oauth_never_uses_password_login_or_retrieves_bodies(mailbox, monk
 
     monkeypatch.setattr(imap_sync, "acquire_outbound_target", target)
     monkeypatch.setattr(imap_sync, "_PinnedIMAP", IMAP)
+    monkeypatch.setattr(oauth, "post_oauth_form", lambda *_a, **_kw: pytest.fail("unexpected refresh"))
     if rejected:
         with pytest.raises(TaskRunStopped, match="^reauth_required$") as error:
-            await run_reader(mailbox, oauth.YANDEX_MAIL_SCOPE)
+            await run_reader(mailbox, scope, client_id=client_id)
         assert error.value.auth_provider == "yandex_mail"
         assert calls == ["XOAUTH2", "closed"]
     else:
-        result = await run_reader(mailbox, oauth.YANDEX_MAIL_SCOPE)
+        result = await run_reader(mailbox, scope, client_id=client_id)
         assert result.count == 1 and result.output[0][:4] == [7, "Archive", 43, 5]
         assert result.output[0][7] == "Header only" and TOKEN not in repr(result)
         assert calls == ["XOAUTH2", "select", "SEARCH", "FETCH", "closed"]
@@ -174,3 +182,34 @@ async def test_unsupported_grant_stops_before_any_imap_call(mailbox, monkeypatch
     monkeypatch.setattr(imap_sync, "acquire_outbound_target", lambda *_a, **_kw: pytest.fail("unexpected egress"))
     with pytest.raises(TaskRunStopped, match="^reauth_required$"):
         await run_reader(mailbox, scope)
+
+
+@pytest.mark.asyncio
+async def test_changed_login_and_invalid_folder_policy_never_fall_back(mailbox, monkeypatch):
+    monkeypatch.setattr(imap_sync, "acquire_outbound_target", lambda *_a, **_kw: pytest.fail("unexpected egress"))
+    mailbox.config["account_login"] = "another@example.test"
+    with pytest.raises(TaskRunStopped, match="^reauth_required$"):
+        await run_reader(mailbox, oauth.YANDEX_MAIL_SCOPE)
+    mailbox.config["account_login"] = LOGIN
+    mailbox.config["imap_folders"] = ["invalid;folder"]
+    assert imap_sync.get_imap_folders(mailbox) == ()
+    with pytest.raises(PermissionError, match="^resource_unavailable$"):
+        await run_reader(mailbox, oauth.YANDEX_MAIL_SCOPE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scope,client_id,ttl",
+    [
+        (LEGACY_SCOPE, None, -10),
+        (LEGACY_SCOPE, None, 60),
+        (LEGACY_SCOPE, "fixture-mail", 7200),
+        (LEGACY_SCOPE + " mail:imap_full", None, 7200),
+        (oauth.YANDEX_MAIL_SCOPE, None, -10),
+    ],
+)
+async def test_legacy_tokens_cannot_refresh_or_expand_mail_access(mailbox, monkeypatch, scope, client_id, ttl):
+    monkeypatch.setattr(oauth, "post_oauth_form", lambda *_a, **_kw: pytest.fail("unexpected refresh"))
+    monkeypatch.setattr(imap_sync, "acquire_outbound_target", lambda *_a, **_kw: pytest.fail("unexpected egress"))
+    with pytest.raises(TaskRunStopped, match="^reauth_required$"):
+        await run_reader(mailbox, scope, client_id=client_id, ttl=ttl)

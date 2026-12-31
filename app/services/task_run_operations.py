@@ -21,7 +21,9 @@ from app.integrations.email.imap_sync import (
     _decode_mime_header,
     _open_pinned_imap_client,
     get_imap_folders,
+    header_access_token,
     infer_direction,
+    supports_header_read,
     validate_folder_list,
 )
 from app.integrations.task_resources import WorkspaceAccountPin
@@ -89,9 +91,12 @@ def _check_imap_denial(status, response):
             raise ImapSyncError("authentication_failed")
 
 
-def _read_folder(provider, login, password, folder, limit, criteria):
+def _read_folder(provider, login, password, folder, limit, criteria, *, auth_method="app_password"):
     """Fetch only the newest matching UIDs in the selected folder without changing flags."""
-    client = _open_pinned_imap_client(provider, login, password)
+    if auth_method == "oauth2":
+        client = _open_pinned_imap_client(provider, login, password, auth_method=auth_method)
+    else:
+        client = _open_pinned_imap_client(provider, login, password)
     try:
         status, _ = client.select(f'"{folder}"', readonly=True)
         if status != "OK":
@@ -204,22 +209,28 @@ async def read_headers(session, context, step, inputs, resources):
     )
     if (
         connection is None
+        or binding.capability != f"{connection.provider_id}.headers.read"
+        or not supports_header_read(connection)
         or selection.workspace_account != WorkspaceAccountPin.from_connection(connection)
         or selection.path not in get_imap_folders(connection)
     ):
         raise PermissionError("resource_unavailable")
     (folder,) = validate_folder_list([selection.path])
-    ciphertext = await session.scalar(
-        select(WorkspaceConnectionSecret.secret_encrypted)
-        .where(WorkspaceConnectionSecret.connection_id == connection.id)
-        .with_for_update(read=True)
-    )
-    if not ciphertext:
-        raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
-    try:
-        password = decrypt_secret(ciphertext)
-    except (ValueError, RuntimeError):
-        raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id) from None
+    if connection.auth_method == "oauth2":
+        try:
+            password = await header_access_token(session, connection)
+        except ImapSyncError:
+            raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id) from None
+    else:
+        ciphertext = await session.scalar(
+            select(WorkspaceConnectionSecret.secret_encrypted)
+            .where(WorkspaceConnectionSecret.connection_id == connection.id)
+            .with_for_update(read=True)
+        )
+        try:
+            password = decrypt_secret(ciphertext) if ciphertext else ""
+        except (ValueError, RuntimeError):
+            password = ""
     if not password:
         raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
     login = str((connection.config or {}).get("account_login") or connection.account_key)
@@ -233,6 +244,7 @@ async def read_headers(session, context, step, inputs, resources):
             folder,
             parameters.max_items,
             _criteria(parameters.window, context.effective_at),
+            **({"auth_method": "oauth2"} if connection.auth_method == "oauth2" else {}),
         )
     except ImapSyncError as error:
         if error.code == "folder_access_denied":

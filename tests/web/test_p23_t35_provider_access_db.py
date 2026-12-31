@@ -10,8 +10,8 @@ from app.core.database import async_session_maker
 from app.models import ConnectorProvider, WorkspaceConnection, WorkspaceConnectionSecret
 from app.services.connections.visibility import hidden_providers
 from tests.shared.social_owner import platform_owner
-from tests.web.test_p23_t18_social_auth_db import _client
-from tests.web.test_web_settings import PASSWORD, _cleanup, _csrf, _register
+from tests.web.test_p23_t18_social_auth_db import _client, _form_csrf
+from tests.web.test_web_settings import PASSWORD, _cleanup, _register
 
 pytestmark = pytest.mark.tenancy
 ADMIN = "/admin/provider-access"
@@ -65,7 +65,6 @@ async def test_catalog_owner_override_preserves_private_grants_and_identity(monk
                 await session.flush()
                 session.add(WorkspaceConnectionSecret(connection_id=conn.id, secret_encrypted="opaque-test-marker"))
                 assert {"gmail", "gmail_api", "google_calendar"} <= await hidden_providers(session, member.id)
-            assert (await client.get(ADMIN, follow_redirects=False)).status_code in {302, 303, 403}
             for key in ("gmail", "google_calendar"):
                 denied = await client.get(
                     CONNECTIONS, headers={"X-Source-Connect": key, "X-Connector-Surface": "settings"}
@@ -88,9 +87,11 @@ async def test_catalog_owner_override_preserves_private_grants_and_identity(monk
                     assert not await hidden_providers(session, owner.id)
                 cards = await client.get(CONNECTIONS)
                 assert 'id="conn-ws-google_calendar"' in cards.text and 'id="conn-ws-gmail"' not in cards.text
+                account_token = await _form_csrf(client, "/web/settings?tab=account", "/web/settings/account/avatar")
                 forbidden = await client.post(
                     "/web/auth/oauth/google/start",
-                    data={"mode": "link", "_csrf": await _csrf(client, "/web/settings?tab=account")},
+                    data={"mode": "link", "_csrf": account_token},
+                    follow_redirects=False,
                 )
                 assert forbidden.status_code == 403
                 restored = await admin.post(ADMIN, data={**data, "access": "superuser"}, follow_redirects=False)
@@ -103,6 +104,8 @@ async def test_catalog_owner_override_preserves_private_grants_and_identity(monk
                     assert (
                         await session.get(WorkspaceConnectionSecret, conn.id)
                     ).secret_encrypted == "opaque-test-marker"
+            # A denied SQLAdmin request clears this shared session.
+            assert (await client.get(ADMIN, follow_redirects=False)).status_code in {302, 303, 403}
     finally:
         async with async_session_maker() as session, session.begin():
             row = await session.get(ConnectorProvider, "google_calendar")

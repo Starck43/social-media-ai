@@ -144,8 +144,9 @@ async def test_stale_password_link_enforces_csrf_credentials_and_replay(external
             else:
                 owner, _ = await _register(client, "T28Owner")
             assert _GOOGLE not in (await client.get(_ACCOUNT)).text
+            account_token = await _form_csrf(client, _ACCOUNT, "/web/settings/account/avatar")
             denied = await client.post(
-                _GOOGLE + "/start", data={"_csrf": await _csrf(client, _ACCOUNT), "mode": "link"}
+                _GOOGLE + "/start", data={"_csrf": account_token, "mode": "link"}, follow_redirects=False
             )
             assert denied.status_code == 403 and not await _providers(owner.id)
             async with platform_owner(owner):

@@ -14,7 +14,7 @@
 } %}
 
 {% macro displayed_state(spec, states, can_connect) -%}
-    {%- set state = (states or {}).get(spec.platform) or 'unknown' -%}
+    {%- set state = (states or {}).get(spec.platform) or 'unavailable' -%}
     {{- 'unavailable' if not can_connect and state in ('add', 'renew', 'saved') else state -}}
 {%- endmacro %}
 

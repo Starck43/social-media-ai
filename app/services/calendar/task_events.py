@@ -20,6 +20,7 @@ from app.services.calendar.contracts import CalendarError, EventInput, ReauthReq
 from app.services.calendar.service import CAPABILITY, calendar_service, digest
 from app.services.commands.ledger import CommandDenied, CommandError, _is_capability_enabled, _verify_member_grant
 from app.services.commands.registry import get_capability
+from app.services.connections.visibility import hidden_providers
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
@@ -156,7 +157,7 @@ async def destinations(task_id, version, context, session):
         .where(
             WorkspaceConnection.tenant_id == identity[0],
             WorkspaceConnection.owner_user_id == identity[1],
-            WorkspaceConnection.provider_id.in_(PROVIDER_LABELS),
+            WorkspaceConnection.provider_id.in_(set(PROVIDER_LABELS) - await hidden_providers(session, identity[1])),
             WorkspaceConnection.is_active.is_(True),
         )
         .order_by(WorkspaceConnection.id)

@@ -57,6 +57,11 @@ class CalendarSession:
         return {User: 17, Tenant: 42, TenantUser: NS(role_id=5), WorkspaceRole: "owner"}[model]
 
     async def scalars(self, query):
+        from app.models import ConnectorProvider
+
+        if query.column_descriptions[0]["entity"] is ConnectorProvider:
+            assert 17 in query.compile().params.values()
+            return ["yandex_calendar"]
         assert query.column_descriptions[0]["entity"] is Task
         return NS(all=lambda: [])
 

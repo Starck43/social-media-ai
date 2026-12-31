@@ -33,6 +33,7 @@ from app.services.commands.ledger import (
     _verify_member_grant,
 )
 from app.services.commands.registry import canonical_payload_hash, get_capability
+from app.services.connections.visibility import hidden_providers, provider_allowed
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
 from app.types import ActionType
 from app.utils.crypto import decrypt_secret, encrypt_secret
@@ -78,7 +79,7 @@ class CalendarService:
             )
             .with_for_update()
         )
-        if row is None:
+        if row is None or not await provider_allowed(session, identity[1], row.provider_id):
             raise PlannerUnavailable("calendar_unavailable")
         if verified and (not row.is_active or row.state != "verified"):
             raise CalendarError("source_unavailable")
@@ -137,6 +138,8 @@ class CalendarService:
     @with_db_session
     async def connect_google(self, request, session):
         identity = await planner_service._actor(session, ActionType.CREATE)
+        if not await provider_allowed(session, identity[1], "google_calendar"):
+            raise PlannerUnavailable("calendar_unavailable")
         base = google_origin(settings.PUBLIC_BASE_URL)
         if not base:
             raise CalendarError("calendar_oauth_not_configured")
@@ -200,13 +203,17 @@ class CalendarService:
 
     @with_db_session
     async def discover_yandex(self, request, session):
-        await planner_service._actor(session, ActionType.CREATE)
+        identity = await planner_service._actor(session, ActionType.CREATE)
+        if not await provider_allowed(session, identity[1], "yandex_calendar"):
+            raise PlannerUnavailable("calendar_unavailable")
         adapter = YandexCalendar(request.login, request.app_password, "/")
         return {"items": await adapter.discover()}
 
     @with_db_session
     async def connect_yandex(self, request, session):
         identity = await planner_service._actor(session, ActionType.CREATE)
+        if not await provider_allowed(session, identity[1], "yandex_calendar"):
+            raise PlannerUnavailable("calendar_unavailable")
         adapter = YandexCalendar(request.login, request.app_password, request.calendar_id)
         conn = None
         if request.connection_id is not None:
@@ -275,7 +282,9 @@ class CalendarService:
                     .where(
                         WorkspaceConnection.tenant_id == identity[0],
                         WorkspaceConnection.owner_user_id == identity[1],
-                        WorkspaceConnection.provider_id.in_(PROVIDERS),
+                        WorkspaceConnection.provider_id.in_(
+                            set(PROVIDERS) - await hidden_providers(session, identity[1])
+                        ),
                         WorkspaceConnection.is_active.is_(True),
                     )
                     .order_by(WorkspaceConnection.id)

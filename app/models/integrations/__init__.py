@@ -4,6 +4,7 @@ from .authorization import PersonalConnectorAuthorization, WorkspaceAuthorizatio
 from .browser_folder import browser_folder_runs
 from .connection import WorkspaceConnection, WorkspaceConnectionSecret
 from .local_connector import LocalConnector, LocalConnectorPairing, LocalConnectorRequest
+from .provider import ConnectorProvider
 from .rate_budget import ProviderRateBudget
 from .telegram_login import TelegramLoginAttempt, TelegramLoginRequestKey
 from .trusted_outbound_host import TrustedOutboundHost

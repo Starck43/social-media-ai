@@ -28,6 +28,7 @@ from app.integrations.catalog import (
 )
 from app.integrations.mail_check import CheckResult, check_mail
 from app.models import Tenant, TenantUser, User, WorkspaceConnection, WorkspaceConnectionSecret, WorkspaceRole
+from app.services.connections.visibility import hidden_providers, provider_allowed
 from app.types import ActionType
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
@@ -165,7 +166,7 @@ async def _connection(session, tenant_id, actor_id, connection_id):
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or not await provider_allowed(session, actor_id, row.provider_id):
         raise ConnectionDenied()
     return row
 
@@ -179,12 +180,14 @@ class WorkspaceConnectionManager:
     async def list_for_actor(self, *, tenant_id, actor_id, include_yandex_folder=False):
         async with async_session_maker() as session, session.begin():
             can_write = await _authorize(session, tenant_id, actor_id)
+            hidden = await hidden_providers(session, actor_id)
             rows = (
                 (
                     await session.execute(
                         select(WorkspaceConnection)
                         .where(
                             WorkspaceConnection.provider_id != "search_yandex_policy",
+                            WorkspaceConnection.provider_id.not_in(hidden),
                             WorkspaceConnection.tenant_id == tenant_id,
                             WorkspaceConnection.owner_user_id == actor_id,
                         )
@@ -201,6 +204,8 @@ class WorkspaceConnectionManager:
         try:
             async with async_session_maker() as session, session.begin():
                 await _authorize(session, tenant_id, actor_id, write=True)
+                if not await provider_allowed(session, actor_id, provider_id):
+                    raise ConnectionDenied()
                 if connection_id is None:
                     row = WorkspaceConnection(
                         tenant_id=tenant_id,
@@ -251,6 +256,8 @@ class WorkspaceConnectionManager:
         """Disconnect just this member's active Disk folders in the current workspace."""
         async with async_session_maker() as session, session.begin():
             await _authorize(session, tenant_id, actor_id, write=True)
+            if not await provider_allowed(session, actor_id, "yandex_disk"):
+                raise ConnectionDenied()
             rows = (
                 await session.scalars(
                     select(WorkspaceConnection)

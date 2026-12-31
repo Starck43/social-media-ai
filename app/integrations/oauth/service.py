@@ -41,6 +41,7 @@ from app.models.notifications.notification_receipt import NotificationReceipt
 from app.models.tenancy.tenant import Tenant
 from app.models.tenancy.tenant_user import TenantUser
 from app.models.tenancy.workspace_role import WorkspaceRole
+from app.services.connections.visibility import provider_allowed
 from app.types import ActionType, NotificationType
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
@@ -269,6 +270,8 @@ class WorkspaceOAuthService:
                 )
 
         await _authorize_member(session, tenant_id, actor_id)
+        if not await provider_allowed(session, actor_id, provider_id):
+            raise OAuthFlowError("connection_denied")
         provider = PROVIDERS[provider_id]
         clean_config = dict(provider.defaults)
         for k, v in (config_overrides or {}).items():
@@ -419,6 +422,8 @@ class WorkspaceOAuthService:
         now: datetime,
     ) -> dict[str, Any]:
         await _authorize_member(session, pending.tenant_id, pending.actor_user_id)
+        if not await provider_allowed(session, pending.actor_user_id, provider_id):
+            raise OAuthFlowError("connection_denied")
         row = (
             await session.execute(
                 select(WorkspaceConnection)
@@ -561,7 +566,7 @@ class WorkspaceOAuthService:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if row is None or not row.is_active:
+        if row is None or not row.is_active or not await provider_allowed(session, actor_id, row.provider_id):
             raise OAuthFlowError("connection_denied")
         if row.state == "reauth":
             raise OAuthFlowError("oauth_reauth_required")
@@ -688,7 +693,7 @@ class WorkspaceOAuthService:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if row is None:
+        if row is None or not await provider_allowed(session, actor_id, row.provider_id):
             raise OAuthFlowError("connection_denied")
 
         secret_row = await session.get(WorkspaceConnectionSecret, row.id)

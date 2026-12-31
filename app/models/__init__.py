@@ -60,6 +60,7 @@ from .file_workspace.private_insights import (
 from .identity import LoginAttempt, ModelType, Permission, PlatformRole, Role, User, UserCredential
 from .identity.social_auth import SocialAuthBinding
 from .integrations import (
+    ConnectorProvider,
     LocalConnector,
     LocalConnectorPairing,
     LocalConnectorRequest,
@@ -191,6 +192,7 @@ __all__ = [
     "TenantChannel",
     "UserCredential",
     "WorkspaceConnection",
+    "ConnectorProvider",
     "WorkspaceConnectionSecret",
     "WorkspaceOutboundHost",
     "PersonalConnectorAuthorization",

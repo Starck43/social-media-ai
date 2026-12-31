@@ -727,7 +727,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     )
 
 
-def _calendar_connectors(request, *, for_write=False):
+def _calendar_connectors(request, *, for_write=False, hidden=()):
     """Offer only configured sign-ins that can grant the requested access."""
     from app.integrations.catalog.task_capabilities import connector_product_capabilities
     from app.services.connections.provider_oauth import yandex_calendar_oauth_configured, yandex_calendar_write_enabled
@@ -743,6 +743,8 @@ def _calendar_connectors(request, *, for_write=False):
     )
     result = []
     for provider, ready in configured:
+        if provider in hidden:
+            continue
         required = connector_product_capabilities(provider)
         if ready and (not required or decide(tenant, required).allowed):
             result.append(provider)
@@ -768,7 +770,9 @@ async def task_event(
         if operation == "destinations":
             result = await destinations(task_id, expected_version, context)
             if "choices" in result:
-                result["connectors"] = _calendar_connectors(request, for_write=True)
+                from app.services.connections.visibility import hidden_for_user
+
+                result["connectors"] = _calendar_connectors(request, for_write=True, hidden=await hidden_for_user(request.state.web_user))
         else:
             event = TaskEvent(
                 task_id=task_id,
@@ -1942,7 +1946,9 @@ async def task_calendar(
     if event_provider and event_provider.get("status") == "not_configured":
         from app.services.calendar.task_events import PROVIDER_LABELS
 
-        for provider in _calendar_connectors(request):
+        from app.services.connections.visibility import hidden_for_user
+
+        for provider in _calendar_connectors(request, hidden=await hidden_for_user(request.state.web_user)):
             calendar_sync_offers.append(
                 {
                     "provider": provider,

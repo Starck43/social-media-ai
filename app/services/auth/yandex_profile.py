@@ -106,6 +106,7 @@ async def fill_social_profile(user, identity) -> bool:
             .where(
                 User.id == user.id,
                 User.is_active.is_(True),
+                User.role.has(codename="superuser") if not yandex else True,
                 SocialAuthBinding.provider_id == identity.provider_id,
                 SocialAuthBinding.provider_subject == identity.subject,
             )

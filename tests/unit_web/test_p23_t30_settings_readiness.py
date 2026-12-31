@@ -29,6 +29,8 @@ def settings_request(monkeypatch):
     from app.services.social import connections
     from app.web import settings_connections, source_connect
 
+    # Readiness scenarios use an explicitly open service catalog.
+    monkeypatch.setattr(web, "hidden_for_user", AsyncMock(return_value=frozenset()))
     rows = AsyncMock()
     vault = AsyncMock(return_value=[])
     statuses = AsyncMock()
@@ -199,12 +201,16 @@ def test_connector_visibility_in_browser(settings_request):
 @pytest.mark.parametrize("picker_id", ["new", 12])
 @pytest.mark.parametrize("ready", [False, True])
 def test_task_folder_launchers(picker_id, ready):
-    html = environment().get_template("web/_task_folder_panel.html").render(
-        values={"task_type": "documents"},
-        automation={},
-        picker_id=picker_id,
-        task=None if picker_id == "new" else {"id": picker_id},
-        unconfigured_connectors=[] if ready else ["yandex_disk"],
+    html = (
+        environment()
+        .get_template("web/_task_folder_panel.html")
+        .render(
+            values={"task_type": "documents"},
+            automation={},
+            picker_id=picker_id,
+            task=None if picker_id == "new" else {"id": picker_id},
+            unconfigured_connectors=[] if ready else ["yandex_disk"],
+        )
     )
     dom = BeautifulSoup(html, "html.parser")
     assert bool(dom.select_one('[data-source-connect="yandex_disk"]')) == ready

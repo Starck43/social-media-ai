@@ -21,6 +21,7 @@ from app.integrations.catalog.task_capabilities import Direction, ResourceKind
 from app.integrations.task_resource_pins import WorkspaceConnectionPin
 from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
 from app.models import WorkspaceConnection, WorkspaceConnectionSecret
+from app.services.connections.visibility import hidden_providers
 from app.services.planner.canonical_tasks import task_service
 from app.types import ActionType
 
@@ -136,8 +137,9 @@ async def inventory_work_and_calendar_providers(
 
     rows: list[WorkspaceConnection] = []
     secrets_by_conn: dict[int, WorkspaceConnectionSecret] = {}
+    hidden = await hidden_providers(session, actor_id)
     if include_external_connections:
-        all_aliases = {alias for aliases in _ALIAS_MAP.values() for alias in aliases}
+        all_aliases = {alias for key, aliases in _ALIAS_MAP.items() if key not in hidden for alias in aliases}
         rows = list(
             await session.scalars(
                 select(WorkspaceConnection)
@@ -159,6 +161,8 @@ async def inventory_work_and_calendar_providers(
             secrets_by_conn = {int(sec.connection_id): sec for sec in secret_rows}
 
     for provider_id, label, category in _PROVIDER_SPECS:
+        if provider_id in hidden:
+            continue
         aliases = _ALIAS_MAP[provider_id]
         provider_rows = [row for row in rows if row.provider_id in aliases]
         accounts: list[WorkProviderAccountChoice] = []

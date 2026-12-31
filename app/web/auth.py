@@ -95,11 +95,10 @@ def _login_target(raw: str | None) -> str | None:
 
 
 def _social_auth_flags(request: Request) -> dict[str, bool | str]:
-    from app.services.auth.social_login import google_auth_configured, yandex_auth_configured
+    from app.services.auth.social_login import yandex_auth_configured
 
     return {
         "csrf": issue_token(request),
-        "google_auth_configured": google_auth_configured(),
         "yandex_auth_configured": yandex_auth_configured(),
     }
 
@@ -176,6 +175,11 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
         if user is not None and type(getattr(user, "id", None)) is int and type(last_tid) is int and last_tid > 0:
             write_workspace_cookie(request, response, user.id, last_tid)
         request.session.pop("token", None)
+        # A hint in the signed session only permits starting OAuth. It never authenticates.
+        if _owner(user):
+            request.session[_OWNER_HINT] = user.id
+        else:
+            request.session.pop(_OWNER_HINT, None)
         _invalidate_social_auth(request)
         rotate_session_id(request)
         request.session.pop(_RECENT_AUTH_KEY, None)
@@ -353,6 +357,7 @@ async def select_workspace(request: Request, tenant_id: int = Form(...), token: 
 
 # ------------------------------------------------------- social oauth ----
 
+_OWNER_HINT = "_owner_return"
 _AUTH_BROWSER_KEY = "_auth_oauth_browser"
 _RECENT_AUTH_KEY = "_social_recent_auth"
 _RECENT_AUTH_SECONDS = 600
@@ -411,21 +416,60 @@ def _auth_browser(request: Request) -> str:
     return browser_id
 
 
-def _begin_social_auth(request, provider_id, mode, *, next_target=None, resume_provider_id=None):
+def _owner(user):
+    return bool(getattr(user, "is_active", False) and getattr(user, "is_superuser", False) is True)
+
+
+@router.get("/auth/oauth/google/owner")
+async def google_owner_return(request: Request):
+    """Private bookmark for a browser previously signed in as the platform owner."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import SocialAuthBinding
+
+    owner_id = request.session.get(_OWNER_HINT)
+    if getattr(request.state, "web_user", None) is not None or type(owner_id) is not int:
+        return Response(status_code=404, headers=_OAUTH_HEADERS)
+    async with async_session_maker() as session:
+        binding = await session.scalar(
+            select(SocialAuthBinding.id)
+            .join(User, User.id == SocialAuthBinding.user_id)
+            .where(
+                User.id == owner_id,
+                User.is_active.is_(True),
+                User.role.has(codename="superuser"),
+                SocialAuthBinding.provider_id == "google",
+            )
+        )
+    if binding is None:
+        return Response(status_code=404, headers=_OAUTH_HEADERS)
+    return _begin_social_auth(request, "google", "owner", owner_id=owner_id)
+
+
+def _begin_social_auth(request, provider_id, mode, *, next_target=None, resume_provider_id=None, owner_id=None):
     from app.services.auth.social_login import SocialAuthError, start_social_auth
 
+    if (
+        "google" in (provider_id, resume_provider_id)
+        and mode != "owner"
+        and not _owner(getattr(request.state, "web_user", None))
+    ):
+        return Response(status_code=403, headers=_OAUTH_HEADERS)
     try:
         authorize_url = start_social_auth(
             provider_id=provider_id,
             browser_session_id=_auth_browser(request),
             next_target=next_target,
             mode=mode,
-            link_user_id=request.state.web_user.id if mode in {"link", "reauth"} else None,
+            link_user_id=request.state.web_user.id if mode in {"link", "reauth"} else owner_id,
             link_nonce=recent_auth_nonce(request) if mode == "link" else None,
             resume_provider_id=resume_provider_id,
         )
     except SocialAuthError:
-        fallback = _ACCOUNT_SECURITY if mode in {"link", "reauth"} else f"/web/{mode}"
+        fallback = (
+            _ACCOUNT_SECURITY if mode in {"link", "reauth"} else "/web/register" if mode == "register" else "/web/login"
+        )
         return _oauth_error(request, "Вход через внешний сервис пока недоступен.", fallback)
     return RedirectResponse(authorize_url, status_code=303, headers=_OAUTH_HEADERS)
 
@@ -471,6 +515,8 @@ async def social_oauth_start(
     fallback = _ACCOUNT_SECURITY if mode == "link" else "/web/register" if mode == "register" else "/web/login"
     if not verify_request_token(request, token) or mode not in {"login", "register", "link"}:
         return _oauth_error(request, "Сессия истекла, попробуйте ещё раз.", fallback)
+    if provider_id == "google" and (mode != "link" or not _owner(user)):
+        return Response(status_code=403, headers=_OAUTH_HEADERS)
     if mode == "link":
         if not getattr(user, "is_active", False):
             return _oauth_error(request, "Сначала войдите в аккаунт.", "/web/login")
@@ -499,6 +545,8 @@ async def social_link_reauth(
     from app.services.auth.social_login import SocialAuthError, social_auth_state_store, social_signin_profiles
 
     user = getattr(request.state, "web_user", None)
+    if "google" in (provider_id, method) and not _owner(user):
+        return Response(status_code=403, headers=_OAUTH_HEADERS)
     expired = "Подтверждение истекло. Начните подключение заново."
     if not verify_request_token(request, token) or not getattr(user, "is_active", False):
         return _oauth_error(request, expired, _ACCOUNT_SECURITY)
@@ -589,6 +637,8 @@ async def social_widget(
     if not verify_request_token(request, token) or mode not in {"login", "register", "link", "reauth"}:
         return denied()
     user = getattr(request.state, "web_user", None)
+    if provider_id == "google" and (mode not in {"link", "reauth"} or not _owner(user)):
+        return denied()
     browser = _auth_browser(request)
     actor_id = nonce = resume = None
     if mode in {"link", "reauth"}:
@@ -604,6 +654,8 @@ async def social_widget(
             if not original or original.mode != "challenge" or original.link_user_id != actor_id:
                 return denied()
             resume = original.provider_id
+            if resume == "google" and not _owner(user):
+                return denied()
             profiles = await social_signin_profiles(actor_id)
             if not any(p["linked"] and p["configured"] and p["id"] == provider_id for p in profiles):
                 return denied()
@@ -662,6 +714,8 @@ async def google_widget_credential(request: Request):
     browser_id = request.session.get(_AUTH_BROWSER_KEY)
     if not browser_id or not verify_request_token(request, form["_csrf"]):
         return _oauth_error(request, "Сессия истекла, попробуйте ещё раз.", fallback)
+    if not _owner(getattr(request.state, "web_user", None)):
+        return Response(status_code=403, headers=_OAUTH_HEADERS)
     try:
         identity, pending = await exchange_google_widget(
             browser_session_id=browser_id, state=form["state"], credential=form["credential"]
@@ -732,6 +786,14 @@ async def social_oauth_callback(
         return _oauth_error(request, "Некорректный ответ провайдера авторизации.", fallback)
 
     channel = social_auth_state_store.lookup(state, browser_id)
+    if provider_id == "google" and not _owner(user):
+        if (
+            user is not None
+            or not channel
+            or channel.mode != "owner"
+            or channel.link_user_id != request.session.get(_OWNER_HINT)
+        ):
+            return Response(status_code=403, headers=_OAUTH_HEADERS)
     try:
         identity, pending = await exchange_social_identity(
             provider_id=provider_id,
@@ -769,6 +831,14 @@ async def _finish_social_auth(request, identity, pending):
     provider_id = identity.provider_id
     user = getattr(request.state, "web_user", None)
     fallback = _ACCOUNT_SECURITY if user is not None else "/web/login"
+    google = "google" in (provider_id, pending.resume_provider_id)
+    if google:
+        if pending.mode == "owner":
+            if user is not None or pending.widget or pending.link_user_id != request.session.get(_OWNER_HINT):
+                return Response(status_code=403, headers=_OAUTH_HEADERS)
+        elif pending.mode not in {"link", "reauth"} or not _owner(user):
+            return Response(status_code=403, headers=_OAUTH_HEADERS)
+    role_allowed = User.role.has(codename="superuser") if google else True
     bound = select(SocialAuthBinding).where(
         SocialAuthBinding.provider_id == identity.provider_id,
         SocialAuthBinding.provider_subject == identity.subject,
@@ -781,7 +851,7 @@ async def _finish_social_auth(request, identity, pending):
         async with async_session_maker() as session:
             existing = await session.scalar(
                 bound.join(User, User.id == SocialAuthBinding.user_id).where(
-                    User.id == user.id, User.is_active.is_(True)
+                    User.id == user.id, User.is_active.is_(True), role_allowed
                 )
             )
         if existing is None:
@@ -825,7 +895,7 @@ async def _finish_social_auth(request, identity, pending):
             return _oauth_error(request, "Подтверждение истекло. Начните подключение заново.", fallback)
         try:
             async with async_session_maker() as session, session.begin():
-                current = await session.scalar(select(User).where(User.id == user.id).with_for_update())
+                current = await session.scalar(select(User).where(User.id == user.id, role_allowed).with_for_update())
                 if not current or not current.is_active:
                     return _oauth_error(request, "Не удалось подтвердить подключение.", fallback)
                 existing = await session.scalar(bound)
@@ -848,7 +918,7 @@ async def _finish_social_auth(request, identity, pending):
 
     if user is not None:
         return _oauth_error(request, "Сеанс изменился. Начните вход заново.", fallback)
-    if pending.mode == "login":
+    if pending.mode in {"login", "owner"}:
         async with async_session_maker() as session:
             existing_user = await session.scalar(
                 select(User)
@@ -857,6 +927,8 @@ async def _finish_social_auth(request, identity, pending):
                     SocialAuthBinding.provider_id == identity.provider_id,
                     SocialAuthBinding.provider_subject == identity.subject,
                     User.is_active.is_(True),
+                    role_allowed,
+                    User.id == pending.link_user_id if google else True,
                 )
             )
         if existing_user is None or not existing_user.is_active:
@@ -864,7 +936,7 @@ async def _finish_social_auth(request, identity, pending):
                 return _yandex_link_hint(request)
             return _oauth_error(
                 request,
-                "Не удалось войти. Зарегистрируйтесь или войдите привычным способом и подключите профиль в настройках.",
+                "Войдите привычным способом и проверьте подключение профиля в настройках.",
                 fallback,
             )
         if not await fill_social_profile(existing_user, identity):

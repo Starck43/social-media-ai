@@ -1,0 +1,23 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12 card">
+    <div class="card-body">
+        <p>Настройка действует во всех пространствах. Права участников и ограничения плана сохраняются.
+           Вход через Google всегда доступен только суперпользователю.</p>
+        {% for row, label in services %}
+        <form method="post" class="row g-2 align-items-center border-top py-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="provider_id" value="{{ row.provider_id }}">
+            <label class="col-12 col-md-4 form-label mb-0" for="access-{{ row.provider_id }}">{{ label }}</label>
+            <div class="col">
+                <select class="form-select" id="access-{{ row.provider_id }}" name="access">
+                    <option value="superuser"{% if row.superuser_only %} selected{% endif %}>Только суперпользователь</option>
+                    <option value="workspace"{% if not row.superuser_only %} selected{% endif %}>Участники с правами доступа</option>
+                </select>
+            </div>
+            <div class="col-auto"><button type="submit" class="btn btn-primary">Сохранить</button></div>
+        </form>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

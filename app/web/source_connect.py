@@ -5,6 +5,7 @@ from app.integrations.catalog import WORKSPACE_PROVIDER_IDS
 from app.integrations.catalog.task_capabilities import connector_product_capabilities
 from app.integrations.oauth.google_origin import google_origin
 from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
+from app.services.connections.visibility import hidden_for_user
 from app.services.social.connections import connection_status
 from app.services.social.connector_authorizations import connector_authorizations
 from app.services.tenancy.entitlements import decide
@@ -110,6 +111,7 @@ async def telegram_state(accounts, can_attach, **scope):
 async def panel_states(request):
     from app.web.settings_connector_cards import connector_readiness
 
+    hidden = await hidden_for_user(request.state.web_user)
     actor = request.state.web_user.id
     tenant_id = request.state.tenant_id
     scope = {"tenant_id": tenant_id, "actor_id": actor}
@@ -144,6 +146,9 @@ async def panel_states(request):
     missing = "unconfigured" if getattr(request.state.web_user, "is_superuser", False) else "unavailable"
     tenant = getattr(request.state, "tenant", None)
     for platform in states:
+        if platform in hidden or (platform == "email" and WORKSPACE_PROVIDER_IDS <= hidden):
+            states[platform] = "unavailable"
+            continue
         if not ready.get(platform, True) and states[platform] != "connected":
             states[platform] = missing
         caps = connector_product_capabilities(platform)

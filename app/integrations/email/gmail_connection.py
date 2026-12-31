@@ -24,6 +24,7 @@ from app.integrations.oauth.state import OAuthStateError, OAuthStateStore
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
 from app.models.tenancy.tenant import Tenant
+from app.services.connections.visibility import provider_allowed
 from app.services.tenancy.entitlements import decide
 from app.utils.crypto import _fernet
 
@@ -73,7 +74,7 @@ def gmail_configured() -> bool:
 
 async def _authorize_personal(session, tenant_id, actor_id, *, removal=False):
     try:
-        if is_bypass():
+        if is_bypass() or not await provider_allowed(session, actor_id, PROVIDER_ID):
             raise ConnectionDenied()
         await _authorize(session, tenant_id, actor_id, write=True, require_source_view=not removal)
     except ConnectionDenied:

@@ -26,6 +26,8 @@ No open items.
 ### Priority P2
 
 - [P23-T35](docs/tasks/p23-t35.md) Provider visibility and superuser Google identity — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
+- [P23-T36](docs/tasks/p23-t36.md) Yandex Calendar REST event edit and delete adapter — **IN_PROGRESS** · Remote agent (reserved) · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
+- [P23-T37](docs/tasks/p23-t37.md) Local calendar integration and live acceptance — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P22-T185](docs/tasks/p22-t185.md) Reconcile retained schedules in shared test_schema — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`

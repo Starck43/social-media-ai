@@ -388,6 +388,7 @@ class _ChangeTransport:
         self.actor, self.proof = actor, proof
         self.event_id, self.calendar_id = event_id, calendar_id
         self.claim = None
+        self.observed_at = None
         self.last_read = None
 
     async def request(self, method, url, **kwargs):
@@ -406,7 +407,9 @@ class _ChangeTransport:
                 await asyncio.sleep(max(0, 1.01 - (asyncio.get_running_loop().time() - self.last_read)))
                 self.last_read = None
             response = await self.transport.request(method, url, **kwargs)
-            if not self.claim:
+            if self.claim:
+                self.observed_at = asyncio.get_running_loop().time()
+            else:
                 self.last_read = asyncio.get_running_loop().time()
             return response
 
@@ -449,6 +452,20 @@ class _ChangeTransport:
                 ):
                     raise ChangeRevoked()
             except (CalendarError, CommandError, PermissionError, PlannerUnavailable, PlannerConflict):
+                raise ChangeRevoked() from None
+            # Never send a mutation using a snapshot aged by local lock contention.
+            from app.services.commands.ledger import _is_capability_enabled
+            from app.services.commands.registry import get_capability
+
+            if (
+                self.observed_at is None
+                or asyncio.get_running_loop().time() - self.observed_at > 2
+                or not _is_capability_enabled(get_capability(CAPABILITY))
+            ):
+                raise ChangeRevoked()
+            try:
+                self.service._writable(conn, identity, task_create=True)
+            except PermissionError:
                 raise ChangeRevoked() from None
             # Keep the local locks through the bounded provider request.
             return await self.transport.request(method, url, **kwargs)

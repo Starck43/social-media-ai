@@ -113,7 +113,7 @@
                     {% else %}
                     <input type="hidden" name="connection_id" value="{{ row.id }}">
                     {% endif %}
-                    <p class="text-xs ui-muted">После обновления через Яндекс ID этот календарь будет доступен только для чтения.</p>
+                    {% include 'web/_yandex_calendar_access.html' %}
                     <button type="submit" class="ui-button ui-button-soft">{{ 'Подключить через Яндекс ID' if legacy_oauth else ('Подключить заново через Яндекс ID' if is_reauth else 'Обновить доступ через Яндекс ID') }}</button>
                 </form>
             </details>

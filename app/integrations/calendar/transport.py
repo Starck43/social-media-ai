@@ -61,7 +61,8 @@ class CalendarTransport:
         parsed = urlsplit(url)
         if parsed.scheme != "https" or parsed.port not in (None, 443):
             raise CalendarError("invalid_calendar_url")
-        if parsed.hostname not in HOSTS and not _yandex_read_endpoint(method, url, params, content):
+        create_event = method == "POST" and url == YANDEX_CALENDAR_API + "/events" and params is None and bool(content)
+        if parsed.hostname not in HOSTS and not create_event and not _yandex_read_endpoint(method, url, params, content):
             raise CalendarError("invalid_calendar_url")
         if parsed.username or parsed.password or parsed.fragment or "SSLKEYLOGFILE" in os.environ:
             raise CalendarError("invalid_calendar_url")

@@ -1,5 +1,6 @@
 """One explicitly confirmed event for a local task. No planner-task identity or schedule changes."""
 
+from contextlib import asynccontextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -9,16 +10,18 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import with_db_session
-from app.models import WorkspaceConnection
+from app.integrations.calendar.yandex_api import YandexEventCreator
+from app.integrations.oauth.service import OAuthFlowError, decode_secret_bundle
+from app.models import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.calendar import CalendarEvent
 from app.models.planner import TaskPlanRevision, TaskSourceLink
 from app.schemas.business import BusinessSchema
-from app.services.calendar.contracts import EventInput
+from app.services.calendar.contracts import CalendarError, EventInput, ReauthRequired
 from app.services.calendar.service import CAPABILITY, calendar_service, digest
-from app.services.commands.ledger import CommandDenied, _is_capability_enabled, _verify_member_grant
+from app.services.commands.ledger import CommandDenied, CommandError, _is_capability_enabled, _verify_member_grant
 from app.services.commands.registry import get_capability
 from app.services.planner.canonical_tasks import task_service
-from app.services.planner.tasks import PlannerConflict
+from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
 
 PROVIDER_LABELS = {"google_calendar": "Google Календарь", "yandex_calendar": "Яндекс Календарь"}
@@ -100,14 +103,49 @@ async def _linked(session, tenant, task_id):
 
 
 def _destination(conn):
-    return f"{PROVIDER_LABELS[conn.provider_id]} · {conn.config['calendar_id']} · #{conn.id}"
+    calendar = conn.config["calendar_id"]
+    if conn.config.get("calendar_api") == "rest":
+        calendar = f"{conn.label} · {calendar}"
+    return f"{PROVIDER_LABELS[conn.provider_id]} · {calendar} · #{conn.id}"
+
+
+async def _rest_grant(session, conn, task, identity, *, lock=False):
+    """Bind a preview to the owner's current grant without refreshing or dispatching."""
+    from app.services.connections.provider_oauth import ProviderOAuthError, validate_yandex_calendar_grant
+
+    if task.owner_user_id != identity[1]:
+        raise PermissionError("calendar_owner_required")
+    secret = await session.get(WorkspaceConnectionSecret, conn.id, with_for_update=lock)
+    if secret is None:
+        raise ReauthRequired()
+    try:
+        bundle = decode_secret_bundle(secret.secret_encrypted)
+        validate_yandex_calendar_grant(conn, bundle)
+    except (ProviderOAuthError, OAuthFlowError):
+        raise ReauthRequired() from None
+    return digest(secret.secret_encrypted)
+
+
+async def _prepare_create(session, conn, event):
+    from app.services.connections.provider_oauth import ProviderOAuthError, resolve_oauth_access_token
+
+    try:
+        token = await resolve_oauth_access_token(session, conn)
+        secret = await session.get(WorkspaceConnectionSecret, conn.id)
+        bundle = decode_secret_bundle(secret.secret_encrypted)
+        creator = YandexEventCreator(token, conn.config["calendar_id"], scope=bundle.get("scope"))
+        await creator.prepare(event)
+        return creator, digest(secret.secret_encrypted)
+    except (ProviderOAuthError, OAuthFlowError, ReauthRequired):
+        conn.state = "reauth"
+        raise ReauthRequired() from None
 
 
 @with_db_session
 async def destinations(task_id, version, context, session):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     _verify(context, [*identity[:2], task_id, version], 3600)
-    await _task(session, identity, task_id, version)
+    task = await _task(session, identity, task_id, version)
     state = await _linked(session, identity[0], task_id)
     if state:
         return {"linked": state}
@@ -128,8 +166,10 @@ async def destinations(task_id, version, context, session):
         if conn.state != "verified" or not conn.config.get("calendar_id"):
             continue
         try:
-            calendar_service._writable(conn, identity)
-        except PermissionError:
+            calendar_service._writable(conn, identity, task_create=True)
+            if conn.config.get("calendar_api") == "rest":
+                await _rest_grant(session, conn, task, identity)
+        except (PermissionError, ReauthRequired):
             continue
         choices.append({"id": conn.id, "label": _destination(conn)})
     return {"choices": choices}
@@ -145,7 +185,14 @@ async def checked_event(service, session, identity, request, context):
         raise CommandDenied("calendar_capability_disabled")
     await _verify_member_grant(session, *identity[:2], spec)
     conn = await service._connection(session, request.connection_id, identity)
-    service._writable(conn, identity)
+    service._writable(conn, identity, task_create=True)
+    grant = None
+    if conn.config.get("calendar_api") == "rest":
+        try:
+            grant = await _rest_grant(session, conn, task, identity, lock=True)
+        except ReauthRequired:
+            conn.state = "reauth"
+            raise
     if not conn.config.get("calendar_id"):
         raise PermissionError("calendar_consent_required")
     event = request.event(task.title_encrypted)
@@ -158,6 +205,7 @@ async def checked_event(service, session, identity, request, context):
             conn.account_key,
             conn.updated_at.isoformat(),
             _destination(conn),
+            grant,
             event.model_dump(mode="json"),
         ]
     )
@@ -178,11 +226,32 @@ async def preview_task_event(service, request, context, session):
     }
 
 
+@asynccontextmanager
 async def confirm_task_event(service, session, identity, request, context, confirmation):
-    """Create the binding and approval in the same transaction as the durable dispatch claim."""
+    """Keep task binding, approval and the caller's dispatch claim atomic."""
     conn, event, fingerprint = await checked_event(service, session, identity, request, context)
     _verify(confirmation, fingerprint, 600)
-    adapter = await service._adapter(session, conn, identity)
+    if conn.config.get("calendar_api") != "rest":
+        adapter = await service._adapter(session, conn, identity)
+        command_id = await _bind_task_event(service, session, identity, request, conn, event, fingerprint)
+        yield command_id, adapter, None
+        return
+
+    try:
+        adapter, dispatch_grant = await _prepare_create(session, conn, event)
+        # begin_nested flushes the rotated grant before creating the savepoint.
+        # A later refusal must roll back even a fully approved but unclaimed command.
+        async with session.begin_nested():
+            command_id = await _bind_task_event(service, session, identity, request, conn, event, fingerprint)
+            yield command_id, adapter, dispatch_grant
+    except (CalendarError, CommandError, PermissionError, PlannerConflict, PlannerUnavailable):
+        # Preflight came before the savepoint, or the claim was just rolled back.
+        # Commit only the new credentials or reauthorization state, then report the refusal.
+        await session.commit()
+        raise
+
+
+async def _bind_task_event(service, session, identity, request, conn, event, fingerprint):
     row = await service._new_event(session, conn, task_version=request.expected_version)
     session.add(
         TaskSourceLink(
@@ -203,4 +272,4 @@ async def confirm_task_event(service, session, identity, request, context, confi
         request.expected_version,
         canonical_task_id=request.task_id,
     )
-    return command["id"], adapter
+    return command["id"]

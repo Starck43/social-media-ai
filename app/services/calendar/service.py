@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from contextlib import AsyncExitStack
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select
@@ -38,6 +39,7 @@ from app.utils.crypto import decrypt_secret, encrypt_secret
 
 PROVIDERS = ("google_calendar", "yandex_calendar")
 CAPABILITY = "calendar.event_write.v1"
+PENDING_CREATE = "pending-create:"
 
 
 def encoded(value):
@@ -432,7 +434,8 @@ class CalendarService:
                 self._conflict(row, item, task)
             elif row.state != "conflict":
                 row.etag = item["etag"]
-                row.task_version = None if task is None else task.version
+                if task is not None:
+                    row.task_version = task.version
                 row.version += 1
             await self._audit(session, row, identity)
             count += 1
@@ -461,6 +464,10 @@ class CalendarService:
                 SourceObject.connection_id == conn.id,
             )
         )
+        if conn.config.get("calendar_api") == "rest":
+            # A timed-out create has no provider identifier. Never try to read
+            # its provisional local key, or infer a match from an event title.
+            query = query.where(~SourceObject.external_id.startswith(PENDING_CREATE))
         if before_id is not None:
             query = query.where(CalendarEvent.id < before_id)
         rows = list((await session.scalars(query.order_by(CalendarEvent.id.desc()).limit(limit + 1))).all())
@@ -531,10 +538,17 @@ class CalendarService:
             return {"state": "source_unavailable", "items": None, "complete": False}
 
     @staticmethod
-    def _writable(conn, identity):
+    def _writable(conn, identity, *, task_create=False):
+        if conn.config.get("calendar_api") == "rest" and (
+            not task_create
+            or conn.provider_id != "yandex_calendar"
+            or conn.auth_method != "oauth2"
+            or conn.owner_user_id != identity[1]
+            or not settings.CALENDAR_EVENT_WRITE_ENABLED
+        ):
+            raise PermissionError("calendar_consent_required")
         if (
-            conn.config.get("calendar_api") == "rest"
-            or conn.config.get("read_only", True)
+            conn.config.get("read_only") is not False
             or conn.config.get("write_consent") is not True
             or conn.config.get("consented_by") != identity[1]
         ):
@@ -544,7 +558,7 @@ class CalendarService:
     async def preview(self, request, idempotency_key, session):
         identity = await planner_service._actor(session, ActionType.UPDATE)
         conn = await self._connection(session, request.connection_id, identity)
-        if request.operation != "resolve_remote":
+        if conn.config.get("calendar_api") == "rest" or request.operation != "resolve_remote":
             self._writable(conn, identity)
         choice = await self._choice(session, identity)
         if choice.connection_id != conn.id:
@@ -616,15 +630,12 @@ class CalendarService:
 
     @staticmethod
     async def _new_event(session, conn, *, task_version, planner_task_id=None):
-        source = SourceObject(
-            tenant_id=conn.tenant_id,
-            connection_id=conn.id,
-            external_id=(
-                uuid.uuid4().hex
-                if conn.provider_id == "google_calendar"
-                else conn.config["calendar_id"] + uuid.uuid4().hex + ".ics"
-            ),
-        )
+        external_id = uuid.uuid4().hex
+        if conn.config.get("calendar_api") == "rest":
+            external_id = PENDING_CREATE + external_id
+        elif conn.provider_id != "google_calendar":
+            external_id = conn.config["calendar_id"] + external_id + ".ics"
+        source = SourceObject(tenant_id=conn.tenant_id, connection_id=conn.id, external_id=external_id)
         session.add(source)
         await session.flush()
         row = CalendarEvent(
@@ -680,20 +691,68 @@ class CalendarService:
             )
         return command
 
+    @staticmethod
+    async def _bind_rest_receipt(session, row, source, receipt):
+        """The receipt transaction holds the same tenant lock as sync.
+
+        An import can run after the durable claim, before POST returns. Only an
+        unbound external observation of this exact server UUID can be coalesced.
+        Keep the claimed event, command target and canonical task link intact.
+        """
+        if not source.external_id.startswith(PENDING_CREATE) or row.state != "unknown":
+            return False
+        other = await session.scalar(
+            select(SourceObject)
+            .where(
+                SourceObject.tenant_id == source.tenant_id,
+                SourceObject.connection_id == source.connection_id,
+                SourceObject.external_id == receipt,
+            )
+            .with_for_update()
+        )
+        if other is not None:
+            imported = await session.scalar(
+                select(CalendarEvent)
+                .where(CalendarEvent.tenant_id == source.tenant_id, CalendarEvent.source_object_id == other.id)
+                .with_for_update()
+            )
+            if (
+                other.id < source.id
+                or imported is None
+                or imported.origin != "external"
+                or imported.state != "synced"
+                or imported.task_id is not None
+                or imported.proposal_encrypted is not None
+                or await session.scalar(
+                    select(TaskSourceLink.id)
+                    .where(TaskSourceLink.tenant_id == source.tenant_id, TaskSourceLink.source_object_id == other.id)
+                    .limit(1)
+                )
+            ):
+                return False
+            # Deleting only this redundant imported identity cascades to its
+            # unbound observation. Flush before reusing the unique external ID.
+            row.etag = imported.etag
+            await session.delete(other)
+            await session.flush()
+        source.external_id = receipt
+        return True
+
     async def execute(self, command_id, *, task_event=None, context=None, confirmation=None):
         """Claim durably before I/O; a claimed/unknown command is never sent twice.
 
         No caller-provided adapter, capability or raw event payload can reach I/O.
         An interrupted final receipt requires reconciliation, not automatic retry.
         """
-        async with async_session_maker() as session, session.begin():
+        dispatch_grant = None
+        async with async_session_maker() as session, session.begin(), AsyncExitStack() as claim:
             identity = await planner_service._actor(session, ActionType.UPDATE)
             if task_event is not None:
                 from app.services.calendar.task_events import confirm_task_event
 
                 try:
-                    command_id, adapter = await confirm_task_event(
-                        self, session, identity, task_event, context, confirmation
+                    command_id, adapter, dispatch_grant = await claim.enter_async_context(
+                        confirm_task_event(self, session, identity, task_event, context, confirmation)
                     )
                 except ReauthRequired:
                     # Preflight did not create an event. Preserve the connection's renewal state.
@@ -724,8 +783,11 @@ class CalendarService:
             ):
                 raise CommandDenied("calendar_approval_invalid")
             conn = await self._connection(session, cmd.connection_id, identity)
-            if cmd.payload.get("operation") != "resolve_remote":
-                self._writable(conn, identity)
+            rest_create = conn.config.get("calendar_api") == "rest"
+            if rest_create or cmd.payload.get("operation") != "resolve_remote":
+                self._writable(
+                    conn, identity, task_create=task_event is not None and cmd.payload.get("operation") == "upsert"
+                )
             if task_event is None:
                 if "canonical_task_id" in cmd.payload:
                     raise PlannerConflict("calendar_task_binding")
@@ -785,6 +847,8 @@ class CalendarService:
                     remote = {"deleted": True, "etag": etag, "payload": {}}
                 if remote.get("etag") != etag:
                     raise PreconditionFailed()
+            elif rest_create:
+                remote = await adapter.dispatch()
             elif operation == "delete":
                 await adapter.delete(external_id, etag)
                 remote = {"deleted": True, "etag": etag, "payload": {}}
@@ -813,9 +877,9 @@ class CalendarService:
                 .with_for_update()
             )
             conn = await session.scalar(
-                select(WorkspaceConnection).where(
-                    WorkspaceConnection.tenant_id == identity[0], WorkspaceConnection.id == connection_id
-                )
+                select(WorkspaceConnection)
+                .where(WorkspaceConnection.tenant_id == identity[0], WorkspaceConnection.id == connection_id)
+                .with_for_update()
             )
             row, source = await self._event(session, event_id, conn)
             targets = list(
@@ -827,12 +891,26 @@ class CalendarService:
                     )
                 ).all()
             )
+            receipt = None
+            if rest_create and error is None:
+                receipt = remote["external_id"]
+                if not await self._bind_rest_receipt(session, row, source, receipt):
+                    error = "calendar_receipt_conflict"
+                else:
+                    remote["etag"] = row.etag
             cmd.executed_at, cmd.error_code = datetime.now(timezone.utc), error
             if error == "write_refused":
                 # This new external ID was never created. Keep the failed command and targets,
                 # release only its provisional source, event and task link in this transaction.
                 cmd.state = "failed"
-                conn.state = "reauth"
+                if not rest_create:
+                    conn.state = "reauth"
+                elif conn.is_active and conn.state == "verified" and conn.owner_user_id == identity[1]:
+                    # A reconnect or disconnect can complete while the POST is in flight.
+                    # A late refusal applies only to the grant used for this dispatch.
+                    secret = await session.get(WorkspaceConnectionSecret, conn.id, with_for_update=True)
+                    if secret and secret.secret_encrypted and digest(secret.secret_encrypted) == dispatch_grant:
+                        conn.state = "reauth"
                 await session.delete(source)
             elif error == "calendar_conflict":
                 cmd.state = "failed"
@@ -840,7 +918,11 @@ class CalendarService:
             elif error:
                 cmd.state = "unknown"
                 row.state = "unknown"
-                cmd.reconcile_hint = "Read provider event by the bound identity; never resend this command."
+                cmd.reconcile_hint = (
+                    "Check the selected Yandex calendar manually. Never resend or infer identity from a title."
+                    if rest_create
+                    else "Read provider event by the bound identity; never resend this command."
+                )
                 if error == "reauth":
                     conn.state = "reauth"
             else:
@@ -869,7 +951,7 @@ class CalendarService:
             for target in targets:
                 target.state, target.error_code = cmd.state, error
                 target.executed_at = cmd.executed_at
-                target.provider_receipt = None if error else str(row.id)
+                target.provider_receipt = receipt if rest_create else (None if error else str(row.id))
             return {"state": cmd.state, "command_id": cmd.id, "event_id": row.id, "error_code": error}
 
 

@@ -80,6 +80,7 @@ def _load_settings_route_handlers():
     wanted = {
         "_private_redirect",
         "_calendar_actor_scope",
+        "_connection_form_id",
         "_calendar_back_url",
         "google_calendar_start",
         "yandex_calendar_discover",

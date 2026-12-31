@@ -276,7 +276,7 @@ async def _authorize_calendar_create() -> tuple[int, int]:
     from app.types import ActionType
 
     async with async_session_maker() as session, session.begin():
-        tenant_id, actor_id, _role = await planner_service._actor(session, ActionType.CREATE)
+        tenant_id, actor_id, _role = await planner_service._actor(session, ActionType.CREATE, member_channel="web")
         return tenant_id, actor_id
 
 
@@ -299,6 +299,8 @@ async def _yandex_oauth_target(
 
 async def _check_yandex_oauth_target(tenant_id, actor_id, provider_id, connection_id):
     if provider_id in YANDEX_CONNECTIONS and connection_id is not None:
+        if type(connection_id) is not int or not 1 <= connection_id <= 2_147_483_647:
+            raise ProviderOAuthError("connection_denied")
         async with async_session_maker() as session, session.begin():
             row = await _yandex_oauth_target(session, tenant_id, actor_id, provider_id, connection_id)
             return row.account_key
@@ -669,7 +671,8 @@ async def complete_yandex_calendar_oauth(
     from app.types import ActionType
 
     async with async_session_maker() as session, session.begin():
-        if (await planner_service._actor(session, ActionType.CREATE))[:2] != (tenant_id, actor_id):
+        current = await planner_service._actor(session, ActionType.CREATE, member_channel="web")
+        if current[:2] != (tenant_id, actor_id):
             raise ProviderOAuthError("connection_denied")
         if pending.connection_id is not None:
             conn = await _yandex_oauth_target(

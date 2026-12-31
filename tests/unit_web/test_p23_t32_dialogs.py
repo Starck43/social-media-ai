@@ -113,7 +113,14 @@ def test_gmail_keeps_preview_and_confirmation_without_repeating_success():
 @pytest.mark.parametrize("key", ["google_calendar", "yandex_calendar"])
 @pytest.mark.parametrize("read_only", [True, False])
 def test_calendar_mode_and_actions_survive_compact_view(key, read_only):
-    row = dict(id=25, provider=key, auth_method="oauth2", calendar_id="work@example.test", state="verified", read_only=read_only)
+    row = dict(
+        id=25,
+        provider=key,
+        auth_method="oauth2",
+        calendar_id="work@example.test",
+        state="verified",
+        read_only=read_only,
+    )
     doc = render(
         key,
         dict(platform=key, title="Calendar"),

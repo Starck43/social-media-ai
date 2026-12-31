@@ -118,7 +118,9 @@ def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, 
         }
     if state == "verified":
         assert doc.select_one(".connector-summary") is not None
-        assert doc.select_one('.connector-summary [role="status"][aria-label="Gmail подключён"] bdi').get_text() == account
+        assert (
+            doc.select_one('.connector-summary [role="status"][aria-label="Gmail подключён"] bdi').get_text() == account
+        )
     if state:
         assert forms[-1]["action"] == "/settings/oauth/gmail/disconnect"
         assert forms[-1].find_parent(class_="connector-danger-footer") is not None
@@ -333,20 +335,47 @@ def test_yandex_mail_reconnect_keeps_existing_row_and_only_offers_configured_reg
 def test_yandex_calendar_renewals_preserve_auth_method(offered):
     ctx = context("connections")
     rows = [
-        {"id": 72, "provider": "yandex_calendar", "auth_method": "oauth2", "state": "reauth",
-         "calendar_id": "/calendars/fixture/oauth/", "read_only": True},
-        {"id": 73, "provider": "yandex_calendar", "auth_method": "app_password", "state": "reauth",
-         "calendar_id": "/calendars/fixture/manual/", "read_only": False},
+        {
+            "id": 72,
+            "provider": "yandex_calendar",
+            "auth_method": "oauth2",
+            "state": "reauth",
+            "calendar_id": "/calendars/fixture/oauth/",
+            "read_only": True,
+        },
+        {
+            "id": 73,
+            "provider": "yandex_calendar",
+            "auth_method": "app_password",
+            "state": "reauth",
+            "calendar_id": "/calendars/fixture/manual/",
+            "read_only": False,
+        },
     ]
-    html = environment().get_template("web/_source_connect_card.html").render(
-        **dict(ctx, calendar_can_create=True, calendar_can_update=True, calendar_can_delete=True,
-               calendar_connections=rows, yandex_calendar_oauth_configured=offered),
-        card=dict(platform="yandex_calendar", title="Яндекс Календарь", plan_allowed=True),
-        source_connect="yandex_calendar", settings_dialog=True, service_state="renew")
+    html = (
+        environment()
+        .get_template("web/_source_connect_card.html")
+        .render(
+            **dict(
+                ctx,
+                calendar_can_create=True,
+                calendar_can_update=True,
+                calendar_can_delete=True,
+                calendar_connections=rows,
+                yandex_calendar_oauth_configured=offered,
+            ),
+            card=dict(platform="yandex_calendar", title="Яндекс Календарь", plan_allowed=True),
+            source_connect="yandex_calendar",
+            settings_dialog=True,
+            service_state="renew",
+        )
+    )
     doc = BeautifulSoup(html, "html.parser")
     manual = doc.select_one('[data-calendar-connection="73"]')
     oauth = doc.select_one('[data-calendar-connection="72"]')
-    assert manual.select_one('form[action="/web/settings/calendar-connections/yandex/connect"] input[name="connection_id"][value="73"]')
+    assert manual.select_one(
+        'form[action="/web/settings/calendar-connections/yandex/connect"] input[name="connection_id"][value="73"]'
+    )
     assert not manual.select('form[action$="/oauth/start"]')
     assert not oauth.select('input[type="password"]')
     assert bool(oauth.select('form[action$="/oauth/start"] input[name="connection_id"][value="72"]')) is offered
@@ -355,16 +384,40 @@ def test_yandex_calendar_renewals_preserve_auth_method(offered):
 def test_yandex_mail_can_repair_manual_row_even_with_oauth_offered():
     ctx = context("connections")
     card = _mail_card("yandex_mail")
-    row = dict(id=73, provider_id="yandex_mail", auth_method="app_password", label="Почта",
-               account_login="test@example.test", state="reauth", state_label="Требуется пароль",
-               checked_at=None, check_detail=None, is_active=True)
+    row = dict(
+        id=73,
+        provider_id="yandex_mail",
+        auth_method="app_password",
+        label="Почта",
+        account_login="test@example.test",
+        state="reauth",
+        state_label="Требуется пароль",
+        checked_at=None,
+        check_detail=None,
+        is_active=True,
+    )
     card["mail_accounts"] = [row]
-    html = environment().get_template("web/_source_connect_card.html").render(
-        **dict(ctx, workspace_connection_write=True, workspace_connection_rows=[row],
-               workspace_providers=WORKSPACE_PROVIDERS, yandex_mail_oauth_configured=True),
-        card=card, source_connect="yandex_mail", settings_dialog=True, service_state="renew")
+    html = (
+        environment()
+        .get_template("web/_source_connect_card.html")
+        .render(
+            **dict(
+                ctx,
+                workspace_connection_write=True,
+                workspace_connection_rows=[row],
+                workspace_providers=WORKSPACE_PROVIDERS,
+                yandex_mail_oauth_configured=True,
+            ),
+            card=card,
+            source_connect="yandex_mail",
+            settings_dialog=True,
+            service_state="renew",
+        )
+    )
     doc = BeautifulSoup(html, "html.parser")
     manual = doc.select_one('[data-workspace-connection="73"]')
-    assert manual.select_one('form[action="/web/settings/workspace-connections"] input[name="connection_id"][value="73"]')
+    assert manual.select_one(
+        'form[action="/web/settings/workspace-connections"] input[name="connection_id"][value="73"]'
+    )
     assert manual.select_one('input[name="method"][value="app_password"]')
     assert manual.select_one('input[type="password"]')

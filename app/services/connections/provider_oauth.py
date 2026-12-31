@@ -295,6 +295,8 @@ async def _yandex_oauth_target(
     row = await session.scalar(stmt.with_for_update() if lock else stmt)
     if row is None:
         raise ProviderOAuthError("connection_denied")
+    if provider_id == "yandex_calendar" and str((row.config or {}).get("calendar_id", "")).startswith("/"):
+        raise ProviderOAuthError("calendar_reselect")
     return row
 
 

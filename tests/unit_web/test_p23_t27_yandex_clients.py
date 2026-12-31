@@ -483,6 +483,11 @@ async def test_real_calendar_actor_contract_and_targeted_method(configured, acto
             setup=("read_only", ""),
         )
     row.auth_method = "oauth2"
+    with pytest.raises(oauth.ProviderOAuthError, match="calendar_reselect"):
+        await oauth.start_provider_oauth(
+            provider_id="yandex_calendar", tenant_id=6, actor_id=9, session_id="session", connection_id=72
+        )
+    assert secret.secret_encrypted == "original ciphertext"
     row.config.update(calendar_id="019eb15f-5bb9-7a98-b605-e9a81961f7c4", calendar_api="rest")
     row.owner_user_id = 10
     with pytest.raises(oauth.ProviderOAuthError, match="connection_denied"):

@@ -2768,13 +2768,18 @@ async def calendar_connection_sync(request: Request, connection_id: int):
     try:
         set_current_user(user)
         with tenant_scope(tenant_id):
-            await calendar_service.sync(connection_id)
+            result = await calendar_service.sync(connection_id)
     except ReauthRequired:
         add_flash(request, "error", "Требуется повторная авторизация календаря.")
     except (CalendarError, PlannerUnavailable, PermissionError, ValueError):
         add_flash(request, "error", "Не удалось синхронизировать календарь. Повторите попытку позже.")
     else:
-        add_flash(request, "success", "Синхронизация календаря выполнена.")
+        if result.get("state") == "synced":
+            add_flash(request, "success", "Синхронизация календаря выполнена.")
+        elif result.get("state") == "reauth":
+            add_flash(request, "error", "Требуется повторная авторизация календаря.")
+        else:
+            add_flash(request, "error", "Не удалось синхронизировать календарь. Повторите попытку позже.")
     return _private_redirect(back)
 
 
@@ -3103,8 +3108,11 @@ async def yandex_calendar_oauth_start(request: Request):
                 connection_id=connection_id,
                 setup=("read_only", ""),
             )
-    except (ProviderOAuthError, PlannerUnavailable, PermissionError):
-        add_flash(request, "error", "Вход через Яндекс ID для Календаря пока не настроен на сервере.")
+    except ProviderOAuthError as exc:
+        _calendar_oauth_notice(request, exc.code)
+        return _private_redirect(fallback)
+    except (PlannerUnavailable, PermissionError):
+        _calendar_oauth_notice(request, "connection_denied")
         return _private_redirect(fallback)
     if from_sources:
         remember_source_return(request, "yandex_calendar", url)
@@ -3174,6 +3182,8 @@ def _calendar_oauth_notice(request, code):
         "cancelled": "Вход через Яндекс ID отменён.",
         "invalid_state": "Сеанс подключения истёк. Начните вход заново.",
         "client_changed": "Настройки входа изменились. Подключите календарь заново.",
+        "calendar_reselect": "Подключите календарь заново и выберите его основным. Старое подключение сохранится.",
+        "not_configured": "Вход через Яндекс ID для Календаря пока не настроен на сервере.",
         "calendar_already_connected": "Этот календарь уже подключён. Выберите его в списке.",
         "calendar_not_found": "Календарь недоступен. Проверьте выбранный аккаунт Яндекса.",
         "calendar_discovery_failed": "Яндекс не вернул список календарей. Повторите подключение позже.",

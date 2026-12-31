@@ -174,3 +174,28 @@ def preview_change(request, *, identity, destination, grant, receipt_id, version
         "change": request.change,
         "confirmation": _serializer().dumps(fingerprint),
     }, fingerprint
+
+
+async def change_target(service, session, identity, request, context):
+    """Recheck access in the actor's transaction on both preview and confirmation."""
+    from app.services.calendar.task_events import _rest_grant, _task, _verify
+    from app.services.commands.ledger import CommandDenied, _is_capability_enabled, _verify_member_grant
+    from app.services.commands.registry import get_capability
+
+    _verify(context, [*identity[:2], request.task_id, request.expected_version], 3600)
+    task = await _task(session, identity, request.task_id, request.expected_version)
+    if task.owner_user_id != identity[1]:
+        raise PermissionError("calendar_owner_required")
+    spec = get_capability(CAPABILITY)
+    if not _is_capability_enabled(spec):
+        raise CommandDenied("calendar_capability_disabled")
+    await _verify_member_grant(session, *identity[:2], spec)
+    conn = await service._connection(session, request.connection_id, identity)
+    if conn.config.get("calendar_api") != "rest" or not YANDEX_REST_ID.fullmatch(conn.config.get("calendar_id") or ""):
+        raise PermissionError("calendar_consent_required")
+    service._writable(conn, identity, task_create=True)
+    grant = await _rest_grant(session, conn, task, identity, lock=True)
+    row, source, receipt_id = await creation_proof(session, conn, task.id, identity[1])
+    if row.id != request.event_id:
+        raise PlannerConflict("calendar_task_binding")
+    return conn, row, source, receipt_id, grant

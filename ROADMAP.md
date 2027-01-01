@@ -19,7 +19,6 @@ No open items.
 
 ### Priority P1
 
-- [P23-T43](docs/tasks/p23-t43.md) Google Calendar selection in the connector dialog — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C2`
 
 - [P23-T42](docs/tasks/p23-t42.md) Consistent connection states and VK actions — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 01:09 MSK` · `P1` · `C2`
 
@@ -121,7 +120,7 @@ No open items.
 
 * [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review against the [T85 stop conditions](docs/archive/tasks/p22-t85.md#order-and-stop-conditions).
 * [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — 0185 was the historical rollout floor; verify current schema/image compatibility under the [Initial release graph](migrations/README.md) before startup. A real schedule switch still needs owner approval, one eligible schedule and coordinated drain. Keep flags OFF until approved.
-* [P23-T17](docs/audit/p23/p23-t17.md) — verify Google sign-in and Calendar with actual consent. [T41](docs/audit/p23/p23-t41.md#reservations) confirmed Gmail on localhost.
+* [P23-T17](docs/audit/p23/p23-t17.md) — verify Google sign-in and [adding another calendar](docs/audit/p23/p23-t43.md#reservations). Gmail and one Google Calendar verified locally.
 * [P23-T20](docs/audit/p23/p23-t20.md#live-provider-check) — verify live Yandex Disk grant renewal with fresh owner consent before relying on automatic renewal.
 * [P23-T21](docs/audit/p23/p23-t21.md#live-provider-check) — the owner confirmed live Yandex Disk read-only consent and the folder picker succeeded. Register separate Yandex sign-in, Calendar and Mail clients with their callbacks before enabling those flows.
 * [P22-T183-F3](docs/audit/p22/p22-t183-f3.md) — check connector.authorize separately before enabling OAuth authorization. Apply 0016 before disconnect.

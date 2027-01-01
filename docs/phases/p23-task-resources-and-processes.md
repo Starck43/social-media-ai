@@ -54,6 +54,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T40](../audit/p23/p23-t40.md) — DONE 2027-01-02. Compact Yandex connector controls and scoped calendar access (f2f86a7a0).
 - [P23-T41](../audit/p23/p23-t41.md) — DONE 2027-01-02. Gmail confirmation and Google calendar management, migration 0020 (43dec1c79).
 - [P23-T42](../tasks/p23-t42.md) — Consistent connection states and VK actions.
+- [P23-T43](../audit/p23/p23-t43.md) — DONE 2027-01-02. In-dialog Google calendar selection (ee4a21270).
 
 ## First wave handoff
 

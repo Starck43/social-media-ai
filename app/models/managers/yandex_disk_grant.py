@@ -24,6 +24,17 @@ READ_SCOPE = "cloud_api:disk.read"
 WRITE_SCOPE = "cloud_api:disk.write"
 _RENEW_AFTER = 90 * 86400
 _PENDING_SECONDS = 60
+_GROUP_KEY = re.compile(r"(file-conn:[0-9a-f]{32})(?::(?:[0-9]|[0-9a-f]{16}))?")
+
+
+def grant_group_key(account_key: str) -> str | None:
+    match = _GROUP_KEY.fullmatch(account_key)
+    return match[1] if match else None
+
+
+def picker_oauth_grant(secret: str) -> bool:
+    """A parsed envelope proves OAuth origin; a bare token may be manual."""
+    return secret.startswith(_PREFIX) and bool(_decode(secret))
 
 
 def disk_client(write: bool) -> tuple[str, str]:
@@ -138,7 +149,10 @@ class _GrantGroup:
                     WorkspaceConnection.platform == "yandex_disk",
                     WorkspaceConnection.auth_method == "oauth_token",
                     WorkspaceConnection.schema_version == CATALOG_VERSION,
-                    WorkspaceConnection.account_key.in_([f"{self.prefix}:{i}" for i in range(10)]),
+                    (
+                        (WorkspaceConnection.account_key == self.prefix)
+                        | WorkspaceConnection.account_key.startswith(f"{self.prefix}:", autoescape=True)
+                    ),
                     WorkspaceConnection.is_active.is_(True),
                     WorkspaceConnection.state == "verified",
                 )
@@ -211,16 +225,20 @@ async def authorized_read(locked, *, renew=True):
             # Ordinary reads only lock the requested mount. Release that lock
             # before taking the whole batch in id order, then recheck every guard.
             if group is None and ("pending" in data or now >= data["renew"]):
-                if re.fullmatch(r"file-conn:[0-9a-f]{32}:[0-9]", current.connection.account_key):
+                prefix = grant_group_key(current.connection.account_key)
+                if prefix is not None:
                     binding = current.binding
-                    group = _GrantGroup(current.connection.account_key.rsplit(":", 1)[0])
+                    group = _GrantGroup(prefix)
                     continue
             client_id, client_secret = disk_client(data.get("write", False))
+            policy = current.connection.config["file_policy"]
             if "pending" in data:
                 if 0 <= now - data["pending"] < _PENDING_SECONDS:
                     raise MetadataError("provider_unavailable")
                 current.replace(group, "")
-            elif data.get("write", False) != current.connection.config["file_policy"].get("write_consent", False):
+            elif data.get("write", False) != (
+                policy.get("write_consent") is True or policy.get("picker_readonly_grant") is True
+            ):
                 raise ConnectionDenied()
             elif data["client_id"] != client_id:
                 raise MetadataError("reauthorization_required")

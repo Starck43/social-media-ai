@@ -109,6 +109,7 @@ async def set_root_access(*, tenant_id, actor_id, connection_id, access, expecte
                 connection_id=connection.id,
                 revision=expected_revision,
                 generation=hashlib.sha256(secret.secret_encrypted.encode()).hexdigest(),
+                from_write_picker=connection.config["file_policy"].get("picker_readonly_grant") is True,
             )
         if view["root_access"] == access:
             return view
@@ -147,7 +148,12 @@ async def replace_root_grant(*, tenant_id, actor_id, pending, grant, verify):
         except (ValueError, RuntimeError, TypeError, AttributeError):
             raise ConnectionDenied() from None
         write = access == "read_write"
-        if write_granted(grant) != write or write_granted(previous) == write:
+        from_write_picker = connection.config["file_policy"].get("picker_readonly_grant") is True
+        if (
+            write_granted(grant) != write
+            or pending.from_write_picker != from_write_picker
+            or (write_granted(previous) == write and not (write and from_write_picker))
+        ):
             raise ConnectionDenied()
         await verify(access_token(previous), access_token(grant), path)
         access_token(grant)  # Reject expiry during verification.
@@ -185,6 +191,8 @@ async def _set_locked_permissions(
     config = {"file_policy": {"version": 1, "root": view["root"], "restrictions": rules}}
     old_policy = connection.config["file_policy"]
     if write_consent is None:
+        if old_policy.get("picker_readonly_grant") is True:
+            config["file_policy"]["picker_readonly_grant"] = True
         write_consent = old_policy.get("write_consent")
     if write_consent:
         config["file_policy"]["write_consent"] = True

@@ -52,7 +52,22 @@
                 if (!response.ok) {
                     onError?.(data.error?.code);
                     const message = data.error?.message || 'Не удалось обновить подключение.';
-                    if (action !== 'access' && data.error?.code?.startsWith('oauth_')) refresh(message);
+                    if (yandex && data.error?.code === 'oauth_reauth_required') {
+                        // The provider can reject a token while the saved mount still looks verified.
+                        el('picker').hidden = true;
+                        el('home').hidden = false;
+                        const login = panel.querySelector('form[action$="/oauth/start"] button');
+                        const optional = login?.closest('details');
+                        if (optional) {
+                            optional.open = true;
+                            optional.querySelector('summary').hidden = true;
+                        }
+                        if (login) {
+                            login.textContent = 'Войти заново';
+                            login.focus();
+                        }
+                        notice.textContent = message;
+                    } else if (action !== 'access' && data.error?.code?.startsWith('oauth_')) refresh(message);
                     else notice.textContent = message;
                     return;
                 }
@@ -84,6 +99,12 @@
                 choose.disabled = true;
             };
             if (selected.has(folder.id)) mark();
+            else if (yandex && [...selected].some(root => folder.id.startsWith(root + '/') || root.startsWith(folder.id + '/'))) {
+                choose.disabled = true;
+                choose.textContent = 'Пересечение';
+                choose.title = 'Эта папка содержит подключённую папку или входит в неё.';
+                choose.setAttribute('aria-label', choose.title);
+            }
             choose.onclick = () => run('select', {folder_id: folder.id}, () => {
                 changed = true;
                 selected.add(folder.id);

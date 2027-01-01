@@ -24,6 +24,7 @@ class PendingFolder:
     connection_id: int | None = None
     revision: str = ""
     generation: str = field(default="", repr=False)
+    from_write_picker: bool = False
 
 
 _pending: dict[str, tuple[PendingFolder, asyncio.TimerHandle]] = {}

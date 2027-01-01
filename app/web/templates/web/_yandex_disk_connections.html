@@ -16,6 +16,7 @@
     <strong role="status">{{ icon('circle-check') }} Яндекс Диск подключён</strong>
     {% else %}
     <strong role="status">Доступ к Диску требует проверки</strong>
+    {% if not reauth %}<p class="ui-muted">Запись и удаление отключены.</p>{% endif %}
     {% endif %}
 </div>
 {% else %}

@@ -111,9 +111,21 @@ def browser(monkeypatch):
         assert url == "https://oauth.yandex.ru/token" and data["code"] == CODE
         assert data["client_id"] == "fixture-calendar" and data["client_secret"] == "fixture-client-secret"
         state.calls.append("exchange")
+        if len(state.calls) > 1 and getattr(state, "creating", False):
+            return 200, {"access_token": "one-off-token", "expires_in": 7200, "scope": state.extra_scope}
         return 200, {"access_token": TOKEN, "expires_in": 7200}
 
-    async def discover(self, method, url, *, headers, params):
+    async def discover(self, method, url, *, headers, params=None, content=None):
+        if method == "POST":
+            assert url == "https://cloud-api.yandex.net/v1/calendar/calendars"
+            assert headers["Authorization"] == "OAuth one-off-token"
+            assert content == b'{"name": "My Work"}'
+            state.calls.append("create")
+            if state.outcome == "timeout":
+                raise TimeoutError
+            if state.outcome == "ok":
+                state.calendars.append({"calendar_id": FIRST, "name": "My Work"})
+            return httpx.Response(201, json={"calendar_id": FIRST})
         assert method == "GET" and url == "https://cloud-api.yandex.net/v1/calendar/user-calendars"
         assert headers["Authorization"] == "OAuth " + TOKEN and params == {"limit": 100}
         state.calls.append("discover")
@@ -194,8 +206,17 @@ def dialog(browser, redirect, *, sources=False):
     assert picker and picker["handle"] not in redirect.headers["location"]
     return templates.TemplateResponse(
         request=req,
-        name="web/_yandex_calendar_picker.html",
-        context={**picker, "csrf":browser.csrf.generate_token(), "settings_dialog":not sources},
+        name="web/_source_connect_card.html",
+        context={
+            **picker,
+            "calendar_picker": picker,
+            "source_connect": "yandex_calendar",
+            "card": {"platform": "yandex_calendar", "plan_allowed": True},
+            "service_state": "connected",
+            "flashes": [],
+            "csrf": browser.csrf.generate_token(),
+            "settings_dialog": not sources,
+        },
     )
 
 
@@ -208,6 +229,7 @@ async def test_rendered_picker_escapes_labels_posts_only_index_and_rejects_csrf_
     assert re.findall(r'name="choice" value="([^"]+)"', html) == ["0", "1", "cancel"]
     assert "<html" not in html and "data-connect-external" in html
     fields = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]+)"', html))
+    assert fields.pop("create_handle") == fields["handle"]
     assert fields.keys() == {"_csrf", "handle"}
     try:
         assert browser.csrf.verify_token(fields["_csrf"])
@@ -342,7 +364,11 @@ async def test_empty_list_can_be_rechecked_without_a_second_oauth_exchange(brows
     await web.yandex_calendar_pick(request(browser, form=form))
     assert browser.calls == ["exchange", "discover", "discover"] and not browser.db.added
     browser.calendars = calendars[:count]
-    response = dialog(browser, await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]})), sources=True)
+    response = dialog(
+        browser,
+        await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]})),
+        sources=True,
+    )
     assert response.status_code == 200 and len(response.context["labels"]) == count
     assert TOKEN not in response.body.decode() and FIRST not in response.body.decode()
     result = await web.yandex_calendar_pick(
@@ -388,3 +414,47 @@ async def test_renewal_does_not_offer_another_calendar_or_an_empty_picker(browse
     with pytest.raises(oauth.ProviderOAuthError) as exc:
         await oauth._discover_yandex_calendars(TOKEN, write=False, renewing=True, target="unavailable")
     assert exc.value.code == "calendar_not_found" and not browser.db.added
+
+
+@pytest.mark.parametrize("outcome", ["ok", "timeout", "other_account", "revoked", "wrong_scope"])
+async def test_inline_create_calendar_once_with_transient_extra_consent(browser, outcome):
+    browser.calendars = []
+    initial = dialog(browser, await connect(browser))
+    assert "data-connect-navigate" in initial.body.decode() and 'name="name"' not in initial.body.decode()
+    form = {"_csrf": initial.context["csrf"], "create_handle": initial.context["handle"]}
+    browser.creating = True
+    browser.outcome = outcome
+    browser.extra_scope = "calendar:calendars.write" if outcome != "wrong_scope" else "calendar:events.write"
+    start = await web.yandex_calendar_oauth_start(request(browser, form=form))
+    params = parse_qs(urlsplit(start.headers["location"]).query)
+    assert params["scope"] == ["calendar:calendars.write"] and form["create_handle"] not in start.headers["location"]
+    callback = await web.yandex_calendar_oauth_callback(
+        request(browser, query={"state": params["state"][0], "code": CODE})
+    )
+    assert browser.calls == ["exchange", "discover", "exchange"] and not browser.db.added
+    if outcome == "wrong_scope":
+        assert browser.session["_flashes"][-1]["kind"] == "error"
+        yandex_picker.discard(initial.context["handle"])
+        return
+    create = dialog(browser, callback)
+    assert 'name="name"' in create.body.decode() and "one-off-token" not in create.body.decode()
+    assert create.context["handle"] != initial.context["handle"]
+    fields = {
+        "_csrf": create.context["csrf"],
+        "choice": "create",
+        "name": "My Work",
+        "handle": create.context["handle"],
+    }
+    assert (await web.yandex_calendar_pick(request(browser, form={**fields, "_csrf": "bad"}))).status_code == 403
+    browser.db.web_member = outcome != "revoked"
+    saved = await web.yandex_calendar_pick(request(browser, form=fields))
+    assert saved.status_code == 303 and saved.headers["location"] == SETTINGS
+    assert web._calendar_picker_context(request(browser), 6, 9) is None
+    if outcome == "ok":
+        assert_saved(browser, FIRST)
+        bundle = decode_secret_bundle(browser.db.added[1].secret_encrypted)
+        assert bundle["scope"] == oauth.YANDEX_CALENDAR_SCOPE and "one-off-token" not in repr(bundle)
+    else:
+        assert not browser.db.added and browser.session["_flashes"][-1]["kind"] == "error"
+    await web.yandex_calendar_pick(request(browser, form=fields))
+    assert browser.calls.count("create") == (0 if outcome == "revoked" else 1)

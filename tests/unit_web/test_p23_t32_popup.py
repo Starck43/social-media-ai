@@ -218,3 +218,71 @@ def test_oauth_popup_position(connector_browser, x, y, w, h):
         assert (int(features["width"]), int(features["height"])) == (min(w, 560), min(h, 750))
     finally:
         popup.close()
+
+
+@pytest.mark.parametrize("sources", [True, False])
+def test_calendar_callback_returns_to_same_dialog_for_empty_list(connector_browser, sources):
+    fixture = connector_browser
+    page = fixture.page
+    env = environment()
+    platform = "yandex_calendar"
+    path = "/web/sources" if sources else "/web/settings"
+    parent = APP + path
+    target = parent + ("#connect-" if sources else "#conn-ws-") + platform
+    start = "/web/settings/calendar-connections/yandex/oauth/start"
+    actor = SimpleNamespace(state=SimpleNamespace(web_user=SimpleNamespace(id=101), tenant_id=7))
+    dialog = env.from_string(
+        '{% from "web/_icons.html" import icon %}{% include "web/_source_connect_dialog.html" %}'
+    ).render(request=actor)
+    pending = False
+    seen = []
+
+    def serve(route):
+        nonlocal pending
+        req = route.request
+        url = urlsplit(req.url)
+        if url.path == "/static/js/web-session.js":
+            return route.fulfill(path=ROOT / "app/static/js/web-session.js", content_type="application/javascript")
+        if url.path == start:
+            assert req.method == "POST"
+            return route.fulfill(content_type="text/html", body=f'<script>location.replace("{PROVIDER}")</script>')
+        if url.path == CALLBACK:
+            pending = True
+            return route.fulfill(content_type="text/html", body=f'<script>location.replace("{target}")</script>')
+        if req.headers.get("x-source-connect") == platform:
+            seen.append(pending)
+            if pending:
+                markup = env.get_template("web/_yandex_calendar_picker.html").render(
+                    labels=[], creating=False, handle="opaque", csrf="fixture", settings_dialog=not sources
+                )
+            else:
+                attrs = 'data-connect-external target="_blank"' if sources else "data-connect-navigate"
+                markup = f'<form method="post" action="{start}" {attrs}><button>Подключить</button></form>'
+            return route.fulfill(
+                content_type="text/html",
+                body=f'<section data-connector-platform="{platform}" data-service-state="add">{markup}</section>',
+            )
+        if url.path != path:
+            return route.fallback()
+        scripts = "".join(f'<script defer src="/static/js/{script}"></script>' for script in SCRIPTS)
+        return route.fulfill(
+            content_type="text/html",
+            body=f"""<!doctype html><html><head><meta charset="utf-8">
+          <script src="/static/js/web-session.js"></script>{scripts}</head><body>
+          <main id="page-content"><div data-connectors data-connector-user="101" data-connector-workspace="7">
+          <section id="conn-ws-yandex_calendar" class="settings-connector-card">
+          <button data-dialog-open="source-connect-dialog" data-source-connect="{platform}">Календарь</button>
+          </section></div></main>{dialog}</body></html>""",
+        )
+
+    page.context.route("**/*", serve)
+    page.goto(parent)
+    page.get_by_role("button", name="Календарь").click()
+    with page.context.expect_page() as popup_event:
+        fixture.dialog.get_by_role("button", name="Подключить").click()
+    popup = popup_event.value
+    popup.wait_for_url(PROVIDER)
+    with popup.expect_event("close", timeout=6000):
+        popup.get_by_role("link", name="Ответить провайдеру").click()
+    expect(fixture.dialog.get_by_role("button", name="Создать календарь")).to_be_visible()
+    assert seen == [False, True] and page.url == parent

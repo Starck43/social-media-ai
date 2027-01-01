@@ -19,6 +19,7 @@
           {% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
           autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
+        {% if has_ycal %}<input type="hidden" name="choose" value="1">{% endif %}
         {% include 'web/_yandex_calendar_access.html' %}
         <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">{{ 'Добавить ещё через Яндекс ID' if has_ycal and not compact else 'Подключить через Яндекс ID' }}</button>
     </form>

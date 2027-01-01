@@ -1,0 +1,44 @@
+{% from 'web/_icons.html' import icon %}
+{% set pick_url = '/web/settings/calendar-connections/yandex/pick' %}
+<div class="connector-field" data-calendar-picker>
+    {% if creating %}
+    <form method="post" action="{{ pick_url }}" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="handle" value="{{ handle }}">
+        <label class="connector-field">
+            Название календаря
+            <input class="ui-control w-full" name="name" maxlength="500" required pattern=".*\S.*" placeholder="AI Assistant">
+        </label>
+        <button class="ui-button ui-button-primary" name="choice" value="create">Создать и подключить</button>
+    </form>
+    {% else %}
+    {% if labels %}
+    <p>Выберите календарь{% if write_consent %} для записи событий{% endif %}</p>
+    <form method="post" action="{{ pick_url }}" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="handle" value="{{ handle }}">
+        {% for label in labels %}
+        <button class="ui-button ui-button-quiet" name="choice" value="{{ loop.index0 }}">
+            {{ icon('calendar') }}<bdi>{{ label }}</bdi>
+        </button>
+        {% endfor %}
+    </form>
+    {% else %}
+    <p class="settings-connector-hint">Нет доступных календарей</p>
+    {% endif %}
+    <form method="post" action="/web/settings/calendar-connections/yandex/oauth/start{% if not settings_dialog|default(false) %}?from_sources=1{% endif %}"
+          {% if settings_dialog|default(false) %}data-connect-navigate{% else %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="create_handle" value="{{ handle }}">
+        <button class="ui-button {{ 'ui-button-soft' if labels else 'ui-button-primary' }}">Создать календарь</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ pick_url }}">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="handle" value="{{ handle }}">
+        {% if not labels and not creating %}
+        <button class="ui-button ui-button-quiet" name="choice" value="retry">Обновить список</button>
+        {% endif %}
+        <button class="ui-button ui-button-quiet" name="choice" value="cancel">Отмена</button>
+    </form>
+</div>

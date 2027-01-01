@@ -3,7 +3,7 @@
 {% set connected = service_state|default('') == 'connected' %}
 {% set unified_settings = settings_dialog|default(false) %}
 {% set self_summary = source_connect in ('yandex_disk', 'gmail', 'yandex_mail', 'mailru_mail', 'custom_mail', 'google_calendar', 'yandex_calendar') %}
-{% set management = connected and not unified_settings and (source_connect != 'vk') and (source_connect != 'telegram' or can_attach|default(false)) %}
+{% set management = connected and not calendar_picker|default(none) and not unified_settings and (source_connect != 'vk') and (source_connect != 'telegram' or can_attach|default(false)) %}
 {% set telegram_hide_form = unified_settings and source_connect == 'telegram' and connected and not can_attach|default(false) %}
 <section class="settings-page" data-connector-platform="{{ source_connect }}" data-service-state="{{ service_state|default('', true) }}">
     {% block projection %}{% endblock %}
@@ -60,7 +60,7 @@
         <details>
             <summary class="settings-connector-summary">{{ 'Добавить аккаунт' if source_connect == 'telegram' else 'Управление подключениями' }}</summary>
     {% endif %}
-    {% if (not connected or management or unified_settings) and not telegram_hide_form %}
+    {% if (not connected or management or unified_settings or calendar_picker|default(none)) and not telegram_hide_form %}
         {% block content %}{% endblock %}
     {% endif %}
     {% block settings_actions %}{% endblock %}

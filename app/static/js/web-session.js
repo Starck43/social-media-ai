@@ -14,6 +14,18 @@
         return;
     }
 
+    // A returning OAuth popup notifies its parent before the full page becomes visible.
+    // Reveal the normal fallback if the parent closed or the handshake failed.
+    if (['#connect-yandex_calendar', '#conn-ws-yandex_calendar'].includes(location.hash)) {
+        try {
+            const ticket = JSON.parse(sessionStorage.getItem('settings.connection.return'));
+            if (ticket?.platform === 'yandex_calendar' && ticket.until > Date.now()) {
+                document.documentElement.hidden = true;
+                setTimeout(() => { document.documentElement.hidden = false; }, 3000);
+            }
+        } catch { /* Storage blocked: keep the normal return visible. */ }
+    }
+
     const original = window.fetch.bind(window);
     window.fetch = async (...args) => {
         const response = await original(...args);

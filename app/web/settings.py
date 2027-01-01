@@ -757,6 +757,10 @@ async def settings_page(request: Request):
                             service_state = "unavailable"
                     else:
                         service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
+            if platform == "yandex_calendar" and calendar_can_create and card["plan_allowed"]:
+                picker = _calendar_picker_context(request, tenant_id, user.id)
+                if picker:
+                    context["calendar_picker"] = picker
             response = render(
                 request,
                 "web/_source_connect_card.html",
@@ -3127,6 +3131,13 @@ async def yandex_calendar_oauth_start(request: Request):
         connection_id = _connection_form_id(form.get("connection_id"))
     except ValueError:
         return HTMLResponse("Некорректный идентификатор подключения календаря", status_code=400)
+    setup = (access_mode, "")
+    if "create_handle" in form:
+        if set(form) != {"_csrf", "create_handle"} or not 1 <= len(form["create_handle"]) <= 64:
+            return HTMLResponse("Некорректная форма", status_code=400)
+        setup = ("new_calendar", form["create_handle"])
+    elif connection_id is None and form.get("choose") == "1" and access_mode == "read_only":
+        setup = ("choose_calendar", "")
     set_current_user(user)
     try:
         with tenant_scope(tenant_id):
@@ -3136,7 +3147,7 @@ async def yandex_calendar_oauth_start(request: Request):
                 actor_id=user.id,
                 session_id=session_id,
                 connection_id=connection_id,
-                setup=(access_mode, ""),
+                setup=setup,
             )
     except ProviderOAuthError as exc:
         _calendar_oauth_notice(request, exc.code)
@@ -3194,26 +3205,31 @@ async def yandex_calendar_oauth_callback(request: Request):
         _calendar_oauth_notice(request, "connection_denied")
     else:
         _clear_yandex_calendar_discovery(tenant_id, user.id)
-        if result.get("picker"):
-            return _calendar_picker_response(request, result)
-        add_flash(request, "success", "Яндекс Календарь подключён.")
+        if not result.get("picker"):
+            from app.services.calendar import yandex_picker
+
+            yandex_picker.clear(tenant_id=tenant_id, actor_id=user.id, session_id=session_id)
+            add_flash(request, "success", "Яндекс Календарь подключён.")
     return _private_redirect(target)
 
 
-def _calendar_picker_response(request, result):
-    from .deps import csrf_token, templates
+def _calendar_picker_context(request, tenant_id, actor_id):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.services.calendar import yandex_picker
 
-    response = templates.TemplateResponse(
-        request=request,
-        name="web/calendar_picker.html",
-        context={
-            "csrf": csrf_token(request),
-            "handle": result["picker"],
-            "labels": result["labels"],
-            "write_consent": result.get("write_consent", False),
-        },
-    )
-    return _private_file_response(response)
+    session_id = request.session.get(SESSION_ID_KEY)
+    if not session_id:
+        return None
+    active = yandex_picker.current(tenant_id=tenant_id, actor_id=actor_id, session_id=session_id)
+    if not active:
+        return None
+    handle, grant = active
+    return {
+        "handle": handle,
+        "labels": [label for _, label in grant.calendars],
+        "write_consent": grant.write_consent,
+        "creating": bool(grant.create_bundle),
+    }
 
 
 def _calendar_oauth_notice(request, code):
@@ -3226,6 +3242,10 @@ def _calendar_oauth_notice(request, code):
         "calendar_reselect": "Подключите календарь заново и выберите его основным. Старое подключение сохранится.",
         "not_configured": "Вход через Яндекс ID для Календаря пока не настроен на сервере.",
         "calendar_already_connected": "Этот календарь уже подключён. Выберите его в списке.",
+        "calendar_name_invalid": "Укажите название календаря.",
+        "calendar_create_refused": "Яндекс не разрешил создать календарь.",
+        "calendar_create_uncertain": "Не удалось подтвердить создание. Проверьте список календарей перед повтором.",
+        "calendar_created_unlinked": "Календарь создан. Подключите его из списка в том же аккаунте Яндекса.",
         "calendar_not_found": "Календарь недоступен. Проверьте выбранный аккаунт Яндекса.",
         "calendar_discovery_failed": "Яндекс не вернул список календарей. Повторите подключение позже.",
         "calendar_rate_limited": "Яндекс временно ограничил запросы. Попробуйте позже.",
@@ -3248,6 +3268,7 @@ async def yandex_calendar_pick(request: Request):
     from app.services.calendar import yandex_picker
     from app.services.connections.provider_oauth import (
         ProviderOAuthError,
+        create_and_connect_yandex_calendar,
         retry_yandex_calendar_discovery,
         save_yandex_calendar,
     )
@@ -3256,11 +3277,16 @@ async def yandex_calendar_pick(request: Request):
     scope = _calendar_actor_scope(request)
     session_id = request.session.get(SESSION_ID_KEY)
     try:
-        form = await _cloud_form(request, max_fields=3)
-        if set(form) != {"_csrf", "handle", "choice"} or len(form["handle"]) > 64:
+        form = await _cloud_form(request, max_fields=4)
+        choice = form.get("choice", "")
+        fields = {"_csrf", "handle", "choice"}
+        if choice == "create":
+            fields.add("name")
+        if set(form) != fields or len(form["handle"]) > 64:
             raise ValueError
-        choice = form["choice"]
-        if choice not in {"cancel", "retry"} and not (choice.isascii() and choice.isdecimal() and len(choice) <= 5):
+        if choice not in {"cancel", "retry", "create"} and not (
+            choice.isascii() and choice.isdecimal() and len(choice) <= 5
+        ):
             raise ValueError
     except ValueError:
         return HTMLResponse("Некорректный выбор календаря", status_code=400)
@@ -3283,8 +3309,12 @@ async def yandex_calendar_pick(request: Request):
         set_current_user(user)
         with tenant_scope(tenant_id):
             if choice == "retry":
-                return _calendar_picker_response(request, await retry_yandex_calendar_discovery(grant))
-            await save_yandex_calendar(grant, int(choice))
+                await retry_yandex_calendar_discovery(grant)
+                return _private_redirect(target)
+            if choice == "create":
+                await create_and_connect_yandex_calendar(grant, form["name"])
+            else:
+                await save_yandex_calendar(grant, int(choice))
     except OAuthStateError:
         _calendar_oauth_notice(request, "invalid_state")
     except ProviderOAuthError as exc:

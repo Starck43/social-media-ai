@@ -15,6 +15,10 @@
 {% if not card.plan_allowed %}
     <p role="status" data-plan-gated="{{ card.platform }}">{{ 'Недоступно на тарифе пространства.' if settings_dialog|default(false) else card.unavailable_reason }}</p>
     {% if settings_dialog|default(false) %}<a href="/web/settings?tab=tariff" class="ui-button ui-button-soft">Тариф и лимиты</a>{% endif %}
+{% elif card.platform == 'yandex_calendar' and calendar_picker|default(none) %}
+    {% with handle=calendar_picker.handle, labels=calendar_picker.labels, creating=calendar_picker.creating, write_consent=calendar_picker.write_consent %}
+        {% include "web/_yandex_calendar_picker.html" %}
+    {% endwith %}
 {% elif card.management_only|default(false) and card.platform in ('google_calendar', 'yandex_calendar') %}
     {% with calendar_can_create=false %}
     {% include "web/_calendar_connection_rows.html" %}

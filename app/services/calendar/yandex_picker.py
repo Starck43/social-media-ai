@@ -18,6 +18,7 @@ class CalendarGrant:
     calendars: tuple[tuple[str, str], ...] = field(repr=False)
     from_sources: bool = False
     write_consent: bool = False
+    create_bundle: str | None = field(default=None, repr=False)
     deadline: float = field(default_factory=lambda: monotonic() + DEFAULT_STATE_TTL_SECONDS, repr=False)
 
 
@@ -30,10 +31,27 @@ def discard(handle: str) -> None:
         entry[2].cancel()
 
 
+def current(*, tenant_id: int, actor_id: int, session_id: str):
+    """One pending choice per signed-in workspace session. No token or labels in the cookie."""
+    for handle, (grant, expires, _) in tuple(_pending.items()):
+        if (grant.tenant_id, grant.actor_id, grant.session_id) == (tenant_id, actor_id, session_id):
+            if monotonic() < expires:
+                return handle, grant
+            discard(handle)
+    return None
+
+
+def clear(*, tenant_id: int, actor_id: int, session_id: str):
+    active = current(tenant_id=tenant_id, actor_id=actor_id, session_id=session_id)
+    if active:
+        discard(active[0])
+
+
 def offer(grant: CalendarGrant) -> str:
     remaining = grant.deadline - monotonic()
     if remaining <= 0:
         raise OAuthStateError("invalid_state")
+    clear(tenant_id=grant.tenant_id, actor_id=grant.actor_id, session_id=grant.session_id)
     while len(_pending) >= 512:
         discard(next(iter(_pending)))
     handle = secrets.token_urlsafe(32)

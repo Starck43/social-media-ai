@@ -21,20 +21,25 @@
     const popupServices = new Set(['gmail', 'yandex_mail', 'mailru_mail', 'google_calendar', 'yandex_calendar']);
     let stopWaiting;
 
+    const sourceCalendarReturn = ['/web/sources', '/sources'].includes(location.pathname) &&
+        location.hash === '#connect-yandex_calendar';
+
     function notifySettings() {
-        if (!['/web/settings', '/settings'].includes(location.pathname) || !location.hash.startsWith('#conn-ws-')) return;
+        if (!sourceCalendarReturn && !['/web/settings', '/settings'].includes(location.pathname)) return;
         let ticket;
         try {
             ticket = JSON.parse(sessionStorage.getItem(handoffKey));
-            if (!ticket || location.hash !== '#conn-ws-' + ticket.platform) return;
+            const prefix = sourceCalendarReturn ? '#connect-' : '#conn-ws-';
+            if (!ticket || location.hash !== prefix + ticket.platform) return;
             sessionStorage.removeItem(handoffKey);
         } catch { return; }
         if (Date.now() >= ticket.until || !popupServices.has(ticket.platform)) return;
-        const scope = document.querySelector('[data-connectors]');
+        const scope = sourceCalendarReturn ? dialog : document.querySelector('[data-connectors]');
         if (!scope || scope.dataset.connectorUser !== ticket.user ||
             scope.dataset.connectorWorkspace !== ticket.workspace) return;
         const channel = new BroadcastChannel(ticket.name);
-        const notice = scope.querySelector('template[data-settings-connector-return]')?.content.querySelector('p');
+        const notice = sourceCalendarReturn ? document.querySelector('.shell-flash-item > span') :
+            scope.querySelector('template[data-settings-connector-return]')?.content.querySelector('p');
         channel.onmessage = event => {
             if (event.data === 'received') window.close();
         };
@@ -46,13 +51,14 @@
             channel.close();
             const target = dialog.dataset.connectReturning;
             delete dialog.dataset.connectReturning;
-            if (location.hash === target) window.dispatchEvent(new Event('hashchange'));
+            if (sourceCalendarReturn) restoreSource();
+            else if (location.hash === target) window.dispatchEvent(new Event('hashchange'));
         }, 3000);
     }
     notifySettings();
 
     function startPopup(form, submitter) {
-        const scope = dialog.shellLauncher?.closest('[data-connectors]');
+        const scope = settingsSurface ? dialog.shellLauncher?.closest('[data-connectors]') : dialog;
         const user = scope?.dataset.connectorUser;
         const workspace = scope?.dataset.connectorWorkspace;
         if (!popupServices.has(platform) || !user || !workspace || !window.BroadcastChannel ||
@@ -358,11 +364,13 @@
         const form = event.target;
         // Native Settings navigation preserves the provider's authenticated redirect.
         // OAuth callbacks and folder pickers return to a named Settings dialog.
-        if (settingsSurface && form.matches('[data-connect-navigate]')) {
+        if ((settingsSurface && form.matches('[data-connect-navigate]')) ||
+            (platform === 'yandex_calendar' && form.matches('[data-connect-external]'))) {
             if (event.defaultPrevented || stopWaiting || pending || startPopup(form, event.submitter)) {
                 event.preventDefault();
+                return;
             }
-            return;
+            if (settingsSurface) return;
         }
         if (form.matches('[data-connect-external]')) {
             returning.hidden = false;
@@ -407,17 +415,21 @@
     });
     document.addEventListener('DOMContentLoaded', () => {
         syncStarterPanel();
+        if (!dialog.dataset.connectReturning) restoreSource();
+    }, {once: true});
+
+    function restoreSource() {
         // Restore on Sources once, even when the now-connected launcher was filtered out.
         // The hash is a UI hint only: load() still reads the authenticated connector card.
         if (!['/web/sources', '/sources'].includes(location.pathname) ||
             !location.hash.startsWith('#connect-') || dialog.open) return;
         const target = location.hash.slice('#connect-'.length);
-        if (!['vk', 'yandex_disk', 'mailru_cloud'].includes(target)) return;
+        if (!['vk', 'yandex_disk', 'mailru_cloud', 'yandex_calendar'].includes(target)) return;
         history.replaceState(history.state, '', location.pathname + location.search);
         restoredPlatform = target;
         dialog.shellLauncher = document.getElementById('page-content');
         dialog.showModal();
         dialog.dispatchEvent(new CustomEvent('app:shell-dialog-open', {detail: {dialog}, bubbles: true, composed: true}));
         restoredPlatform = undefined;
-    }, {once: true});
+    }
 })();

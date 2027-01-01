@@ -51,6 +51,7 @@ SLACK_CALLBACK_PATH = "/web/settings/slack-connections/oauth/callback"
 
 YANDEX_MAIL_SCOPE = "login:email mail:imap_ro"
 MAILRU_MAIL_SCOPE = "userinfo mail.imap"
+CALENDAR_CREATE_ONLY = "calendar:calendars.write"
 YANDEX_CALENDAR_SCOPE = "calendar:calendars.read calendar:events.read"
 YANDEX_CONNECTIONS = {"yandex_mail": "MAIL", "yandex_calendar": "CALENDAR"}
 SLACK_USER_SCOPE = "channels:read,groups:read,channels:history,groups:history,users:read"
@@ -350,8 +351,17 @@ async def start_provider_oauth(
     if not isinstance(session_id, str) or not session_id:
         raise ProviderOAuthError("invalid_session")
 
+    creating = provider_id == "yandex_calendar" and setup and len(setup) == 2 and setup[0] == "new_calendar"
     if provider_id == "yandex_calendar":
-        if setup not in {("read_only", ""), ("oauth2", ""), ("read_write", "")}:
+        if creating:
+            active = yandex_picker.current(tenant_id=tenant_id, actor_id=actor_id, session_id=session_id)
+            if connection_id is not None or not active or active[0] != setup[1] or active[1].create_bundle:
+                raise ProviderOAuthError("invalid_state")
+            if active[1].client_id != cid:
+                raise ProviderOAuthError("client_changed")
+        elif setup not in {("read_only", ""), ("oauth2", ""), ("read_write", "")} and not (
+            setup == ("choose_calendar", "") and connection_id is None
+        ):
             raise ProviderOAuthError("read_only_required")
         if await _authorize_calendar_create() != (tenant_id, actor_id):
             raise ProviderOAuthError("connection_denied")
@@ -388,7 +398,9 @@ async def start_provider_oauth(
         "redirect_uri": redirect_uri,
         "state": pending.state_token,
     }
-    if provider_id == "slack":
+    if creating:
+        params["scope"] = CALENDAR_CREATE_ONLY
+    elif provider_id == "slack":
         params["user_scope"] = spec.scope
     else:
         params["scope"] = CREATE_SCOPE if write else spec.scope
@@ -666,7 +678,9 @@ async def complete_yandex_calendar_oauth(
     write = pending.setup == ("read_write", target or "")
     if write:
         _require_calendar_write()
-    if not write and pending.setup not in {("read_only", ""), ("oauth2", "")}:
+    creating = pending.connection_id is None and pending.setup and pending.setup[0] == "new_calendar"
+    choose = pending.connection_id is None and pending.setup == ("choose_calendar", "")
+    if not creating and not choose and not write and pending.setup not in {("read_only", ""), ("oauth2", "")}:
         raise ProviderOAuthError("connection_denied")
 
     token_payload = await _exchange_code(
@@ -680,6 +694,26 @@ async def complete_yandex_calendar_oauth(
     )
     access_token = _validate_token(token_payload.get("access_token"))
     refresh_token = str(token_payload.get("refresh_token") or "").strip() or None
+    if creating:
+        _yandex_granted_scope(token_payload, CALENDAR_CREATE_ONLY)
+        try:
+            grant = yandex_picker.consume(
+                pending.setup[1], tenant_id=tenant_id, actor_id=actor_id, session_id=session_id
+            )
+        except OAuthStateError:
+            raise ProviderOAuthError("invalid_state") from None
+        if grant.client_id != pending.client_id or grant.create_bundle:
+            raise ProviderOAuthError("client_changed")
+        # This extra credential lives only until the next picker POST. Never persist its refresh token.
+        create_bundle = encode_secret_bundle(
+            access_token=access_token,
+            refresh_token=None,
+            expires_at=_compute_expires_at(token_payload),
+            scope=CALENDAR_CREATE_ONLY,
+            token_type="OAuth",
+            client_id=pending.client_id,
+        )
+        return _calendar_picker_result(replace(grant, create_bundle=create_bundle))
     scope = _yandex_granted_scope(token_payload, CREATE_SCOPE if write else spec.scope)
     expires_at = _compute_expires_at(token_payload)
 
@@ -709,7 +743,7 @@ async def complete_yandex_calendar_oauth(
         from_sources=from_sources,
         write_consent=write,
     )
-    if pending.connection_id is None and (write or len(calendars) != 1):
+    if pending.connection_id is None and (choose or write or len(calendars) != 1):
         return _calendar_picker_result(grant)
     return await save_yandex_calendar(grant, 0, connection_id=pending.connection_id)
 
@@ -745,7 +779,11 @@ def _calendar_picker_result(grant):
 
 async def retry_yandex_calendar_discovery(grant: yandex_picker.CalendarGrant) -> dict[str, Any]:
     """Only an empty first connection may retry. Replacing the handle preserves the original deadline."""
-    if grant.calendars or await _authorize_calendar_create() != (grant.tenant_id, grant.actor_id):
+    if (
+        grant.create_bundle
+        or grant.calendars
+        or await _authorize_calendar_create() != (grant.tenant_id, grant.actor_id)
+    ):
         raise ProviderOAuthError("connection_denied")
     if _client_credentials("yandex_calendar")[0] != grant.client_id:
         raise ProviderOAuthError("client_changed")
@@ -759,10 +797,49 @@ async def retry_yandex_calendar_discovery(grant: yandex_picker.CalendarGrant) ->
     return _calendar_picker_result(replace(grant, calendars=calendars))
 
 
+async def create_and_connect_yandex_calendar(grant: yandex_picker.CalendarGrant, name: str):
+    """Consume a one-off creation grant, then bind only an ID visible through the original grant."""
+    from time import monotonic
+
+    from app.integrations.calendar.yandex_create_calendar import create_calendar
+    from app.services.planner.tasks import PlannerUnavailable
+
+    if not grant.create_bundle or await _authorize_calendar_create() != (grant.tenant_id, grant.actor_id):
+        raise ProviderOAuthError("connection_denied")
+    if _client_credentials("yandex_calendar")[0] != grant.client_id:
+        raise ProviderOAuthError("client_changed")
+    if grant.write_consent:
+        _require_calendar_write()
+    try:
+        extra = decode_secret_bundle(grant.create_bundle)
+        original = decode_secret_bundle(grant.encrypted_bundle)
+    except OAuthFlowError:
+        raise ProviderOAuthError("invalid_state") from None
+    if extra.get("client_id") != grant.client_id or extra.get("scope") != CALENDAR_CREATE_ONLY:
+        raise ProviderOAuthError("invalid_state")
+    if monotonic() >= grant.deadline:
+        raise ProviderOAuthError("invalid_state")
+    try:
+        created_id = await create_calendar(extra["access_token"], name)
+    except CalendarError as exc:
+        raise ProviderOAuthError(exc.code) from None
+    try:
+        calendars = await _discover_yandex_calendars(
+            original["access_token"], write=grant.write_consent, renewing=True, target=created_id
+        )
+        if monotonic() >= grant.deadline:
+            raise ProviderOAuthError("invalid_state")
+        return await save_yandex_calendar(replace(grant, calendars=calendars, create_bundle=None), 0)
+    except (ProviderOAuthError, PermissionError, PlannerUnavailable):
+        raise ProviderOAuthError("calendar_created_unlinked") from None
+
+
 async def save_yandex_calendar(
     grant: yandex_picker.CalendarGrant, index: int, *, connection_id: int | None = None
 ) -> dict[str, Any]:
     """Persist one discovered calendar. A renewal never changes the bound calendar."""
+    if grant.create_bundle:
+        raise ProviderOAuthError("invalid_state")
     tenant_id, actor_id = grant.tenant_id, grant.actor_id
     if grant.write_consent:
         _require_calendar_write()

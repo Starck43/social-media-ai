@@ -1,4 +1,7 @@
-<dialog id="source-connect-dialog" class="shell-dialog sources-dialog source-connect-dialog" aria-labelledby="source-connect-title">
+<dialog id="source-connect-dialog"
+        {% if request is defined and request.state is defined and request.state.web_user|default(none) and request.state.tenant_id|default(none) %}
+        data-connector-user="{{ request.state.web_user.id }}" data-connector-workspace="{{ request.state.tenant_id }}"
+        {% endif %} class="shell-dialog sources-dialog source-connect-dialog" aria-labelledby="source-connect-title">
     <div class="shell-dialog-heading">
         <h2 id="source-connect-title">Подключить сервис</h2>
         <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть подключение" title="Закрыть">{{ icon('close') }}</button>

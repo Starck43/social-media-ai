@@ -412,7 +412,7 @@ async def test_google_scoped_renewal_preserves_verified_grant_until_success(worl
                 _, stale = await start(cid, True)
                 _, other = await start(cid, True)
                 with pytest.raises(PermissionError):
-                    await svc.callback_google(stale)
+                    await svc.callback_google(stale.model_copy(update={"connection_id": cid}))
                 primary = "other@example.test"
                 with pytest.raises(OAuthFlowError) as exc:
                     await svc.callback_google(other)
@@ -439,6 +439,17 @@ async def test_google_scoped_renewal_preserves_verified_grant_until_success(worl
                     after = view["items"][0]
                     assert after["read_only"] is not write and after["calendar_label"] == "Personal"
                     assert after["auth_method"] == ("oauth2" if write else "oauth2_readonly")
+                async with async_session_maker() as db:
+                    actions = list(
+                        await db.scalars(
+                            select(ActionAuditEvent.action).where(
+                                ActionAuditEvent.tenant_id == owner["tenant_id"],
+                                ActionAuditEvent.resource_kind == "connection",
+                                ActionAuditEvent.resource_id == str(cid),
+                            )
+                        )
+                    )
+                    assert actions == ["connector.authorize"] * 3
                 revision = calendar_revision(owner["tenant_id"], owner["actor_id"], [cid], "google_calendar")
                 with pytest.raises(PlannerConflict):
                     await svc.disconnect_yandex(revision)

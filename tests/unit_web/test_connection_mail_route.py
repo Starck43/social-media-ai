@@ -25,6 +25,7 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
     from app.web import settings as web
     from app.web import settings_connections
 
+    monkeypatch.setattr(web, "hidden_for_user", AsyncMock(return_value=frozenset()))
     # Named providers have dedicated clients. Custom IMAP is the only password setup.
     monkeypatch.setattr(provider_oauth, "yandex_mail_oauth_configured", lambda: True)
     monkeypatch.setattr(provider_oauth, "mailru_mail_oauth_configured", lambda: True)

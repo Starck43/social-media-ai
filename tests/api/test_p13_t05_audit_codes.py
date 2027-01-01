@@ -84,7 +84,9 @@ def test_model_matches_frozen_migration_and_never_widens_to_wildcards():
     latest = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0178_p22t97_schedule_identity.py"))
     oauth = runpy.run_path(str(next((ROOT / "migrations/current").glob("*p22_t183_f3_oauth_revoke.py"))))
     assert latest["checks"](maintenance=True) == oauth["checks"](revoke=False)
-    assert oauth["checks"](revoke=True) == audit_check_sql()
+    authorize = runpy.run_path(str(next((ROOT / "migrations/current").glob("*p23t41_oauth_authorize.py"))))
+    assert oauth["checks"](revoke=True) == authorize["checks"](authorize=False)
+    assert authorize["checks"](authorize=True) == audit_check_sql()
     assert current["checks"](policy=True) == latest["checks"](maintenance=False)
     # Historical migrations retain their closed code set when new codes are added.
     assert "files.policy_update" not in migration["NEW_CHECKS"]["action"]

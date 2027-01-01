@@ -129,6 +129,9 @@ async def test_revoke_checks_reject_wrong_action_resource_or_reason(personal_wor
     # Bypass the manager only for malformed rows to exercise PostgreSQL CHECKs directly.
     for action, resource, outcome, reason in (
         ("connector.unregistered", "connection", "succeeded", None),
+        ("connector.authorize", "local_connector", "succeeded", None),
+        ("connector.authorize", None, "succeeded", None),
+        ("connector.authorize", "connection", "unknown", "launch_unconfirmed"),
         ("connector.revoke", "local_connector", "succeeded", None),
         ("connector.revoke", None, "succeeded", None),
         ("connector.revoke", "connection", "unknown", None),

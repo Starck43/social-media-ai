@@ -19,6 +19,8 @@ No open items.
 
 ### Priority P1
 
+- [P23-T38](docs/tasks/p23-t38.md) Yandex Calendar first connection and centered OAuth popup — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C2`
+
 - [P4-T01](docs/tasks/p4-t01.md) Operator recovery without duplicate delivery on authorized staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout after separate cutoff, impact and restore review — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One authorized staging operations proof, not a local rehearsal — **BLOCKED** · unassigned · — · `P1` · `C4`

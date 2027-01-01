@@ -88,10 +88,9 @@ def test_compact_rows_submit_immutable_calendar_and_separate_actions():
     assert add["action"] == START and add.has_attr("data-connect-navigate")
     assert add.find_parent("details") is None
     assert add.select_one("button").get_text() == "Добавить ещё календарь"
-    assert add.select_one('input[name="calendar_id"][value="primary"][maxlength="500"]')
-    assert add.select_one('input[name="access_mode"][value="read_only"][checked]')
-    assert add.select_one('input[type="checkbox"][name="write_consent"]:not([checked])')
-    assert _hidden_fields(add) == {"_csrf": "calendar-csrf"}
+    assert not add.select("details")
+    assert {field["name"] for field in add.select("input[name]")} == {"_csrf", "choose"}
+    assert _hidden_fields(add) == {"_csrf": "calendar-csrf", "choose": "1"}
     assert disconnect["action"] == DISCONNECT_ALL and disconnect.has_attr("data-confirm")
     assert _hidden_fields(disconnect) == {"_csrf": "calendar-csrf", "revision": "calendar-revision"}
 

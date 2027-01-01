@@ -173,8 +173,11 @@ def test_calendar_mode_and_actions_survive_compact_view(key, read_only):
     assert renew.select_one('input[name="access_mode"]')["value"] == ("read_only" if read_only else "read_write")
     assert bool(renew.select_one('button[name="write_consent"][data-confirm]')) == (not read_only)
     add = doc.select_one("form[data-calendar-add][data-connect-navigate]")
-    assert add.find_parent("details") is None and not add.select_one('input[name="connection_id"]')
-    assert add.select_one('input[name="access_mode"][value="read_only"][checked]')
+    assert add.find_parent("details") is None and not add.select("details")
+    assert {field["name"]: field["value"] for field in add.select("input[name]")} == {
+        "_csrf": renew.select_one('input[name="_csrf"]')["value"],
+        "choose": "1",
+    }
 
 
 def test_legacy_oauth_path_offers_a_fresh_selection_without_overwriting_existing_calendar():

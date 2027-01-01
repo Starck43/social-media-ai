@@ -1,8 +1,6 @@
-{% from "web/_macros.html" import choice_check %}
 {% set gcal_rows = calendar_connections|default([])|selectattr('provider', 'equalto', 'google_calendar')|list %}
 {% set has_gcal = gcal_rows or workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'google_calendar')|selectattr('is_active')|list %}
 {% set compact = settings_dialog|default(false) %}
-{% if not compact %}<p class="settings-connector-hint">События выбранного календаря отображаются в планировщике. Запись событий включается только по явному согласию.</p>{% endif %}
 {% include 'web/_calendar_connection_rows.html' %}
 {% if calendar_can_create|default(false) %}
     {% if google_calendar_oauth_configured|default(false) %}
@@ -10,38 +8,7 @@
           {% include 'web/_google_calendar_oauth_attrs.html' %}
           autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <p class="text-xs ui-muted">Google запросит чтение списка календарей для проверки аккаунта. По умолчанию — только чтение основного календаря.</p>
-        <details class="settings-connector-drawer">
-            <summary class="settings-connector-summary">Другой календарь или запись событий</summary>
-            <div class="space-y-3">
-                <div class="connector-field">
-                    <label for="gcal-calendar-id-{{ 'dialog' if source_connect|default(false) else 'settings' }}">ID календаря</label>
-                    <input class="ui-control w-full"
-                           id="gcal-calendar-id-{{ 'dialog' if source_connect|default(false) else 'settings' }}"
-                           name="calendar_id"
-                           value="primary"
-                           maxlength="500"
-                           required
-                           placeholder="primary">
-                    <p class="text-xs ui-muted">Оставьте <code>primary</code> для основного календаря Google или укажите ID дополнительного.</p>
-                </div>
-                <fieldset class="connector-choice-group">
-                    <legend>Режим доступа</legend>
-                    <label class="ui-choice-control">
-                        <input type="radio" name="access_mode" value="read_only" checked>{{ choice_check() }}
-                        <span>Только чтение событий (рекомендуется)</span>
-                    </label>
-                    <label class="ui-choice-control">
-                        <input type="radio" name="access_mode" value="read_write">{{ choice_check() }}
-                        <span>Чтение и запись событий</span>
-                    </label>
-                </fieldset>
-                <label class="ui-choice-control">
-                    <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
-                    <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
-                </label>
-            </div>
-        </details>
+        <input type="hidden" name="choose" value="1">
         <button type="submit" class="ui-button {{ 'ui-button-soft' if has_gcal else 'ui-button-primary' }}">{{ 'Добавить ещё календарь' if has_gcal else 'Подключить через Google' }}</button>
     </form>
     {% else %}

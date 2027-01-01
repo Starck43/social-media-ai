@@ -1,0 +1,18 @@
+{% from 'web/_icons.html' import icon %}
+<div class="connector-field" data-calendar-picker>
+    {% if calendar_picker.labels %}
+    <p>Выберите календарь</p>
+    {% else %}
+    <p class="settings-connector-hint">Нет доступных календарей</p>
+    {% endif %}
+    <form method="post" action="/web/settings/calendar-connections/google/pick" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="handle" value="{{ calendar_picker.handle }}">
+        {% for label in calendar_picker.labels %}
+        <button type="submit" class="ui-button ui-button-quiet" name="choice" value="{{ loop.index0 }}">
+            {{ icon('calendar') }}<bdi>{{ label }}</bdi>
+        </button>
+        {% endfor %}
+        <button type="submit" class="ui-button ui-button-quiet" name="choice" value="cancel">Отмена</button>
+    </form>
+</div>

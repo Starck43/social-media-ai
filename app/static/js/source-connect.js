@@ -18,11 +18,12 @@
     // The popup carries a short-lived, tab-local notification address, never OAuth credentials.
     // OAuth state and authorization remain server-side. Only load() can project a connection.
     const handoffKey = 'settings.connection.return';
-    const popupServices = new Set(['gmail', 'yandex_mail', 'mailru_mail', 'google_calendar', 'yandex_calendar']);
+    const calendarServices = new Set(['google_calendar', 'yandex_calendar']);
+    const popupServices = new Set(['gmail', 'yandex_mail', 'mailru_mail', ...calendarServices]);
     let stopWaiting;
 
     const sourceCalendarReturn = ['/web/sources', '/sources'].includes(location.pathname) &&
-        location.hash === '#connect-yandex_calendar';
+        location.hash.startsWith('#connect-') && calendarServices.has(location.hash.slice('#connect-'.length));
 
     function notifySettings() {
         if (!sourceCalendarReturn && !['/web/settings', '/settings'].includes(location.pathname)) return;
@@ -402,7 +403,7 @@
         // Native Settings navigation preserves the provider's authenticated redirect.
         // OAuth callbacks and folder pickers return to a named Settings dialog.
         if ((settingsSurface && form.matches('[data-connect-navigate]')) ||
-            (platform === 'yandex_calendar' && form.matches('[data-connect-external]'))) {
+            (calendarServices.has(platform) && form.matches('[data-connect-external]'))) {
             if (event.defaultPrevented || stopWaiting || pending || startPopup(form, event.submitter)) {
                 event.preventDefault();
                 return;
@@ -461,7 +462,7 @@
         if (!['/web/sources', '/sources'].includes(location.pathname) ||
             !location.hash.startsWith('#connect-') || dialog.open) return;
         const target = location.hash.slice('#connect-'.length);
-        if (!['vk', 'yandex_disk', 'mailru_cloud', 'yandex_calendar'].includes(target)) return;
+        if (!['vk', 'yandex_disk', 'mailru_cloud'].includes(target) && !calendarServices.has(target)) return;
         history.replaceState(history.state, '', location.pathname + location.search);
         restoredPlatform = target;
         dialog.shellLauncher = document.getElementById('page-content');

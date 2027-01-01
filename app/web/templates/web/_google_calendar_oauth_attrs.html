@@ -1,0 +1,2 @@
+action="/web/settings/calendar-connections/google/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"
+{% if settings_dialog|default(false) %}data-connect-navigate{% elif source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}

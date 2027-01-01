@@ -1,3 +1,4 @@
+{% from "web/_calendar_row_actions.html" import update_actions, remove_action %}
 {% from 'web/_pickers.html' import work_picker %}
 {% set verified = row.state|default('') == 'verified' %}
 {% set read_only = row.read_only|default(true) %}
@@ -32,20 +33,7 @@
         <span class="connector-row-meta">{{ 'Только чтение' if read_only else 'Чтение и запись' }}</span>
         {% endif %}
         <div class="disk-actions">
-            {% if verified and calendar_can_update|default(false) %}
-                {% if not is_selected %}
-                <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/choose">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="provider" value="yandex_calendar">
-                    <button class="ui-button ui-button-quiet ui-button-icon" title="Сделать основным" aria-label="Сделать основным">{{ icon('check') }}</button>
-                </form>
-                {% endif %}
-                <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/sync">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="provider" value="yandex_calendar">
-                    <button class="ui-button ui-button-quiet ui-button-icon" title="Синхронизировать" aria-label="Синхронизировать">{{ icon('refresh') }}</button>
-                </form>
-            {% endif %}
+            {{ update_actions(row, "yandex_calendar", verified, calendar_can_update|default(false), is_selected, csrf) }}
             {% if can_oauth and (read_only or write_enabled) %}
             {% set renew_label = 'Выбрать календарь заново' if legacy_path else 'Войти в Яндекс заново' %}
             <form method="post" class="inline" data-calendar-renew="{{ row.id }}" {% include 'web/_yandex_calendar_oauth_attrs.html' %}>
@@ -63,15 +51,7 @@
                         data-confirm-label="Разрешить запись"{% endif %}>{{ icon('arrow-up-right') }}</button>
             </form>
             {% endif %}
-            {% if cal_rows|length > 1 and calendar_can_delete|default(false) %}
-            <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/disconnect"
-                  data-confirm-title="Убрать календарь?" data-confirm-label="Убрать"
-                  data-confirm="События «{{ calendar_name }}» больше не будут синхронизироваться. События в Яндекс Календаре сохранятся.">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="hidden" name="provider" value="yandex_calendar">
-                <button class="ui-button ui-button-danger-quiet ui-button-icon" title="Убрать календарь" aria-label="Убрать календарь «{{ calendar_name }}»">{{ icon('close') }}</button>
-            </form>
-            {% endif %}
+            {{ remove_action(row, "yandex_calendar", "Яндекс Календаре", calendar_name, cal_rows|length > 1 and calendar_can_delete|default(false), csrf) }}
         </div>
     </div>
     {% if not verified %}

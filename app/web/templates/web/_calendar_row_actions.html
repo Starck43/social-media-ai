@@ -1,0 +1,29 @@
+{% from "web/_icons.html" import icon %}
+{% macro update_actions(row, provider_id, verified, can_update, is_selected, csrf) %}
+{% if verified and can_update %}
+    {% if not is_selected %}
+    <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/choose">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="provider" value="{{ provider_id }}">
+        <button class="ui-button ui-button-quiet ui-button-icon" title="Сделать основным" aria-label="Сделать основным">{{ icon('check') }}</button>
+    </form>
+    {% endif %}
+    <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/sync">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="provider" value="{{ provider_id }}">
+        <button class="ui-button ui-button-quiet ui-button-icon" title="Синхронизировать" aria-label="Синхронизировать">{{ icon('refresh') }}</button>
+    </form>
+{% endif %}
+{% endmacro %}
+
+{% macro remove_action(row, provider_id, provider_title, calendar_name, can_remove, csrf) %}
+{% if can_remove %}
+<form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/disconnect"
+      data-confirm-title="Убрать календарь?" data-confirm-label="Убрать"
+      data-confirm="События «{{ calendar_name }}» больше не будут синхронизироваться. События в {{ provider_title }} сохранятся.">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="provider" value="{{ provider_id }}">
+    <button class="ui-button ui-button-danger-quiet ui-button-icon" title="Убрать календарь" aria-label="Убрать календарь «{{ calendar_name }}»">{{ icon('close') }}</button>
+</form>
+{% endif %}
+{% endmacro %}

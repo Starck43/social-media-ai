@@ -582,10 +582,11 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
 
     # Google Calendar start form + in-place renewal form bound to connection_id=71 & immutable calendar_id
     assert 'action="/web/settings/calendar-connections/google/start"' in html
-    assert 'data-calendar-renew="71" open' in html
-    gcal_renew = html.split('data-calendar-renew="71"', 1)[1].split("</details>", 1)[0]
-    assert 'name="connection_id" value="71"' in gcal_renew
-    assert 'type="hidden" name="calendar_id" value="primary"' in gcal_renew
+    gcal = BeautifulSoup(html, "html.parser")
+    gcal_renew = gcal.select_one('form[data-calendar-renew="71"]')
+    assert gcal_renew.find_parent("details") is None
+    assert gcal_renew.select_one('input[name="connection_id"]')["value"] == "71"
+    assert gcal_renew.select_one('input[type="hidden"][name="calendar_id"]')["value"] == "primary"
     assert 'action="/web/settings/calendar-connections/71/disconnect"' in html
     assert 'action="/web/settings/calendar-connections/73/sync"' in html
     assert 'action="/web/settings/calendar-connections/73/choose"' in html

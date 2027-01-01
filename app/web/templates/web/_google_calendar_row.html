@@ -1,0 +1,49 @@
+{% from 'web/_pickers.html' import work_picker %}
+{% from 'web/_calendar_row_actions.html' import update_actions, remove_action %}
+{% set verified = row.state|default('') == 'verified' %}
+{% set read_only = row.read_only|default(true) %}
+{% set access = 'read_only' if read_only else 'read_write' %}
+{% set calendar_name = row.calendar_label|default(none) or ('Основной календарь Google' if row.calendar_id == 'primary' else row.calendar_id) %}
+{% set can_oauth = calendar_can_create|default(false) and google_calendar_oauth_configured|default(false) and not calendar_rows_fallback %}
+<article class="connector-row" data-calendar-connection="{{ row.id }}" data-calendar-provider="google_calendar">
+    <div class="disk-folder">
+        <span class="disk-path connector-row-title" title="{{ calendar_name }}">
+            {{ icon('circle-check' if verified else 'calendar') }} <bdi>{{ calendar_name }}</bdi>
+            {% if is_selected %}<span class="connector-row-meta">Основной</span>{% endif %}
+        </span>
+        {% if can_oauth %}
+        <form method="post" class="inline" data-calendar-access="{{ access }}" {% include 'web/_google_calendar_oauth_attrs.html' %}>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="connection_id" value="{{ row.id }}">
+            <input type="hidden" name="calendar_id" value="{{ row.calendar_id }}">
+            <input type="hidden" name="access_mode" value="{{ access }}">
+            <input type="hidden" name="write_consent" value="on" disabled>
+            {% set options = [('read_only', 'Только чтение'), ('read_write', 'Чтение и запись')] %}
+            {{ work_picker('', 'gcal-access-' ~ cal_ctx ~ '-' ~ row.id, options, access, 'Доступ к календарю ' ~ calendar_name) }}
+        </form>
+        {% elif not calendar_rows_fallback %}
+        <span class="connector-row-meta">{{ 'Только чтение' if read_only else 'Чтение и запись' }}</span>
+        {% endif %}
+        <div class="disk-actions">
+            {{ update_actions(row, "google_calendar", verified, calendar_can_update|default(false), is_selected, csrf) }}
+            {% if can_oauth %}
+            {% set renew_label = 'Войти в Google заново' %}
+            <form method="post" class="inline" data-calendar-renew="{{ row.id }}" {% include 'web/_google_calendar_oauth_attrs.html' %}>
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="connection_id" value="{{ row.id }}">
+                <input type="hidden" name="calendar_id" value="{{ row.calendar_id }}">
+                <input type="hidden" name="access_mode" value="{{ access }}">
+                <button type="submit" class="ui-button ui-button-quiet ui-button-icon" title="{{ renew_label }}" aria-label="{{ renew_label }}"
+                        {% if not read_only %}name="write_consent" value="on"
+                        data-confirm-title="Сохранить доступ на запись?"
+                        data-confirm="Приложение сможет создавать и изменять события этого календаря после вашего подтверждения в задаче."
+                        data-confirm-label="Разрешить запись"{% endif %}>{{ icon('arrow-up-right') }}</button>
+            </form>
+            {% endif %}
+            {{ remove_action(row, "google_calendar", "Google Календаре", calendar_name, not calendar_rows_fallback and cal_rows|length > 1 and calendar_can_delete|default(false), csrf) }}
+        </div>
+    </div>
+    {% if not verified %}
+    <p class="text-xs ui-muted" role="status">{{ 'Требуется повторный вход.' if is_reauth else 'Доступ ещё не подтверждён.' }}</p>
+    {% endif %}
+</article>

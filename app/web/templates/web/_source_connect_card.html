@@ -24,7 +24,7 @@
     {% if card.platform == 'yandex_calendar' %}
     {% include "web/_yandex_calendar_connections.html" %}
     {% else %}
-    {% include "web/_calendar_connection_rows.html" %}
+    {% include "web/_google_calendar_connections.html" %}
     {% endif %}
     {% endwith %}
 {% elif card.platform == 'vk' and card.management_only|default(false) %}

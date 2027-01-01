@@ -19,7 +19,6 @@ No open items.
 
 ### Priority P1
 
-- [P23-T38](docs/tasks/p23-t38.md) Yandex Calendar first connection and centered OAuth popup — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C2`
 
 - [P4-T01](docs/tasks/p4-t01.md) Operator recovery without duplicate delivery on authorized staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout after separate cutoff, impact and restore review — **BLOCKED** · product-owner · — · `P1` · `C3`
@@ -56,6 +55,8 @@ No open items.
 
 ### Maintenance and coverage
 
+* [P23-T38](docs/audit/p23/p23-t38.md#reservations) — Two existing import groups in settings.py differ from isort defaults.
+
 * [P23-T37](docs/audit/p23/p23-t37.md#reservations) — Existing isort spacing discrepancy in task_surface.py predates the calendar controls.
 
 * [P23-T35](docs/audit/p23/p23-t35.md#reservations) — Align the pre-existing source_add query argument test with the current tool contract.
@@ -89,6 +90,8 @@ No open items.
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T38](docs/audit/p23/p23-t38.md#reservations) — Check first connection on the owner browser after opening Yandex Calendar. Confirm the actual provider list and popup position.
 
 * [P23-T37](docs/audit/p23/p23-t37.md#reservations) — Verify OAuth renewal and create, edit and delete one designated test event only after owner consent for write activation.
 

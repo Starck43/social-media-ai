@@ -88,9 +88,14 @@ def test_drive_folder_actions_and_boundaries():
             return route.fulfill(json={"name": "Тест.txt", "text": "<strong>Содержимое</strong>"})
         if action in {"prepare-create", "create"}:
             if action == "create":
-                assert fields.pop("confirmation") == ["preview"]
+                assert fields.pop("confirmation") == ["preview-2"]
+                if sum(name == "create" for name, _ in calls) == 1:
+                    return route.fulfill(
+                        status=400, json={"error": {"code": "drive_create_unknown", "message": "Проверьте папку."}}
+                    )
             assert fields == {"folder_id": ["leaf"], "name": ["Новый.txt"], "text": ["Данные"]}
-            return route.fulfill(json={"confirmation": "preview", "name": "Новый.txt"})
+            count = sum(name == "prepare-create" for name, _ in calls)
+            return route.fulfill(json={"confirmation": f"preview-{count}", "name": "Новый.txt"})
         if action == "disconnect":
             assert not fields
             card.update(drive_connected=False, drive_state="add", drive_folders=[])
@@ -148,8 +153,12 @@ def test_drive_folder_actions_and_boundaries():
         expect(dialog.locator("[data-drive-body]")).to_have_value("Данные")
         dialog.locator("[data-drive-save]").click()
         page.locator("[data-confirm-accept]").click()
+        expect(dialog.locator("[data-drive-notice]")).to_have_text("Проверьте папку.")
+        expect(dialog.locator("[data-drive-body]")).to_have_value("Данные")
+        dialog.locator("[data-drive-save]").click()
+        page.locator("[data-confirm-accept]").click()
         expect(dialog.locator("[data-drive-notice]")).to_have_text("Файл «Новый.txt» создан.")
-        assert [name for name, _ in calls].count("create") == 1
+        assert [name for name, _ in calls][-4:] == ["prepare-create", "create", "create", "files"]
         dialog.locator("[data-drive-back]").click()
         row.locator("[data-drive-remove]").click()
         page.locator("[data-confirm-accept]").click()

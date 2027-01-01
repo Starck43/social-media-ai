@@ -127,7 +127,7 @@
         });
 
         const docs = el('documents');
-        let currentRow, fileNext, fileTrigger;
+        let currentRow, fileNext, fileTrigger, submittedDraft;
         function showDocument(view, title) {
             el('home').hidden = true;
             docs.hidden = false;
@@ -184,7 +184,12 @@
             const editor = el('editor');
             editor.inert = true;
             try {
-                const intent = await run('prepare-create', fields);
+                // A timed-out upload may already exist even before Drive lists its name.
+                // Keep the signed Drive ID for every retry of this submitted draft.
+                const sameDraft = submittedDraft && Object.keys(fields).every(
+                    key => fields[key] === submittedDraft.fields[key]
+                );
+                const intent = sameDraft ? submittedDraft.intent : await run('prepare-create', fields);
                 if (!intent || !live()) return;
                 const accepted = await window.uiConfirm?.({
                     title: 'Создать файл «' + intent.name + '»?',
@@ -192,8 +197,10 @@
                     label: 'Создать файл',
                 });
                 if (!accepted || !live()) return;
+                submittedDraft = {fields, intent};
                 const result = await run('create', {...fields, confirmation: intent.confirmation});
                 if (!result || !live()) return;
+                submittedDraft = null;
                 el('name').value = el('body').value = '';
                 showDocument('index', folderName());
                 const listed = await listTexts();
@@ -215,6 +222,7 @@
                 el('texts').replaceChildren();
                 launcher.focus();
             } else {
+                submittedDraft = null;
                 el('name').value = el('body').value = '';
                 showDocument('index', folderName());
                 (fileTrigger || el('new')).focus();

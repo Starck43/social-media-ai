@@ -19,6 +19,7 @@ No open items.
 
 ### Priority P1
 
+- [P23-T42](docs/tasks/p23-t42.md) Consistent connection states and VK actions — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 01:09 MSK` · `P1` · `C2`
 
 
 

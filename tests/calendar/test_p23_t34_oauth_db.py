@@ -292,3 +292,46 @@ async def test_rest_picker_renewal_sync_and_selected_range_are_actor_and_workspa
     with actor(world):
         assert (await calendar_service.connections())["selected_connection_id"] == own
         assert decode_secret_bundle(await secret(own)) == bundle
+
+
+async def test_disconnect_yandex_snapshot_scoped_and_atomic(world, monkeypatch):
+    from app.services.calendar.service import calendar_revision
+
+    async def calendars(self, method, url, *, headers, params=None):
+        assert method == "GET" and url.endswith("/user-calendars")
+        return httpx.Response(
+            200, json={"items": [{"calendar_id": HOME, "name": "A"}, {"calendar_id": WORK, "name": "B"}]}
+        )
+
+    async def connect(binding, index):
+        picker = await callback(CALENDAR, binding, "initial")
+        result = await oauth.save_yandex_calendar(yandex_picker.consume(picker["picker"], **binding), index)
+        return result["connection_id"]
+
+    monkeypatch.setattr(CalendarTransport, "request", calendars)
+    with actor(world, user=1) as other:
+        foreign = await connect(other, 0)
+        foreign_secret = await secret(foreign)
+    with actor(world) as own:
+        first = await connect(own, 0)
+        await calendar_service.choose(first)
+        stale = calendar_revision(own["tenant_id"], own["actor_id"], [first])
+        second = await connect(own, 1)
+        revision = calendar_revision(own["tenant_id"], own["actor_id"], [second, first])
+        with pytest.raises(PlannerConflict):
+            await calendar_service.disconnect_yandex(stale)
+        assert (await calendar_service.connections())["selected_connection_id"] == first
+        assert await secret(first) and await secret(second)
+    with actor(world, user=1):
+        with pytest.raises(PlannerConflict):
+            await calendar_service.disconnect_yandex(revision)
+    with actor(world):
+        await calendar_service.disconnect_yandex(revision)
+        view = await calendar_service.connections()
+        assert view["selected_connection_id"] is None and not view["items"]
+        assert await secret(first) == await secret(second) == ""
+        with pytest.raises(PlannerConflict):
+            await calendar_service.disconnect_yandex(revision)
+    with actor(world, user=1):
+        assert await secret(foreign) == foreign_secret
+        assert [i["id"] for i in (await calendar_service.connections())["items"]] == [foreign]

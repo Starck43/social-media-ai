@@ -4,17 +4,22 @@
 {% set allowed = card.plan_allowed|default(true) %}
 {% set gmail_verified = key == 'gmail' and card.gmail_oauth_offer|default(false) and card.gmail_oauth_state|default('') == 'verified' and card.gmail_oauth_account|default('') %}
 {% set gmail_reauth = key == 'gmail' and card.gmail_oauth_state|default('') == 'reauth' %}
-{% set tone, state = ('bad', 'Недоступно по тарифу') if not allowed else
-    (('warn', 'Нужен повторный вход') if gmail_reauth else
-    (('warn', 'Доступ не проверен') if card.mail_unverified and key != 'gmail' else
-    (('ok', 'Подключено через Google') if gmail_verified else
-    (('ok', 'Подключено · ' ~ card.mail_count) if card.mail_count and key != 'gmail' else ('idle', 'Не подключён'))))) %}
+{% from 'web/_settings_connector_status.html' import connector_pill %}
 {% set management_only = card.management_only|default(false) %}
 {% set unconfigured = card.show_unconfigured|default(false) %}
 {% if unconfigured or management_only %}
-    {% set tone, state = 'idle', 'Не настроен' if unconfigured else 'Управление подключением' %}
+    {% set state = 'unconfigured' if unconfigured else 'management' %}
+{% elif not allowed %}
+    {% set state = 'plan' %}
+{% elif key == 'gmail' %}
+    {# Only the dedicated Google API grant proves Gmail access. #}
+    {% set state = 'renew' if gmail_reauth else ('connected' if gmail_verified else ('saved' if card.gmail_oauth_state|default('') else 'add')) %}
+{% elif card.mail_unverified %}
+    {% set state = 'renew' if card.mail_accounts|default([])|selectattr('is_active')|selectattr('state', 'equalto', 'reauth')|list else 'saved' %}
+{% else %}
+    {% set state = 'connected' if card.mail_count else 'add' %}
 {% endif %}
-<section class="settings-connector-card ui-card{% if not allowed %} settings-connector-card--gated{% elif tone == 'ok' %} settings-connector-card--active{% endif %}"
+<section class="settings-connector-card ui-card{% if not allowed %} settings-connector-card--gated{% elif state == 'connected' %} settings-connector-card--active{% endif %}"
          id="conn-ws-{{ key }}" data-connector-platform="{{ key }}" data-mail-card data-connector-category="mail"
          data-connector-search="{{ (card.title ~ ' ' ~ key ~ ' почта ящик ' ~ ('google oauth' if key == 'gmail' else 'imap'))|lower }}"
          data-plan-allowed="{{ 'true' if allowed else 'false' }}" aria-labelledby="conn-{{ key }}"
@@ -28,7 +33,7 @@
             <p class="settings-connector-attention-reason" id="conn-reason-{{ key }}">Доступ не подтверждён.</p>
             {% else %}
             <p class="settings-connector-desc">{{ 'Заголовки писем через Google' if key == 'gmail' else ('Почта на своём домене' if key == 'custom_mail' else 'Подключение почтового ящика') }}</p>
-            <div class="settings-connector-badge-wrap"><span class="settings-connector-pill settings-connector-pill--{{ tone }}">{{ state }}</span></div>
+            <div class="settings-connector-badge-wrap">{{ connector_pill(state) }}</div>
             {% endif %}
         </div>
         {% if not unconfigured or management_only %}

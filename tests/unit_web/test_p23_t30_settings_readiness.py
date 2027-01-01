@@ -1,6 +1,7 @@
 """Settings requests with actor-bound synthetic reads, using the real catalog and templates."""
 
 import asyncio
+import os
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -123,7 +124,7 @@ def test_unconfigured_services_have_no_launchers_or_dialogs(settings_request, su
     for key in sorted(OAUTH):
         card = doc.select_one(f"#conn-ws-{key}")
         if superuser:
-            assert card.select_one(".settings-connector-pill").get_text(strip=True) == "Не настроен"
+            assert card.select_one(".settings-connector-pill").get_text(strip=True) == "Не настроено"
             assert not card.select("button, a, form, [data-source-connect], .settings-connector-chevron")
             assert not card.has_attr("data-connection-action") and not card.has_attr("data-connector-attention")
         else:
@@ -151,7 +152,7 @@ def test_hidden_google_services_cannot_be_restored_by_readiness_or_saved_grants(
 
 def test_configured_services_visible_without_create_rights(settings_request):
     doc = settings_request(writable=False, ready=OAUTH)
-    assert all(p.get_text(strip=True) != "Не настроен" for p in doc.select(".settings-connector-pill"))
+    assert all(p.get_text(strip=True) != "Не настроено" for p in doc.select(".settings-connector-pill"))
     for key in OAUTH:
         assert doc.select_one(f"#conn-ws-{key} [data-source-connect]")
     assert not settings_request("yandex_mail", writable=False, ready=OAUTH).select("form")
@@ -168,7 +169,7 @@ def test_calendar_uses_own_client(settings_request, key):
 @pytest.mark.parametrize("key", sorted(OAUTH))
 def test_saved_accounts_keep_disconnect_without_setup_or_renewal(settings_request, key):
     card = settings_request(active=key).select_one(f"#conn-ws-{key}")
-    assert card.select_one("[data-source-connect]") and "Не настроен" not in card.get_text()
+    assert card.select_one("[data-source-connect]") and "Не настроено" not in card.get_text()
     assert not card.has_attr("data-connection-action") and not card.has_attr("data-connector-attention")
     dialog = settings_request(key, active=key)
     assert dialog.section["data-service-state"] == "unavailable"
@@ -196,7 +197,7 @@ def test_connector_visibility_in_browser(settings_request):
         return route.abort()
 
     with sync_playwright() as runtime:
-        browser = runtime.chromium.launch()
+        browser = runtime.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         page = browser.new_page()
         page.route("**/*", serve)
         for width, theme in ((390, "dark"), (1360, "light")):
@@ -206,7 +207,7 @@ def test_connector_visibility_in_browser(settings_request):
                 page.goto(f"http://fixture.test/web/settings?{admin}")
                 card = page.locator("#conn-ws-yandex_calendar")
                 if admin:
-                    expect(card.get_by_text("Не настроен", exact=True)).to_be_visible()
+                    expect(card.get_by_text("Не настроено", exact=True)).to_be_visible()
                     expect(card.locator("a,button,form,[tabindex]")).to_have_count(0)
                     assert card.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
                 else:

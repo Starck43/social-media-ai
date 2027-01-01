@@ -1,0 +1,21 @@
+{# One vocabulary for the initial catalog, refreshed tiles and dialog results. #}
+{% set badge_states = {
+    'connected': ('ok', 'Подключено'),
+    'add': ('idle', 'Не подключено'),
+    'saved': ('warn', 'Доступ не проверен'),
+    'pending': ('warn', 'Ожидает продления'),
+    'renew': ('warn', 'Нужен повторный вход'),
+    'operator': ('bad', 'Нужен администратор'),
+    'unavailable': ('idle', 'Недоступно'),
+    'unconfigured': ('idle', 'Не настроено'),
+    'management': ('idle', 'Управление подключением'),
+    'plan': ('bad', 'Недоступно по тарифу'),
+    'selection': ('idle', 'Выберите источник'),
+    'disabled': ('warn', 'Личный сбор выключен'),
+    'browser': ('idle', 'В браузере'),
+    'soon': ('idle', 'Скоро')
+} %}
+{% macro connector_pill(state, detail='') -%}
+    {% set tone, label = badge_states.get(state, badge_states.unavailable) %}
+    <span class="settings-connector-pill settings-connector-pill--{{ tone }}"{% if detail %} title="{{ detail }}"{% endif %}>{{ label }}</span>
+{%- endmacro %}

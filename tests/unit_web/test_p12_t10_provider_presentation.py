@@ -102,9 +102,9 @@ def test_shared_macros_escape_values_and_never_fill_secrets():
     ("provider_id", "status"),
     [
         ("bitrix24", "Скоро"),
-        ("mailru_cloud", "Не подключён"),
+        ("mailru_cloud", "Не подключено"),
         ("local_gateway", "В браузере"),
-        ("google_calendar", "Не подключён"),
+        ("google_calendar", "Не подключено"),
     ],
 )
 def test_catalog_preview_has_no_save_or_connect_form(provider_id, status):
@@ -155,7 +155,7 @@ def test_yandex_disk_stays_read_only_without_the_write_capability():
     env = environment()
     tiles = env.get_template("web/settings.html").render(**ctx)
     assert 'data-source-connect="yandex_disk"' in tiles
-    assert ">Не подключён</span>" in tiles
+    assert ">Не подключено</span>" in tiles
     dialog = env.get_template("web/_source_connect_card.html").render(
         **ctx, card=card, source_connect="yandex_disk", settings_dialog=True, service_state="unavailable"
     )

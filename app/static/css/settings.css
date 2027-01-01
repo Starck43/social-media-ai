@@ -679,6 +679,7 @@ html.dark .settings-connector-mark { color-scheme: dark; }
   overflow-wrap: anywhere;
 }
 .settings-connector-badge-wrap {
+  max-inline-size: 100%;
   margin-top: .45rem;
   flex-shrink: 0;
   display: inline-flex;
@@ -693,7 +694,8 @@ html.dark .settings-connector-mark { color-scheme: dark; }
   font-size: 11px;
   line-height: 1.45;
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .settings-connector-pill::before {
   content: "";

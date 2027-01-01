@@ -3,6 +3,12 @@
 {% from "web/_icons.html" import icon %}
 {% block projection %}{% if card.card_key|default('') and card.platform == 'email' %}
 <template data-settings-mail-projection>{% include "web/_settings_mail_card.html" %}</template>
+{% elif settings_dialog|default(false) and card.platform == 'vk' %}
+<template data-settings-vk-projection>
+    {% with tile=namespace(attention=false), card_category='social' %}
+        {% include 'web/_settings_connector_header.html' %}
+    {% endwith %}
+</template>
 {% endif %}{% endblock %}
 {% block primary %}
 {% if settings_dialog|default(false) and card.plan_allowed and workspace_connection_write|default(false) %}
@@ -32,15 +38,25 @@
 {% elif card.platform == 'vk' and card.management_only|default(false) %}
     <p class="settings-connector-hint">Управление сохранённым доступом ВКонтакте</p>
 {% elif card.platform == 'vk' %}
-    {% if service_state == 'saved' %}
-    <p role="status">{{ 'Для следующего запуска проверим продление доступа.' if settings_dialog|default(false) and card.status.state == 'renewal_unverified' else 'Личный токен сохранён. Доступ к VK ещё не проверен.' }}</p>
+    {% set pending_renewal = settings_dialog|default(false) and card.status and card.status.state == 'renewal_unverified' %}
+    {% if pending_renewal %}
+    <p role="status">При следующем запуске задачи попробуем автоматически продлить доступ. Входить заново пока не нужно.</p>
+    {% elif settings_dialog|default(false) and service_state == 'renew' and not card.status.operator_attention|default(false) %}
+    <p role="status">Для продления доступа войдите снова через VK ID.</p>
+    {% elif service_state == 'saved' %}
+    <p role="status">Личный токен сохранён. Доступ к VK ещё не проверен.</p>
     {% elif not settings_dialog|default(false) or service_state != 'connected' %}
     {{ connection_badge(card.status) }}
     <p class="settings-connector-hint">{{ card.status.detail if card.status else card.purpose }}</p>
     {% endif %}
-    {% if card.status and card.status.can_connect and card.status.state != 'unconfigured' %}
-    <a class="ui-button {{ 'ui-button-soft' if service_state in ('connected', 'saved') else 'ui-button-primary' }}" data-vk-connect target="_blank" rel="noopener noreferrer"
-       href="/connections/vk/authorize?next=/web/sources%23connect-vk">{{ 'Войти в VK заново' if service_state in ('renew', 'connected') else 'Войти через VK ID' }}</a>
+    {% if card.status and card.status.can_connect and card.status.state != 'unconfigured'
+          and not pending_renewal and not card.status.operator_attention|default(false) %}
+    {% set retry_only = settings_dialog|default(false) and service_state == 'connected' %}
+    {# On an unconfirmed popup return an earlier connection is not proof of success. #}
+    {% if retry_only %}<template data-vk-retry>{% endif %}
+    <a class="ui-button {{ 'ui-button-soft' if service_state == 'saved' else 'ui-button-primary' }}" data-vk-connect target="_blank" rel="noopener noreferrer"
+       href="/connections/vk/authorize?next=/web/sources%23connect-vk">{% if service_state in ('renew', 'connected') %}{{ 'Обновить подключение' if settings_dialog|default(false) else 'Войти в VK заново' }}{% else %}Войти через VK ID{% endif %}</a>
+    {% if retry_only %}</template>{% endif %}
     {% endif %}
 {% elif card.platform == 'max' %}
     {% if max_source|default(none) %}
@@ -147,7 +163,7 @@
               data-confirm-title="Отключить ВКонтакте?" data-confirm-label="Отключить"
               data-confirm="Личный доступ к VK будет удалён во всех пространствах. Задачи, которым он нужен, не смогут собирать данные до повторного входа. Уже собранные данные сохранятся.">
             <input type="hidden" name="_csrf" value="{{ card.vk_disconnect_csrf|default(csrf) }}">
-            <button type="submit" class="ui-button ui-button-danger-quiet">Отключить ВКонтакте</button>
+            <button type="submit" class="ui-button ui-button-danger-quiet">Отключить</button>
         </form>
     </div>
     {% endif %}

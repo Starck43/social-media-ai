@@ -1,5 +1,6 @@
 """Check the Settings dialog with synthetic responses only. No DB or provider traffic."""
 
+import os
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -161,7 +162,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         return route.fulfill(status=404)
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         page = browser.new_page(viewport={"width": width, "height": 844})
         page.set_default_timeout(4000)
         page.route("**/*", respond)
@@ -216,7 +217,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         expect(second).to_have_count(0)
         expect(dialog.get_by_text("Подключить через Яндекс ID", exact=True)).to_be_visible()
         dialog.locator("[data-dialog-close]").click()
-        expect(tile.locator(".settings-connector-pill")).to_have_text("Не подключён")
+        expect(tile.locator(".settings-connector-pill")).to_have_text("Не подключено")
         assert submissions == [
             ("/web/settings/yandex-connections/17/disable", {"_csrf": ["settings-only"]}),
             ("/web/settings/yandex-connections/disconnect", {"_csrf": ["browse-only"], "revision": ["service-v1"]}),

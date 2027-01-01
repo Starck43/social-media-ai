@@ -21,6 +21,7 @@ _SCOPE_FIELDS = {"_csrf", "tenant_id", "actor_id"}
 _MAX_FORM_BYTES = 8192
 _PRIVATE = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 _ERRORS = {
+    "oauth_stale_grant": "Подключение изменилось. Проверьте папки и повторите действие.",
     "oauth_unconfigured": "Вход через Google Drive пока не настроен.",
     "oauth_reauth_required": "Переподключите Google Drive.",
     "oauth_account_mismatch": "Выберите прежний аккаунт Google. Для смены аккаунта отключите текущий.",
@@ -147,7 +148,9 @@ async def callback(request: Request, state: str = "", code: str = "", error: str
 
 async def _folder_action(request: Request, operation, *, fields=(), optional=(), removal=False):
     try:
-        tenant_id, actor_id, data = await _action(request, fields=fields, optional=optional, removal=removal)
+        tenant_id, actor_id, data = await _action(
+            request, fields=("revision", *fields), optional=optional, removal=removal
+        )
         with tenant_scope(tenant_id):
             result = await operation(tenant_id=tenant_id, actor_id=actor_id, **data)
     except (PermissionError, ValueError):

@@ -2,7 +2,7 @@
 {% set active_folders = card.drive_folders %}
 {% set use_drive = card.drive_state == 'connected' and not card.management_only %}
 <section data-drive-panel data-user="{{ card.drive_user }}" data-workspace="{{ card.drive_workspace }}"
-         data-csrf="{{ card.drive_csrf }}" aria-label="Папки Google Диска">
+         data-csrf="{{ card.drive_csrf }}" data-revision="{{ card.drive_revision }}" aria-label="Папки Google Диска">
     <div data-drive-home>
         {% if card.drive_connected %}
         <div class="disk-summary">

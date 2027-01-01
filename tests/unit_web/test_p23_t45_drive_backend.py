@@ -117,11 +117,20 @@ async def test_drive_oauth_visibility_state_and_custody(slot, monkeypatch):
     assert "fixture-access" not in repr(row.config) and "fixture-refresh" not in secret.secret_encrypted
     assert connection.decode_secret_bundle(secret.secret_encrypted)["refresh_token"] == "fixture-refresh"
     assert slot.token.await_args.args[0]["code_verifier"]
-    assert await slot.client.summary(**_SCOPE) == {"connected": True, "reauth": False, "selected_folders": []}
+    revision = row.config["grant_revision"]
+    assert await slot.client.summary(**_SCOPE) == {
+        "connected": True,
+        "reauth": False,
+        "selected_folders": [],
+        "revision": revision,
+    }
+    with pytest.raises(api.DriveError, match="^oauth_stale_grant$"):
+        await slot.client.disconnect(**_SCOPE, revision="previous")
+    assert row.is_active
 
     reconnect = await _start(slot)
     monkeypatch.setattr(connection.settings, "GOOGLE_DRIVE_CLIENT_ID", "")
-    assert await slot.client.disconnect(**_SCOPE) == {}
+    assert await slot.client.disconnect(**_SCOPE, revision=revision) == {}
     assert not row.is_active and secret.secret_encrypted == "" and "root_id" not in row.config
     monkeypatch.setattr(connection.settings, "GOOGLE_DRIVE_CLIENT_ID", "fixture-drive-app")
     with pytest.raises(api.DriveError, match="^oauth_state_invalid$"):
@@ -142,7 +151,7 @@ async def test_refresh_rejects_broader_scope_without_reading_google_drive(slot):
     slot.root.reset_mock()
     slot.token.return_value[1]["scope"] = api.SCOPE + " https://www.googleapis.com/auth/drive"
     with pytest.raises(api.DriveError, match="^oauth_scope_mismatch$"):
-        await slot.client.browse(**_SCOPE)
+        await slot.client.browse(**_SCOPE, revision=slot.inventory.row.config["grant_revision"])
     slot.root.assert_not_called()
     assert slot.inventory.row.state == "reauth" and not secret.secret_encrypted
 
@@ -231,6 +240,7 @@ async def test_web_select_requires_csrf_scoped_identity_membership_and_role(monk
         "tenant_id": "7",
         "actor_id": "101",
         "folder_id": "fixtureFolder",
+        "revision": "current",
     }
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://fixture.test") as client:
         for bad in ({"actor_id": "102"}, {"tenant_id": "8"}, {"_csrf": "fake"}, {"name": "untrusted"}):
@@ -253,7 +263,7 @@ async def test_web_select_requires_csrf_scoped_identity_membership_and_role(monk
             and reply.json() == result
             and reply.headers["cache-control"] == "private, no-store"
         )
-        operation.assert_awaited_once_with(**_SCOPE, folder_id="fixtureFolder")
+        operation.assert_awaited_once_with(**_SCOPE, folder_id="fixtureFolder", revision="current")
 
 
 @pytest.mark.asyncio

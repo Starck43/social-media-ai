@@ -260,20 +260,24 @@ class GoogleDriveConnection:
             connected = bool(row and row.is_active)
             return {
                 "connected": connected,
+                "revision": _epoch(row) if connected else "",
                 "reauth": connected and row.state != "verified",
                 "selected_folders": row.config.get("selected_folders", []) if connected else [],
             }
 
-    async def browse(self, *, tenant_id: int, actor_id: int, parent_id: str = "", page_token: str = "") -> dict:
-        return await self._with_metadata(tenant_id, actor_id, parent_id=parent_id, page_token=page_token)
+    async def browse(
+        self, *, tenant_id: int, actor_id: int, revision: str, parent_id: str = "", page_token: str = ""
+    ) -> dict:
+        return await self._with_metadata(tenant_id, actor_id, revision, parent_id=parent_id, page_token=page_token)
 
-    async def select(self, *, tenant_id: int, actor_id: int, folder_id: str) -> dict:
-        return await self._with_metadata(tenant_id, actor_id, selection_id=folder_id)
+    async def select(self, *, tenant_id: int, actor_id: int, revision: str, folder_id: str) -> dict:
+        return await self._with_metadata(tenant_id, actor_id, revision, selection_id=folder_id)
 
     async def _with_metadata(
         self,
         tenant_id: int,
         actor_id: int,
+        revision: str,
         *,
         parent_id: str = "",
         page_token: str = "",
@@ -284,6 +288,8 @@ class GoogleDriveConnection:
         async with async_session_maker() as session, session.begin():
             await _authorize_drive(session, tenant_id, actor_id)
             row = await _slot(session, tenant_id, actor_id)
+            if not revision or revision != _epoch(row):
+                raise DriveError("oauth_stale_grant")
             if row is None or not row.is_active or row.state != "verified":
                 raise DriveError("oauth_reauth_required")
             secret_row = await session.get(WorkspaceConnectionSecret, row.id)
@@ -344,11 +350,13 @@ class GoogleDriveConnection:
         _store(secret_row, access, refresh, lifetime, client_id)
         return access
 
-    async def remove(self, *, tenant_id: int, actor_id: int, folder_id: str) -> dict:
+    async def remove(self, *, tenant_id: int, actor_id: int, revision: str, folder_id: str) -> dict:
         validate_folder_id(folder_id)
         async with async_session_maker() as session, session.begin():
             await _authorize_drive(session, tenant_id, actor_id, removal=True)
             row = await _slot(session, tenant_id, actor_id)
+            if not revision or revision != _epoch(row):
+                raise DriveError("oauth_stale_grant")
             if row is None or not row.is_active:
                 raise DriveError("connection_denied")
             folders = row.config.get("selected_folders", [])
@@ -358,10 +366,12 @@ class GoogleDriveConnection:
             row.config = {**row.config, "selected_folders": remaining}
             return {"selected_folders": remaining}
 
-    async def disconnect(self, *, tenant_id: int, actor_id: int) -> dict:
+    async def disconnect(self, *, tenant_id: int, actor_id: int, revision: str) -> dict:
         async with async_session_maker() as session, session.begin():
             await _authorize_drive(session, tenant_id, actor_id, removal=True)
             row = await _slot(session, tenant_id, actor_id)
+            if not revision or revision != _epoch(row):
+                raise DriveError("oauth_stale_grant")
             if row is None or not row.is_active:
                 raise DriveError("connection_denied")
             # Provider-wide revocation could revoke this account's grant in another workspace.

@@ -87,6 +87,7 @@ class DriveMetadata:
                 async for chunk in response.aiter_bytes(8192):
                     if len(body) + len(chunk) > _MAX_RESPONSE:
                         raise DriveError("drive_invalid_response")
+                    body.extend(chunk)
             payload = json.loads(body)
         except httpx.HTTPError:
             raise DriveError("drive_unavailable") from None

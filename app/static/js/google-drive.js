@@ -18,7 +18,7 @@
         const panel = event.target.querySelector('[data-drive-panel]');
         if (!panel || !dialog.open) return;
         const abort = active = new AbortController();
-        const {user, workspace, csrf} = panel.dataset;
+        const {user, workspace, csrf, revision} = panel.dataset;
         const live = () => active === abort && dialog.open && dialog.contains(panel) &&
             dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === workspace;
         const el = key => panel.querySelector('[data-drive-' + key + ']');
@@ -38,7 +38,7 @@
                 const response = await fetch('/web/settings/oauth/google_drive/' + action, {
                     method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
                     cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
-                    body: new URLSearchParams({_csrf: csrf, actor_id: user, tenant_id: workspace, ...fields}),
+                    body: new URLSearchParams({_csrf: csrf, actor_id: user, tenant_id: workspace, revision, ...fields}),
                     headers: {Accept: 'application/json', 'X-App-Workspace': workspace, 'X-App-User': user},
                 });
                 const data = await response.json();

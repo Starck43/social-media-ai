@@ -138,6 +138,7 @@ async def drive_settings_card(request, tenant_id, user, configured):
         "management_only": management,
         "drive_state": "renew" if summary["reauth"] else "connected" if saved else "add",
         "drive_connected": saved,
+        "drive_revision": summary["revision"],
         "drive_folders": summary["selected_folders"] if can_view else [],
         "drive_user": user.id,
         "drive_workspace": tenant_id,

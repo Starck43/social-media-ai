@@ -28,6 +28,7 @@ def test_drive_folder_actions_and_boundaries():
         drive_user=101,
         drive_workspace=7,
         drive_csrf="fixture",
+        drive_revision="current",
         management_only=False,
     )
     ctx.update(
@@ -62,6 +63,7 @@ def test_drive_folder_actions_and_boundaries():
         assert request.method == "POST" and url.path.startswith("/web/settings/oauth/google_drive/")
         fields = parse_qs(request.post_data)
         assert (fields.pop("_csrf"), fields.pop("actor_id"), fields.pop("tenant_id")) == (["fixture"], ["101"], ["7"])
+        assert fields.pop("revision") == ["current"]
         action = url.path.rsplit("/", 1)[1]
         calls.append((action, fields))
         if action == "browse":

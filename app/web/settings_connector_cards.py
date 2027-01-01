@@ -111,6 +111,7 @@ async def drive_settings_card(request, tenant_id, user, configured):
     """Use the dedicated owner slot only. The generic source catalog cannot open this grant."""
     from app.integrations.catalog import GOOGLE_DRIVE
     from app.integrations.catalog.task_capabilities import connector_product_capabilities
+    from app.integrations.file_workspace.plain_text import MAX_CREATE_BYTES
     from app.integrations.google_drive.api import DriveError
     from app.integrations.google_drive.connection import google_drive_connection
     from app.services.tenancy.entitlements import decide
@@ -139,6 +140,8 @@ async def drive_settings_card(request, tenant_id, user, configured):
         "drive_state": "renew" if summary["reauth"] else "connected" if saved else "add",
         "drive_connected": saved,
         "drive_revision": summary["revision"],
+        "drive_create_limit": MAX_CREATE_BYTES,
+        "drive_grant_access": summary["grant_access"],
         "drive_folders": summary["selected_folders"] if can_view else [],
         "drive_user": user.id,
         "drive_workspace": tenant_id,

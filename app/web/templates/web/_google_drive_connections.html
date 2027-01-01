@@ -1,7 +1,7 @@
 {% from 'web/_icons.html' import icon %}
 {% set active_folders = card.drive_folders %}
 {% set use_drive = card.drive_state == 'connected' and not card.management_only %}
-<section data-drive-panel data-user="{{ card.drive_user }}" data-workspace="{{ card.drive_workspace }}"
+<section data-drive-panel data-grant-access="{{ card.drive_grant_access|default('list') }}" data-user="{{ card.drive_user }}" data-workspace="{{ card.drive_workspace }}"
          data-csrf="{{ card.drive_csrf }}" data-revision="{{ card.drive_revision }}" aria-label="Папки Google Диска">
     <div data-drive-home>
         {% if card.drive_connected %}
@@ -9,7 +9,15 @@
             {% if card.management_only %}<strong role="status">Доступно только отключение</strong>
             {% elif use_drive %}<strong role="status">{{ icon('circle-check') }} Google Диск подключён</strong>
             {% else %}<strong role="status">Войдите в Google заново</strong>{% endif %}
-            <p class="ui-muted">Только названия и расположение папок. Содержимое файлов не читается.</p>
+            {% if use_drive %}
+            <p class="ui-muted">Выберите доступ для каждой папки. Открывать и создавать можно файлы .txt.</p>
+            {% if active_folders %}
+            {% from 'web/_ui_components.html' import disclosure %}
+            {% call disclosure("Как работают права Google", extra_class="drive-scope") %}
+                <p class="text-xs ui-muted">Google может разрешить чтение всего Диска. Приложение открывает только выбранные файлы в разрешённых папках. Запись создаёт новый файл после подтверждения. При снижении прав ограничение применяется в приложении.</p>
+            {% endcall %}
+            {% endif %}
+            {% endif %}
         </div>
         {% if active_folders %}
         <div>
@@ -34,6 +42,7 @@
         {% endif %}
     </div>
     {% if use_drive %}
+    {% include 'web/_google_drive_files.html' %}
     <div data-drive-picker hidden>
         <div class="drive-picker-head">
             <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-drive-up aria-label="На уровень выше" title="На уровень выше">{{ icon('arrow-left') }}</button>

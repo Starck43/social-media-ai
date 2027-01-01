@@ -11,6 +11,9 @@ import hashlib
 import unicodedata
 from dataclasses import dataclass
 
+from .policy import _components
+
+MAX_CREATE_BYTES = 8192
 MAX_INPUT_BYTES = 262144
 MAX_TEXT_CHARACTERS = 32768
 MAX_LINES = 1000
@@ -89,3 +92,27 @@ def extract_plain_text(payload: bytes, *, name: str) -> PlainTextResult:
         text_characters=len(text),
         line_count=line_count,
     )
+
+
+def create_text_payload(name: str, text: str) -> bytes:
+    """Validate one new file, never a relative path. Shared by disk providers."""
+    try:
+        if (
+            type(name) is not str
+            or name != name.strip()
+            or not name.endswith(".txt")
+            or len(name) <= 4
+            or len(name.encode()) > 255
+            or unicodedata.normalize("NFC", name) != name
+            or _components("/" + name) != (name,)
+            or type(text) is not str
+            or "\0" in text
+            or not 1 <= len(text) <= MAX_CREATE_BYTES
+        ):
+            raise ValueError
+        payload = text.encode()
+        if len(payload) > MAX_CREATE_BYTES:
+            raise ValueError
+        return payload
+    except ValueError:
+        raise ValueError("disk_create_invalid") from None

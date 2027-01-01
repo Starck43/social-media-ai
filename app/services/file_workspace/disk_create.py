@@ -1,7 +1,6 @@
 """Private, explicit, owner-only creation of a bounded UTF-8 file after a manual run."""
 
 import asyncio
-import unicodedata
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -13,8 +12,9 @@ from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
 from app.core.pii import PIIError
 from app.core.tenant_context import is_bypass
+from app.integrations.file_workspace.plain_text import create_text_payload
 from app.integrations.file_workspace.policy import FileOperation, _components
-from app.integrations.file_workspace.yandex_create import MAX_CREATE_BYTES, YandexCreateClient
+from app.integrations.file_workspace.yandex_create import YandexCreateClient
 from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.models import Job, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.file_catalog_manager import _cloud_policy, _path, _policy_key
@@ -145,25 +145,9 @@ class DiskCreateRequest:
     text: str
 
     def payload(self):
-        try:
-            if (
-                any(type(item) is not int or item <= 0 for item in (self.task_id, self.run_id, self.connection_id))
-                or type(self.name) is not str
-                or self.name != self.name.strip()
-                or not self.name.endswith(".txt")
-                or len(self.name) <= 4
-                or len(self.name.encode()) > 255
-                or unicodedata.normalize("NFC", self.name) != self.name
-                or _components("/" + self.name) != (self.name,)
-                or type(self.text) is not str
-                or "\0" in self.text
-                or not 1 <= len(self.text) <= MAX_CREATE_BYTES
-                or len(self.text.encode()) > MAX_CREATE_BYTES
-            ):
-                raise ValueError
-            return self.text.encode()
-        except ValueError:
-            raise ValueError("disk_create_invalid") from None
+        if any(type(item) is not int or item <= 0 for item in (self.task_id, self.run_id, self.connection_id)):
+            raise ValueError("disk_create_invalid")
+        return create_text_payload(self.name, self.text)
 
 
 def _live_token(ciphertext):

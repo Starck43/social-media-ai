@@ -1,0 +1,33 @@
+<div data-drive-documents hidden>
+    <div class="drive-picker-head">
+        <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-drive-back title="Назад" aria-label="Назад">{{ icon('arrow-left') }}</button>
+        <strong tabindex="-1" data-drive-heading></strong>
+        <button type="button" class="ui-button ui-button-soft" data-drive-new hidden>{{ icon('plus') }} Создать .txt</button>
+    </div>
+    <div data-drive-index>
+        <p class="text-xs ui-muted" data-drive-hint></p>
+        <ul class="drive-tree" data-drive-texts aria-label="Текстовые файлы"></ul>
+        <button type="button" class="ui-button ui-button-quiet" data-drive-next hidden>Показать ещё</button>
+    </div>
+    <pre class="ui-muted" data-drive-text hidden></pre>
+    <div data-drive-editor hidden>
+        <label class="connector-field">Название файла
+            <input type="text" class="ui-control" placeholder="Заметка.txt" maxlength="255" autocomplete="off" data-drive-name>
+        </label>
+        <label class="connector-field">Текст
+            <textarea class="ui-control" rows="7" data-limit="{{ card.drive_create_limit|default(8192) }}" maxlength="{{ card.drive_create_limit|default(8192) }}" data-drive-body></textarea>
+        </label>
+        <div class="drive-picker-head">
+            <span class="text-xs ui-muted" data-drive-size></span>
+            <button type="button" class="ui-button ui-button-primary" data-drive-save disabled>Создать файл</button>
+        </div>
+    </div>
+    <template data-drive-file>
+        <li class="drive-branch">
+            <div class="drive-node connector-compact-row">
+                <span class="drive-node-name">{{ icon('document') }}<bdi></bdi></span>
+                <button type="button" class="ui-button ui-button-quiet">Открыть</button>
+            </div>
+        </li>
+    </template>
+</div>

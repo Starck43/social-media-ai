@@ -10,13 +10,13 @@ from urllib.parse import unquote, urlsplit
 import h11
 import httpx
 
+from app.integrations.file_workspace.plain_text import MAX_CREATE_BYTES
 from app.integrations.file_workspace.policy import _components
 from app.integrations.file_workspace.yandex_disk import _METADATA_URL, MetadataError
 from app.integrations.file_workspace.yandex_http import _encode_request, _exchange, _request_once, _unique_fields
 from app.integrations.file_workspace.yandex_network import NetworkUnavailable, _connect_pinned, _resolve
 from app.integrations.file_workspace.yandex_tls import _open_tls_to_ip, open_yandex_tls
 
-MAX_CREATE_BYTES = 8192
 _FIELDS = "path,type,resource_id,revision,sha256,size"
 _UPLOAD_HOST = re.compile(r"(uploader[a-z0-9]+\.(?:dst|disk)\.yandex\.net)(?::443)?")
 

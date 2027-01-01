@@ -628,3 +628,14 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     text-align: start;
     padding-inline: .25rem;
 }
+[data-drive-documents] > * + *, [data-drive-editor] > * + * { margin-top: .75rem; }
+[data-drive-text] {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
+    max-height: 45dvh;
+    overflow: auto;
+}
+[data-drive-size] { flex: 1; }
+[data-drive-editor] textarea { resize: vertical; min-height: 7rem; }
+[data-drive-documents] [data-drive-heading] { font-size: .9rem; }

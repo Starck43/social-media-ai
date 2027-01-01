@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app.admin.csrf import SESSION_ID_KEY, verify_request_token
 from app.core.permissions import set_current_user
 from app.core.tenant_context import tenant_scope
+from app.integrations.file_workspace.plain_text import MAX_CREATE_BYTES
 from app.integrations.google_drive.api import DriveError
 from app.integrations.google_drive.connection import google_drive_connection
 
@@ -25,11 +26,18 @@ _ERRORS = {
     "oauth_unconfigured": "Вход через Google Drive пока не настроен.",
     "oauth_reauth_required": "Переподключите Google Drive.",
     "oauth_account_mismatch": "Выберите прежний аккаунт Google. Для смены аккаунта отключите текущий.",
-    "oauth_scope_mismatch": "Подтвердите разрешение только на просмотр метаданных Google Drive.",
-    "drive_access_denied": "Google не разрешил просмотр папок. Проверьте доступ и настройки Drive API.",
+    "oauth_scope_mismatch": "Подтвердите запрошенные разрешения Google Drive.",
+    "oauth_scope_required": "Подключите Google Drive с разрешением для выбранного режима.",
+    "drive_access_denied": "Проверьте разрешения для выбранной папки в приложении и в Google Drive.",
     "drive_invalid_folder": "Эта папка недоступна в вашем Google Drive.",
-    "drive_invalid_page": "Список папок устарел. Откройте папку заново.",
+    "drive_invalid_page": "Список устарел. Откройте папку заново.",
     "drive_too_many_folders": "Достигнут предел выбранных папок.",
+    "drive_invalid_access": "Выберите разрешённый режим доступа к папке.",
+    "drive_invalid_file": "Текстовый файл недоступен в выбранной папке.",
+    "drive_invalid_text": "Проверьте имя файла, формат и размер текста.",
+    "drive_name_conflict": "Файл с таким именем уже существует в этой папке.",
+    "drive_confirmation_required": "Снова проверьте текст и подтвердите создание файла.",
+    "drive_create_unknown": "Не удалось подтвердить создание файла. Обновите список перед новой попыткой.",
     "connection_denied": "Подключение недоступно для этого аккаунта или пространства.",
 }
 
@@ -65,20 +73,38 @@ def _scope(request: Request, *, removal: bool = False) -> tuple[int, int]:
     return tenant_id, user.id
 
 
+def _browser_session(request: Request) -> str:
+    browser_session_id = request.session.get(SESSION_ID_KEY)
+    if not isinstance(browser_session_id, str) or not browser_session_id:
+        raise PermissionError
+    return browser_session_id
+
+
 async def _action(
-    request: Request, *, fields: tuple[str, ...] = (), optional: tuple[str, ...] = (), removal: bool = False
+    request: Request,
+    *,
+    fields: tuple[str, ...] = (),
+    optional: tuple[str, ...] = (),
+    removal: bool = False,
+    max_bytes: int = _MAX_FORM_BYTES,
 ) -> tuple[int, int, dict[str, str]]:
     tenant_id, actor_id = _scope(request, removal=removal)
     if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/x-www-form-urlencoded":
         raise ValueError
     content = bytearray()
     async for chunk in request.stream():
-        if len(content) + len(chunk) > _MAX_FORM_BYTES:
+        if len(content) + len(chunk) > max_bytes:
             raise ValueError
         content.extend(chunk)
     required = _SCOPE_FIELDS.union(fields)
     allowed = required.union(optional)
-    pairs = parse_qsl(content.decode("utf-8"), keep_blank_values=True, strict_parsing=True, max_num_fields=len(allowed))
+    pairs = parse_qsl(
+        content.decode("utf-8"),
+        keep_blank_values=True,
+        strict_parsing=True,
+        errors="strict",
+        max_num_fields=len(allowed),
+    )
     form = dict(pairs)
     if (
         len(pairs) != len(form)
@@ -94,13 +120,13 @@ async def _action(
 @router.post("/start")
 async def start(request: Request):
     try:
-        tenant_id, actor_id, _ = await _action(request)
-        browser_session_id = request.session.get(SESSION_ID_KEY)
-        if not isinstance(browser_session_id, str) or not browser_session_id:
-            raise PermissionError
+        escalation_fields = ("revision", "folder_id", "access")
+        tenant_id, actor_id, data = await _action(request, optional=escalation_fields)
+        if data and (data.keys() != set(escalation_fields) or not all(data.values())):
+            raise ValueError
         with tenant_scope(tenant_id):
             target = await google_drive_connection.start(
-                tenant_id=tenant_id, actor_id=actor_id, browser_session_id=browser_session_id
+                tenant_id=tenant_id, actor_id=actor_id, browser_session_id=_browser_session(request), **data
             )
     except (PermissionError, ValueError):
         return _error("connection_denied", 403)
@@ -116,9 +142,7 @@ async def start(request: Request):
 async def callback(request: Request, state: str = "", code: str = "", error: str = ""):
     try:
         tenant_id, actor_id = _scope(request)
-        browser_session_id = request.session.get(SESSION_ID_KEY)
-        if not isinstance(browser_session_id, str) or not browser_session_id:
-            raise PermissionError
+        browser_session_id = _browser_session(request)
         if not state or len(state) > 128 or len(code) > 4096 or len(error) > 256 or bool(code) == bool(error):
             raise ValueError
         if any(len(request.query_params.getlist(key)) > 1 for key in ("state", "code", "error")):
@@ -146,17 +170,24 @@ async def callback(request: Request, state: str = "", code: str = "", error: str
     return _back()
 
 
-async def _folder_action(request: Request, operation, *, fields=(), optional=(), removal=False):
+async def _folder_action(request: Request, operation, *, fields=(), optional=(), removal=False, create=False):
     try:
         tenant_id, actor_id, data = await _action(
-            request, fields=("revision", *fields), optional=optional, removal=removal
+            request,
+            fields=("revision", *fields),
+            optional=optional,
+            removal=removal,
+            max_bytes=_MAX_FORM_BYTES + 3 * MAX_CREATE_BYTES if create else _MAX_FORM_BYTES,
         )
+        if create:
+            data["browser_session_id"] = _browser_session(request)
         with tenant_scope(tenant_id):
             result = await operation(tenant_id=tenant_id, actor_id=actor_id, **data)
     except (PermissionError, ValueError):
         return _error("connection_denied", 403)
     except DriveError as exc:
-        return _error(exc.code, 403 if exc.code in {"connection_denied", "oauth_unconfigured"} else 400)
+        forbidden = {"connection_denied", "oauth_unconfigured", "drive_access_denied"}
+        return _error(exc.code, 403 if exc.code in forbidden else 400)
     return JSONResponse(result, headers=_PRIVATE)
 
 
@@ -168,6 +199,35 @@ async def browse(request: Request):
 @router.post("/select")
 async def select(request: Request):
     return await _folder_action(request, google_drive_connection.select, fields=("folder_id",))
+
+
+@router.post("/access")
+async def access(request: Request):
+    return await _folder_action(request, google_drive_connection.access, fields=("folder_id", "access"))
+
+
+@router.post("/files")
+async def files(request: Request):
+    return await _folder_action(request, google_drive_connection.files, fields=("folder_id",), optional=("page_token",))
+
+
+@router.post("/read")
+async def read(request: Request):
+    return await _folder_action(request, google_drive_connection.read, fields=("folder_id", "file_id"))
+
+
+@router.post("/prepare-create")
+async def prepare_create(request: Request):
+    return await _folder_action(
+        request, google_drive_connection.prepare_create, fields=("folder_id", "name", "text"), create=True
+    )
+
+
+@router.post("/create")
+async def create(request: Request):
+    return await _folder_action(
+        request, google_drive_connection.create, fields=("folder_id", "name", "text", "confirmation"), create=True
+    )
 
 
 @router.post("/remove")

@@ -1,7 +1,7 @@
 {% from 'web/_pickers.html' import work_picker %}
-{% macro permission(id, name='', current='list', label='Права доступа') -%}
+{% macro permission(id, name='', current='list', label='Права доступа', allow_write=disk_write_configured|default(false)) -%}
     {% set options = [('list', 'Только названия'), ('read', 'Чтение')] %}
-    {% if disk_write_configured|default(false) %}
+    {% if allow_write %}
         {% set options = options + [('read_write', 'Чтение и запись')] %}
     {% endif %}
     {{ work_picker(name, id, options, current, label) }}

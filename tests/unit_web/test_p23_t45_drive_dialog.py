@@ -28,6 +28,8 @@ def test_drive_folder_actions_and_boundaries():
         drive_user=101,
         drive_workspace=7,
         drive_csrf="fixture",
+        drive_grant_access="read_write",
+        drive_create_limit=8192,
         drive_revision="current",
         management_only=False,
     )
@@ -74,6 +76,21 @@ def test_drive_folder_actions_and_boundaries():
             )
         if action == "browse":
             return route.fulfill(json={"folders": [folder if fields else parent], "next_page_token": ""})
+        if action == "access":
+            assert fields == {"folder_id": ["leaf"], "access": ["read_write"]}
+            card["drive_folders"][0]["access"] = "read_write"
+            return route.fulfill(json={"selected_folders": card["drive_folders"], "revision": "current"})
+        if action == "files":
+            assert fields == {"folder_id": ["leaf"]}
+            return route.fulfill(json={"files": [{"id": "demo", "name": "Тест.txt"}], "next_page_token": ""})
+        if action == "read":
+            assert fields == {"folder_id": ["leaf"], "file_id": ["demo"]}
+            return route.fulfill(json={"name": "Тест.txt", "text": "<strong>Содержимое</strong>"})
+        if action in {"prepare-create", "create"}:
+            if action == "create":
+                assert fields.pop("confirmation") == ["preview"]
+            assert fields == {"folder_id": ["leaf"], "name": ["Новый.txt"], "text": ["Данные"]}
+            return route.fulfill(json={"confirmation": "preview", "name": "Новый.txt"})
         if action == "disconnect":
             assert not fields
             card.update(drive_connected=False, drive_state="add", drive_folders=[])
@@ -107,6 +124,33 @@ def test_drive_folder_actions_and_boundaries():
         page.locator("[data-confirm-cancel]").click()
         assert [item[0] for item in calls] == ["browse", "browse", "select"]
         assert calls[1][1] == {"parent_id": ["top"]}
+        row.locator("[data-drive-files]").click()
+        expect(dialog.locator("[data-drive-texts]")).to_contain_text("Тест.txt")
+        expect(dialog.locator("[data-drive-new]")).to_be_hidden()
+        expect(dialog.locator("[data-drive-texts] button")).to_be_hidden()
+        dialog.locator("[data-drive-back]").click()
+        row.locator("[data-popover-trigger]").click()
+        row.get_by_role("option", name="Чтение и запись").click()
+        expect(row).to_have_attribute("data-access", "read_write")
+        row.locator("[data-drive-files]").click()
+        dialog.locator("[data-drive-texts] button").click()
+        expect(dialog.locator("[data-drive-text]")).to_have_text("<strong>Содержимое</strong>")
+        assert not dialog.locator("[data-drive-text] strong").count()
+        dialog.locator("[data-drive-back]").click()
+        dialog.locator("[data-drive-new]").click()
+        dialog.locator("[data-drive-name]").fill("Новый")
+        dialog.locator("[data-drive-body]").fill("я" * 4097)
+        expect(dialog.locator("[data-drive-save]")).to_be_disabled()
+        dialog.locator("[data-drive-body]").fill("Данные")
+        dialog.locator("[data-drive-save]").click()
+        page.locator("[data-confirm-cancel]").click()
+        assert calls[-1][0] == "prepare-create"
+        expect(dialog.locator("[data-drive-body]")).to_have_value("Данные")
+        dialog.locator("[data-drive-save]").click()
+        page.locator("[data-confirm-accept]").click()
+        expect(dialog.locator("[data-drive-notice]")).to_have_text("Файл «Новый.txt» создан.")
+        assert [name for name, _ in calls].count("create") == 1
+        dialog.locator("[data-drive-back]").click()
         row.locator("[data-drive-remove]").click()
         page.locator("[data-confirm-accept]").click()
         expect(row).to_have_count(0)

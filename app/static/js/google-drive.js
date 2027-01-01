@@ -1,4 +1,4 @@
-/* My Drive metadata is fetched only after an explicit folder action. */
+/* Drive data is fetched only after an explicit folder action. */
 (() => {
     'use strict';
     const dialog = document.getElementById('source-connect-dialog');
@@ -18,7 +18,8 @@
         const panel = event.target.querySelector('[data-drive-panel]');
         if (!panel || !dialog.open) return;
         const abort = active = new AbortController();
-        const {user, workspace, csrf, revision} = panel.dataset;
+        const {user, workspace, csrf} = panel.dataset;
+        let {revision} = panel.dataset;
         const live = () => active === abort && dialog.open && dialog.contains(panel) &&
             dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === workspace;
         const el = key => panel.querySelector('[data-drive-' + key + ']');
@@ -33,7 +34,7 @@
             if (busy || !live()) return;
             busy = true;
             panel.setAttribute('aria-busy', 'true');
-            notice.textContent = action === 'browse' ? 'Загружаем папки…' : 'Сохраняем…';
+            notice.textContent = ['browse', 'files', 'read'].includes(action) ? 'Загружаем…' : 'Сохраняем…';
             try {
                 const response = await fetch('/web/settings/oauth/google_drive/' + action, {
                     method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
@@ -45,14 +46,18 @@
                 if (!live()) return;
                 if (!response.ok) {
                     const message = data.error?.message || 'Не удалось обновить подключение.';
-                    if (data.error?.code?.startsWith('oauth_')) refresh(message);
+                    if (action !== 'access' && data.error?.code?.startsWith('oauth_')) refresh(message);
                     else notice.textContent = message;
                     return;
                 }
                 notice.textContent = '';
-                callback(data);
+                if (data.revision) revision = data.revision;
+                callback?.(data);
+                return data;
             } catch {
-                if (live()) notice.textContent = 'Не удалось обновить папки. Откройте подключение заново.';
+                if (live()) notice.textContent = action === 'create'
+                    ? 'Результат неизвестен. Проверьте папку перед повторной попыткой.'
+                    : 'Не удалось обновить папки. Откройте подключение заново.';
             } finally {
                 busy = false;
                 panel.removeAttribute('aria-busy');
@@ -105,10 +110,133 @@
             });
         }
 
+        const levels = ['list', 'read', 'read_write'];
+        panel.addEventListener('change', async event => {
+            const field = event.target.closest('[data-drive-access] [data-popover-value]');
+            if (!field || !live()) return;
+            const row = field.closest('[data-drive-id]');
+            if (row.dataset.access === field.value) return;
+            if (busy) return refresh();
+            if (levels.indexOf(field.value) > levels.indexOf(panel.dataset.grantAccess)) {
+                // Keep the provider popup in the user gesture, using the shared Settings return path.
+                field.form.requestSubmit();
+            } else {
+                const data = await run('access', {folder_id: row.dataset.driveId, access: field.value});
+                if (live()) refresh(data ? '' : notice.textContent);
+            }
+        });
+
+        const docs = el('documents');
+        let currentRow, fileNext, fileTrigger;
+        function showDocument(view, title) {
+            el('home').hidden = true;
+            docs.hidden = false;
+            for (const name of ['index', 'editor', 'text']) el(name).hidden = view !== name;
+            el('new').hidden = view !== 'index' || currentRow.dataset.access !== 'read_write';
+            if (view !== 'text') el('text').textContent = '';
+            el('heading').textContent = title;
+            el('heading').focus();
+        }
+        const folderName = () => currentRow.querySelector('bdi').textContent;
+        function listTexts(token = '') {
+            const fields = {folder_id: currentRow.dataset.driveId};
+            if (token) fields.page_token = token;
+            return run('files', fields, data => {
+                showDocument('index', folderName());
+                const list = el('texts');
+                if (!token) list.replaceChildren();
+                fileNext = data.next_page_token;
+                el('next').hidden = !fileNext;
+                const canRead = currentRow.dataset.access !== 'list';
+                for (const file of data.files) {
+                    const row = el('file').content.firstElementChild.cloneNode(true);
+                    row.querySelector('bdi').textContent = file.name;
+                    const button = row.querySelector('button');
+                    button.hidden = !canRead;
+                    button.setAttribute('aria-label', 'Открыть «' + file.name + '»');
+                    button.onclick = () => run('read', {folder_id: fields.folder_id, file_id: file.id}, result => {
+                        fileTrigger = button;
+                        el('text').textContent = result.text || 'Файл пуст.';
+                        showDocument('text', result.name);
+                    });
+                    list.append(row);
+                }
+                el('hint').textContent = !list.children.length && !fileNext
+                    ? 'Нет доступных файлов .txt.' : canRead ? '' : 'Чтобы открыть файл, выберите «Чтение» для этой папки.';
+            });
+        }
+
+        function updateSize() {
+            const bytes = new TextEncoder().encode(el('body').value).length;
+            const limit = Number(el('body').dataset.limit);
+            el('size').textContent = bytes + ' / ' + limit + ' байт';
+            el('save').disabled = !el('name').value.trim() || !bytes || bytes > limit;
+        }
+        el('editor')?.addEventListener('input', updateSize);
+
+        async function createText() {
+            const name = el('name').value.trim();
+            const fields = {
+                folder_id: currentRow.dataset.driveId,
+                name: name.endsWith('.txt') ? name : name + '.txt',
+                text: el('body').value,
+            };
+            const editor = el('editor');
+            editor.inert = true;
+            try {
+                const intent = await run('prepare-create', fields);
+                if (!intent || !live()) return;
+                const accepted = await window.uiConfirm?.({
+                    title: 'Создать файл «' + intent.name + '»?',
+                    message: 'Папка «' + currentRow.querySelector('.drive-node-name').title + '» на Google Диске. Существующие файлы останутся без изменений.',
+                    label: 'Создать файл',
+                });
+                if (!accepted || !live()) return;
+                const result = await run('create', {...fields, confirmation: intent.confirmation});
+                if (!result || !live()) return;
+                el('name').value = el('body').value = '';
+                showDocument('index', folderName());
+                const listed = await listTexts();
+                if (live()) notice.textContent = 'Файл «' + result.name + '» создан.' + (listed ? '' : ' Обновите список.');
+            } finally {
+                editor.inert = false;
+                if (live() && !editor.hidden) el('save').focus();
+            }
+        }
+
+        async function documentsBack() {
+            if (!el('editor').hidden && (el('name').value || el('body').value)) {
+                if (!await window.uiConfirm?.({title: 'Закрыть без сохранения?', message: 'Введённый текст будет потерян.', label: 'Закрыть'}) || !live()) return;
+            }
+            notice.textContent = '';
+            if (!el('index').hidden) {
+                docs.hidden = true;
+                el('home').hidden = false;
+                el('texts').replaceChildren();
+                launcher.focus();
+            } else {
+                el('name').value = el('body').value = '';
+                showDocument('index', folderName());
+                (fileTrigger || el('new')).focus();
+            }
+        }
+
         panel.addEventListener('click', async event => {
             const button = event.target.closest('button');
             if (!button || busy || !live()) return;
-            if (button.matches('[data-drive-browse]')) {
+            if (button.matches('[data-drive-files]')) {
+                currentRow = button.closest('[data-drive-id]');
+                launcher = button;
+                listTexts();
+            } else if (button.matches('[data-drive-next]') && fileNext) listTexts(fileNext);
+            else if (button.matches('[data-drive-new]')) {
+                fileTrigger = null;
+                showDocument('editor', 'Новый файл · ' + folderName());
+                updateSize();
+                el('name').focus();
+            } else if (button.matches('[data-drive-back]')) await documentsBack();
+            else if (button.matches('[data-drive-save]')) await createText();
+            else if (button.matches('[data-drive-browse]')) {
                 launcher = button;
                 browse(JSON.parse(button.dataset.path || '[]'));
             } else if (button.matches('[data-drive-up]')) browse(path.slice(0, -1));

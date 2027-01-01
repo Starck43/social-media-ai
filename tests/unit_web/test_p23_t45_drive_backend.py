@@ -10,6 +10,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
+from itsdangerous import TimestampSigner
 from pydantic import SecretStr
 
 from app.admin.csrf import SESSION_ID_KEY, CSRFTokenManager
@@ -66,7 +67,14 @@ def slot(monkeypatch):
     monkeypatch.setattr(connection, "_authorize", AsyncMock())
     monkeypatch.setattr(connection, "provider_allowed", AsyncMock(return_value=True))
     profile = AsyncMock(return_value="myRoot")
-    metadata = SimpleNamespace(root=profile)
+    metadata = SimpleNamespace(
+        root=profile,
+        selected_folder=AsyncMock(side_effect=lambda root_id, folder_id: {"id": folder_id, "path": []}),
+        files=AsyncMock(return_value={"files": [{"id": "fictionalFile", "name": "notes.txt"}], "next_page_token": ""}),
+        read_text=AsyncMock(return_value={"name": "notes.txt", "text": "synthetic"}),
+        prepare_create=AsyncMock(return_value="fixtureGeneratedId"),
+        create_text=AsyncMock(return_value={"id": "fixtureGeneratedId", "name": "write.txt"}),
+    )
     monkeypatch.setattr(connection, "DriveMetadata", lambda token: metadata)
     token = AsyncMock(
         return_value=(
@@ -81,7 +89,9 @@ def slot(monkeypatch):
         )
     )
     monkeypatch.setattr(connection, "_token_request", token)
-    return SimpleNamespace(client=connection.GoogleDriveConnection(), inventory=inventory, token=token, root=profile)
+    return SimpleNamespace(
+        client=connection.GoogleDriveConnection(), inventory=inventory, token=token, root=profile, metadata=metadata
+    )
 
 
 async def _start(slot):
@@ -123,6 +133,7 @@ async def test_drive_oauth_visibility_state_and_custody(slot, monkeypatch):
         "reauth": False,
         "selected_folders": [],
         "revision": revision,
+        "grant_access": "list",
     }
     with pytest.raises(api.DriveError, match="^oauth_stale_grant$"):
         await slot.client.disconnect(**_SCOPE, revision="previous")
@@ -154,6 +165,102 @@ async def test_refresh_rejects_broader_scope_without_reading_google_drive(slot):
         await slot.client.browse(**_SCOPE, revision=slot.inventory.row.config["grant_revision"])
     slot.root.assert_not_called()
     assert slot.inventory.row.state == "reauth" and not secret.secret_encrypted
+
+
+async def _selected_fixture(slot, folder_id="fictionalFolder"):
+    await slot.client.callback(**_BROWSER, state=await _start(slot), code="fixture-code")
+    result = await slot.client.select(
+        **_SCOPE, revision=slot.inventory.row.config["grant_revision"], folder_id=folder_id
+    )
+    return {**_SCOPE, "revision": result["revision"], "folder_id": folder_id}
+
+
+async def _escalation(slot, context, access, expected_scope):
+    url = await slot.client.start(**context, browser_session_id="fixture-session", access=access)
+    query = parse_qs(urlsplit(url).query)
+    assert query["scope"] == [expected_scope]
+    return query["state"][0]
+
+
+@pytest.mark.asyncio
+async def test_drive_folder_read_scope_and_stale_escalation(slot):
+    folder = await _selected_fixture(slot)
+    assert await slot.client.files(**folder) == slot.metadata.files.return_value
+    slot.metadata.files.assert_awaited_once_with("myRoot", folder["folder_id"], "")
+    with pytest.raises(api.DriveError, match="^drive_access_denied$"):
+        await slot.client.read(**folder, file_id="fictionalFile")
+    with pytest.raises(api.DriveError, match="^drive_invalid_folder$"):
+        await slot.client.read(**{**folder, "folder_id": "otherFolder"}, file_id="fictionalFile")
+    slot.metadata.read_text.assert_not_called()
+
+    readonly = "https://www.googleapis.com/auth/drive.readonly"
+    state = await _escalation(slot, folder, "read", readonly)
+    slot.token.return_value[1]["scope"] = f"{readonly} https://www.googleapis.com/auth/drive"
+    with pytest.raises(api.DriveError, match="^oauth_scope_mismatch$"):
+        await slot.client.callback(**_BROWSER, state=state, code="fixture-code")
+    assert (await slot.client.summary(**_SCOPE))["grant_access"] == "list"
+
+    state = await _escalation(slot, folder, "read", readonly)
+    slot.token.return_value[1]["scope"] = readonly
+    slot.root.return_value = "foreignRoot"
+    with pytest.raises(api.DriveError, match="^oauth_account_mismatch$"):
+        await slot.client.callback(**_BROWSER, state=state, code="fixture-code")
+    slot.root.return_value = "myRoot"
+
+    state = await _escalation(slot, folder, "read", readonly)
+    await slot.client.callback(**_BROWSER, state=state, code="fixture-code")
+    summary = await slot.client.summary(**_SCOPE)
+    assert summary["grant_access"] == "read" and summary["selected_folders"][0]["access"] == "read"
+    with pytest.raises(api.DriveError, match="^oauth_stale_grant$"):
+        await slot.client.read(**folder, file_id="fictionalFile")
+    folder["revision"] = summary["revision"]
+    assert await slot.client.read(**folder, file_id="fictionalFile") == slot.metadata.read_text.return_value
+    slot.metadata.read_text.assert_awaited_once_with("myRoot", folder["folder_id"], "fictionalFile")
+
+    state = await _escalation(slot, folder, "read_write", f"{readonly} https://www.googleapis.com/auth/drive.file")
+    token_calls = slot.token.await_count
+    update = await slot.client.access(**folder, access="list")
+    assert update["selected_folders"][0]["access"] == "list"
+    with pytest.raises(api.DriveError, match="^oauth_state_invalid$"):
+        await slot.client.callback(**_BROWSER, state=state, code="fixture-code")
+    assert slot.token.await_count == token_calls
+    with pytest.raises(api.DriveError, match="^drive_access_denied$"):
+        await slot.client.read(**{**folder, "revision": update["revision"]}, file_id="fictionalFile")
+
+
+@pytest.mark.asyncio
+async def test_drive_create_binds_confirmation_expiry_and_generated_id_on_replay(slot, monkeypatch):
+    folder = await _selected_fixture(slot)
+    readonly = "https://www.googleapis.com/auth/drive.readonly"
+    file_scope = "https://www.googleapis.com/auth/drive.file"
+    state = await _escalation(slot, folder, "read_write", f"{readonly} {file_scope}")
+    slot.token.return_value[1]["scope"] = f"{file_scope} {readonly}"
+    await slot.client.callback(**_BROWSER, state=state, code="fixture-code")
+    summary = await slot.client.summary(**_SCOPE)
+    folder["revision"] = summary["revision"]
+    draft = {**folder, "browser_session_id": "fixture-session", "name": "write.txt", "text": "synthetic notes"}
+    now = 10_000
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda signer: now)
+    preview = await slot.client.prepare_create(**draft)
+    slot.metadata.prepare_create.assert_awaited_once_with("myRoot", folder["folder_id"], "write.txt", "synthetic notes")
+    slot.metadata.create_text.assert_not_called()
+    for modified in ({"text": "modified"}, {"name": "other.txt"}, {"browser_session_id": "foreign"}):
+        with pytest.raises(api.DriveError, match="^drive_confirmation_required$"):
+            await slot.client.create(**{**draft, **modified}, confirmation=preview["confirmation"])
+    slot.metadata.create_text.assert_not_called()
+    assert await slot.client.create(**draft, confirmation=preview["confirmation"]) == (
+        slot.metadata.create_text.return_value
+    )
+    slot.metadata.create_text.side_effect = api.DriveError("drive_name_conflict")
+    with pytest.raises(api.DriveError, match="^drive_name_conflict$"):
+        await slot.client.create(**draft, confirmation=preview["confirmation"])
+    slot.metadata.create_text.assert_awaited_with(
+        "myRoot", folder["folder_id"], "write.txt", "synthetic notes", "fixtureGeneratedId"
+    )
+    now += 301
+    with pytest.raises(api.DriveError, match="^drive_confirmation_required$"):
+        await slot.client.create(**draft, confirmation=preview["confirmation"])
+    assert slot.metadata.create_text.await_count == 2
 
 
 def _folder(folder_id, parent, **fields):

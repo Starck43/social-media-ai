@@ -343,26 +343,27 @@
   // Only the shared dialog's current successful server response can resolve an item.
   const connectionDialog = document.getElementById("source-connect-dialog");
   let changed = null;
-  let mailReplacement = null;
-  // The same server renderer supplies the original and refreshed IMAP tiles.
+  let tileReplacement = null;
+  const badgeStates = JSON.parse(section.dataset.connectorStates || "{}");
+  // The same server renderer supplies the original and refreshed mail and VK tiles.
   // Apply only the last matching successful read, after dialog focus restoration.
-  section.addEventListener("settings:mail-projection", event => {
+  section.addEventListener("settings:connector-projection", event => {
     const replacement = event.detail?.tile;
     const card = event.target;
-    mailReplacement = card.matches("[data-mail-card]") && cards.includes(card) &&
-      replacement?.matches("[data-mail-card]") && replacement.dataset.connectorPlatform === card.dataset.connectorPlatform
+    tileReplacement = card.matches('[data-mail-card], [data-connector-platform="vk"]') && cards.includes(card) &&
+      replacement?.matches(".settings-connector-card") && replacement.dataset.connectorPlatform === card.dataset.connectorPlatform
       ? {card, tile: replacement.cloneNode(true)} : null;
   });
   section.addEventListener("settings:connector-status", (event) => {
     const state = event.detail.state || (event.detail.verified ? "connected" : null);
     changed = state && cards.includes(event.target) ? {card: event.target, state} : null;
   });
-  connectionDialog?.addEventListener("app:shell-dialog-open", () => { changed = null; mailReplacement = null; });
+  connectionDialog?.addEventListener("app:shell-dialog-open", () => { changed = null; tileReplacement = null; });
   connectionDialog?.addEventListener("close", () => {
     if (connectionDialog.open) return;
-    if (mailReplacement) {
-      const {card, tile} = mailReplacement;
-      mailReplacement = null;
+    if (tileReplacement) {
+      const {card, tile} = tileReplacement;
+      tileReplacement = null;
       const restoreFocus = card.contains(document.activeElement);
       attentionCards.delete(card);
       cards[cards.indexOf(card)] = tile;
@@ -378,13 +379,7 @@
     if (!changed) return;
     const {card, state} = changed;
     changed = null;
-    const badge = {
-      connected: ["ok", card.dataset.connectorPlatform === "telegram" ? "Доступ разрешён" : "Подключено"],
-      saved: ["warn", "Доступ не подтверждён"],
-      add: ["idle", "Не подключён"],
-      renew: ["warn", "Требуется обновить доступ"],
-      unavailable: ["idle", "Недоступно"],
-    }[state];
+    const badge = badgeStates[state];
     if (!badge) return;
     const marker = document.createElement("span");
     marker.className = "settings-connector-pill settings-connector-pill--" + badge[0];

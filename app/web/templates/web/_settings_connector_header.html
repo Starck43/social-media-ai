@@ -6,95 +6,115 @@
     'local_gateway': 'Поиск в папках на этом компьютере', 'slack': 'Каналы рабочего пространства', 'bitrix24': 'Данные CRM'} %}
 {% from 'web/_settings_connector_mark.html' import connector_mark %}
 
+{% set card_key = card.card_key|default(card.platform) %}
 {% set display_title = {'onec': '1С', 'local_gateway': 'Локальный диск'}.get(card_key, card.title) %}
-<div class="settings-connector-top">
-    {% set can_open = not card.show_unconfigured|default(false) or card.management_only|default(false) %}
-    {% if can_open %}
-    <button type="button" class="settings-connector-toggle" aria-haspopup="dialog" aria-controls="source-connect-dialog"
-            data-dialog-open="source-connect-dialog" data-source-connect="{{ card_key }}"
-            {% if attention_reason %}aria-describedby="conn-reason-{{ card_key }}"{% endif %}>
-        <span class="sr-only">Открыть: {{ display_title }}</span>
-    </button>
+{% set card_plan_allowed = card.plan_allowed|default(true) %}
+{% set card_details_proto = card.details.auth_protocol|default('') if card.details is defined and card.details else '' %}
+{% set card_details_url = card.details.api_base_url|default('') if card.details is defined and card.details else '' %}
+{% set card_search = ((card.title|default('')) ~ ' ' ~ (card.purpose|default('')) ~ ' ' ~ card.platform ~ ' ' ~ card_details_proto ~ ' ' ~ card_details_url)|lower %}
+{% if card.platform == 'local_gateway' %}
+    {% set card_search = card_search ~ ' локальный диск папки файлы компьютер браузер' %}
+{% endif %}
+{% from 'web/_settings_connector_status.html' import connector_pill %}
+{% set state, detail = 'soon', '' %}
+{% if card.show_unconfigured|default(false) %}
+    {% set state = 'unconfigured' %}
+{% elif card.management_only|default(false) %}
+    {% set state = 'management' %}
+{% elif not card_plan_allowed %}
+    {% set state = 'plan' %}
+{% elif card.platform in ('vk', 'telegram') %}
+    {% set status = card.status|default(none) %}
+    {% set raw = status.state|default('missing') %}
+    {% if raw == 'reauth' and status.operator_attention|default(false) %}
+        {% set state, detail = 'operator', status.label ~ '. ' ~ status.detail %}
+    {% elif raw == 'renewal_unverified' %}
+        {% set state, detail = 'pending', 'Продление не проверено' %}
+    {% elif raw == 'connected' and status.manual_token|default(false) %}
+        {% set state = 'saved' %}
+    {% elif raw == 'missing' and card.platform == 'telegram' %}
+        {# Active Telegram grants live outside the old credentials store. #}
+        {% set state = 'selection' %}
+    {% else %}
+        {% set state = {'connected': 'connected', 'renewable': 'connected', 'reauth': 'renew',
+                        'missing': 'add', 'runtime_disabled': 'disabled', 'unconfigured': 'unconfigured'}.get(raw, 'unavailable') %}
     {% endif %}
-    {{ connector_mark(card_key) }}
-    <div class="settings-connector-head-body">
-        <h3 id="conn-{{ card_key }}" class="settings-connector-title">{{ display_title }}</h3>
-        <p class="settings-connector-desc">{{ summaries.get(card_key, card.purpose) }}</p>
-        <div class="settings-connector-badge-wrap">
-            {% if card.show_unconfigured|default(false) %}
-                <span class="settings-connector-pill settings-connector-pill--idle">Не настроен</span>
-            {% elif card.management_only|default(false) %}
-                <span class="settings-connector-pill settings-connector-pill--idle">Управление подключением</span>
-            {% elif not card_plan_allowed and card.status is defined and card.status %}
-                <span class="settings-connector-pill settings-connector-pill--{{ 'warn' if card.status.state == 'renewal_unverified' else card.status.tone }}">{{ card.status.label }}</span>
-            {% elif not card_plan_allowed %}
-                <span class="settings-connector-pill settings-connector-pill--bad">Недоступно по тарифу</span>
-            {% elif card.status is defined and card.status and card.platform in ('vk', 'telegram') %}
-                <span class="settings-connector-pill settings-connector-pill--{{ 'warn' if card.status.state == 'renewal_unverified' else card.status.tone }}">{{ card.status.label }}</span>
-            {% elif card.platform == 'yandex_disk' %}
-                {% if disk_active_count %}
-                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено</span>
-                {% elif ns_ws.yandex_active %}
-                    <span class="settings-connector-pill settings-connector-pill--warn">Доступ не проверен</span>
-                {% else %}
-                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
-                {% endif %}
-            {% elif card.platform == 'max' %}
-                <span class="settings-connector-pill settings-connector-pill--{{ 'ok' if max_active else 'idle' }}">{{ 'Подключено' if max_active else 'Не подключён' }}</span>
-            {% elif card.platform == 'mailru_cloud' %}
-                {% if disk_active_count > ns_ws.mailru_verified %}
-                    <span class="settings-connector-pill settings-connector-pill--warn">Доступ не проверен</span>
-                {% elif disk_active_count > 0 %}
-                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено</span>
-                {% else %}
-                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
-                {% endif %}
-            {% elif card.platform == 'google_calendar' %}
-                {% if ns_ws.gcal_reauth %}
-                    <span class="settings-connector-pill settings-connector-pill--bad">Нужен повторный вход</span>
-                {% elif ns_ws.gcal_verified %}
-                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.gcal_verified }})</span>
-                {% elif ns_ws.gcal_active %}
-                    <span class="settings-connector-pill settings-connector-pill--warn">Ожидает подтверждения</span>
-                {% else %}
-                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
-                {% endif %}
-            {% elif card.platform == 'yandex_calendar' %}
-                {% if ns_ws.ycal_reauth %}
-                    <span class="settings-connector-pill settings-connector-pill--bad">Нужен повторный вход</span>
-                {% elif ns_ws.ycal_verified %}
-                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.ycal_verified }})</span>
-                {% elif ns_ws.ycal_active %}
-                    <span class="settings-connector-pill settings-connector-pill--warn">Ожидает подтверждения</span>
-                {% else %}
-                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
-                {% endif %}
-            {% elif card.platform == 'slack' %}
-                {% if ns_ws.slack_reauth %}
-                    <span class="settings-connector-pill settings-connector-pill--bad">Нужен повторный вход</span>
-                {% elif ns_ws.slack_connected %}
-                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.slack_connected }})</span>
-                {% elif ns_ws.slack_saved %}
-                    <span class="settings-connector-pill settings-connector-pill--warn">Авторизация сохранена ({{ ns_ws.slack_saved }})</span>
-                {% else %}
-                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
-                {% endif %}
-            {% elif card.platform == 'local_gateway' %}
-                <span class="settings-connector-pill settings-connector-pill--idle">В браузере</span>
-            {% elif card.platform == 'onec' %}
-                {% set tone, label = {'connected': ('ok', 'Подключено'), 'renew': ('warn', 'Нужен повторный вход'), 'saved': ('warn', 'Доступ не подтверждён'), 'unavailable': ('idle', 'Недоступно')}.get(card.tile_state|default('add'), ('idle', 'Не подключён')) %}
-                <span class="settings-connector-pill settings-connector-pill--{{ tone }}">{{ label }}</span>
-            {% else %}
-                <span class="settings-connector-pill settings-connector-pill--idle">Скоро</span>
+{% elif card.platform in ('max', 'yandex_disk', 'mailru_cloud', 'google_calendar', 'yandex_calendar', 'slack') %}
+    {# One healthy account must never hide a failed or unchecked sibling. #}
+    {% set active = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', card.platform)|selectattr('is_active')|list %}
+    {% set states = active|map(attribute='state', default='saved')|list %}
+    {% if card.platform == 'slack' %}
+        {% if slack_connections|default([]) %}
+            {% set states = slack_connections|selectattr('is_active')|map(attribute='usable_state', default='saved')|list %}
+        {% endif %}
+        {% set verified = slack_transport_enabled|default(false) and slack_connections|default([]) and states|unique|list == ['connected'] %}
+    {% else %}
+        {% set verified = states|unique|list == ['verified'] %}
+    {% endif %}
+    {% set state = 'renew' if 'reauth' in states else ('connected' if verified else ('saved' if states else 'add')) %}
+{% elif card.platform == 'onec' %}
+    {% set state = card.tile_state|default('add') %}
+{% elif card.platform == 'local_gateway' %}
+    {% set state = 'browser' %}
+{% endif %}
+{% set saved = state in ('connected', 'pending', 'saved', 'renew') %}
+{% set can_add =
+    (card.platform == 'vk' and card.status is defined and card.status and card.status.can_connect|default(false))
+    or (card.platform == 'telegram' and perms and perms.can('source', 'view'))
+    or (workspace_connection_write|default(false) and (
+        card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec', 'max')
+        or (card.platform == 'slack' and slack_oauth_configured|default(false))))
+    or (calendar_can_create|default(false) and (
+        card.platform == 'yandex_calendar'
+        or (card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false)))) %}
+{% if state in ('management', 'unconfigured', 'operator') %}{% set can_add = false %}{% endif %}
+{% set attention_reason = '' %}
+{% set attention_action = 'Проверить доступ' %}
+{% if card_plan_allowed and can_add %}
+    {% if card.platform == 'vk' and state == 'renew' and card.status.needs_action|default(false) %}
+        {% set attention_reason = 'Нужен повторный вход через VK ID.' %}
+        {% set attention_action = 'Обновить подключение' %}
+    {% elif card.platform in ('mailru_cloud', 'yandex_disk') and state in ('saved', 'renew') %}
+        {% set attention_reason = 'Доступ не подтверждён.' %}
+    {% elif card.platform in ('google_calendar', 'yandex_calendar') and state == 'renew' %}
+        {% set attention_reason = 'Нужно восстановить доступ к календарю.' %}
+        {% set attention_action = 'Восстановить доступ' %}
+    {% endif %}
+{% endif %}
+{% set tile.attention = attention_reason != '' %}
+<section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif state == 'connected' %}settings-connector-card--active{% endif %}"
+         id="conn-ws-{{ card_key }}"
+         data-connector-platform="{{ card_key }}"
+         {% if attention_reason %}data-connector-attention{% endif %}
+         {% if card_plan_allowed and (saved or can_add) %}
+         data-connection-action="{{ 'Проверить' if saved else ('Вход и доступ ·' if card.platform == 'telegram' else 'Подключить') }}"
+         {% endif %}
+         data-connector-category="{{ card_category }}"
+         data-connector-search="{{ card_search }}"
+         data-plan-allowed="{{ 'true' if card_plan_allowed else 'false' }}"
+         aria-labelledby="conn-{{ card_key }}">
+    <div class="settings-connector-top">
+        {% set can_open = not card.show_unconfigured|default(false) or card.management_only|default(false) %}
+        {% if can_open %}
+        <button type="button" class="settings-connector-toggle" aria-haspopup="dialog" aria-controls="source-connect-dialog"
+                data-dialog-open="source-connect-dialog" data-source-connect="{{ card_key }}"
+                {% if attention_reason %}aria-describedby="conn-reason-{{ card_key }}"{% endif %}>
+            <span class="sr-only">Открыть: {{ display_title }}</span>
+        </button>
+        {% endif %}
+        {{ connector_mark(card_key) }}
+        <div class="settings-connector-head-body">
+            <h3 id="conn-{{ card_key }}" class="settings-connector-title">{{ display_title }}</h3>
+            <p class="settings-connector-desc">{{ summaries.get(card_key, card.purpose) }}</p>
+            <div class="settings-connector-badge-wrap">{{ connector_pill(state, detail) }}</div>
+            {% if attention_reason %}
+            <p class="settings-connector-attention-reason" id="conn-reason-{{ card_key }}">{{ attention_reason }}</p>
             {% endif %}
         </div>
         {% if attention_reason %}
-        <p class="settings-connector-attention-reason" id="conn-reason-{{ card_key }}">{{ attention_reason }}</p>
+        <span class="ui-button {{ 'ui-button-primary' if groups is defined and not groups.attention else 'ui-button-soft' }} settings-connector-attention-action"
+              data-connector-attention-action aria-hidden="true">{{ icon('refresh' if card.platform == 'vk' else 'check') }}<span>{{ attention_action }}</span></span>
         {% endif %}
+        {% if can_open %}<span class="settings-connector-chevron" aria-hidden="true"></span>{% endif %}
     </div>
-    {% if attention_reason %}
-    <span class="ui-button {{ 'ui-button-primary' if not groups.attention else 'ui-button-soft' }} settings-connector-attention-action"
-          data-connector-attention-action aria-hidden="true">{{ icon('refresh' if card.platform == 'vk' else 'check') }}<span>{{ attention_action }}</span></span>
-    {% endif %}
-    {% if can_open %}<span class="settings-connector-chevron" aria-hidden="true"></span>{% endif %}
-</div>
+</section>

@@ -171,9 +171,9 @@
 
     async function load(url = endpoint, body = null, notice = null, verifiedVK = false, providerReturn = false) {
         if (pending) return;
-        // An in-flight mutation can invalidate the previously displayed mailbox state.
-        dialog.shellLauncher?.closest('[data-mail-card]')?.dispatchEvent(
-            new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile: null}}));
+        // A new request invalidates the preceding tile projection.
+        dialog.shellLauncher?.closest('.settings-connector-card')?.dispatchEvent(
+            new CustomEvent('settings:connector-projection', {bubbles: true, detail: {tile: null}}));
         const request = new AbortController();
         pending = request;
         returning.hidden = true;
@@ -219,8 +219,8 @@
             if (unconfirmedReturn) {
                 step.querySelector('.source-connect-success')?.remove();
                 if (platform === 'vk') step.querySelector('.connector-summary')?.remove();
-                const retryOptions = step.querySelector('[data-vk-connect]')?.closest('details');
-                if (retryOptions) retryOptions.open = true;
+                const retry = step.querySelector('template[data-vk-retry]');
+                if (retry) retry.replaceWith(retry.content);
             }
             syncIndicator(step);
             if (card) {
@@ -236,14 +236,16 @@
                     }
                 }
                 const mail = card.hasAttribute('data-mail-card');
-                if (mail) {
-                    const tile = response.ok ? step.querySelector('template[data-settings-mail-projection]')?.content.firstElementChild : null;
-                    card.dispatchEvent(new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile}}));
-                }
                 const state = response.ok && !unconfirmedReturn && (!notice || verifiedVK) && validState.has(step.dataset.serviceState)
                     ? step.dataset.serviceState : undefined;
                 const verified = state === 'connected';
-                if (settingsSurface && !mail && (body || verifiedVK || providerReturn || (attention && verified))) {
+                if (mail || (settingsSurface && platform === 'vk')) {
+                    // A background renewal can succeed or fail between two reads.
+                    // Never apply a stale previous connection after a cancelled login.
+                    const selector = mail ? 'template[data-settings-mail-projection]' : 'template[data-settings-vk-projection]';
+                    const tile = (mail ? response.ok : state) ? step.querySelector(selector)?.content.firstElementChild : null;
+                    card.dispatchEvent(new CustomEvent('settings:connector-projection', {bubbles: true, detail: {tile}}));
+                } else if (settingsSurface && (body || verifiedVK || providerReturn || (attention && verified))) {
                     card.dispatchEvent(new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified, state}}));
                 }
                 if (!settingsSurface && verified && !mail) {
@@ -298,8 +300,8 @@
             }
         } catch {
             if (request !== pending || !dialog.open) return;
-            dialog.shellLauncher?.closest('[data-mail-card]')?.dispatchEvent(
-                new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile: null}}));
+            dialog.shellLauncher?.closest('.settings-connector-card')?.dispatchEvent(
+                new CustomEvent('settings:connector-projection', {bubbles: true, detail: {tile: null}}));
             dialog.shellLauncher?.closest('[data-connector-attention]')?.dispatchEvent(
                 new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified: false}}));
             content.textContent = notice || (body

@@ -271,7 +271,7 @@ def test_attention_layout_search_keyboard_and_verified_dialog(width, theme):
         page.evaluate("window.fixtureVkAccept = true")
         vk_button.press("Enter")
         dialog.locator("[data-vk-connect]").click()
-        expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
+        expect(dialog.locator(".connector-summary [role=status]")).to_have_text("ВКонтакте подключён")
         expect(actions).to_have_count(2)
         mockup(page, width, theme, "vk-connected")
         page.keyboard.press("Escape")
@@ -286,7 +286,7 @@ def test_attention_layout_search_keyboard_and_verified_dialog(width, theme):
 
         page.evaluate("window.fixtureCloudServerState = 'connected'")
         mail_button.press("Enter")
-        expect(dialog.get_by_text("Сервис подключён")).to_be_visible()
+        expect(dialog.locator(".connector-summary [role=status]")).to_have_text("Облако Mail.ru подключено")
         page.keyboard.press("Escape")
         expect(page.locator("[data-connectors-attention]")).to_be_hidden()
         expect(page.get_by_role("heading", name="Все сервисы")).to_be_visible()

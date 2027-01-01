@@ -150,132 +150,27 @@
 
             {# ── connections ────────────────────────────────────────────────── #}
             {% elif tab == 'connections' %}
-                {% set ws_rows = workspace_connection_rows|default([]) %}
-                {% set ns_ws = namespace(
-                    yandex_active=0,
-                    yandex_verified=0,
-                    mailru_active=0, mailru_verified=0,
-                    gcal_active=0,
-                    gcal_verified=0,
-                    gcal_reauth=0,
-                    ycal_active=0,
-                    ycal_verified=0,
-                    ycal_reauth=0,
-                    slack_connected=0,
-                    slack_saved=0,
-                    slack_reauth=0
-                ) %}
-                {% for ws_row in ws_rows %}
-                    {% if ws_row.is_active|default(false) %}
-                        {% set ws_pid = ws_row.provider_id|default('') %}
-                        {% set ws_st = ws_row.state|default('') %}
-                        {% if ws_pid == 'yandex_disk' %}
-                            {% set ns_ws.yandex_active = ns_ws.yandex_active + 1 %}
-                            {% if ws_st == 'verified' %}
-                                {% set ns_ws.yandex_verified = ns_ws.yandex_verified + 1 %}
-                            {% endif %}
-                        {% elif ws_pid == 'mailru_cloud' %}
-                            {% set ns_ws.mailru_active = ns_ws.mailru_active + 1 %}
-                            {% if ws_st == 'verified' %}{% set ns_ws.mailru_verified = ns_ws.mailru_verified + 1 %}{% endif %}
-                        {% elif ws_pid == 'google_calendar' %}
-                            {% set ns_ws.gcal_active = ns_ws.gcal_active + 1 %}
-                            {% if ws_st == 'verified' %}{% set ns_ws.gcal_verified = ns_ws.gcal_verified + 1 %}{% endif %}
-                            {% if ws_st == 'reauth' %}{% set ns_ws.gcal_reauth = ns_ws.gcal_reauth + 1 %}{% endif %}
-                        {% elif ws_pid == 'yandex_calendar' %}
-                            {% set ns_ws.ycal_active = ns_ws.ycal_active + 1 %}
-                            {% if ws_st == 'verified' %}{% set ns_ws.ycal_verified = ns_ws.ycal_verified + 1 %}{% endif %}
-                            {% if ws_st == 'reauth' %}{% set ns_ws.ycal_reauth = ns_ws.ycal_reauth + 1 %}{% endif %}
-                        {% endif %}
-                    {% endif %}
-                {% endfor %}
-                {% set slack_view_rows = slack_connections|default([]) %}
-                {% if slack_view_rows %}
-                    {% for sl_row in slack_view_rows %}
-                        {% if sl_row.is_active|default(false) %}
-                            {% set sl_usable = sl_row.usable_state|default('saved') %}
-                            {% if sl_usable == 'reauth' %}
-                                {% set ns_ws.slack_reauth = ns_ws.slack_reauth + 1 %}
-                            {% elif sl_usable == 'connected' %}
-                                {% set ns_ws.slack_connected = ns_ws.slack_connected + 1 %}
-                            {% elif sl_usable == 'saved' %}
-                                {% set ns_ws.slack_saved = ns_ws.slack_saved + 1 %}
-                            {% endif %}
-                        {% endif %}
-                    {% endfor %}
-                {% else %}
-                    {% for ws_row in ws_rows if ws_row.is_active|default(false) and ws_row.provider_id|default('') == 'slack' %}
-                        {% if ws_row.state|default('') == 'reauth' %}
-                            {% set ns_ws.slack_reauth = ns_ws.slack_reauth + 1 %}
-                        {% else %}
-                            {% set ns_ws.slack_saved = ns_ws.slack_saved + 1 %}
-                        {% endif %}
-                    {% endfor %}
-                {% endif %}
+                {% from 'web/_settings_connector_status.html' import badge_states %}
                 {% set category_map = {'vk': 'social', 'telegram': 'social', 'max': 'social', 'slack': 'social', 'email': 'mail', 'yandex_disk': 'drive', 'mailru_cloud': 'drive', 'local_gateway': 'drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
                 {% set category_labels = {'social': 'Соцсети и чаты', 'mail': 'Почта', 'drive': 'Диски', 'calendar': 'Календари', 'erp_local': 'ERP и локальные'} %}
                 {% set groups = namespace(attention=[], catalog=[], categories=[]) %}
-                <div class="settings-connectors" data-connectors
+                <div class="settings-connectors" data-connectors data-connector-states='{{ badge_states|tojson }}'
                      {% if request is defined and request.state|default(none) and request.state.web_user|default(none) and request.state.tenant_id|default(none) %}
                      data-connector-workspace="{{ request.state.tenant_id }}" data-connector-user="{{ request.state.web_user.id }}"{% endif %}>
                     {% include "web/_folder_selection_dialog.html" %}
                     <template data-settings-connector-return>{% for f in flashes if f.kind in ('error', 'warning', 'info') %}<p role="{{ 'alert' if f.kind == 'error' else 'status' }}">{{ f.text }}</p>{% endfor %}</template>
                     {% for card in connections %}
-                        {% set card_key = card.card_key|default(card.platform) %}
-                        {% set card_plan_allowed = card.plan_allowed|default(true) %}
                         {% set card_category = category_map.get(card.platform, 'erp_local') %}
-                        {% set card_details_proto = card.details.auth_protocol|default('') if card.details is defined and card.details else '' %}
-                        {% set card_details_url = card.details.api_base_url|default('') if card.details is defined and card.details else '' %}
-                        {% set card_search = ((card.title|default('')) ~ ' ' ~ (card.purpose|default('')) ~ ' ' ~ card.platform ~ ' ' ~ card_details_proto ~ ' ' ~ card_details_url)|lower %}
-                        {% if card.platform == 'local_gateway' %}
-                            {% set card_search = card_search ~ ' локальный диск папки файлы компьютер браузер' %}
-                        {% endif %}
-                        {% set card_provider = card.provider|default(none) %}
-                        {% set disk_active_count = ns_ws.yandex_verified if card.platform == 'yandex_disk' else (ns_ws.mailru_active if card.platform == 'mailru_cloud' else 0) %}
-                        {% set cal_verified_count = ns_ws.gcal_verified if card.platform == 'google_calendar' else (ns_ws.ycal_verified if card.platform == 'yandex_calendar' else 0) %}
-                        {% set slack_verified_count = ns_ws.slack_connected if card.platform == 'slack' else 0 %}
-                        {% set max_active = card.platform == 'max' and workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'max')|selectattr('is_active')|selectattr('state', 'equalto', 'verified')|list|length %}
-                        {% set card_is_active = (card_plan_allowed and (max_active or (card.platform == 'onec' and card.tile_state|default('') == 'connected') or (card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or (disk_active_count and (card.platform != 'mailru_cloud' or ns_ws.mailru_verified == disk_active_count)) or cal_verified_count > 0 or slack_verified_count > 0)) %}
-                        {% set saved = card_is_active or disk_active_count or (card.platform == 'yandex_disk' and ns_ws.yandex_active) or (card.platform == 'google_calendar' and ns_ws.gcal_active) or (card.platform == 'yandex_calendar' and ns_ws.ycal_active) or (card.platform == 'slack' and (ns_ws.slack_saved or ns_ws.slack_reauth)) or (card.platform in ('telegram', 'vk') and card.status is defined and card.status and card.status.state == 'reauth') %}
-                        {% set can_add = (card.platform == 'vk' and card.status is defined and card.status and card.status.can_connect|default(false)) or (card.platform == 'telegram' and perms and perms.can('source', 'view')) or (workspace_connection_write|default(false) and (card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec', 'max') or (card.platform == 'slack' and slack_oauth_configured|default(false)))) or (calendar_can_create|default(false) and (card.platform == 'yandex_calendar' or (card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false)))) %}
-                        {% if card.management_only|default(false) or card.show_unconfigured|default(false) %}
-                            {% set can_add, saved, card_is_active = false, false, false %}
-                        {% endif %}
-                        {# Missing, blocked and owner-only states are not action items. Use the
-                           same capability gates and the existing connector dialog for each action. #}
-                        {% set attention_reason = '' %}
-                        {% set attention_action = 'Проверить доступ' %}
-                        {% if card_plan_allowed and can_add %}
-                            {% if card.platform == 'vk' and card.status.state|default('') == 'reauth' and card.status.needs_action|default(false) and not card.status.operator_attention|default(false) %}
-                                {% set attention_reason = 'Нужно заново войти через VK ID.' %}
-                                {% set attention_action = 'Войти заново' %}
-                            {% elif (card.platform == 'mailru_cloud' and disk_active_count > ns_ws.mailru_verified) or (card.platform == 'yandex_disk' and ns_ws.yandex_active > ns_ws.yandex_verified) %}
-                                {% set attention_reason = 'Доступ не подтверждён.' %}
-                            {% elif (card.platform == 'google_calendar' and ns_ws.gcal_reauth) or (card.platform == 'yandex_calendar' and ns_ws.ycal_reauth) %}
-                                {% set attention_reason = 'Нужно восстановить доступ к календарю.' %}
-                                {% set attention_action = 'Восстановить доступ' %}
-                            {% endif %}
-                        {% endif %}
-                        {% if card.mail_attention|default(false) %}{% set attention_reason = 'Доступ не подтверждён.' %}{% endif %}
+                        {% set tile = namespace(attention=false) %}
                         {% set connector %}
-                        {% if card.card_key|default('') %}
-                            {% include 'web/_settings_mail_card.html' %}
-                        {% else %}
-                        <section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif card_is_active %}settings-connector-card--active{% endif %}"
-                                 id="conn-ws-{{ card_key }}"
-                                 data-connector-platform="{{ card_key }}"
-                                 {% if attention_reason %}data-connector-attention{% endif %}
-                                 {% if card_plan_allowed and (saved or can_add) %}
-                                 data-connection-action="{{ 'Проверить' if saved else ('Вход и доступ ·' if card.platform == 'telegram' else 'Подключить') }}"
-                                 {% endif %}
-                                 data-connector-category="{{ card_category }}"
-                                 data-connector-search="{{ card_search }}"
-                                 data-plan-allowed="{{ 'true' if card_plan_allowed else 'false' }}"
-                                 aria-labelledby="conn-{{ card_key }}">
-                            {% include 'web/_settings_connector_header.html' %}
-                        </section>
-                        {% endif %}
+                            {% if card.card_key|default('') %}
+                                {% set tile.attention = card.mail_attention|default(false) and card.card_key != 'gmail' %}
+                                {% include 'web/_settings_mail_card.html' %}
+                            {% else %}
+                                {% include 'web/_settings_connector_header.html' %}
+                            {% endif %}
                         {% endset %}
-                        {% if attention_reason %}
+                        {% if tile.attention %}
                             {% set groups.attention = groups.attention + [connector] %}
                         {% else %}
                             {% set groups.catalog = groups.catalog + [connector] %}

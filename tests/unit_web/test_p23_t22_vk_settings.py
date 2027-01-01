@@ -60,8 +60,10 @@ def test_vk_login_is_oauth_only_and_personal_disconnect_is_visible_in_settings(s
     assert "vk::user_token" not in html and "Подключить личным токеном" not in html
     assert "fictional-private-label" not in html and "fictional-state" not in html
     assert "/credentials/15/disable" not in html
-    oauth = doc.select_one("[data-vk-connect]")
-    if step != "unavailable" and (settings or step != "connected"):
+    # The retry inside a template must be inert until an unconfirmed popup return.
+    oauth = doc.find(attrs={"data-vk-connect": True})
+    if step != "unavailable" and (settings or step != "connected") and not (settings and state == "renewal_unverified"):
+        assert bool(oauth.find_parent("template", attrs={"data-vk-retry": True})) == (settings and step == "connected")
         assert oauth["href"] == "/connections/vk/authorize?next=/web/sources%23connect-vk"
     else:
         assert oauth is None
@@ -73,7 +75,9 @@ def test_vk_login_is_oauth_only_and_personal_disconnect_is_visible_in_settings(s
     assert not disconnect.find_parent("details")
     assert disconnect["method"] == "post" and disconnect["data-confirm"]
     assert disconnect.select_one('input[name="_csrf"]')["value"] == "fixture-vk-session"
-    assert doc.select_one('form[action="/web/settings/credentials/14/disable"][data-confirm]')
+    assert disconnect.button.get_text(strip=True) == "Отключить"
+    assert not doc.select('form[action^="/web/settings/credentials/"]')
+    assert "Отключить личный ключ" not in html
     history = doc.select_one('form[action="/settings/vk-history/disable"][data-confirm]')
     assert history.select_one('input[name="tenant_id"][value="7"]')
     assert bool(doc.select_one('form[action="/settings/vk-history/enable"]')) == (state != "reauth")
@@ -138,7 +142,7 @@ def test_vk_disconnect_cancel_then_accept_and_reread(width, theme):
         )
         page.locator("#conn-ws-vk [data-source-connect]").click()
         dialog = page.locator("#source-connect-dialog")
-        action = dialog.get_by_role("button", name="Отключить ВКонтакте")
+        action = dialog.get_by_role("button", name="Отключить", exact=True)
         expect(action).to_be_visible()
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         action.press("Enter")

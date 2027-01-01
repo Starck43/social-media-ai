@@ -310,3 +310,43 @@ async def test_settings_sync_reports_actual_service_result(browser, monkeypatch,
     assert response.status_code == 303
     flash = browser.session["_flashes"][-1]
     assert flash["kind"] == kind and text in flash["text"]
+
+
+async def test_empty_list_can_be_rechecked_without_a_second_oauth_exchange(browser):
+    calendars, browser.calendars = browser.calendars, []
+    empty = await connect(browser, sources=True)
+    assert empty.status_code == 200 and not browser.db.added
+    assert 'href="https://calendar.yandex.ru/"' in empty.body.decode() and 'value="retry"' in empty.body.decode()
+    form = {"_csrf": empty.context["csrf"], "handle": empty.context["handle"], "choice": "retry"}
+    denied = await web.yandex_calendar_pick(request(browser, form={**form, "_csrf": "bad"}))
+    assert denied.status_code == 403 and browser.calls == ["exchange", "discover"]
+    again = await web.yandex_calendar_pick(request(browser, form=form))
+    assert again.status_code == 200 and again.context["handle"] != form["handle"]
+    assert "no-store" in again.headers["cache-control"] and TOKEN not in again.body.decode()
+    await web.yandex_calendar_pick(request(browser, form=form))
+    assert browser.calls == ["exchange", "discover", "discover"] and not browser.db.added
+    browser.calendars = calendars
+    response = await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]}))
+    assert response.status_code == 200 and len(response.context["labels"]) == 2
+    assert TOKEN not in response.body.decode() and FIRST not in response.body.decode()
+    result = await web.yandex_calendar_pick(
+        request(browser, form={**form, "choice": "0", "handle": response.context["handle"]})
+    )
+    assert result.headers["location"] == SOURCES
+    assert browser.calls == ["exchange", "discover", "discover", "discover"]
+    assert_saved(browser, FIRST)
+
+
+async def test_empty_calendar_retry_never_extends_expiry(browser, monkeypatch):
+    now = 10
+    monkeypatch.setattr(yandex_picker, "monotonic", lambda: now)
+    browser.calendars = []
+    initial = await connect(browser)
+    assert initial.status_code == 200
+    form = {"_csrf": initial.context["csrf"], "handle": initial.context["handle"], "choice": "retry"}
+    now += yandex_picker.DEFAULT_STATE_TTL_SECONDS - 1
+    again = await web.yandex_calendar_pick(request(browser, form=form))
+    now += 1
+    result = await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]}))
+    assert result.headers["location"] == SETTINGS and not browser.db.added
+    assert browser.calls == ["exchange", "discover", "discover"]

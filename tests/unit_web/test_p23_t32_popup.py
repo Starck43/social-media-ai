@@ -195,3 +195,26 @@ def test_blocked_settings_popup_uses_native_form_navigation(connector_browser):
     assert fixture.page.context.pages == [fixture.page]
     assert fixture.returns == 1
     assert_post(fixture)
+
+
+@pytest.mark.parametrize("x,y,w,h", [(180, 60, 1300, 900), (-1400, 90, 1100, 820), (0, 0, 480, 620)])
+def test_oauth_popup_position(connector_browser, x, y, w, h):
+    fixture = connector_browser
+    fixture.page.evaluate(
+        """([screenX,screenY,outerWidth,outerHeight]) => {
+            for (const [key,value] of Object.entries({screenX,screenY,outerWidth,outerHeight})) {
+                Object.defineProperty(window,key,{value,configurable:true});
+            }
+            const open = window.open;
+            window.open = (...args) => {window.requested = args[2]; return open.apply(window,args);};
+        }""",
+        [x, y, w, h],
+    )
+    popup = open_provider(fixture)
+    try:
+        features = dict(s.split("=") for s in fixture.page.evaluate("window.requested").split(",") if "=" in s)
+        assert int(features["left"]) == x + (w - min(w, 560)) // 2
+        assert int(features["top"]) == y + (h - min(h, 750)) // 2
+        assert (int(features["width"]), int(features["height"])) == (min(w, 560), min(h, 750))
+    finally:
+        popup.close()

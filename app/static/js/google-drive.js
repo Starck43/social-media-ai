@@ -56,6 +56,11 @@
                         // The provider can reject a token while the saved mount still looks verified.
                         el('picker').hidden = true;
                         el('home').hidden = false;
+                        if (launcher) launcher.hidden = true;
+                        const summary = panel.querySelector('.disk-summary strong');
+                        if (summary && !panel.querySelector('[data-drive-browse]:not([hidden])')) {
+                            summary.textContent = 'Требуется повторный вход';
+                        }
                         const login = panel.querySelector('form[action$="/oauth/start"] button');
                         const optional = login?.closest('details');
                         if (optional) {

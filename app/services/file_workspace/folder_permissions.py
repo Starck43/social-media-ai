@@ -152,7 +152,8 @@ async def replace_root_grant(*, tenant_id, actor_id, pending, grant, verify):
         if (
             write_granted(grant) != write
             or pending.from_write_picker != from_write_picker
-            or (write_granted(previous) == write and not (write and from_write_picker))
+            or (from_write_picker and not write)
+            or write_granted(previous) != (from_write_picker or not write)
         ):
             raise ConnectionDenied()
         await verify(access_token(previous), access_token(grant), path)

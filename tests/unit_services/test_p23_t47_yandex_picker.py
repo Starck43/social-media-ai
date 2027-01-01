@@ -84,7 +84,9 @@ def picker(monkeypatch):
 
         async def scalars(self, query):
             if query.column_descriptions[0]["entity"] is WorkspaceConnectionSecret:
-                return SimpleNamespace(all=lambda: list(secrets.values()))
+                assert "FOR UPDATE" in str(query)
+                (ids,) = query.compile().params.values()
+                return [secret for key, secret in secrets.items() if key in ids]
             assert "FOR UPDATE" in str(query)
             return SimpleNamespace(all=lambda: [row for row in rows.values() if row.is_active])
 

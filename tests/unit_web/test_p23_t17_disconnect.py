@@ -121,6 +121,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
     ctx["request"].state = SimpleNamespace(tenant_id=7, web_user=SimpleNamespace(id=101))
     source = dict(id=17, revision="current", root="/Projects/<Annual>", roots=["/Projects/<Annual>", "/Other"])
     ctx["yandex_picker_sources"] = [source]
+    expired = False
     ctx["workspace_connection_rows"].append(
         dict(
             id=28,
@@ -158,6 +159,11 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
                 assert fields.pop("tenant_id") == ["7"] and fields.pop("actor_id") == ["101"]
                 if url.path.endswith("/browse"):
                     assert not fields
+                    if expired:
+                        return route.fulfill(
+                            status=401,
+                            json={"error": {"code": "oauth_reauth_required", "message": "Войдите в Яндекс ID заново."}},
+                        )
                     return route.fulfill(
                         json={
                             "folders": [
@@ -234,6 +240,12 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
             "/web/settings/yandex-connections/17/picker/browse",
             "/web/settings/yandex-connections/17/picker/select",
         ]
+        expired = True
+        manage.click()
+        expect(dialog.get_by_role("button", name="Войти заново")).to_be_visible()
+        expect(manage).to_be_hidden()
+        assert submissions[-1][0].endswith("/picker/browse")
+        expired = False
         submissions.clear()
         disconnect.click()
         page.locator("[data-confirm-cancel]").click()

@@ -93,14 +93,16 @@ async def yandex_picker_sources(*, tenant_id: int, actor_id: int) -> list[dict]:
             if key is None:
                 continue
             try:
-                view = policy_view(row)
+                policy = _stored_policy(row.config)
+                stored_root = row.config["file_policy"]["root"]
             except (ConnectionDenied, ValueError):
                 continue
-            root = "/" + "/".join(_components(view["root"]))
+            root = "/" + "/".join(_components(stored_root))
             roots.setdefault(key, []).append(root)
-            if key in sources or row.state != "verified" or not view["list_allowed"]:
+            if key in sources or row.state != "verified" or not policy.permits(stored_root, FileOperation.LIST):
                 continue
             try:
+                view = policy_view(row)
                 _plaintext(secret)
             except ConnectionDenied:
                 continue

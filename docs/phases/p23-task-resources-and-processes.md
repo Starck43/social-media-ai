@@ -57,6 +57,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T43](../audit/p23/p23-t43.md) — DONE 2027-01-02. In-dialog Google calendar selection (ee4a21270).
 - [P23-T44](../audit/p23/p23-t44.md) — DONE 2027-01-02. Connected folder trees and local drive controls (17efe4422).
 - [P23-T45](../audit/p23/p23-t45.md) — DONE 2027-01-02. Google Drive OAuth and folder selection (2d29ef9e1).
+- [P23-T46](../audit/p23/p23-t46.md) — DONE 2027-01-02. Google Drive folder access and text files (722bdd574).
 
 ## First wave handoff
 

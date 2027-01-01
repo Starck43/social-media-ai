@@ -312,7 +312,8 @@ async def test_settings_sync_reports_actual_service_result(browser, monkeypatch,
     assert flash["kind"] == kind and text in flash["text"]
 
 
-async def test_empty_list_can_be_rechecked_without_a_second_oauth_exchange(browser):
+@pytest.mark.parametrize("count", [1, 2])
+async def test_empty_list_can_be_rechecked_without_a_second_oauth_exchange(browser, count):
     calendars, browser.calendars = browser.calendars, []
     empty = await connect(browser, sources=True)
     assert empty.status_code == 200 and not browser.db.added
@@ -325,9 +326,9 @@ async def test_empty_list_can_be_rechecked_without_a_second_oauth_exchange(brows
     assert "no-store" in again.headers["cache-control"] and TOKEN not in again.body.decode()
     await web.yandex_calendar_pick(request(browser, form=form))
     assert browser.calls == ["exchange", "discover", "discover"] and not browser.db.added
-    browser.calendars = calendars
+    browser.calendars = calendars[:count]
     response = await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]}))
-    assert response.status_code == 200 and len(response.context["labels"]) == 2
+    assert response.status_code == 200 and len(response.context["labels"]) == count
     assert TOKEN not in response.body.decode() and FIRST not in response.body.decode()
     result = await web.yandex_calendar_pick(
         request(browser, form={**form, "choice": "0", "handle": response.context["handle"]})

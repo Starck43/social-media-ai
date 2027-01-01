@@ -18,6 +18,14 @@ PROVIDERS = ("yandex_mail", "yandex_calendar")
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 
 
+async def _visible_providers(statement):
+    assert statement.get_final_froms()[0].name == "connector_providers"
+    assert [column.key for column in statement.selected_columns] == ["provider_id"]
+    params = statement.compile().params
+    assert (params["id_1"], params["codename_1"]) == (9, "superuser")
+    return PROVIDERS
+
+
 @pytest.fixture
 def configured(monkeypatch):
     monkeypatch.setattr(oauth.settings, "PUBLIC_BASE_URL", "https://app.example.test")
@@ -129,7 +137,7 @@ async def test_existing_account_refresh_uses_issuing_client_or_requests_reconnec
         configured.setattr(oauth.settings, "YANDEX_DISK_WRITE_CLIENT_ID", cid)
     ciphertext = encode_secret_bundle(**bundle)
     row = WorkspaceConnectionSecret(connection_id=7, secret_encrypted=ciphertext)
-    conn = WorkspaceConnection(id=7, provider_id=provider, state="verified", is_active=True)
+    conn = WorkspaceConnection(id=7, owner_user_id=9, provider_id=provider, state="verified", is_active=True)
     make_transient_to_detached(row)
     calls = []
 
@@ -147,6 +155,7 @@ async def test_existing_account_refresh_uses_issuing_client_or_requests_reconnec
 
     # Identity-map hit on an UNBOUND session. No engine, transaction on a database, or SQL possible.
     async with AsyncSession() as session, httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        configured.setattr(session, "scalars", _visible_providers)
         session.add(row)
         if scenario in {"changed_client", "unbound", "collision", "broader_grant"}:
             with pytest.raises(oauth.ProviderOAuthError, match="reauth_required"):
@@ -275,6 +284,9 @@ class _DatabaseBoundary:
 
     def begin(self):
         return self
+
+    async def scalars(self, stmt):
+        return await _visible_providers(stmt)
 
     async def execute(self, stmt):
         return _Result(await self.scalar(stmt))

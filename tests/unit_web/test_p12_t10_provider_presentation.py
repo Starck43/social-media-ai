@@ -32,6 +32,7 @@ def test_registry_covers_all_providers_and_keeps_mail_version():
         "bitrix24",
         "onec",
         "google_calendar",
+        "google_drive",
         "yandex_calendar",
         "slack",
         "jira_cloud",
@@ -105,6 +106,7 @@ def test_shared_macros_escape_values_and_never_fill_secrets():
         ("mailru_cloud", "Не подключено"),
         ("local_gateway", "В браузере"),
         ("google_calendar", "Не подключено"),
+        ("google_drive", "Не подключено"),
     ],
 )
 def test_catalog_preview_has_no_save_or_connect_form(provider_id, status):

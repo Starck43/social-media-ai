@@ -465,6 +465,7 @@ GOOGLE_DRIVE = Provider(
     category="Облачный диск",
     category_key="cloud",
     availability="workspace_cloud",
+    icon_asset="icons/providers/google-drive.svg",
     capabilities=("google_drive.metadata.read",),
     setup_hint="Войдите через Google и выберите папки на своём Диске.",
     auth_protocol="OAuth 2.0",

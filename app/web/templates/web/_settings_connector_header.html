@@ -40,7 +40,7 @@
                         'missing': 'add', 'runtime_disabled': 'disabled', 'unconfigured': 'unconfigured'}.get(raw, 'unavailable') %}
     {% endif %}
 {% elif card.platform == 'google_drive' %}
-    {% set state = card.drive_state %}
+    {% set state = card.drive_state|default("add") %}
 {% elif card.platform in ('max', 'yandex_disk', 'mailru_cloud', 'google_calendar', 'yandex_calendar', 'slack') %}
     {# One healthy account must never hide a failed or unchecked sibling. #}
     {% set active = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', card.platform)|selectattr('is_active')|list %}

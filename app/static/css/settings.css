@@ -625,7 +625,7 @@ html.dark .settings-connector-mark { color-scheme: dark; }
 }
 .settings-connector-mark svg { width: 1.6rem; height: 1.6rem; }
 .settings-connector-mark:is([data-mark="gmail"], [data-mark^="yandex_"]) { color: light-dark(#b83d2e, #ff8d79); }
-.settings-connector-mark:is([data-mark="vk"], [data-mark="telegram"], [data-mark="google_calendar"], [data-mark="mailru_cloud"]) { color: light-dark(#186cc5, #73b9ff); }
+.settings-connector-mark:is([data-mark="vk"], [data-mark="telegram"], [data-mark="google_calendar"], [data-mark="google_drive"], [data-mark="mailru_cloud"]) { color: light-dark(#186cc5, #73b9ff); }
 .settings-connector-mark[data-mark="mailru_mail"] { color: light-dark(#a05a00, #ffb951); }
 .settings-connector-mark[data-mark="slack"] { color: light-dark(#663877, #d0a0df); }
 .settings-connector-top {

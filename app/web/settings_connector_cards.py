@@ -5,6 +5,7 @@ def connector_readiness():
     """Deployment requirements only. Actor grants and product plans apply separately."""
     from app.core.config import settings
     from app.integrations.email.gmail_connection import gmail_configured
+    from app.integrations.google_drive.connection import google_drive_configured
     from app.services.connections.provider_oauth import (
         mailru_mail_oauth_configured,
         slack_oauth_configured,
@@ -17,6 +18,7 @@ def connector_readiness():
     return {
         "vk": bool((settings.VK_APP_ID or "").strip()),
         "gmail": gmail_configured(),
+        "google_drive": google_drive_configured(),
         "yandex_mail": yandex_mail_oauth_configured(),
         "mailru_mail": mailru_mail_oauth_configured(),
         "google_calendar": google_calendar_oauth_configured(),
@@ -103,3 +105,42 @@ async def onec_tile_state(*, tenant_id, actor_id, rows, can_view, can_write):
     except ConnectionDenied:
         return "unavailable"
     return workspace_state("onec", owned, can_write)
+
+
+async def drive_settings_card(request, tenant_id, user, configured):
+    """Use the dedicated owner slot only. The generic source catalog cannot open this grant."""
+    from app.integrations.catalog import GOOGLE_DRIVE
+    from app.integrations.catalog.task_capabilities import connector_product_capabilities
+    from app.integrations.google_drive.api import DriveError
+    from app.integrations.google_drive.connection import google_drive_connection
+    from app.services.tenancy.entitlements import decide
+    from app.web.deps import perms_can
+
+    try:
+        summary = await google_drive_connection.summary(tenant_id=tenant_id, actor_id=user.id)
+    except DriveError:
+        return None
+    saved = summary["connected"]
+    can_view = perms_can(request, "source", "view")
+    if not saved and (not can_view or (not configured and not getattr(user, "is_superuser", False))):
+        return None
+    rights = connector_product_capabilities("google_drive")
+    allowed = not rights or decide(request.state.tenant, rights).allowed
+    management = saved and not (configured and allowed and can_view)
+    return {
+        "platform": "google_drive",
+        "title": GOOGLE_DRIVE.label,
+        "purpose": GOOGLE_DRIVE.description,
+        "status": None,
+        "is_oauth": True,
+        "plan_allowed": allowed or management,
+        "show_unconfigured": not configured and not saved,
+        "management_only": management,
+        "drive_state": "renew" if summary["reauth"] else "connected" if saved else "add",
+        "drive_connected": saved,
+        "drive_folders": summary["selected_folders"] if can_view else [],
+        "drive_user": user.id,
+        "drive_workspace": tenant_id,
+        "rows": [],
+        "manual_kinds": (),
+    }

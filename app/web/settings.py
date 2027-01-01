@@ -640,6 +640,14 @@ async def settings_page(request: Request):
             vk_state=getattr(statuses.get("vk"), "state", ""),
         )
 
+        if (not platform or (settings_dialog and platform == "google_drive")) and "google_drive" not in hidden:
+            from app.web.settings_connector_cards import drive_settings_card
+
+            if can_configure and _perms_can(request, "source", "create"):
+                drive_card = await drive_settings_card(request, tenant_id, user, readiness.get("google_drive", False))
+                if drive_card:
+                    catalog_cards.append(drive_card)
+
         # Gmail API is a dedicated credential. Never mix its status into the
         # existing IMAP state or source routes that identify the IMAP method.
         gmail_card = next((item for item in catalog_cards if item.get("card_key") == "gmail"), None)
@@ -757,6 +765,11 @@ async def settings_page(request: Request):
                             service_state = "unavailable"
                     else:
                         service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
+            if platform == "google_drive":
+                from app.admin.csrf import issue_token
+
+                card["drive_csrf"] = issue_token(request)
+                service_state = card["drive_state"]
             if platform in {"yandex_calendar", "google_calendar"} and calendar_can_delete:
                 from app.services.calendar.service import calendar_revision
 

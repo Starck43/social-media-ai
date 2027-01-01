@@ -2,7 +2,7 @@
 {% set summaries = {'vk': 'Публикации и сообщества', 'telegram': 'История каналов и групп', 'max': 'Чаты и каналы бота',
     'onec': 'Справочники и документы',
     'google_calendar': 'События выбранного календаря', 'yandex_calendar': 'События выбранного календаря',
-    'yandex_disk': 'Файлы из выбранных папок', 'mailru_cloud': 'Файлы из выбранных папок',
+    'google_drive': 'Рабочие папки на Google Диске', 'yandex_disk': 'Файлы из выбранных папок', 'mailru_cloud': 'Файлы из выбранных папок',
     'local_gateway': 'Поиск в папках на этом компьютере', 'slack': 'Каналы рабочего пространства', 'bitrix24': 'Данные CRM'} %}
 {% from 'web/_settings_connector_mark.html' import connector_mark %}
 
@@ -39,6 +39,8 @@
         {% set state = {'connected': 'connected', 'renewable': 'connected', 'reauth': 'renew',
                         'missing': 'add', 'runtime_disabled': 'disabled', 'unconfigured': 'unconfigured'}.get(raw, 'unavailable') %}
     {% endif %}
+{% elif card.platform == 'google_drive' %}
+    {% set state = card.drive_state %}
 {% elif card.platform in ('max', 'yandex_disk', 'mailru_cloud', 'google_calendar', 'yandex_calendar', 'slack') %}
     {# One healthy account must never hide a failed or unchecked sibling. #}
     {% set active = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', card.platform)|selectattr('is_active')|list %}
@@ -62,7 +64,7 @@
     (card.platform == 'vk' and card.status is defined and card.status and card.status.can_connect|default(false))
     or (card.platform == 'telegram' and perms and perms.can('source', 'view'))
     or (workspace_connection_write|default(false) and (
-        card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec', 'max')
+        card.platform in ('email', 'yandex_disk', 'google_drive', 'mailru_cloud', 'onec', 'max')
         or (card.platform == 'slack' and slack_oauth_configured|default(false))))
     or (calendar_can_create|default(false) and (
         card.platform == 'yandex_calendar'
@@ -74,7 +76,7 @@
     {% if card.platform == 'vk' and state == 'renew' and card.status.needs_action|default(false) %}
         {% set attention_reason = 'Нужен повторный вход через VK ID.' %}
         {% set attention_action = 'Обновить подключение' %}
-    {% elif card.platform in ('mailru_cloud', 'yandex_disk') and state in ('saved', 'renew') %}
+    {% elif card.platform in ('mailru_cloud', 'yandex_disk', 'google_drive') and state in ('saved', 'renew') %}
         {% set attention_reason = 'Доступ не подтверждён.' %}
     {% elif card.platform in ('google_calendar', 'yandex_calendar') and state == 'renew' %}
         {% set attention_reason = 'Нужно восстановить доступ к календарю.' %}

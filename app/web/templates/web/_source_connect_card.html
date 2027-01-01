@@ -126,6 +126,8 @@
     {% else %}
         {% include "web/_mail_connections.html" %}
     {% endif %}
+{% elif card.platform == 'google_drive' and settings_dialog|default(false) %}
+    {% include "web/_google_drive_connections.html" %}
 {% elif card.platform == 'yandex_disk' %}
     {% include "web/_yandex_disk_connections.html" %}
 {% elif card.platform == 'mailru_cloud' %}

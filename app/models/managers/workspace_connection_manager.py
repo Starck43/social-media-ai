@@ -158,7 +158,7 @@ async def _connection(session, tenant_id, actor_id, connection_id):
             select(WorkspaceConnection)
             .where(
                 WorkspaceConnection.id == connection_id,
-                WorkspaceConnection.provider_id != "search_yandex_policy",
+                WorkspaceConnection.provider_id.not_in(("search_yandex_policy", "google_drive")),
                 WorkspaceConnection.tenant_id == tenant_id,
                 WorkspaceConnection.owner_user_id == actor_id,
             )
@@ -186,7 +186,7 @@ class WorkspaceConnectionManager:
                     await session.execute(
                         select(WorkspaceConnection)
                         .where(
-                            WorkspaceConnection.provider_id != "search_yandex_policy",
+                            WorkspaceConnection.provider_id.not_in(("search_yandex_policy", "google_drive")),
                             connection_visible_clause(hidden),
                             WorkspaceConnection.tenant_id == tenant_id,
                             WorkspaceConnection.owner_user_id == actor_id,

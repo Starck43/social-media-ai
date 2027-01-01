@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/folder-selection.css') }}">
 <script defer src="{{ static_v('js/folder-device-grants.js') }}"></script>
+<script defer src="{{ static_v('js/google-drive.js') }}"></script>
 <script defer src="{{ static_v('js/folder-selection.js') }}"></script>{% endif %}
 {% endblock %}
 {% block content %}
@@ -151,7 +152,7 @@
             {# ── connections ────────────────────────────────────────────────── #}
             {% elif tab == 'connections' %}
                 {% from 'web/_settings_connector_status.html' import badge_states %}
-                {% set category_map = {'vk': 'social', 'telegram': 'social', 'max': 'social', 'slack': 'social', 'email': 'mail', 'yandex_disk': 'drive', 'mailru_cloud': 'drive', 'local_gateway': 'drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
+                {% set category_map = {'vk': 'social', 'telegram': 'social', 'max': 'social', 'slack': 'social', 'email': 'mail', 'yandex_disk': 'drive', 'google_drive': 'drive', 'mailru_cloud': 'drive', 'local_gateway': 'drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
                 {% set category_labels = {'social': 'Соцсети и чаты', 'mail': 'Почта', 'drive': 'Диски', 'calendar': 'Календари', 'erp_local': 'ERP и локальные'} %}
                 {% set groups = namespace(attention=[], catalog=[], categories=[]) %}
                 <div class="settings-connectors" data-connectors data-connector-states='{{ badge_states|tojson }}'

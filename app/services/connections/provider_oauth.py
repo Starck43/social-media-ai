@@ -1104,7 +1104,9 @@ async def resolve_oauth_access_token(
     now: datetime | None = None,
 ) -> str:
     """Return a valid access token for an OAuth-backed workspace connection, refreshing if near expiry."""
-    if not await provider_allowed(session, conn.owner_user_id, conn.provider_id, config=conn.config):
+    if conn.provider_id == "google_drive" or not await provider_allowed(
+        session, conn.owner_user_id, conn.provider_id, config=conn.config
+    ):
         raise ProviderOAuthError("connection_denied")
     secret_row = await session.get(WorkspaceConnectionSecret, conn.id)
     if secret_row is None or not secret_row.secret_encrypted:

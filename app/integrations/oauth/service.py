@@ -225,6 +225,8 @@ class WorkspaceOAuthService:
         now: datetime | None = None,
         session=None,
     ) -> dict[str, Any]:
+        if provider_id == "google_drive":
+            raise OAuthFlowError("connection_denied")
         method = resolve_oauth_method(provider_id, method_id)
         client_id, _ = resolve_client_credentials(method, provider_id)
         auth_url_base = authorize_url_override or method.authorize_url
@@ -366,6 +368,8 @@ class WorkspaceOAuthService:
         now: datetime | None = None,
         session=None,
     ) -> dict[str, Any]:
+        if provider_id == "google_drive":
+            raise OAuthFlowError("connection_denied")
         if not isinstance(code, str) or not code.strip():
             raise OAuthFlowError("missing_authorization_code")
 
@@ -591,6 +595,7 @@ class WorkspaceOAuthService:
         ).scalar_one_or_none()
         if (
             row is None
+            or row.provider_id == "google_drive"
             or not row.is_active
             or not await provider_allowed(session, actor_id, row.provider_id, config=row.config)
         ):
@@ -720,7 +725,11 @@ class WorkspaceOAuthService:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if row is None or not await provider_allowed(session, actor_id, row.provider_id, config=row.config):
+        if (
+            row is None
+            or row.provider_id == "google_drive"
+            or not await provider_allowed(session, actor_id, row.provider_id, config=row.config)
+        ):
             raise OAuthFlowError("connection_denied")
 
         secret_row = await session.get(WorkspaceConnectionSecret, row.id)

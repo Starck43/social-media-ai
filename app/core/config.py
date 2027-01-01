@@ -113,6 +113,8 @@ class Settings(BaseSettings):
     GMAIL_API_ENABLED: bool = False
     GMAIL_API_CLIENT_ID: str = ""
     GMAIL_API_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    GOOGLE_DRIVE_CLIENT_ID: str = ""
+    GOOGLE_DRIVE_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     GOOGLE_CALENDAR_CLIENT_ID: str = ""
     GOOGLE_CALENDAR_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
     YANDEX_DISK_CLIENT_ID: str = ""

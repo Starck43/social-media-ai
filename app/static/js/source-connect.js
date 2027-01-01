@@ -19,7 +19,7 @@
     // OAuth state and authorization remain server-side. Only load() can project a connection.
     const handoffKey = 'settings.connection.return';
     const calendarServices = new Set(['google_calendar', 'yandex_calendar']);
-    const popupServices = new Set(['gmail', 'yandex_mail', 'mailru_mail', ...calendarServices]);
+    const popupServices = new Set(['google_drive', 'gmail', 'yandex_mail', 'mailru_mail', ...calendarServices]);
     let stopWaiting;
 
     const sourceCalendarReturn = ['/web/sources', '/sources'].includes(location.pathname) &&
@@ -425,6 +425,11 @@
         event.preventDefault();
         const action = event.submitter?.hasAttribute('formaction') ? event.submitter.formAction : form.action;
         load(action, new URLSearchParams(new FormData(form, event.submitter)));
+    });
+    dialog.addEventListener('drive:refresh', event => {
+        if (platform === 'google_drive' && settingsSurface && dialog.open && content.contains(event.target)) {
+            load(endpoint, null, event.detail?.notice || null, false, true);
+        }
     });
     // Re-read only after an explicit cloud handoff. Other focus changes must
     // leave the current form (including any unsaved credentials) untouched.

@@ -21,7 +21,10 @@ from app.services.connections.visibility import hidden_providers, provider_allow
 from app.services.planner.tasks import PlannerUnavailable
 from app.web import auth
 
-DEFAULTS = import_module("migrations.current.0019_p23t35_provider_access").DEFAULTS
+DEFAULTS = {
+    **import_module("migrations.current.0019_p23t35_provider_access").DEFAULTS,
+    **import_module("migrations.current.0021_p23t45_google_drive").DEFAULTS,
+}
 
 __source_only__ = True
 
@@ -91,14 +94,14 @@ class PolicyRead:
 async def test_default_policy_and_override_preserve_other_providers(role):
     assert DEFAULTS.keys() == PROVIDERS.keys()
     session = PolicyRead(role)
-    google = {"google_calendar", "gmail", "gmail_api"}
+    google = {"google_drive", "google_calendar", "gmail", "gmail_api"}
     assert await hidden_providers(session, 17) == (set() if role == "superuser" else google)
     assert await hidden_providers(session, 18) == google
     session.active = False
     assert await hidden_providers(session, 17) == google
     session.values["gmail"] = False
     session.values["yandex_calendar"] = True
-    assert await hidden_providers(session, 17) == {"google_calendar", "yandex_calendar"}
+    assert await hidden_providers(session, 17) == {"google_drive", "google_calendar", "yandex_calendar"}
     assert await provider_allowed(session, 17, "gmail_api")
     del session.values["gmail"]
     assert not await provider_allowed(session, 17, "gmail_api")

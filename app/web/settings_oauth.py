@@ -43,7 +43,7 @@ async def oauth_start(request: Request, provider_id: str):
         tenant_id, actor_id = _scope(request)
         if provider_id == "google_calendar":
             raise OAuthFlowError("calendar_selection_required")
-        if provider_id in {"gmail", "gmail_api"}:
+        if provider_id in {"gmail", "gmail_api", "google_drive"}:
             raise OAuthFlowError("connection_denied")
         with tenant_scope(tenant_id):
             started = await workspace_oauth.start_authorization(
@@ -66,7 +66,7 @@ def _oauth_redirect(target: str, status_code: int = 302) -> RedirectResponse:
 
 @router.get("/{provider_id}/callback")
 async def oauth_callback(request: Request, provider_id: str, state: str = "", code: str = "", error: str = ""):
-    if provider_id in {"gmail", "gmail_api"}:
+    if provider_id in {"gmail", "gmail_api", "google_drive"}:
         return _oauth_redirect(BACK)
     from_sources = False
     if provider_id == "google_calendar":
@@ -138,7 +138,7 @@ async def oauth_callback(request: Request, provider_id: str, state: str = "", co
 
 @router.post("/{provider_id}/{connection_id}/disconnect")
 async def oauth_disconnect(request: Request, provider_id: str, connection_id: int):
-    if provider_id in {"gmail", "gmail_api"}:
+    if provider_id in {"gmail", "gmail_api", "google_drive"}:
         return _oauth_redirect(BACK)
     try:
         tenant_id, actor_id = _scope(request)

@@ -183,9 +183,13 @@ class TenantUIMiddleware:
         if user is None and path not in PUBLIC_PATHS:
             # A callback with an expired session must never pass its one-time
             # Google code and state to the login query string.
-            if path.rstrip("/") in {"/settings/oauth/gmail/callback", "/web/settings/oauth/gmail/callback"}:
+            callback_connector = {
+                "/settings/oauth/gmail/callback": "Gmail",
+                "/settings/oauth/google_drive/callback": "Google Drive",
+            }.get(path.removeprefix("/web").rstrip("/"))
+            if callback_connector:
                 await Response(
-                    "Сессия истекла. Войдите в приложение и начните подключение Gmail заново.",
+                    f"Сессия истекла. Войдите в приложение и начните подключение {callback_connector} заново.",
                     status_code=401,
                     headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
                 )(scope, receive, send)

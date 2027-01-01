@@ -7,7 +7,7 @@
         {% elif key == 'mailru_mail' %}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.6 2.6 0 0 0 5.2 0v-1a9 9 0 1 0-4.2 7.6"/></svg>
         {% else %}
-        {{ icon({'custom_mail':'source','yandex_mail':'source','email':'source','yandex_disk':'folder','mailru_cloud':'cloud',
+        {{ icon({'custom_mail':'source','yandex_mail':'source','email':'source','yandex_disk':'folder','google_drive':'folder','mailru_cloud':'cloud',
              'google_calendar':'calendar','yandex_calendar':'calendar-check','onec':'database','bitrix24':'briefcase',
              'local_gateway':'monitor'}.get(key, 'chain')) }}
         {% endif %}

@@ -1,0 +1,56 @@
+{% from 'web/_icons.html' import icon %}
+{% set active_folders = card.drive_folders %}
+{% set use_drive = card.drive_state == 'connected' and not card.management_only %}
+<section data-drive-panel data-user="{{ card.drive_user }}" data-workspace="{{ card.drive_workspace }}"
+         data-csrf="{{ card.drive_csrf }}" aria-label="Папки Google Диска">
+    <div data-drive-home>
+        {% if card.drive_connected %}
+        <div class="disk-summary">
+            {% if card.management_only %}<strong role="status">Доступно только отключение</strong>
+            {% elif use_drive %}<strong role="status">{{ icon('circle-check') }} Google Диск подключён</strong>
+            {% else %}<strong role="status">Войдите в Google заново</strong>{% endif %}
+            <p class="ui-muted">Только названия и расположение папок. Содержимое файлов не читается.</p>
+        </div>
+        {% if active_folders %}
+        <div>
+            <p class="text-xs ui-muted">Рабочие папки · {{ active_folders|length }}</p>
+            {% include 'web/_disk_folder_tree.html' %}
+        </div>
+        {% endif %}
+        {% endif %}
+        {% if use_drive %}
+        <button type="button" class="ui-button ui-button-soft" data-drive-browse>{{ icon('plus') }} Добавить папку</button>
+        {% elif not card.management_only %}
+        <p class="settings-connector-hint">Google разрешит просмотр метаданных файлов на Диске. В приложении вы сможете выбрать папки из раздела «Мой диск».</p>
+        <form method="post" action="/web/settings/oauth/google_drive/start" data-connect-navigate>
+            <input type="hidden" name="_csrf" value="{{ card.drive_csrf }}">
+            <input type="hidden" name="tenant_id" value="{{ card.drive_workspace }}">
+            <input type="hidden" name="actor_id" value="{{ card.drive_user }}">
+            <button class="ui-button ui-button-primary">Войти через Google</button>
+        </form>
+        {% endif %}
+        {% if card.drive_connected %}
+        <button type="button" class="ui-button ui-button-danger-quiet" data-drive-disconnect>Отключить</button>
+        {% endif %}
+    </div>
+    {% if use_drive %}
+    <div data-drive-picker hidden>
+        <div class="drive-picker-head">
+            <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-drive-up aria-label="На уровень выше" title="На уровень выше">{{ icon('arrow-left') }}</button>
+            <strong tabindex="-1" data-drive-current></strong>
+            <button type="button" class="ui-button ui-button-soft" data-drive-done>Готово</button>
+        </div>
+        <ul class="drive-tree" data-drive-list aria-label="Доступные папки"></ul>
+        <button type="button" class="ui-button ui-button-quiet" data-drive-more hidden>Показать ещё</button>
+        <template data-drive-option>
+            <li class="drive-branch">
+                <div class="drive-node">
+                    <button type="button" class="drive-node-name ui-button ui-button-quiet" data-drive-open>{{ icon('folder') }}<bdi></bdi></button>
+                    <button type="button" class="ui-button ui-button-soft" data-drive-select>Выбрать</button>
+                </div>
+            </li>
+        </template>
+    </div>
+    {% endif %}
+    <p class="ui-muted" role="status" data-drive-notice></p>
+</section>

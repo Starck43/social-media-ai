@@ -577,3 +577,24 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     padding-top: .35rem;
     border-top: 1px solid var(--color-border);
 }
+
+[data-drive-home] > * + *, [data-drive-notice]:not(:empty) { margin-top: .85rem; }
+[data-drive-home] > button { display: flex; }
+.drive-picker-head,
+[data-drive-picker] .drive-node {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    flex-wrap: nowrap;
+}
+.drive-picker-head strong, [data-drive-picker] .drive-node-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+[data-drive-picker] .drive-node-name {
+    justify-content: flex-start;
+    white-space: normal;
+    text-align: start;
+    padding-inline: .25rem;
+}

@@ -29,6 +29,7 @@ from .file_catalog import router as file_catalog_router
 from .file_workspace import router as file_workspace_router
 from .folder_permissions import router as folder_permissions_router
 from .followups import router as followups_router
+from .google_drive import router as google_drive_router
 from .knowledge import router as knowledge_router
 from .notifications import router as notifications_router
 from .onboarding import router as onboarding_router
@@ -87,6 +88,7 @@ web_router.include_router(onec_audit_router)
 web_router.include_router(scenarios_router)
 web_router.include_router(settings_router)
 web_router.include_router(settings_llm_router)
+web_router.include_router(google_drive_router)
 web_router.include_router(settings_oauth_router)
 web_router.include_router(sources_router)
 web_router.include_router(task_disk_create_router)

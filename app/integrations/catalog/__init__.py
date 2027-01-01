@@ -444,6 +444,35 @@ LOCAL_GATEWAY = replace(
     data_boundary="local_only",
 )
 
+GOOGLE_DRIVE = Provider(
+    id="google_drive",
+    platform="google_drive",
+    label="Google Диск",
+    methods=(
+        OAuthMethod(
+            id="oauth2",
+            label="Google Диск",
+            fields=(),
+            authorize_url="https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent",
+            token_url="https://oauth2.googleapis.com/token",
+            scopes=("https://www.googleapis.com/auth/drive.metadata.readonly",),
+            redirect_path="/settings/oauth/google_drive/callback",
+            client_config_keys=("GOOGLE_DRIVE_CLIENT_ID", "GOOGLE_DRIVE_CLIENT_SECRET"),
+            allowed_hosts=("accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com"),
+        ),
+    ),
+    description="Выбор рабочих папок на Google Диске.",
+    category="Облачный диск",
+    category_key="cloud",
+    availability="workspace_cloud",
+    capabilities=("google_drive.metadata.read",),
+    setup_hint="Войдите через Google и выберите папки на своём Диске.",
+    auth_protocol="OAuth 2.0",
+    auth_type="oauth2",
+    api_base_url="https://www.googleapis.com/drive/v3",
+    data_boundary="cloud",
+)
+
 GOOGLE_CALENDAR = Provider(
     id="google_calendar",
     platform="calendar",
@@ -561,6 +590,7 @@ PROVIDERS: Mapping[str, Provider] = MappingProxyType(
         p.id: p
         for p in (
             GOOGLE_CALENDAR,
+            GOOGLE_DRIVE,
             YANDEX_CALENDAR,
             JIRA_CLOUD,
             SLACK,

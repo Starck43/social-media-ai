@@ -4,21 +4,32 @@
    Keep each grant separate, even when labels or paths coincide. Bound depth for narrow screens. #}
 {% set tree = {} %}
 {% for row in active_folders %}
+    {% if card.platform == 'google_drive' %}
+    {% set parts = row.path[:3] + [{'id': row.id, 'name': row.path[3:]|map(attribute='name')|join(' / ')}] if row.path|length > 4 else row.path %}
+    {% else %}
     {% set path = row.working_folder|default('') %}
     {% set parts = path.removeprefix('disk:/').strip('/').split('/', 3) if path else [row.label] %}
+    {% endif %}
     {% set cursor = namespace(children=tree) %}
     {% for part in parts %}
-        {% set node = cursor.children.setdefault(part, {'grants': [], 'children': {}}) %}
+        {% set key = part.id if card.platform == 'google_drive' else part %}
+        {% set label = part.name if card.platform == 'google_drive' else part %}
+        {% set node = cursor.children.setdefault(key, {'label': label, 'grants': [], 'children': {}}) %}
         {% if loop.last %}{% set _ = node.grants.append(row) %}{% endif %}
         {% set cursor.children = node.children %}
     {% endfor %}
 {% endfor %}
 {% macro branches(nodes) %}
 <ul class="drive-tree">
-    {% for name, node in nodes.items() %}
+    {% for node in nodes.values() %}
+    {% set name = node.label %}
     <li class="drive-branch">
         {% for row in node.grants %}
+            {% if card.platform == 'google_drive' %}
+            {% include 'web/_google_drive_row.html' %}
+            {% else %}
             {% include 'web/_disk_folder_row.html' %}
+            {% endif %}
         {% endfor %}
         {% if node.children %}
             {% set label %}{% if node.grants %}Подпапки{% else %}{{ icon('folder') }} <bdi>{{ name }}</bdi>{% endif %}{% endset %}

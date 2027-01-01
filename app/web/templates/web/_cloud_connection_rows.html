@@ -1,10 +1,10 @@
 {% from "web/_icons.html" import icon %}
 {% set yandex = card.platform == 'yandex_disk' %}
 {% set route = 'yandex-connections' if yandex else 'mailru-cloud-connections' %}
-{% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and (not yandex or row.is_active) %}
 {% if yandex and settings_dialog|default(false) %}
-{% include 'web/_disk_folder_row.html' %}
+{% include 'web/_disk_folder_tree.html' %}
 {% else %}
+{% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and (not yandex or row.is_active) %}
 <article class="connector-row"{% if yandex %} data-yandex-connection="{{ row.id }}"{% endif %}>
     <div class="connector-row-head">
         <span class="connector-row-title">{{ icon('folder' if yandex else 'cloud') }} <bdi>{{ row.label }}</bdi>{% if not yandex and settings_dialog|default(false) %} · №{{ row.id }}{% endif %}</span>
@@ -39,5 +39,5 @@
     {% endif %}
     {% endif %}
 </article>
-{% endif %}
 {% endfor %}
+{% endif %}

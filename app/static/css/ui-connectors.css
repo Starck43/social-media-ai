@@ -351,43 +351,115 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     padding: .25rem;
 }
 .source-connect-dialog--settings .source-connect-success p { grid-column: 2; }
-.disk-summary strong, .disk-path, .disk-actions {
+.disk-summary strong, .drive-node-name, .drive-node-actions, .drive-group > summary > span {
     display: flex;
     align-items: center;
     gap: .4rem;
+    min-width: 0;
 }
 .disk-summary strong { font-size: 1rem; }
 .disk-summary strong svg { color: var(--color-success); }
 .disk-summary p { margin-top: .35rem; }
-.disk-folder {
+
+/* Connected folders. Only the list guides are decorative. */
+.drive-tree {
+    --branch-indent: 1rem;
+    margin: .3rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+.drive-branch {
+    position: relative;
+    padding-inline-start: var(--branch-indent);
+}
+.drive-branch::before, .drive-branch::after {
+    content: "";
+    position: absolute;
+    inset-inline-start: .15rem;
+    top: 0;
+    bottom: 0;
+    border-inline-start: 1px solid var(--color-border);
+    pointer-events: none;
+}
+.drive-branch::after {
+    width: calc(var(--branch-indent) - .2rem);
+    height: 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+    border-end-start-radius: .45rem;
+}
+.drive-branch:last-child::before { display: none; }
+.drive-node {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
-    gap: .25rem .5rem;
-    padding-block: .35rem;
+    gap: .25rem .45rem;
+    min-height: 2.5rem;
+    padding: .25rem .25rem .25rem .35rem;
+    border-radius: var(--ui-radius-control);
     font-size: .85rem;
 }
-.disk-path { min-width: 0; }
-.disk-path svg { color: var(--ui-accent); flex: none; }
-.disk-path bdi { overflow-wrap: anywhere; }
-.disk-folder .work-picker { width: auto; min-width: 0; }
-.disk-folder [data-popover-trigger] {
+.drive-node:is(:hover, :focus-within) { background: var(--color-surface-secondary); }
+.drive-node-name { font-weight: 500; }
+.drive-node-name svg, .drive-group > summary > span svg {
+    color: var(--ui-accent);
+    width: 1.15rem;
+    height: 1.15rem;
+    flex: none;
+}
+.drive-tree bdi { overflow-wrap: anywhere; }
+.drive-node > form { min-width: 0; }
+.drive-node-meta { flex: 1 1 6rem; font-size: .8rem; color: var(--color-text-secondary); }
+.drive-node .work-picker { width: auto; min-width: 0; }
+.drive-node [data-popover-trigger] {
     width: auto;
     min-height: 2rem;
     padding: .25rem .45rem;
     font-size: .8rem;
     gap: .45rem;
 }
-.disk-folder .shell-popover-panel { min-width: 11rem; }
-.disk-actions { gap: .1rem; }
-.disk-actions .ui-button-icon { width: 2rem; height: 2rem; min-height: 2rem; padding: .35rem; }
-@media (max-width: 540px) {
-    .disk-folder { grid-template-columns: 1fr auto; }
-    .disk-path { grid-column: 1 / -1; }
-    .disk-folder .work-picker { display: inline-flex; }
-    .disk-folder .shell-popover-panel { left: 0; right: auto; }
+.drive-node .shell-popover-panel { min-width: 11rem; }
+.drive-node-actions { gap: .1rem; }
+.ui-shell .drive-node-actions .ui-button-icon {
+    width: 2rem;
+    height: 2rem;
+    min-height: 2rem;
+    padding: .35rem;
 }
-
+[data-device-folders] > :is(button, [role=status]) { margin-top: .75rem; }
+.source-connect-dialog :is(.drive-group, .drive-scope) {
+    border: 0;
+    background: transparent;
+}
+.source-connect-dialog :is(.drive-group, .drive-scope) > .ui-disclosure-summary {
+    padding: .25rem .35rem;
+    min-height: 2.5rem;
+    justify-content: flex-start;
+    border: 0;
+    gap: .45rem;
+}
+.source-connect-dialog .drive-scope > .ui-disclosure-summary { min-height: 2rem; padding: 0; }
+.source-connect-dialog :is(.drive-group, .drive-scope) > .ui-disclosure-body {
+    margin: 0;
+    padding: 0;
+    gap: .35rem;
+    grid-template-columns: minmax(0, 1fr);
+}
+.drive-group > .ui-disclosure-body > .drive-tree { margin: 0 0 0 .65rem; }
+@media (max-width: 600px), (pointer: coarse) {
+    .ui-shell .drive-node-actions .ui-button-icon, .drive-node [data-popover-trigger] {
+        min-width: var(--ui-control-height-touch);
+        min-height: var(--ui-control-height-touch);
+    }
+}
+@media (max-width: 600px) {
+    .drive-tree { --branch-indent: .75rem; }
+    .drive-group > .ui-disclosure-body > .drive-tree { margin: 0; }
+    .drive-node { display: flex; flex-wrap: wrap; padding-block: .45rem; }
+    .drive-node-name { flex-basis: 100%; }
+    .drive-node-actions { margin-inline-start: auto; }
+    .drive-node .work-picker { display: inline-flex; }
+    .drive-node .shell-popover-panel { left: 0; right: auto; }
+}
 /* Unified connector dialog rhythm (modeled on Yandex Disk + UI_STYLE_GUIDE.md) */
 .connector-summary strong,
 .connector-row-title,

@@ -72,7 +72,7 @@ def test_disable_is_scoped_to_settings_and_current_permissions():
     ctx["yandex_service_revision"] = revision
     ctx["workspace_connection_write"] = False
     viewer = BeautifulSoup(fragment(env, ctx), "html.parser")
-    assert "disk:/Projects/<Annual>" in viewer.get_text()
+    assert viewer.select_one(".drive-node-name")["title"] == "disk:/Projects/<Annual>"
     assert "/17/disable" not in str(viewer)
     assert viewer.select_one('form[action$="/oauth/start"]') is None
 
@@ -172,16 +172,20 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         dialog = page.locator("#source-connect-dialog")
         first = dialog.locator('[data-yandex-connection="17"]')
         second = dialog.locator('[data-yandex-connection="28"]')
-        button = first.get_by_role("button", name="Отключить", exact=True)
-        expect(first.get_by_text("disk:/Projects/<Annual>")).to_be_visible()
-        expect(second.get_by_text("disk:/Other")).to_be_visible()
+        button = first.get_by_role("button", name="Отключить папку", exact=True)
+        branch = dialog.locator(".drive-group > summary").filter(has_text="Projects")
+        branch.press("Enter")
+        expect(first).to_be_hidden()
+        branch.press("Space")
+        expect(first.get_by_text("<Annual>", exact=True)).to_be_visible()
+        expect(second.get_by_text("Other", exact=True)).to_be_visible()
         expect(first.get_by_text("Только чтение", exact=False)).to_be_visible()
         expect(button).to_be_visible(timeout=3000)
         if width == 390:
             page.evaluate("document.documentElement.classList.add('dark')")
         assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
         assert not dialog.locator(".settings-connector-subcard").count()
-        disconnect = dialog.get_by_role("button", name="Отключить Яндекс Диск")
+        disconnect = dialog.get_by_role("button", name="Отключить", exact=True)
         manage = dialog.get_by_role("button", name="Настроить папки и доступ")
         assert second.bounding_box()["y"] < manage.bounding_box()["y"] < disconnect.bounding_box()["y"]
         disconnect.click()
@@ -205,8 +209,8 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         button.click()
         page.locator("[data-confirm-accept]").click()
         expect(first).to_have_count(0)
-        expect(first.get_by_text("disk:/Projects/<Annual>")).to_have_count(0)
-        expect(second.get_by_text("disk:/Other")).to_be_visible()
+        expect(first.get_by_text("<Annual>", exact=True)).to_have_count(0)
+        expect(second.get_by_text("Other", exact=True)).to_be_visible()
         expect(button).to_have_count(0)
         dialog.locator("[data-dialog-close]").click()
         expect(tile.locator(".settings-connector-pill")).to_have_text("Подключено")
@@ -266,5 +270,5 @@ def test_disk_management_shows_only_current_folders():
     assert [node["data-yandex-connection"] for node in doc.select("[data-yandex-connection]")] == ["17"]
     assert "Old" not in doc.text and "№" not in doc.text and "Отключено" not in doc.text
     assert "Управление подключениями" not in doc.text
-    assert "disk:/Projects/<Annual>" in doc.text
+    assert doc.select_one(".drive-node-name")["title"] == "disk:/Projects/<Annual>"
     assert doc.select_one('form[action$="/17/disable"]')

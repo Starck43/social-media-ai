@@ -1,0 +1,33 @@
+{% from 'web/_ui_components.html' import disclosure %}
+{% from 'web/_icons.html' import icon %}
+{# Group only projected paths. A structural branch has no connection ID or permission controls.
+   Keep each grant separate, even when labels or paths coincide. Bound depth for narrow screens. #}
+{% set tree = {} %}
+{% for row in active_folders %}
+    {% set path = row.working_folder|default('') %}
+    {% set parts = path.removeprefix('disk:/').strip('/').split('/', 3) if path else [row.label] %}
+    {% set cursor = namespace(children=tree) %}
+    {% for part in parts %}
+        {% set node = cursor.children.setdefault(part, {'grants': [], 'children': {}}) %}
+        {% if loop.last %}{% set _ = node.grants.append(row) %}{% endif %}
+        {% set cursor.children = node.children %}
+    {% endfor %}
+{% endfor %}
+{% macro branches(nodes) %}
+<ul class="drive-tree">
+    {% for name, node in nodes.items() %}
+    <li class="drive-branch">
+        {% for row in node.grants %}
+            {% include 'web/_disk_folder_row.html' %}
+        {% endfor %}
+        {% if node.children %}
+            {% set label %}{% if node.grants %}Подпапки{% else %}{{ icon('folder') }} <bdi>{{ name }}</bdi>{% endif %}{% endset %}
+            {% call disclosure(label, open=true, extra_class='drive-group') %}
+                {{ branches(node.children) }}
+            {% endcall %}
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}
+{{ branches(tree) }}

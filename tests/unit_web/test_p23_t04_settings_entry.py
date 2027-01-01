@@ -75,7 +75,7 @@ def test_fragment_verified_owner_and_plan_gates_leave_mailru_browse_unchanged():
         ("yandex_disk", {"settings_dialog": False}, {}, []),
         ("yandex_disk", {}, {"file_catalog_enabled": False}, []),
         ("yandex_disk", {}, {"workspace_connection_write": False}, []),
-        ("local_gateway", {}, {}, [None]),
+        ("local_gateway", {}, {}, []),
         ("local_gateway", {"allowed": False}, {}, []),
         ("local_gateway", {}, {"workspace_connection_write": False}, []),
         ("mailru_cloud", {}, {}, []),
@@ -83,6 +83,10 @@ def test_fragment_verified_owner_and_plan_gates_leave_mailru_browse_unchanged():
     for platform, fragment_opts, context_opts, expected in cases:
         doc = BeautifulSoup(render_fragment(env, {**ctx, **context_opts}, platform, **fragment_opts), "html.parser")
         assert [row.get("data-folder-connection") for row in doc.select("[data-folder-open]")] == expected
+        if platform == "local_gateway":
+            assert bool(doc.select_one("[data-device-folders]")) == (
+                fragment_opts.get("allowed", True) and context_opts.get("workspace_connection_write", True)
+            )
         if not fragment_opts.get("allowed", True):
             assert doc.select_one("[data-plan-gated]")
         if platform == "mailru_cloud":
@@ -180,36 +184,50 @@ def test_real_settings_connector_child_modal_closes_only_itself_on_mobile():
         assert page.locator(".settings-nav a").first.locator("svg").count() == 1
         parent = page.locator("#source-connect-dialog")
         child = page.locator("#folder-selection-dialog")
-        for platform, provider, text in (
-            ("local_gateway", "device", "На этом устройстве · только чтение"),
-            ("yandex_disk", "yandex_disk", "Яндекс Диск · проверенная папка"),
-        ):
-            opener = page.locator(f"#conn-ws-{platform} [data-source-connect]")
-            opener.click()
-            folder_button = parent.locator(f'[data-folder-open="{provider}"]')
-            expect(folder_button).to_be_visible()
-            folder_button.click()
-            expect(child).to_be_visible()
-            expect(child.get_by_text(text)).to_be_visible()
-            expect(parent).to_have_attribute("open", "")
-            if provider == "yandex_disk":
-                expect(child.locator("[data-fs-list]")).to_contain_text("Документы")
-            else:
-                expect(child.locator("[data-fs-notice]")).not_to_contain_text("Загрузка папок")
-            rect = child.bounding_box()
-            assert rect["x"] >= 0 and rect["x"] + rect["width"] <= 390
-            page.keyboard.press("Escape")
-            expect(child).to_be_hidden()
-            expect(parent).to_be_visible()
-            expect(folder_button).to_be_focused()
-            assert parent.locator("[data-folder-receipt]").count() == 0
-            page.keyboard.press("Escape")
-            expect(parent).to_be_hidden()
-            expect(opener).to_be_focused()
+        page.evaluate("""() => {
+            const row = {ref: "test", label: "Проекты", status: "ready"};
+            window.FolderDeviceGrants = {supported: () => true, forScope: (user, workspace, verify) => ({
+                list: async () => await verify() ? [row] : [],
+                revoke: ref => { if (ref === row.ref) row.status = "revoked"; }
+            })};
+        }""")
+        local = page.locator("#conn-ws-local_gateway [data-source-connect]")
+        local.click()
+        expect(parent.locator(".drive-node-name")).to_contain_text("Проекты")
+        expect(child).to_be_hidden()
+        revoke = parent.locator("[data-device-action=revoke]")
+        revoke.click()
+        page.locator("[data-confirm-cancel]").click()
+        expect(revoke).to_be_focused()
+        revoke.click()
+        page.locator("[data-confirm-accept]").click()
+        expect(parent.locator(".drive-node-meta")).to_have_text("Доступ отозван")
+        assert parent.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
+        page.keyboard.press("Escape")
+        expect(local).to_be_focused()
+
+        opener = page.locator("#conn-ws-yandex_disk [data-source-connect]")
+        opener.click()
+        folder_button = parent.locator('[data-folder-open="yandex_disk"]')
+        folder_button.click()
+        expect(child.get_by_text("Яндекс Диск · проверенная папка")).to_be_visible()
+        expect(parent).to_have_attribute("open", "")
+        expect(child.locator("[data-fs-list]")).to_contain_text("Документы")
+        rect = child.bounding_box()
+        assert rect["x"] >= 0 and rect["x"] + rect["width"] <= 390
+        page.keyboard.press("Escape")
+        expect(child).to_be_hidden()
+        expect(parent).to_be_visible()
+        expect(folder_button).to_be_focused()
+        assert parent.locator("[data-folder-receipt]").count() == 0
+        page.keyboard.press("Escape")
+        expect(parent).to_be_hidden()
+        expect(opener).to_be_focused()
         assert calls == [
             ("connector", "local_gateway"),
             ("device", "scope"),
             ("device", "scope"),  # Fresh principal recheck before rendering device-local rows.
+            ("device", "scope"),  # Refresh after revocation.
             ("connector", "yandex_disk"),
             ("yandex", "scope"),
             ("yandex", "list"),

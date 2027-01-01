@@ -208,6 +208,14 @@ Use interactive visual controls instead of technical enums or raw JSON for numer
 
 ## 7. In-place reauthorization
 
+Connected folders use a nested list (`.drive-tree > .drive-branch` in `ui-connectors.css`).
+Keep the folder icon and isolated name in `.drive-node-name`, status or access picker next,
+and labelled quick actions in `.drive-node-actions`, all inside `.drive-node`.
+Use the shared disclosure for structural branches. Never imply a grant on a common parent,
+enumerate files on dialog open, or infer a local path from a device folder name.
+Keep service disconnect last and confirm destructive actions with the shared dialog.
+
+
 When a personal connection requires sign-in again, let its owner start the provider flow
 in one click beside the affected status, without visiting Settings. Use the same action
 on the source page and in its dialog (VK example «Войти в VK заново»). Other members

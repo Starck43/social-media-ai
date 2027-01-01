@@ -227,9 +227,20 @@
             <button type="button" class="btn btn-sm btn-secondary" onclick="formatScopeJSON()">
                 <i class="fa fa-indent"></i> Форматировать
             </button>
-            <button type="button" class="btn btn-sm btn-info" onclick="addVariable()">
+            <button type="button" class="btn btn-sm btn-info" id="variable-toggle" aria-expanded="false" aria-controls="variable-editor">
                 <i class="fa fa-plus"></i> Добавить переменную
             </button>
+        </div>
+        <div id="variable-editor" role="group" aria-label="Новая переменная" hidden>
+            <label class="form-label" for="variable-name">Название переменной</label>
+            <input type="text" class="form-control mb-2" id="variable-name" autocomplete="off">
+            <label class="form-label" for="variable-value">Значение или JSON</label>
+            <textarea class="form-control" id="variable-value" rows="2"></textarea>
+            <p class="text-danger" role="alert" id="variable-error"></p>
+            <div class="quick-actions">
+                <button type="button" class="btn btn-sm btn-primary" id="variable-save">Добавить</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="variable-cancel">Отмена</button>
+            </div>
         </div>
     </fieldset>
 
@@ -360,28 +371,56 @@
             }
         }
 
-        // Add variable
-        function addVariable() {
-            const textarea = document.getElementById("scope-json")
-            const varName = prompt("Название переменной:")
-            if (!varName) return
+        const variableEditor = document.getElementById("variable-editor")
+        const variableToggle = document.getElementById("variable-toggle")
+        const variableName = document.getElementById("variable-name")
+        const variableValue = document.getElementById("variable-value")
+        const variableError = document.getElementById("variable-error")
 
-            const varValue = prompt("Значение переменной (или JSON):")
-            if (!varValue) return
-
-            try {
-                const current = textarea.value ? JSON.parse(textarea.value) : {}
-                try {
-                    current[varName] = JSON.parse(varValue)
-                } catch {
-                    current[varName] = varValue
-                }
-                textarea.value = JSON.stringify(current, null, 2)
-                syncScopeToForm()
-            } catch (e) {
-                uiNotice("Ошибка: " + e.message)
-            }
+        function showVariableEditor(open) {
+            variableEditor.hidden = !open
+            variableToggle.setAttribute("aria-expanded", String(open))
+            variableError.textContent = ""
+            if (!open) variableName.value = variableValue.value = ""
+            const focusTarget = open ? variableName : variableToggle
+            focusTarget.focus()
         }
+
+        variableToggle.addEventListener("click", () => showVariableEditor(variableEditor.hidden))
+        document.getElementById("variable-cancel").addEventListener("click", () => showVariableEditor(false))
+        variableEditor.addEventListener("keydown", event => {
+            if (event.key === "Escape") {
+                event.preventDefault()
+                showVariableEditor(false)
+            } else if (event.key === "Enter" && event.target === variableName) {
+                event.preventDefault()
+                variableValue.focus()
+            }
+        })
+        document.getElementById("variable-save").addEventListener("click", () => {
+            const textarea = document.getElementById("scope-json")
+            const key = variableName.value.trim()
+            let value = variableValue.value
+            if (!key || !value) {
+                variableError.textContent = "Укажите название и значение."
+                const missing = key ? variableValue : variableName
+                missing.focus()
+                return
+            }
+            try {
+                const current = JSON.parse(textarea.value || "{}")
+                if (!current || typeof current !== "object" || Array.isArray(current)) {
+                    variableError.textContent = "Настройки должны быть объектом JSON."
+                    return
+                }
+                try { value = JSON.parse(value) } catch { /* Plain text is also valid. */ }
+                textarea.value = JSON.stringify({...current, [key]: value}, null, 2)
+                syncScopeToForm()
+                showVariableEditor(false)
+            } catch (e) {
+                variableError.textContent = "Ошибка: " + e.message
+            }
+        })
 
         // Analysis types functions
         function selectAllAnalysisTypes() {

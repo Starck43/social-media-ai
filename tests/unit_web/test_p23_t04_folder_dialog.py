@@ -93,6 +93,7 @@ class DialogTransport:
         self.revoked = False
         self.revision = REVISION
         self.markup = environment().get_template("web/_folder_selection_dialog.html").render()
+        self.markup += environment().get_template("web/_confirm.html").render()
 
     def view(self):
         return {
@@ -214,6 +215,7 @@ def dialog_page(width, *, provider, allowed_refs=None):
             ],
         )
         page.add_script_tag(content=DEVICE_FIXTURE)
+        page.add_script_tag(path=ROOT / "app/static/js/ui-confirm.js")
         page.add_script_tag(path=ROOT / "app/static/js/folder-selection.js")
         args = {"provider": provider, "connectionId": 22, "access": "read"}
         if allowed_refs is not None:
@@ -338,6 +340,7 @@ def test_cloud_revoke_restore_does_not_select_the_restored_folder_or_change_sibl
         revoke = get_row(page, "Архив").get_by_role("button", name="Отозвать")
         revoke.focus()
         page.keyboard.press("Enter")
+        page.locator("[data-confirm-accept]").click()
         expect(get_row(page, "Архив")).to_have_count(0)
         expect(dialog.locator("[data-fs-manage]")).to_be_focused()
         expect(get_row(page, "Только список").locator("[data-fs-check]")).to_be_disabled()
@@ -377,6 +380,7 @@ def test_device_revoke_explains_separate_manual_and_browser_access():
         expect(hint).to_contain_text("ручной поиск сохранит свой доступ")
         expect(hint).to_contain_text("настройки сайта в браузере")
         get_row(page, "Проекты").get_by_role("button", name="Убрать из разрешённых").click()
+        page.locator("[data-confirm-accept]").click()
         expect(get_row(page, "Проекты").locator("[data-fs-status]")).to_have_text("Не разрешена в «Моих подключениях»")
         expect(get_row(page, "Договоры").locator("[data-fs-check]")).to_be_enabled()
         assert all(call == ("device",) for call in transport.calls)
@@ -474,7 +478,9 @@ def test_device_dialog_can_reclaim_revoked_capacity_without_reopening():
         expect(dialog.locator("[data-fs-manage]")).to_be_checked()
         expect(get_row(page, "Проекты").get_by_role("button", name="Забыть папку")).to_have_count(0)
         get_row(page, "Проекты").get_by_role("button", name="Убрать из разрешённых").click()
+        page.locator("[data-confirm-accept]").click()
         get_row(page, "Проекты").get_by_role("button", name="Забыть папку").click()
+        page.locator("[data-confirm-accept]").click()
         expect(get_row(page, "Проекты")).to_have_count(0)
         expect(get_row(page, "Договоры").locator("[data-fs-check]")).to_be_enabled()
         dialog.locator("[data-fs-add]").click()

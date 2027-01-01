@@ -1114,7 +1114,7 @@
                     }
                 }
             } catch (_error) {
-                window.alert("Не удалось изменить рассылку. Обновите окно и попробуйте ещё раз.");
+                showAckError(toggleForm, "Не удалось изменить рассылку. Обновите окно и попробуйте ещё раз.");
                 if (toggleButton) toggleButton.disabled = false;
             }
             return;
@@ -1150,7 +1150,7 @@
             if (status) {
                 status.textContent = errMsg;
             } else {
-                window.alert(errMsg);
+                showAckError(form, errMsg);
             }
             if (button) button.disabled = false;
         }

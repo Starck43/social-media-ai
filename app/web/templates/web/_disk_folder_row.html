@@ -2,10 +2,10 @@
 {% from 'web/_icons.html' import icon %}
 {% set folder = row.working_folder|default('') or row.label %}
 {% set verified = row.state|default('') == 'verified' %}
-<div class="disk-folder" data-yandex-connection="{{ row.id }}">
-    <span class="disk-path" title="{{ row.label }}">{{ icon('folder') }} <bdi>{{ folder }}</bdi></span>
+<div class="drive-node" role="group" aria-label="{{ folder }}" data-yandex-connection="{{ row.id }}">
+    <span class="drive-node-name" title="{{ folder }}">{{ icon('folder') }} <bdi>{{ name }}</bdi></span>
     {% if verified and row.root_access|default('') == 'read_write' and not disk_write_configured|default(false) %}
-    <span class="text-xs ui-muted">Подключение для записи недоступно</span>
+    <span class="drive-node-meta ui-muted">Подключение для записи недоступно</span>
     {% elif writable and verified and row.policy_revision|default('') %}
     <form method="post" class="inline" data-disk-access="{{ row.root_access }}" action="/web/settings/yandex-connections/{{ row.id }}/access">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
@@ -13,9 +13,9 @@
         {{ permission('disk-access-' ~ row.id, 'access', row.root_access, 'Доступ к папке ' ~ folder) }}
     </form>
     {% else %}
-    <span class="text-xs ui-muted">{% if row.root_access|default('') == 'none' %}Доступ ограничен{% elif verified and row.root_access|default('') == 'read_write' %}Чтение и запись{% elif verified %}{{ 'Только названия' if row.root_access|default('') == 'list' else 'Только чтение' }}{% elif row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</span>
+    <span class="drive-node-meta ui-muted">{% if row.root_access|default('') == 'none' %}Доступ ограничен{% elif verified and row.root_access|default('') == 'read_write' %}Чтение и запись{% elif verified %}{{ 'Только названия' if row.root_access|default('') == 'list' else 'Только чтение' }}{% elif row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</span>
     {% endif %}
-    <div class="disk-actions">
+    <div class="drive-node-actions">
         {% if writable and row.state|default('') == 'unverified' %}
         <form class="inline" method="post" action="/web/settings/yandex-connections/{{ row.id }}/verify">
             <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">

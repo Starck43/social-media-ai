@@ -10,13 +10,6 @@
     {% endwith %}
 </template>
 {% endif %}{% endblock %}
-{% block primary %}
-{% if settings_dialog|default(false) and card.plan_allowed and workspace_connection_write|default(false) %}
-    {% if card.platform == 'local_gateway' %}
-    <button type="button" class="ui-button ui-button-primary" data-folder-open="device">Разрешённые папки</button>
-    {% endif %}
-{% endif %}
-{% endblock %}
 {% block content %}
 {% if not card.plan_allowed %}
     <p role="status" data-plan-gated="{{ card.platform }}">{{ 'Недоступно на тарифе пространства.' if settings_dialog|default(false) else card.unavailable_reason }}</p>
@@ -144,9 +137,18 @@
 {% elif card.platform == 'slack' %}
     {% include "web/_slack_connections.html" %}
 {% elif card.platform == 'local_gateway' %}
-    <p class="settings-connector-hint">Поиск по тексту работает только в этом браузере, пока открыта страница.</p>
-    <button type="button" class="ui-button ui-button-soft" data-browser-folder>Поиск в личной папке</button>
-    <p class="text-xs ui-muted">Через приложение: вход в настольное приложение для фоновой работы пока недоступен.</p>
+    {% if settings_dialog|default(false) %}
+        {% if workspace_connection_write|default(false) %}
+            {% include "web/_device_folder_connections.html" %}
+        {% else %}
+            <p role="status">Нет доступа к управлению локальными папками.</p>
+        {% endif %}
+        <button type="button" class="ui-button ui-button-quiet" data-browser-folder>Поиск в личной папке</button>
+    {% else %}
+        <p class="settings-connector-hint">Поиск по тексту работает только в этом браузере, пока открыта страница.</p>
+        <button type="button" class="ui-button ui-button-soft" data-browser-folder>Поиск в личной папке</button>
+        <p class="text-xs ui-muted">Через приложение: вход в настольное приложение для фоновой работы пока недоступен.</p>
+    {% endif %}
 {% else %}
     <p class="text-xs ui-muted" role="status">{{ card.title }} пока нельзя подключить в браузере.</p>
 {% endif %}

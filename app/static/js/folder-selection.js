@@ -1,6 +1,25 @@
 /* Settings owns the grant. This dialog returns identities, never read authority. */
 (() => {
     'use strict';
+    const confirmations = {
+        revoke: {
+            title: 'Отозвать доступ к папке?',
+            message: 'Приложение потеряет доступ к этой папке в текущем пространстве. После восстановления доступа её нужно снова выбрать в задачах.',
+            label: 'Отозвать доступ',
+        },
+        forget: {
+            title: 'Забыть папку?',
+            message: 'Папка исчезнет из списка в этом браузере. Файлы на устройстве сохранятся.',
+            label: 'Забыть папку',
+        },
+        cloudRevoke: {
+            title: 'Отозвать доступ к папке?',
+            message: 'В этом пространстве приложение потеряет доступ к выбранной папке и её вложенным папкам.',
+            label: 'Отозвать доступ',
+        },
+    };
+    const confirmChange = action => window.uiConfirm?.(confirmations[action]) ?? Promise.resolve(false);
+    initDeviceSettings();
     const dialog = document.getElementById('folder-selection-dialog');
     if (!dialog) return;
     const part = key => dialog.querySelector('[data-fs-' + key + ']');
@@ -99,15 +118,23 @@
         if (part('manage').checked && s.manage && !s.failed) {
             if (s.device) {
                 if (item.status !== 'revoked')
-                    actionButton(buttons,'Убрать из разрешённых',()=>run(s,async()=>{await s.device.revoke(item.ref); s.selected.delete(item.ref); await refreshDevice(s);}));
+                    actionButton(buttons,'Убрать из разрешённых',()=>run(s,async()=>{
+                        if (!await confirmChange('revoke') || !live(s)) return;
+                        await s.device.revoke(item.ref);
+                        s.selected.delete(item.ref); await refreshDevice(s);
+                    }));
                 if (item.status === 'revoked')
                     actionButton(buttons,'Забыть папку',()=>run(s,async()=>{
+                        if (!await confirmChange('forget') || !live(s)) return;
                         await s.device.forget(item.ref); s.selected.delete(item.ref); await refreshDevice(s);
                         notify('Папка забыта в «Моих подключениях». Её можно выбрать заново.');
                     }));
                 if (item.status === 'revoked' || item.status === 'permission-required')
                     actionButton(buttons,'Разрешить чтение',()=>run(s,async()=>{await s.device.restore(item.ref); await refreshDevice(s);}));
-            } else if (item.list_allowed) actionButton(buttons,'Отозвать',()=>run(s,()=>changeCloud(s,item.choice,false)));
+            } else if (item.list_allowed) actionButton(buttons,'Отозвать',()=>run(s,async()=>{
+                if (!await confirmChange('cloudRevoke') || !live(s)) return;
+                await changeCloud(s,item.choice,false);
+            }));
         }
         return li;
     }
@@ -246,6 +273,7 @@
     part('cancel').onclick=()=>close();
     dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
     dialog.addEventListener('close',()=>{if (!dialog.open && session) close();});
+    window.addEventListener('app:context-changed',()=>close());
     window.addEventListener('pagehide',()=>close());
     document.addEventListener('click',async event=>{
         const launcher=event.target.closest('[data-folder-open]');
@@ -260,4 +288,135 @@
         }
     });
     window.FolderSelection=Object.freeze({open});
+
+    // Settings manages browser grants in place, independently of folder selection for tasks.
+    function initDeviceSettings() {
+        const dialog = document.getElementById('source-connect-dialog');
+        if (!dialog) return;
+        const states = {
+            ready: 'Чтение разрешено',
+            revoked: 'Доступ отозван',
+            stale: 'Папка недоступна',
+            'permission-required': 'Требуется разрешение',
+        };
+        let active;
+        const stop = () => {
+            active?.abort();
+            active = null;
+        };
+        const disconnect = () => {
+            if (active && dialog.open) dialog.close();
+            stop();
+        };
+        dialog.addEventListener('app:shell-dialog-open', stop);
+        dialog.addEventListener('close', () => { if (!dialog.open) stop(); });
+        window.addEventListener('app:context-changed', disconnect);
+        window.addEventListener('pagehide', disconnect);
+        dialog.addEventListener('shell:popover-mount', event => {
+            const panel = event.target.querySelector('[data-device-folders]');
+            if (dialog.open && panel && dialog.classList.contains('source-connect-dialog--settings')) mount(panel);
+        });
+
+        async function mount(panel) {
+            stop();
+            const abort = active = new AbortController();
+            const {connectorUser: user, connectorWorkspace: tenant} = dialog.dataset;
+            const live = () => active === abort && dialog.open && dialog.contains(panel) &&
+                dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === tenant;
+            const status = panel.querySelector('[data-device-status]');
+            const list = panel.querySelector('[data-device-list]');
+            const add = panel.querySelector('[data-device-add]');
+            const template = panel.querySelector('[data-device-row]');
+            const grants = window.FolderDeviceGrants;
+            let busy = false;
+
+            async function verify() {
+                if (!live()) return false;
+                const response = await fetch('/web/browser-folders/selection-context', {
+                    credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: abort.signal,
+                    headers: {Accept: 'application/json'},
+                });
+                if (!response.ok) return false;
+                const scope = await response.json();
+                return live() && String(scope.user_id) === user && String(scope.tenant_id) === tenant;
+            }
+
+            async function refresh(device) {
+                const folders = await device.list();
+                if (!live()) return;
+                list.replaceChildren(...folders.map(folder => {
+                    const row = template.content.firstElementChild.cloneNode(true);
+                    row.querySelector('bdi').textContent = folder.label;
+                    row.querySelector('.drive-node-meta').textContent = states[folder.status];
+                    for (const button of row.querySelectorAll('[data-device-action]')) {
+                        const action = button.dataset.deviceAction;
+                        const visible = action === 'revoke' ? folder.status !== 'revoked' :
+                            action === 'forget' ? folder.status === 'revoked' :
+                                ['revoked', 'permission-required'].includes(folder.status);
+                        if (!visible) {
+                            button.remove();
+                            continue;
+                        }
+                        button.setAttribute('aria-label', button.title + ': ' + folder.label);
+                        button.onclick = () => change(device, action, folder.ref, row);
+                    }
+                    return row;
+                }));
+                list.hidden = !folders.length;
+                status.textContent = folders.length ? '' : 'Папки ещё не добавлены.';
+            }
+
+            async function change(device, action, ref, row) {
+                if (busy || !live()) return;
+                busy = true;
+                panel.setAttribute('aria-busy', 'true');
+                let saved = false;
+                try {
+                    if (confirmations[action] && (!await confirmChange(action) || !live())) return;
+                    // Keep native picker/permission calls in the original click's user activation.
+                    await device[action](ref);
+                    saved = true;
+                    if (!live()) return;
+                    const index = row ? [...list.children].indexOf(row) : -1;
+                    const returnFocus = row?.contains(document.activeElement);
+                    await refresh(device);
+                    if (live() && returnFocus) {
+                        const target = list.children[index]?.querySelector('button') || add;
+                        target.focus({preventScroll: true});
+                    }
+                } catch (error) {
+                    if (!live() || error.name === 'AbortError') return;
+                    if (saved) {
+                        list.replaceChildren();
+                        list.hidden = true;
+                        add.hidden = true;
+                        status.textContent = 'Не удалось обновить список папок. Откройте подключение заново.';
+                        status.focus({preventScroll: true});
+                    } else {
+                        status.textContent = error.name === 'QuotaExceededError'
+                            ? 'Сохранено 32 папки. Чтобы добавить новую, освободите место через «Забыть папку».'
+                            : 'Не удалось обновить доступ к папке. Откройте подключение заново и проверьте разрешения браузера.';
+                    }
+                } finally {
+                    busy = false;
+                    panel.removeAttribute('aria-busy');
+                }
+            }
+
+            try {
+                if (!/^[1-9]\d*$/.test(user) || !/^[1-9]\d*$/.test(tenant) || !await verify()) throw new Error('scope');
+                if (!grants?.supported()) {
+                    status.textContent = 'Этот браузер не поддерживает доступ к локальным папкам.';
+                    return;
+                }
+                const device = grants.forScope(user, tenant, verify);
+                await refresh(device);
+                if (!live()) return;
+                add.hidden = false;
+                add.onclick = () => change(device, 'choose');
+            } catch {
+                if (live()) status.textContent = 'Не удалось загрузить локальные папки.';
+            }
+        }
+    }
 })();

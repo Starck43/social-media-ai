@@ -369,7 +369,8 @@ async def test_google_scoped_renewal_preserves_verified_grant_until_success(worl
             ),
         )
 
-    async def calendar(self, method, url, *, headers, params):
+    async def calendar(self, method, url, *, headers, params, content=None):
+        assert content is None
         assert method == "GET" and headers["Authorization"] == "Bearer test-access"
         if url.endswith("/calendarList/primary"):
             assert params == {"fields": "id"}

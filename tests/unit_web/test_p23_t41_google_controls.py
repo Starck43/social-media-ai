@@ -24,21 +24,25 @@ def _calendar(connection_id, calendar_id, read_only=True):
 
 
 def _render(rows, **overrides):
-    html = environment().get_template("web/_google_calendar_connections.html").render(
-        **{
-            "card": {"platform": "google_calendar", "title": "Google Календарь"},
-            "calendar_connections": rows,
-            "source_connect": True,
-            "settings_dialog": True,
-            "google_calendar_oauth_configured": True,
-            "google_calendar_revision": "calendar-revision",
-            "calendar_can_create": True,
-            "calendar_can_update": True,
-            "calendar_can_delete": True,
-            "calendar_selected_connection_id": 25,
-            "csrf": "calendar-csrf",
-            **overrides,
-        }
+    html = (
+        environment()
+        .get_template("web/_google_calendar_connections.html")
+        .render(
+            **{
+                "card": {"platform": "google_calendar", "title": "Google Календарь"},
+                "calendar_connections": rows,
+                "source_connect": True,
+                "settings_dialog": True,
+                "google_calendar_oauth_configured": True,
+                "google_calendar_revision": "calendar-revision",
+                "calendar_can_create": True,
+                "calendar_can_update": True,
+                "calendar_can_delete": True,
+                "calendar_selected_connection_id": 25,
+                "csrf": "calendar-csrf",
+                **overrides,
+            }
+        )
     )
     return BeautifulSoup(html, "html.parser")
 

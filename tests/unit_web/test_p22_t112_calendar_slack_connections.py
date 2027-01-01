@@ -603,7 +603,9 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
     discovery = BeautifulSoup(html, "html.parser")
     option = discovery.select_one('[data-popover-option="/calendars/alice@yandex.ru/events-1/"]')
     assert option is not None and "Рабочий (/calendars/alice@yandex.ru/events-1/)" in option.get_text(strip=True)
-    assert discovery.select_one('input[name="calendar_id"][type="hidden"][value="/calendars/alice@yandex.ru/events-1/"]')
+    assert discovery.select_one(
+        'input[name="calendar_id"][type="hidden"][value="/calendars/alice@yandex.ru/events-1/"]'
+    )
     pwd_parts = html.split('name="app_password"')
     assert len(pwd_parts) >= 2
     for chunk in pwd_parts[1:]:

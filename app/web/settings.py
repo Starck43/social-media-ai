@@ -3195,21 +3195,25 @@ async def yandex_calendar_oauth_callback(request: Request):
     else:
         _clear_yandex_calendar_discovery(tenant_id, user.id)
         if result.get("picker"):
-            from .deps import csrf_token, templates
-
-            response = templates.TemplateResponse(
-                request=request,
-                name="web/calendar_picker.html",
-                context={
-                    "csrf": csrf_token(request),
-                    "handle": result["picker"],
-                    "labels": result["labels"],
-                    "write_consent": result.get("write_consent", False),
-                },
-            )
-            return _private_file_response(response)
+            return _calendar_picker_response(request, result)
         add_flash(request, "success", "Яндекс Календарь подключён.")
     return _private_redirect(target)
+
+
+def _calendar_picker_response(request, result):
+    from .deps import csrf_token, templates
+
+    response = templates.TemplateResponse(
+        request=request,
+        name="web/calendar_picker.html",
+        context={
+            "csrf": csrf_token(request),
+            "handle": result["picker"],
+            "labels": result["labels"],
+            "write_consent": result.get("write_consent", False),
+        },
+    )
+    return _private_file_response(response)
 
 
 def _calendar_oauth_notice(request, code):
@@ -3242,7 +3246,11 @@ async def yandex_calendar_pick(request: Request):
     from app.integrations.oauth.source_return import SOURCES
     from app.integrations.oauth.state import OAuthStateError
     from app.services.calendar import yandex_picker
-    from app.services.connections.provider_oauth import ProviderOAuthError, save_yandex_calendar
+    from app.services.connections.provider_oauth import (
+        ProviderOAuthError,
+        retry_yandex_calendar_discovery,
+        save_yandex_calendar,
+    )
     from app.services.planner.tasks import PlannerUnavailable
 
     scope = _calendar_actor_scope(request)
@@ -3252,7 +3260,7 @@ async def yandex_calendar_pick(request: Request):
         if set(form) != {"_csrf", "handle", "choice"} or len(form["handle"]) > 64:
             raise ValueError
         choice = form["choice"]
-        if choice != "cancel" and not (choice.isascii() and choice.isdecimal() and len(choice) <= 5):
+        if choice not in {"cancel", "retry"} and not (choice.isascii() and choice.isdecimal() and len(choice) <= 5):
             raise ValueError
     except ValueError:
         return HTMLResponse("Некорректный выбор календаря", status_code=400)
@@ -3274,6 +3282,8 @@ async def yandex_calendar_pick(request: Request):
             return _private_redirect(target)
         set_current_user(user)
         with tenant_scope(tenant_id):
+            if choice == "retry":
+                return _calendar_picker_response(request, await retry_yandex_calendar_discovery(grant))
             await save_yandex_calendar(grant, int(choice))
     except OAuthStateError:
         _calendar_oauth_notice(request, "invalid_state")

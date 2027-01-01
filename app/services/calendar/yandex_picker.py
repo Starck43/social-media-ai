@@ -18,6 +18,7 @@ class CalendarGrant:
     calendars: tuple[tuple[str, str], ...] = field(repr=False)
     from_sources: bool = False
     write_consent: bool = False
+    deadline: float = field(default_factory=lambda: monotonic() + DEFAULT_STATE_TTL_SECONDS, repr=False)
 
 
 _pending: dict[str, tuple[CalendarGrant, float, asyncio.TimerHandle]] = {}
@@ -30,11 +31,14 @@ def discard(handle: str) -> None:
 
 
 def offer(grant: CalendarGrant) -> str:
+    remaining = grant.deadline - monotonic()
+    if remaining <= 0:
+        raise OAuthStateError("invalid_state")
     while len(_pending) >= 512:
         discard(next(iter(_pending)))
     handle = secrets.token_urlsafe(32)
-    timer = asyncio.get_running_loop().call_later(DEFAULT_STATE_TTL_SECONDS, discard, handle)
-    _pending[handle] = grant, monotonic() + DEFAULT_STATE_TTL_SECONDS, timer
+    timer = asyncio.get_running_loop().call_later(remaining, discard, handle)
+    _pending[handle] = grant, grant.deadline, timer
     return handle
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -683,23 +683,13 @@ async def complete_yandex_calendar_oauth(
     scope = _yandex_granted_scope(token_payload, CREATE_SCOPE if write else spec.scope)
     expires_at = _compute_expires_at(token_payload)
 
-    try:
-        adapter = (calendar_factory or YandexRestCalendar)(access_token)
-        calendars = await adapter.discover()
-    except CalendarError as exc:
-        if exc.code in {"reauth", "calendar_rate_limited"}:
-            raise ProviderOAuthError(exc.code) from exc
-        raise ProviderOAuthError("calendar_discovery_failed") from exc
-    if pending.connection_id is not None:
-        calendars = [item for item in calendars if item["id"] == target]
-    if not calendars:
-        raise ProviderOAuthError("calendar_not_found")
-    if write:
-        _require_calendar_write()
-        calendars = [item for item in calendars if item.get("can_create_events") is True]
-        if not calendars:
-            raise ProviderOAuthError("calendar_not_writable")
-
+    calendars = await _discover_yandex_calendars(
+        access_token,
+        write=write,
+        renewing=pending.connection_id is not None,
+        target=target,
+        calendar_factory=calendar_factory,
+    )
     encrypted_bundle = encode_secret_bundle(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -715,17 +705,58 @@ async def complete_yandex_calendar_oauth(
         session_id,
         pending.client_id,
         encrypted_bundle,
-        tuple((item["id"], str(item.get("label") or "Календарь")[:100]) for item in calendars),
+        calendars,
         from_sources=from_sources,
         write_consent=write,
     )
-    if pending.connection_id is None and (write or len(calendars) > 1):
-        return {
-            "picker": yandex_picker.offer(grant),
-            "labels": [label for _, label in grant.calendars],
-            "write_consent": write,
-        }
+    if pending.connection_id is None and (write or len(calendars) != 1):
+        return _calendar_picker_result(grant)
     return await save_yandex_calendar(grant, 0, connection_id=pending.connection_id)
+
+
+async def _discover_yandex_calendars(access_token, *, write, renewing=False, target=None, calendar_factory=None):
+    try:
+        adapter = (calendar_factory or YandexRestCalendar)(access_token)
+        calendars = await adapter.discover()
+    except CalendarError as exc:
+        if exc.code in {"reauth", "calendar_rate_limited"}:
+            raise ProviderOAuthError(exc.code) from exc
+        raise ProviderOAuthError("calendar_discovery_failed") from exc
+    if renewing:
+        calendars = [item for item in calendars if item["id"] == target]
+        if not calendars:
+            raise ProviderOAuthError("calendar_not_found")
+    if write and calendars:
+        _require_calendar_write()
+        calendars = [item for item in calendars if item.get("can_create_events") is True]
+        if not calendars:
+            raise ProviderOAuthError("calendar_not_writable")
+
+    return tuple((item["id"], str(item.get("label") or "Календарь")[:100]) for item in calendars)
+
+
+def _calendar_picker_result(grant):
+    return {
+        "picker": yandex_picker.offer(grant),
+        "labels": [label for _, label in grant.calendars],
+        "write_consent": grant.write_consent,
+    }
+
+
+async def retry_yandex_calendar_discovery(grant: yandex_picker.CalendarGrant) -> dict[str, Any]:
+    """Only an empty first connection may retry. Replacing the handle preserves the original deadline."""
+    if grant.calendars or await _authorize_calendar_create() != (grant.tenant_id, grant.actor_id):
+        raise ProviderOAuthError("connection_denied")
+    if _client_credentials("yandex_calendar")[0] != grant.client_id:
+        raise ProviderOAuthError("client_changed")
+    if grant.write_consent:
+        _require_calendar_write()
+    try:
+        token = decode_secret_bundle(grant.encrypted_bundle)["access_token"]
+    except OAuthFlowError:
+        raise ProviderOAuthError("invalid_state") from None
+    calendars = await _discover_yandex_calendars(_validate_token(token), write=grant.write_consent)
+    return _calendar_picker_result(replace(grant, calendars=calendars))
 
 
 async def save_yandex_calendar(

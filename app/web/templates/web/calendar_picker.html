@@ -13,10 +13,16 @@
 <body class="ui-shell">
 <main class="cloud-folders">
     <header class="cloud-brand">{{ icon('calendar') }} Яндекс Календарь</header>
+    {% if labels %}
     <h1>Какой календарь подключить{% if write_consent|default(false) %} для записи событий{% endif %}?</h1>
+    {% else %}
+    <h1>Яндекс не вернул календари</h1>
+    <p>Откройте Яндекс Календарь в том же аккаунте. Если список пуст, создайте календарь. Затем вернитесь сюда и обновите список.</p>
+    {% endif %}
     <form method="post" action="/web/settings/calendar-connections/yandex/pick" autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="handle" value="{{ handle }}">
+        {% if labels %}
         <ul class="ui-card cloud-card">
             {% for label in labels %}
             <li>
@@ -26,6 +32,12 @@
             </li>
             {% endfor %}
         </ul>
+        {% else %}
+        <div class="cloud-line cloud-paging">
+            <a class="ui-button ui-button-quiet" href="https://calendar.yandex.ru/" target="_blank" rel="noopener noreferrer">Открыть Яндекс Календарь</a>
+            <button class="ui-button ui-button-primary" name="choice" value="retry">Обновить список</button>
+        </div>
+        {% endif %}
         <div class="cloud-line cloud-paging">
             <button class="ui-button ui-button-quiet" name="choice" value="cancel">Отмена</button>
         </div>

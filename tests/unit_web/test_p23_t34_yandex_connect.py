@@ -350,3 +350,25 @@ async def test_empty_calendar_retry_never_extends_expiry(browser, monkeypatch):
     result = await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]}))
     assert result.headers["location"] == SETTINGS and not browser.db.added
     assert browser.calls == ["exchange", "discover", "discover"]
+
+
+@pytest.mark.parametrize("case", ["membership", "client", "nonempty"])
+async def test_retry_requires_current_empty_grant_and_membership(browser, monkeypatch, case):
+    if case != "nonempty":
+        browser.calendars = []
+    initial = await connect(browser)
+    if case == "membership":
+        browser.db.web_member = False
+    if case == "client":
+        monkeypatch.setattr(oauth.settings, "YANDEX_CALENDAR_CLIENT_ID", "rotated")
+    form = {"_csrf": initial.context["csrf"], "handle": initial.context["handle"], "choice": "retry"}
+    result = await web.yandex_calendar_pick(request(browser, form=form))
+    assert result.status_code == 303 and result.headers["location"] == SETTINGS
+    assert browser.session["_flashes"][-1]["kind"] == "error"
+    assert not browser.db.added and browser.calls == ["exchange", "discover"]
+
+
+async def test_renewal_does_not_offer_another_calendar_or_an_empty_picker(browser):
+    with pytest.raises(oauth.ProviderOAuthError) as exc:
+        await oauth._discover_yandex_calendars(TOKEN, write=False, renewing=True, target="unavailable")
+    assert exc.value.code == "calendar_not_found" and not browser.db.added

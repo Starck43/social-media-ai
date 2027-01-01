@@ -57,7 +57,14 @@
         const workspace = scope?.dataset.connectorWorkspace;
         if (!popupServices.has(platform) || !user || !workspace || !window.BroadcastChannel ||
             !window.crypto?.randomUUID || form.method !== 'post' || new URL(form.action).origin !== location.origin) return false;
-        const popup = window.open('about:blank', '_blank', 'popup,width=560,height=750');
+        const w = window.outerWidth || window.innerWidth;
+        const h = window.outerHeight || window.innerHeight;
+        const width = Math.min(w, 560);
+        const height = Math.min(h, 750);
+        // Coordinates can be negative on a display to the left of the primary one.
+        const left = Math.round(window.screenX + (w - width) / 2);
+        const top = Math.round(window.screenY + (h - height) / 2);
+        const popup = window.open('about:blank', '_blank', `popup,width=${width},height=${height},left=${left},top=${top}`);
         if (!popup || popup.closed) return false;
         const until = Date.now() + 600000;
         let channel;

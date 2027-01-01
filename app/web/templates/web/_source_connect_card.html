@@ -3,6 +3,12 @@
 {% from "web/_icons.html" import icon %}
 {% block projection %}{% if card.card_key|default('') and card.platform == 'email' %}
 <template data-settings-mail-projection>{% include "web/_settings_mail_card.html" %}</template>
+{% elif settings_dialog|default(false) and card.platform == 'google_drive' %}
+<template data-settings-drive-projection>
+    {% with tile=namespace(attention=false), card_category='drive' %}
+        {% include 'web/_settings_connector_header.html' %}
+    {% endwith %}
+</template>
 {% elif settings_dialog|default(false) and card.platform == 'vk' %}
 <template data-settings-vk-projection>
     {% with tile=namespace(attention=false), card_category='social' %}

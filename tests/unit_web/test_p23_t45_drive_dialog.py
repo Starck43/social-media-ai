@@ -39,6 +39,7 @@ def test_drive_folder_actions_and_boundaries():
     parent = {"id": "top", "name": "Проекты"}
     folder = {"id": "leaf", "name": "<Отчёты>"}
     calls, errors = [], []
+    expire = False
 
     def respond(route):
         request = route.request
@@ -66,6 +67,11 @@ def test_drive_folder_actions_and_boundaries():
         assert fields.pop("revision") == ["current"]
         action = url.path.rsplit("/", 1)[1]
         calls.append((action, fields))
+        if action == "browse" and expire:
+            card["drive_state"] = "renew"
+            return route.fulfill(
+                status=400, json={"error": {"code": "oauth_reauth_required", "message": "Доступ истёк."}}
+            )
         if action == "browse":
             return route.fulfill(json={"folders": [folder if fields else parent], "next_page_token": ""})
         if action == "disconnect":
@@ -108,5 +114,17 @@ def test_drive_folder_actions_and_boundaries():
         page.locator("[data-confirm-accept]").click()
         expect(dialog.locator("form[action$='/google_drive/start'] button")).to_be_visible()
         assert [item[0] for item in calls[-2:]] == ["remove", "disconnect"]
+        dialog.locator("[data-dialog-close]").click()
+        tile = page.locator("#conn-ws-google_drive")
+        expect(tile.locator(".settings-connector-pill")).to_have_text("Не подключено")
+        card.update(drive_connected=True, drive_state="connected")
+        expire = True
+        page.reload()
+        tile.locator("[data-source-connect]").click()
+        dialog.get_by_text("Добавить папку").click()
+        expect(dialog.get_by_text("Доступ истёк.")).to_be_visible()
+        dialog.locator("[data-dialog-close]").click()
+        expect(tile.locator(".settings-connector-pill")).to_have_text("Нужен повторный вход")
+        expect(tile).to_have_attribute("data-connector-attention", "")
         assert not errors
         browser.close()

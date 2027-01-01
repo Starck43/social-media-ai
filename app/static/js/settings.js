@@ -345,12 +345,12 @@
   let changed = null;
   let tileReplacement = null;
   const badgeStates = JSON.parse(section.dataset.connectorStates || "{}");
-  // The same server renderer supplies the original and refreshed mail and VK tiles.
+  // The same server renderer supplies the original and refreshed connector tiles.
   // Apply only the last matching successful read, after dialog focus restoration.
   section.addEventListener("settings:connector-projection", event => {
     const replacement = event.detail?.tile;
     const card = event.target;
-    tileReplacement = card.matches('[data-mail-card], [data-connector-platform="vk"]') && cards.includes(card) &&
+    tileReplacement = card.matches('[data-mail-card], [data-connector-platform="vk"], [data-connector-platform="google_drive"]') && cards.includes(card) &&
       replacement?.matches(".settings-connector-card") && replacement.dataset.connectorPlatform === card.dataset.connectorPlatform
       ? {card, tile: replacement.cloneNode(true)} : null;
   });

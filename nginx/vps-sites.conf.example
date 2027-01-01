@@ -2,6 +2,10 @@
 # Replace the example hostnames and certificate lineage before enabling.
 # The public host Nginx is the trusted edge; see X-Forwarded-For below.
 
+# Keep OAuth codes, state and referring URLs out of access logs.
+log_format assistant_path '$remote_addr - [$time_local] "$request_method $uri $server_protocol" '
+                          '$status $body_bytes_sent';
+
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
@@ -9,6 +13,7 @@ map $http_upgrade $connection_upgrade {
 
 # Production HTTP: keep the ACME webroot location for certificate renewal.
 server {
+    access_log /var/log/nginx/access.log assistant_path;
     listen 80;
     server_name app.example.invalid;
     server_tokens off;
@@ -24,6 +29,7 @@ server {
 
 # Staging HTTP: same ACME webroot, redirect to the staging hostname.
 server {
+    access_log /var/log/nginx/access.log assistant_path;
     listen 80;
     server_name stage.example.invalid;
     server_tokens off;
@@ -39,6 +45,7 @@ server {
 
 # Production HTTPS -> production Compose proxy on loopback :8226.
 server {
+    access_log /var/log/nginx/access.log assistant_path;
     listen 443 ssl http2;
     # For Nginx 1.25.1+, use these instead of the line above:
     # listen 443 ssl;
@@ -72,6 +79,7 @@ server {
 
 # Staging HTTPS -> staging Compose proxy on loopback :18000.
 server {
+    access_log /var/log/nginx/access.log assistant_path;
     listen 443 ssl http2;
     # For Nginx 1.25.1+, use these instead of the line above:
     # listen 443 ssl;

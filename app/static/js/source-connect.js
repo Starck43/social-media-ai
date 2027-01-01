@@ -240,7 +240,11 @@
                 const state = response.ok && !unconfirmedReturn && (!notice || verifiedVK) && validState.has(step.dataset.serviceState)
                     ? step.dataset.serviceState : undefined;
                 const verified = state === 'connected';
-                if (mail || (settingsSurface && platform === 'vk')) {
+                if (settingsSurface && platform === 'google_drive') {
+                    // An expired grant can produce both an error notice and a fresh renewal tile.
+                    const tile = response.ok ? step.querySelector('template[data-settings-drive-projection]')?.content.firstElementChild : null;
+                    card.dispatchEvent(new CustomEvent('settings:connector-projection', {bubbles: true, detail: {tile}}));
+                } else if (mail || (settingsSurface && platform === 'vk')) {
                     // A background renewal can succeed or fail between two reads.
                     // Never apply a stale previous connection after a cancelled login.
                     const selector = mail ? 'template[data-settings-mail-projection]' : 'template[data-settings-vk-projection]';

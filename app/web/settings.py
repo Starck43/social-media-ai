@@ -763,8 +763,8 @@ async def settings_page(request: Request):
                 context[f"{platform}_revision"] = calendar_revision(
                     tenant_id, user.id, (r["id"] for r in calendar_data["items"] if r["provider"] == platform), platform
                 )
-            if platform == "yandex_calendar" and calendar_can_create and card["plan_allowed"]:
-                picker = _calendar_picker_context(request, tenant_id, user.id)
+            if platform in {"yandex_calendar", "google_calendar"} and calendar_can_create and card["plan_allowed"]:
+                picker = _calendar_picker_context(request, tenant_id, user.id, platform)
                 if picker:
                     context["calendar_picker"] = picker
             response = render(
@@ -2573,6 +2573,22 @@ async def google_calendar_start(request: Request):
     if scope is None or not perms_can(request, "plannertask", "create"):
         return HTMLResponse("Недостаточно прав", status_code=403)
     tenant_id, user = scope
+    if "choose" in form:
+        from app.admin.csrf import SESSION_ID_KEY
+        from app.services.calendar import google_picker
+
+        if set(form) != {"_csrf", "choose"} or form["choose"] != "1":
+            return HTMLResponse("Некорректная форма", status_code=400)
+        try:
+            set_current_user(user)
+            with tenant_scope(tenant_id):
+                url = await google_picker.start(tenant_id, user.id, request.session.get(SESSION_ID_KEY))
+        except (OAuthFlowError, PlannerUnavailable, PermissionError):
+            add_flash(request, "error", "Не удалось начать подключение Google Календаря. Проверьте доступ.")
+            return _private_redirect(fallback_url)
+        if from_sources:
+            remember_source_return(request, "google_calendar", url)
+        return _private_redirect(url)
     calendar_id = (form.get("calendar_id") or "primary").strip()
     access_mode = (form.get("access_mode") or "read_only").strip()
     if access_mode not in {"read_only", "read_write"}:
@@ -2617,6 +2633,56 @@ async def google_calendar_start(request: Request):
     if from_sources:
         remember_source_return(request, "google_calendar", started["authorize_url"])
     return _private_redirect(started["authorize_url"])
+
+
+@router.post("/calendar-connections/google/pick")
+async def google_calendar_pick(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.service import OAuthFlowError
+    from app.integrations.oauth.source_return import SOURCES
+    from app.integrations.oauth.state import OAuthStateError
+    from app.services.calendar import google_picker, yandex_picker
+    from app.services.calendar.contracts import CalendarError
+    from app.services.planner.tasks import PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=3)
+        if set(form) != {"_csrf", "handle", "choice"} or not 0 < len(form["handle"]) <= 64:
+            raise ValueError
+        choice = form["choice"]
+        if choice != "cancel" and not (choice.isascii() and choice.isdecimal() and len(choice) <= 4):
+            raise ValueError
+    except ValueError:
+        return HTMLResponse("Некорректный выбор календаря", status_code=400)
+    scope = _calendar_actor_scope(request)
+    if not scope or not perms_can(request, "plannertask", "create") or not ensure_csrf(request, form["_csrf"]):
+        return HTMLResponse("Доступ запрещён", status_code=403)
+    tenant_id, user = scope
+    target = _GCAL_SETTINGS
+    try:
+        binding = google_picker.binding(tenant_id, user.id, request.session.get(SESSION_ID_KEY))
+        grant = yandex_picker.consume(form["handle"], **binding)
+        if grant.from_sources:
+            target = SOURCES + "google_calendar"
+        if choice == "cancel":
+            return _private_redirect(target)
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await google_picker.save(grant, int(choice))
+    except OAuthStateError:
+        add_flash(request, "error", "Сеанс подключения истёк. Начните вход заново.")
+    except (CalendarError, OAuthFlowError, PermissionError, PlannerUnavailable) as exc:
+        duplicate = getattr(exc, "code", "") == "calendar_already_connected"
+        add_flash(
+            request,
+            "info" if duplicate else "error",
+            "Этот календарь уже подключён." if duplicate else "Не удалось подключить календарь. Проверьте доступ.",
+        )
+    else:
+        add_flash(request, "success", "Google Календарь подключён.")
+    return _private_redirect(target)
 
 
 @router.post("/calendar-connections/yandex/discover")
@@ -2856,6 +2922,10 @@ async def _calendar_disconnect_all(request: Request, provider: str):
     else:
         if provider == "yandex_calendar":
             yandex_picker.clear(tenant_id=tenant_id, actor_id=user.id, session_id=request.session.get(SESSION_ID_KEY))
+        elif request.session.get(SESSION_ID_KEY):
+            from app.services.calendar.google_picker import binding
+
+            yandex_picker.clear(**binding(tenant_id, user.id, request.session[SESSION_ID_KEY]))
         add_flash(request, "success", "Календари отключены.")
     return _private_redirect(_calendar_back_url(provider))
 
@@ -3265,14 +3335,19 @@ async def yandex_calendar_oauth_callback(request: Request):
     return _private_redirect(target)
 
 
-def _calendar_picker_context(request, tenant_id, actor_id):
+def _calendar_picker_context(request, tenant_id, actor_id, provider="yandex_calendar"):
     from app.admin.csrf import SESSION_ID_KEY
     from app.services.calendar import yandex_picker
 
     session_id = request.session.get(SESSION_ID_KEY)
     if not session_id:
         return None
-    active = yandex_picker.current(tenant_id=tenant_id, actor_id=actor_id, session_id=session_id)
+    if provider == "google_calendar":
+        from app.services.calendar.google_picker import binding
+
+        active = yandex_picker.current(**binding(tenant_id, actor_id, session_id))
+    else:
+        active = yandex_picker.current(tenant_id=tenant_id, actor_id=actor_id, session_id=session_id)
     if not active:
         return None
     handle, grant = active

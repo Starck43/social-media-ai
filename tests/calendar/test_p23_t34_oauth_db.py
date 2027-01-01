@@ -459,3 +459,128 @@ async def test_google_scoped_renewal_preserves_verified_grant_until_success(worl
         async with async_session_maker() as db, db.begin():
             provider = await db.get(ConnectorProvider, "google_calendar", with_for_update=True)
             provider.superuser_only = original
+
+
+async def test_google_dialog_calendar_selection(world, monkeypatch):
+    from types import SimpleNamespace
+    from urllib.parse import urlencode
+
+    from pydantic import SecretStr
+    from starlette.requests import Request
+
+    from app.admin.csrf import SESSION_ID_KEY, CSRFTokenManager
+    from app.models import ConnectorProvider
+    from app.services.calendar import google_picker
+    from app.web import settings as web
+    from app.web import settings_oauth
+    from tests.shared.settings_layout_fixtures import environment
+
+    monkeypatch.setattr(settings, "GOOGLE_CALENDAR_CLIENT_ID", "fixture-calendar")
+    monkeypatch.setattr(settings, "GOOGLE_CALENDAR_CLIENT_SECRET", SecretStr("fixture-secret"))
+    csrf = CSRFTokenManager("synthetic-key")
+    browser = {SESSION_ID_KEY: "browser-session"}
+    label = "<script>Work</script>"
+    granted = ""
+
+    def request(form=None):
+        async def receive():
+            return {"type": "http.request", "body": urlencode(form).encode(), "more_body": False}
+
+        req = Request(
+            dict(
+                type="http",
+                method="GET" if form is None else "POST",
+                session=browser,
+                app=SimpleNamespace(state=SimpleNamespace(csrf_manager=csrf)),
+                query_string=b"",
+                headers=[(b"content-type", b"application/x-www-form-urlencoded")],
+            ),
+            receive=receive,
+        )
+        req.state.tenant_id = world.tenants[0].id
+        req.state.web_user = world.users[0]
+        req.state.web_perms = SimpleNamespace(can=lambda model, action: (model, action) == ("plannertask", "create"))
+        return req
+
+    async def exchange(url, data, **kwargs):
+        assert url == "https://oauth2.googleapis.com/token" and data["code_verifier"]
+        return 200, dict(
+            access_token="fixture-access",
+            refresh_token="fixture-refresh",
+            expires_in=3600,
+            token_type="Bearer",
+            scope=granted,
+        )
+
+    async def google(self, method, url, *, headers, params, content=None):
+        assert method == "GET" and content is None and headers["Authorization"] == "Bearer fixture-access"
+        if url.endswith("/calendarList"):
+            assert params["minAccessRole"] == "reader"
+            if "pageToken" in params:
+                assert params["pageToken"] == "second"
+                return httpx.Response(
+                    200, json={"items": [{"id": "primary@example.test", "primary": True, "summary": "Home"}]}
+                )
+            return httpx.Response(
+                200, json={"items": [{"id": "internal-calendar", "summary": label}], "nextPageToken": "second"}
+            )
+        if url.endswith("/calendarList/primary"):
+            return httpx.Response(200, json={"id": "primary@example.test"})
+        assert url.endswith("/calendars/internal-calendar/events") and params["fields"] == "accessRole,summary"
+        return httpx.Response(200, json={"accessRole": "reader", "summary": "Work"})
+
+    monkeypatch.setattr(google_picker, "post_oauth_form", exchange)
+    monkeypatch.setattr(CalendarTransport, "request", google)
+    async with async_session_maker() as db, db.begin():
+        provider = await db.get(ConnectorProvider, "google_calendar", with_for_update=True)
+        original = provider.superuser_only
+        provider.superuser_only = False
+
+    async def choose(owner):
+        nonlocal granted
+        start = await web.google_calendar_start(request({"_csrf": csrf.generate_token(), "choose": "1"}))
+        fields = parse_qs(urlsplit(start.headers["location"]).query)
+        granted = fields["scope"][0]
+        assert "calendar.events.readonly" in granted and "calendar.calendarlist.readonly" in granted
+        state = fields["state"][0]
+        done = await settings_oauth.oauth_callback(request(), "google_calendar", state=state, code="fixture-code")
+        assert done.headers["location"].endswith("#conn-ws-google_calendar")
+        args = (owner["tenant_id"], owner["actor_id"])
+        assert not web._calendar_picker_context(request(), *args)
+        picker = web._calendar_picker_context(request(), *args, "google_calendar")
+        assert picker["labels"] == ["Home", label]
+        html = (
+            environment().get_template("web/_google_calendar_picker.html").render(calendar_picker=picker, csrf="csrf")
+        )
+        assert "&lt;script&gt;" in html
+        assert all(
+            x not in html + repr(browser)
+            for x in ("internal-calendar", "fixture-access", "fixture-refresh", state, label)
+        )
+        return {"_csrf": csrf.generate_token(), "handle": picker["handle"], "choice": "1"}
+
+    try:
+        with actor(world) as owner:
+            cancel = await choose(owner)
+            await web.google_calendar_pick(request({**cancel, "choice": "cancel"}))
+            await web.google_calendar_pick(request(cancel))
+            assert not (await calendar_service.connections())["items"]
+            form = await choose(owner)
+            assert (await web.google_calendar_pick(request({**form, "_csrf": "invalid"}))).status_code == 403
+            browser[SESSION_ID_KEY] = "other"
+            await web.google_calendar_pick(request(form))
+            browser[SESSION_ID_KEY] = "browser-session"
+            assert not (await calendar_service.connections())["items"]
+            await web.google_calendar_pick(request(form))
+            view = await calendar_service.connections()
+            assert view["selected_connection_id"] is None
+            (row,) = view["items"]
+            assert row["calendar_id"] == "internal-calendar" and row["read_only"] and row["state"] == "verified"
+            assert decode_secret_bundle(await secret(row["id"]))["refresh_token"] == "fixture-refresh"
+            await web.google_calendar_pick(request(form))
+            await web.google_calendar_pick(request(await choose(owner)))
+            assert len((await calendar_service.connections())["items"]) == 1
+    finally:
+        async with async_session_maker() as db, db.begin():
+            provider = await db.get(ConnectorProvider, "google_calendar", with_for_update=True)
+            provider.superuser_only = original

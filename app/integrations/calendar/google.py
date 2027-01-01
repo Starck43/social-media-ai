@@ -17,6 +17,50 @@ class GoogleCalendar:
         self.headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
         self.base = "https://www.googleapis.com/calendar/v3/calendars/" + quote(calendar_id, safe="") + "/events"
 
+    async def discover(self):
+        """Only read accessible calendar names, keeping provider identifiers on the server."""
+        params = {
+            "fields": "nextPageToken,items(id,summary,summaryOverride,primary)",
+            "minAccessRole": "reader",
+            "maxResults": 250,
+        }
+        calendars = {}
+        for _ in range(4):
+            response = await self.transport.request(
+                "GET",
+                "https://www.googleapis.com/calendar/v3/users/me/calendarList",
+                headers=self.headers,
+                params=params,
+            )
+            if response.status_code != 200:
+                raise CalendarError("google_calendar_unavailable")
+            try:
+                page = response.json()
+            except ValueError:
+                raise CalendarError("invalid_calendar_response") from None
+            if (
+                not isinstance(page, dict)
+                or not isinstance(page.get("items", []), list)
+                or len(page.get("items", [])) > 250
+            ):
+                raise CalendarError("invalid_calendar_response")
+            for item in page.get("items", []):
+                if not isinstance(item, dict):
+                    raise CalendarError("invalid_calendar_response")
+                key = "primary" if item.get("primary") is True else item.get("id")
+                if not isinstance(key, str) or not key or len(key) > 500 or key in (".", ".."):
+                    raise CalendarError("invalid_calendar_response")
+                name = item.get("summaryOverride") or item.get("summary")
+                name = name.strip() if isinstance(name, str) else ""
+                calendars[key] = (name or "Без названия")[:100]
+            token = page.get("nextPageToken")
+            if not token:
+                return tuple(sorted(calendars.items(), key=lambda entry: entry[0] != "primary"))
+            if not isinstance(token, str) or len(token) > 4096:
+                raise CalendarError("invalid_calendar_response")
+            params["pageToken"] = token
+        raise CalendarError("calendar_page_limit")
+
     async def verify_access(self, *, write: bool):
         """Check the account behind primary and the selected calendar, without fetching events."""
         response = await self.transport.request(

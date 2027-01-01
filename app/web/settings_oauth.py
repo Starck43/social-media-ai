@@ -82,9 +82,24 @@ async def oauth_callback(request: Request, provider_id: str, state: str = "", co
         tenant_id, actor_id = _scope(request)
         with tenant_scope(tenant_id):
             if provider_id == "google_calendar":
+                from app.admin.csrf import SESSION_ID_KEY
+                from app.services.calendar import google_picker
                 from app.services.calendar.contracts import CallbackInput
                 from app.services.calendar.service import calendar_service
 
+                if state.startswith(google_picker.PREFIX):
+                    if any(len(request.query_params.getlist(k)) > 1 for k in ("state", "code", "error")):
+                        raise OAuthFlowError("invalid_state")
+                    await google_picker.complete(
+                        tenant_id,
+                        actor_id,
+                        request.session.get(SESSION_ID_KEY),
+                        state=state,
+                        code=code,
+                        error=error,
+                        from_sources=from_sources,
+                    )
+                    return _oauth_redirect(target, status_code=303)
                 await calendar_service.callback_google(CallbackInput(state=state, code=code))
             else:
                 await workspace_oauth.complete_callback(

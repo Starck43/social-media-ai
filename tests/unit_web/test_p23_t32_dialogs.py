@@ -109,7 +109,7 @@ def test_verified_gmail_shows_mailbox_status_and_confirmed_disconnect():
     doc = render("gmail", card, workspace_connection_rows=[])
     assert doc.select_one(".connector-summary bdi").get_text() == "mail@example.test"
     assert doc.get_text().count("Только чтение") == 1
-    assert doc.select_one('.connector-row-head.connector-summary .connector-row-title svg')
+    assert doc.select_one(".connector-row-head.connector-summary .connector-row-title svg")
     assert not doc.select("details, a[href], form[data-connect-navigate]")
     assert doc.select("form") == [doc.select_one('form[action$="/disconnect"][data-confirm]')]
 
@@ -154,28 +154,26 @@ def test_calendar_mode_and_actions_survive_compact_view(key, read_only):
         assert add.has_attr("data-connect-navigate") and not add.select_one('input[name="connection_id"]')
         assert add.select_one('input[name="access_mode"][value="read_only"]')
         assert not doc.select('input[name="write_consent"], input[type="password"]')
-        renew = entry.select_one("form[data-calendar-renew][data-connect-navigate]")
-        if read_only:
-            assert renew.select_one('input[name="connection_id"]')["value"] == "25"
-            assert renew.select_one('input[name="access_mode"][value="read_only"]')
-        else:
-            assert renew is None and entry.select_one('form[data-calendar-access="read_write"]')
+        assert not entry.select("form[data-calendar-renew]")
+        if not read_only:
+            assert entry.select_one('form[data-calendar-access="read_write"]')
         return
     assert not entry.select_one('form[action$="/25/disconnect"]')
     disconnect = doc.select("form")[-1]
     assert disconnect["action"].endswith("/google/disconnect-all")
     assert disconnect.has_attr("data-confirm") and disconnect.select_one('input[name="_csrf"]')
     assert disconnect.select_one('input[name="revision"]')["value"] == "test-revision"
-    renew = entry.select_one('form[data-calendar-renew="25"][data-connect-navigate]')
-    assert renew.find_parent("details") is None
-    assert renew.select_one('input[name="connection_id"]')["value"] == "25"
-    assert renew.select_one('input[name="calendar_id"]')["value"] == "work@example.test"
-    assert renew.select_one('input[name="access_mode"]')["value"] == ("read_only" if read_only else "read_write")
-    assert bool(renew.select_one('button[name="write_consent"][data-confirm]')) == (not read_only)
+    assert not entry.select("form[data-calendar-renew]")
+    access = entry.select_one("form[data-calendar-access]")
+    assert access.find_parent(attrs={"data-connector-menu": True})
+    assert access.select_one('input[name="connection_id"]')["value"] == "25"
+    assert access.select_one('input[name="calendar_id"]')["value"] == "work@example.test"
+    assert access.select_one('input[name="access_mode"]')["value"] == ("read_only" if read_only else "read_write")
+    assert access.select_one('input[name="write_consent"][disabled]')
     add = doc.select_one("form[data-calendar-add][data-connect-navigate]")
     assert add.find_parent("details") is None and not add.select("details")
     assert {field["name"]: field["value"] for field in add.select("input[name]")} == {
-        "_csrf": renew.select_one('input[name="_csrf"]')["value"],
+        "_csrf": access.select_one('input[name="_csrf"]')["value"],
         "choose": "1",
     }
 

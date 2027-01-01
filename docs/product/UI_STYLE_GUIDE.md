@@ -233,12 +233,15 @@ from confirmed connections. Use the shared confirmation in `_source_connect_step
 and keep optional account management collapsed. Respect reduced motion.
 
 In Settings, show service disconnect with a scope-specific confirmation outside
-optional management. Keep Disk roots in compact rows with a shared work picker
-and labelled icon actions. Calendar, folder and compact mailbox inventories reuse
-`.connector-compact-row` and `.connector-compact-controls` from `ui-connectors.css`:
-keep the name, permission picker and labelled actions inline when space permits;
-wrap long names and let controls flow together on truly narrow rows, preserving
-44px touch targets. Use `web/_cloud_folders.html` for private folder
+optional management. Saved connector rows use `.connector-compact-row` and
+`connector_menu()` from `web/_connector_actions.html`: keep the current access
+visible and one quiet vertical-ellipsis command trigger at all widths. Truncate
+long names with an ellipsis but retain the full name in the menu; use the
+accessible permission submenu for changing an existing grant. Keep menu
+actions scoped to the displayed record, place long menus inside the dialog,
+and retain confirmations on write permission and revocation. A healthy
+calendar does not offer reauthentication; its sync action belongs to that
+calendar, not the provider header. Use `web/_cloud_folders.html` for private folder
 selection and browsing. These pages reuse the shared style tokens and a
 nonce-bound script without loading shell polling or storing folder choices.
 

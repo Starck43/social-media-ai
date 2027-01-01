@@ -382,7 +382,8 @@
         field.value = current;
         for (const option of picker.querySelectorAll('[data-popover-option]')) {
             const selected = option.dataset.popoverOption === current;
-            option.setAttribute('aria-selected', String(selected));
+            if (option.hasAttribute('aria-checked')) option.setAttribute('aria-checked', String(selected));
+            else option.setAttribute('aria-selected', String(selected));
             if (selected) {
                 picker.querySelector('[data-popover-label]').textContent =
                     option.querySelector('[data-popover-option-label]').textContent;

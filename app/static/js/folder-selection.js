@@ -37,7 +37,7 @@
         session = null;
         s.abort.abort();
         if (dialog.open) dialog.close();
-        if (s.launcher?.isConnected) s.launcher.focus({preventScroll:true});
+        if (s.launcher?.isConnected) (s.launcher.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || s.launcher).focus({preventScroll:true});
         s.resolve(value);
     }
     async function json(s, url, body) {
@@ -347,6 +347,13 @@
                 list.replaceChildren(...folders.map(folder => {
                     const row = template.content.firstElementChild.cloneNode(true);
                     row.querySelector('bdi').textContent = folder.label;
+                    row.querySelector('.drive-node-name').title = folder.label;
+                    const menu = row.querySelector('[data-connector-menu]');
+                    const label = 'Действия: ' + folder.label;
+                    menu.querySelector('[data-popover-trigger]').setAttribute('aria-label', label);
+                    menu.querySelector('[data-popover-trigger]').title = label;
+                    menu.querySelector('.connector-menu-panel').setAttribute('aria-label', label);
+                    menu.querySelector('.connector-menu-name').textContent = folder.label;
                     row.querySelector('.drive-node-meta').textContent = states[folder.status];
                     for (const button of row.querySelectorAll('[data-device-action]')) {
                         const action = button.dataset.deviceAction;
@@ -363,6 +370,9 @@
                     return row;
                 }));
                 list.hidden = !folders.length;
+                // Mount only newly cloned row menus, not the surrounding
+                // connector dialog (which would restart permission discovery).
+                list.dispatchEvent(new CustomEvent('shell:popover-mount', {bubbles: true}));
                 status.textContent = folders.length ? '' : 'Папки ещё не добавлены.';
             }
 

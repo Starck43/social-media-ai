@@ -9,7 +9,7 @@
           autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="choose" value="1">
-        <button type="submit" class="ui-button {{ 'ui-button-soft' if has_gcal else 'ui-button-primary' }}">{{ 'Добавить ещё календарь' if has_gcal else 'Подключить через Google' }}</button>
+        <button type="submit" class="ui-button {{ 'ui-button-soft' if has_gcal else 'ui-button-primary' }}">{{ 'Подключить календарь' if has_gcal else 'Подключить через Google' }}</button>
     </form>
     {% else %}
     <p class="text-xs ui-muted" role="status">Подключение Google Calendar временно недоступно. Обратитесь к администратору.</p>

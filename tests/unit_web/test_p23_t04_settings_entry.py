@@ -184,21 +184,26 @@ def test_real_settings_connector_child_modal_closes_only_itself_on_mobile():
         assert page.locator(".settings-nav a").first.locator("svg").count() == 1
         parent = page.locator("#source-connect-dialog")
         child = page.locator("#folder-selection-dialog")
-        page.evaluate("""() => {
+        page.evaluate(
+            """() => {
             const row = {ref: "test", label: "Проекты", status: "ready"};
             window.FolderDeviceGrants = {supported: () => true, forScope: (user, workspace, verify) => ({
                 list: async () => await verify() ? [row] : [],
                 revoke: ref => { if (ref === row.ref) row.status = "revoked"; }
             })};
-        }""")
+        }"""
+        )
         local = page.locator("#conn-ws-local_gateway [data-source-connect]")
         local.click()
         expect(parent.locator(".drive-node-name")).to_contain_text("Проекты")
         expect(child).to_be_hidden()
         revoke = parent.locator("[data-device-action=revoke]")
+        menu = parent.locator("[data-device-list] [data-popover-trigger]")
+        menu.click()
         revoke.click()
         page.locator("[data-confirm-cancel]").click()
-        expect(revoke).to_be_focused()
+        expect(menu).to_be_focused()
+        menu.click()
         revoke.click()
         page.locator("[data-confirm-accept]").click()
         expect(parent.locator(".drive-node-meta")).to_have_text("Доступ отозван")
@@ -209,6 +214,8 @@ def test_real_settings_connector_child_modal_closes_only_itself_on_mobile():
         opener = page.locator("#conn-ws-yandex_disk [data-source-connect]")
         opener.click()
         folder_button = parent.locator('[data-folder-open="yandex_disk"]')
+        folder_menu = folder_button.locator("xpath=ancestor::*[@data-connector-menu]").locator("[data-popover-trigger]")
+        folder_menu.click()
         folder_button.click()
         expect(child.get_by_text("Яндекс Диск · проверенная папка")).to_be_visible()
         expect(parent).to_have_attribute("open", "")
@@ -218,7 +225,7 @@ def test_real_settings_connector_child_modal_closes_only_itself_on_mobile():
         page.keyboard.press("Escape")
         expect(child).to_be_hidden()
         expect(parent).to_be_visible()
-        expect(folder_button).to_be_focused()
+        expect(folder_menu).to_be_focused()
         assert parent.locator("[data-folder-receipt]").count() == 0
         page.keyboard.press("Escape")
         expect(parent).to_be_hidden()

@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_connector_actions.html" import connector_menu %}
 <section data-device-folders aria-label="Разрешённые папки">
     <p class="settings-connector-hint">Доступ к папкам для чтения сохраняется в этом браузере.</p>
     <ul class="drive-tree" data-device-list aria-label="Папки на этом устройстве" hidden></ul>
@@ -8,17 +9,15 @@
         <li class="drive-branch">
             <div class="drive-node connector-compact-row">
                 <span class="drive-node-name">{{ icon('folder') }}<bdi></bdi></span>
-                <span class="connector-compact-controls">
-                    <span class="drive-node-meta"></span>
-                    <span class="drive-node-actions connector-compact-actions">
-                        <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-device-action="restore"
-                                aria-label="Разрешить чтение" title="Разрешить чтение">{{ icon('refresh') }}</button>
-                        <button type="button" class="ui-button ui-button-icon ui-button-danger-quiet" data-device-action="revoke"
-                                aria-label="Отозвать доступ" title="Отозвать доступ">{{ icon('circle-close') }}</button>
-                        <button type="button" class="ui-button ui-button-icon ui-button-danger-quiet" data-device-action="forget"
-                                aria-label="Забыть папку" title="Забыть папку">{{ icon('trash') }}</button>
-                    </span>
-                </span>
+                <span class="drive-node-meta connector-current-access"></span>
+                {% call connector_menu("Папка") %}
+                        <button type="button" role="menuitem" class="ui-button ui-button-quiet" data-device-action="restore"
+                                aria-label="Разрешить чтение" title="Разрешить чтение">{{ icon('refresh') }}<span>Разрешить чтение</span></button>
+                        <button type="button" role="menuitem" class="ui-button ui-button-danger-quiet" data-device-action="revoke"
+                                aria-label="Отозвать доступ" title="Отозвать доступ">{{ icon('circle-close') }}<span>Отозвать доступ</span></button>
+                        <button type="button" role="menuitem" class="ui-button ui-button-danger-quiet" data-device-action="forget"
+                                aria-label="Забыть папку" title="Забыть папку">{{ icon('trash') }}<span>Забыть папку</span></button>
+                {% endcall %}
             </div>
         </li>
     </template>

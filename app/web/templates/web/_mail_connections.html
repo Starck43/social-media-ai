@@ -1,5 +1,6 @@
 {% from "web/components/provider.html" import provider_fields, provider_icon %}
 {% from "web/_icons.html" import icon %}
+{% from "web/_connector_actions.html" import connector_menu, editor_action %}
 {% set scoped = card.card_key|default('') %}
 {% set mail_rows = workspace_connection_rows|default([])|selectattr('provider_id', 'in', ('yandex_mail', 'mailru_mail', 'gmail', 'custom_mail'))|list %}
 {% set compact = settings_dialog|default(false) and scoped %}
@@ -10,15 +11,15 @@
 {% if compact_yandex %}{% set available_providers = available_providers|selectattr('id', 'equalto', scoped)|list %}{% endif %}
 {% if compact %}{% set mail_rows = active_mail_rows %}{% endif %}
 {% set single_mailbox = compact and active_mail_rows|length == 1 %}
-{% macro disconnect_mail(row, footer=false) %}
-        {% if not compact_yandex %}<div class="{{ 'connector-danger-footer' if footer else 'connector-row-danger' }}">{% endif %}
+{% macro disconnect_mail(row, footer=false, menu=false) %}
+        {% if not compact_yandex and not menu %}<div class="{{ 'connector-danger-footer' if footer else 'connector-row-danger' }}">{% endif %}
             <form method="post" class="inline" action="/web/settings/workspace-connections/{{ row.id }}/disable"
                   data-confirm-title="{% if compact_yandex %}Отключить «{{ row.account_login }}»?{% else %}Отключить почтовый ящик?{% endif %}" data-confirm-label="Отключить"
                   data-confirm="{% if compact_yandex %}Задачи потеряют доступ к ящику через подключение «{{ row.label }}» №{{ row.id }} в этом пространстве. Письма в Яндекс Почте сохранятся.{% else %}Задачи потеряют доступ к «{{ row.account_login if compact else row.label }}». Письма в почтовом ящике сохранятся.{% endif %}">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button class="ui-button ui-button-danger-quiet">Отключить{% if compact_yandex and not single_mailbox %} <bdi>{{ row.account_login }}</bdi>{% endif %}</button>
+                <button{% if menu %} role="menuitem"{% endif %} class="ui-button ui-button-danger-quiet">{% if menu %}{{ icon('close') }}{% endif %}<span>Отключить{% if compact_yandex and not single_mailbox and not menu %} <bdi>{{ row.account_login }}</bdi>{% endif %}</span></button>
             </form>
-        {% if not compact_yandex %}</div>{% endif %}
+        {% if not compact_yandex and not menu %}</div>{% endif %}
 {% endmacro %}
 {% set needs_login = compact and active_mail_rows|selectattr('state', 'equalto', 'reauth')|list %}
 {% set provider_login = (scoped == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (scoped == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
@@ -46,19 +47,16 @@
     <article class="connector-row" data-workspace-connection="{{ row.id }}">
         {% set verified = row.state|default('') == 'verified' %}
         {% set _row_oauth_ready = (row.provider_id == 'yandex_mail' and yandex_mail_oauth_configured|default(false)) or (row.provider_id == 'mailru_mail' and mailru_mail_oauth_configured|default(false)) %}
+        {% set can_edit = workspace_connection_write|default(false) and row.is_active and not card.management_only|default(false) and row.provider_id != 'gmail' and row.auth_method != 'oauth2' and (row.provider_id == 'yandex_mail' or not _row_oauth_ready) %}
         {% set check_control %}
         {% if workspace_connection_write|default(false) and row.is_active and (not compact or (not verified and row.state != 'reauth')) %}
-        {% if not compact_yandex %}<div class="connector-row-actions">{% endif %}
+        {% if not compact %}<div class="connector-row-actions">{% endif %}
             <form method="post" class="inline" action="/web/settings/workspace-connections/{{ row.id }}/check">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 {% set check_label = 'Проверить вход по IMAP' if not compact else ('Повторить проверку' if row.state == 'error' else 'Проверить доступ') %}
-                {% if compact_yandex %}
-                <button class="ui-button ui-button-quiet ui-button-icon" title="{{ check_label }}" aria-label="{{ check_label }} · {{ row.account_login }}">{{ icon('check') }}</button>
-                {% else %}
-                <button class="ui-button ui-button-quiet">{{ check_label }}</button>
-                {% endif %}
+                <button class="ui-button ui-button-quiet"{% if compact %} role="menuitem" aria-label="{{ check_label }} · {{ row.account_login }}"{% endif %}>{% if compact %}{{ icon('check') }}{% endif %}<span>{{ check_label }}</span></button>
             </form>
-        {% if not compact_yandex %}</div>{% endif %}
+        {% if not compact %}</div>{% endif %}
         {% endif %}
         {% endset %}
         {% set renew_control %}
@@ -69,25 +67,23 @@
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="connection_id" value="{{ row.id }}">
                 {% if not compact %}<p class="text-xs ui-muted">Войдите в тот же почтовый ящик, чтобы восстановить доступ.</p>{% endif %}
-                {% if compact_yandex %}
-                <button type="submit" class="ui-button ui-button-quiet ui-button-icon"
-                        title="Подключить заново через Яндекс ID" aria-label="Подключить заново через Яндекс ID · {{ row.account_login }}">{{ icon('refresh') }}<span class="sr-only">Подключить заново через Яндекс ID</span></button>
-                {% else %}
-                <button type="submit" class="ui-button ui-button-soft">Подключить заново через Яндекс ID</button>
-                {% endif %}
+                <button type="submit" class="ui-button {{ 'ui-button-quiet' if compact else 'ui-button-soft' }}"{% if compact %} role="menuitem" aria-label="Подключить заново через Яндекс ID · {{ row.account_login }}"{% endif %}>{% if compact %}{{ icon('refresh') }}{% endif %}<span>Подключить заново через Яндекс ID</span></button>
             </form>
             {% endif %}
         {% endif %}
         {% endset %}
         {% if compact %}
-        <div class="connector-row-head{% if compact_yandex %} connector-compact-row{% endif %}{% if verified %} connector-summary{% endif %}">
-            <strong class="connector-row-title"{% if verified %} role="status" aria-label="Подключено{% if compact_yandex %} · {{ row.account_login }}{% endif %}"{% endif %}>
+        <div class="connector-row-head connector-compact-row{% if verified %} connector-summary{% endif %}">
+            <strong class="connector-row-title" title="{{ row.account_login }}"{% if verified %} role="status" aria-label="Подключено{% if compact_yandex %} · {{ row.account_login }}{% endif %}"{% endif %}>
                 {% if verified %}{{ icon('circle-check') }}{% endif %}
                 <bdi>{{ row.account_login }}</bdi>
             </strong>
-            {% if not compact_yandex %}<span class="connector-row-meta">Только чтение</span>{% elif check_control|trim or renew_control|trim %}
-            <div class="connector-compact-controls connector-compact-actions">{{ check_control }}{{ renew_control }}</div>
-            {% endif %}
+            {% if not compact_yandex %}<span class="connector-row-meta connector-current-access">Только чтение</span>{% endif %}
+            {% call connector_menu(row.account_login) %}
+                {{ check_control }}{{ renew_control }}
+                {% if can_edit %}{{ editor_action('Изменить подключение') }}{% endif %}
+                {% if workspace_connection_write|default(false) and row.is_active and not single_mailbox %}{{ disconnect_mail(row, menu=true) }}{% endif %}
+            {% endcall %}
         </div>
         {% if not verified %}
         <p class="text-xs ui-muted" role="status">
@@ -109,9 +105,9 @@
         {% if row.check_detail %}<p class="text-xs ui-muted">{{ row.check_detail }}</p>{% endif %}
         {% endif %}
         {% if workspace_connection_write|default(false) and row.is_active %}
-        {% if not compact_yandex %}{{ check_control }}{% endif %}
-        {% if not card.management_only|default(false) and row.provider_id != 'gmail' and row.auth_method != 'oauth2' and (row.provider_id == 'yandex_mail' or not _row_oauth_ready) %}
-        <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if source_connect|default(false) and row.state == "reauth" %} open{% endif %}>
+        {% if not compact %}{{ check_control }}{% endif %}
+        {% if can_edit %}
+        <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if compact %} data-connector-editor{% endif %}{% if source_connect|default(false) and row.state == "reauth" %} open{% elif compact %} hidden{% endif %}>
             <summary class="settings-connector-summary">Изменить подключение</summary>
             <form method="post" action="/web/settings/workspace-connections" class="mt-2 space-y-2.5">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -133,9 +129,9 @@
         {% if row.provider_id == 'yandex_mail' and row.auth_method == 'oauth2' and row.state == 'reauth' and not card.management_only|default(false) %}
             {% if not _row_oauth_ready %}
             <p class="text-xs ui-muted" role="status">Восстановление через Яндекс ID сейчас недоступно. Подключение сохранено.</p>
-            {% elif not compact_yandex %}{{ renew_control }}{% endif %}
+            {% elif not compact %}{{ renew_control }}{% endif %}
         {% endif %}
-        {% if not compact_yandex and (scoped or not source_connect|default(false)) %}
+        {% if not compact and (scoped or not source_connect|default(false)) %}
         {% if not single_mailbox %}{{ disconnect_mail(row) }}{% endif %}
         {% endif %}
         {% endif %}
@@ -191,12 +187,8 @@
     </div>
     {% if wrap_add %}</details>{% endif %}
     {% endif %}
-    {% if compact_yandex and active_mail_rows %}
-    <div class="connector-danger-footer">
-        {% for row in active_mail_rows %}{{ disconnect_mail(row) }}{% endfor %}
-    </div>
-    {% elif single_mailbox %}
-    {{ disconnect_mail(active_mail_rows[0], true) }}
+    {% if single_mailbox %}
+    {% if compact_yandex %}<div class="connector-danger-footer">{% endif %}{{ disconnect_mail(active_mail_rows[0], true, menu=false) }}{% if compact_yandex %}</div>{% endif %}
     {% endif %}
 {% elif not compact or not active_mail_rows %}
 <p class="text-xs ui-muted" role="status">Создавать и проверять свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>

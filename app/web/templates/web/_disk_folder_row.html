@@ -1,39 +1,38 @@
-{% from 'web/_disk_access.html' import permission with context %}
+{% from 'web/_connector_actions.html' import connector_menu, access_menu %}
 {% from 'web/_icons.html' import icon %}
 {% set folder = row.working_folder|default('') or row.label %}
 {% set verified = row.state|default('') == 'verified' %}
 <div class="drive-node connector-compact-row" role="group" aria-label="{{ folder }}" data-yandex-connection="{{ row.id }}">
     <span class="drive-node-name" title="{{ folder }}">{{ icon('folder') }} <bdi>{{ name }}</bdi></span>
-    <div class="connector-compact-controls">
-        {% if verified and row.root_access|default('') == 'read_write' and not disk_write_configured|default(false) %}
-        <span class="drive-node-meta ui-muted">Подключение для записи недоступно</span>
-        {% elif writable and verified and row.policy_revision|default('') %}
+    {% set can_access = writable and verified and row.policy_revision|default('') and not (row.root_access|default('') == 'read_write' and not disk_write_configured|default(false)) %}
+    <span class="drive-node-meta connector-current-access ui-muted">{% if verified and row.root_access|default('') == 'read_write' and not disk_write_configured|default(false) %}Запись недоступна{% elif row.root_access|default('') == 'none' %}Доступ ограничен{% elif verified and row.root_access|default('') == 'read_write' %}Чтение и запись{% elif verified %}{{ 'Только названия' if row.root_access|default('') == 'list' else 'Чтение' }}{% elif row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Доступ не проверен{% endif %}</span>
+    {% call connector_menu(folder, name) %}
+        {% if can_access %}
+        {% set options = [('list', 'Только названия'), ('read', 'Чтение')] %}
+        {% if disk_write_configured|default(false) %}{% set options = options + [('read_write', 'Чтение и запись')] %}{% endif %}
         <form method="post" class="inline" data-disk-access="{{ row.root_access }}" action="/web/settings/yandex-connections/{{ row.id }}/access">
             <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
             <input type="hidden" name="revision" value="{{ row.policy_revision }}">
-            {{ permission('disk-access-' ~ row.id, 'access', row.root_access, 'Доступ к папке ' ~ folder) }}
+            {{ access_menu('access', row.root_access, options, 'Доступ к папке ' ~ folder) }}
         </form>
-        {% else %}
-        <span class="drive-node-meta ui-muted">{% if row.root_access|default('') == 'none' %}Доступ ограничен{% elif verified and row.root_access|default('') == 'read_write' %}Чтение и запись{% elif verified %}{{ 'Только названия' if row.root_access|default('') == 'list' else 'Только чтение' }}{% elif row.state|default('') == 'reauth' %}Требуется повторный вход{% else %}Сохранено · доступ не проверен{% endif %}</span>
         {% endif %}
-        <div class="drive-node-actions connector-compact-actions">
             {% if writable and row.state|default('') == 'unverified' %}
             <form class="inline" method="post" action="/web/settings/yandex-connections/{{ row.id }}/verify">
                 <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
-                <button class="ui-button ui-button-quiet ui-button-icon" title="Проверить папку для задач" aria-label="Проверить папку для задач">{{ icon('check') }}</button>
+                <button role="menuitem" class="ui-button ui-button-quiet" title="Проверить папку для задач" aria-label="Проверить папку для задач">{{ icon('check') }}<span>Проверить папку для задач</span></button>
             </form>
             {% endif %}
             {% if writable and file_catalog_enabled|default(false) %}
             {% if verified %}
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon" title="Доступ к подпапкам" aria-label="Доступ к подпапкам" data-folder-open="yandex_disk" data-folder-connection="{{ row.id }}">{{ icon('sliders') }}</button>
+            <button type="button" role="menuitem" class="ui-button ui-button-quiet" title="Доступ к подпапкам" aria-label="Доступ к подпапкам" data-folder-open="yandex_disk" data-folder-connection="{{ row.id }}">{{ icon('sliders') }}<span>Доступ к подпапкам</span></button>
             {% else %}
-            <a class="ui-button ui-button-quiet ui-button-icon" href="/web/knowledge/folders/{{ row.id }}/permissions" title="Доступ к папкам" aria-label="Доступ к папкам">{{ icon('sliders') }}</a>
+            <a role="menuitem" class="ui-button ui-button-quiet" href="/web/knowledge/folders/{{ row.id }}/permissions" title="Доступ к папкам" aria-label="Доступ к папкам">{{ icon('sliders') }}<span>Доступ к папкам</span></a>
             {% endif %}
             {% endif %}
             {% if row.state|default('') != 'reauth' and row.root_access|default('') != 'none' %}
             <form class="inline" method="post" action="/web/settings/yandex-connections/{{ row.id }}/browse" data-connect-navigate>
                 <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
-                <button class="ui-button ui-button-quiet ui-button-icon" title="Просмотреть папку" aria-label="Просмотреть папку">{{ icon('arrow-up-right') }}</button>
+                <button role="menuitem" class="ui-button ui-button-quiet" title="Просмотреть папку" aria-label="Просмотреть папку">{{ icon('arrow-up-right') }}<span>Просмотреть папку</span></button>
             </form>
             {% endif %}
             {% if writable %}
@@ -41,9 +40,8 @@
                   data-confirm-title="Отключить папку?" data-confirm-label="Отключить"
                   data-confirm="Задачи потеряют доступ к папке «{{ folder }}» через это подключение. Файлы останутся на Диске.">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button class="ui-button ui-button-danger-quiet ui-button-icon" title="Отключить папку" aria-label="Отключить папку">{{ icon('close') }}</button>
+                <button role="menuitem" class="ui-button ui-button-danger-quiet" title="Отключить папку" aria-label="Отключить папку">{{ icon('close') }}<span>Отключить папку</span></button>
             </form>
             {% endif %}
-        </div>
-    </div>
+    {% endcall %}
 </div>

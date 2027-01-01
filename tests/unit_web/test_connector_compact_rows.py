@@ -24,6 +24,11 @@ def card(key):
         "local_gateway": "Локальный диск",
         "google_drive": "Google Диск",
         "yandex_mail": "Яндекс Почта",
+        "mailru_mail": "Почта Mail.ru",
+        "custom_mail": "Другой почтовый ящик",
+        "mailru_cloud": "Облако Mail.ru",
+        "max": "MAX",
+        "slack": "Slack",
     }
     base = dict(
         platform=key, title=titles[key], purpose="Доступ", is_oauth=False, rows=[], manual_kinds=[], plan_allowed=True
@@ -36,10 +41,12 @@ def card(key):
             drive_user=101,
             drive_workspace=7,
             drive_csrf="fixture",
+            drive_grant_access="read_write",
+            drive_create_limit=8192,
             drive_revision="fixture",
             management_only=False,
         )
-    if key == "yandex_mail":
+    if key in ("yandex_mail", "mailru_mail", "custom_mail"):
         provider = next(p for p in WORKSPACE_PROVIDERS if p.id == key)
         base.update(
             platform="email",
@@ -82,12 +89,12 @@ def row_context(key, long_name=False):
                 label=name,
                 is_active=True,
                 state="verified",
-                working_folder=f"disk:/{name}",
+                working_folder=f"disk:/Projects/{name}",
                 root_access="list",
                 policy_revision="fixture-revision",
             )
         )
-    elif key == "yandex_mail":
+    elif key in ("yandex_mail", "mailru_mail", "custom_mail"):
         rows.append(
             dict(
                 id=25,
@@ -99,6 +106,8 @@ def row_context(key, long_name=False):
                 auth_method="oauth2",
             )
         )
+    elif key in ("mailru_cloud", "slack", "max"):
+        rows.append(dict(id=25, provider_id=key, label=name, is_active=True, state="verified", chat_id="42"))
     ctx.update(
         connections=[card(key)],
         request=NS(query_params={}, state=NS(tenant_id=7, web_user=NS(id=101))),
@@ -124,7 +133,9 @@ def row_context(key, long_name=False):
         mailru_cloud_email="fixture@example.test",
     )
     if key == "google_drive":
-        ctx["connections"][0]["drive_folders"] = [dict(id="leaf", name=name, path=[dict(id="leaf", name=name)])]
+        ctx["connections"][0]["drive_folders"] = [
+            dict(id="leaf", name=name, access="read_write", path=[dict(id="leaf", name=name)])
+        ]
     return ctx
 
 
@@ -135,7 +146,12 @@ def bind_routes(page, ctx, key):
         **ctx,
         card=ctx["connections"][0],
         source_connect=key,
-        service_state={"yandex_mail": "saved", "local_gateway": "unavailable"}.get(key, "connected"),
+        service_state={
+            "yandex_mail": "saved",
+            "mailru_mail": "saved",
+            "custom_mail": "saved",
+            "local_gateway": "unavailable",
+        }.get(key, "connected"),
         settings_dialog=True,
     )
     requests = []
@@ -179,11 +195,25 @@ def center(locator):
 def assert_within_dialog(dialog, locator):
     bounds = rect(locator)
     outer = rect(dialog)
-    assert bounds["x"] >= outer["x"] and bounds["x"] + bounds["width"] <= outer["x"] + outer["width"] + 1
+    assert bounds["x"] >= outer["x"] - 1 and bounds["x"] + bounds["width"] <= outer["x"] + outer["width"] + 1
+    assert bounds["y"] >= outer["y"] - 1 and bounds["y"] + bounds["height"] <= outer["y"] + outer["height"] + 1
 
 
 @pytest.mark.parametrize(
-    "key", ["yandex_calendar", "google_calendar", "yandex_disk", "google_drive", "yandex_mail", "local_gateway"]
+    "key",
+    [
+        "yandex_calendar",
+        "google_calendar",
+        "yandex_disk",
+        "google_drive",
+        "yandex_mail",
+        "local_gateway",
+        "mailru_mail",
+        "custom_mail",
+        "mailru_cloud",
+        "max",
+        "slack",
+    ],
 )
 @pytest.mark.parametrize(
     ("width", "theme", "long_name"),
@@ -193,7 +223,9 @@ def test_compact_connector_rows_fit_available_width(key, width, theme, long_name
     ctx = row_context(key, long_name)
     with sync_playwright() as runtime:
         browser = runtime.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"), args=["--no-sandbox"])
-        page = browser.new_page(viewport={"width": width, "height": 880}, has_touch=width <= 767)
+        page = browser.new_page(
+            viewport={"width": width, "height": 480 if width == 320 else 880}, has_touch=width <= 767
+        )
         page.set_default_timeout(5000)
         requests = bind_routes(page, ctx, key)
         page.goto(URL)
@@ -214,43 +246,66 @@ def test_compact_connector_rows_fit_available_width(key, width, theme, long_name
         dialog = page.locator("#source-connect-dialog")
         expect(dialog.locator(f'[data-connector-platform="{key}"]')).to_be_visible()
         rows = dialog.locator(
-            "[data-calendar-connection], [data-yandex-connection], [data-workspace-connection], [data-drive-id], [data-device-list] .drive-node"
+            "[data-calendar-connection], [data-yandex-connection], [data-workspace-connection], [data-drive-id], [data-device-list] .drive-node, [data-slack-connection], [data-connector-platform=max] .connector-row, [data-connector-platform=mailru_cloud] article"
         )
         expect(rows).to_have_count(2 if key.endswith("_calendar") and long_name else 1)
+        directory = os.environ.get("SETTINGS_TEST_SCREENSHOTS_DIR")
+        if directory and width == 390:
+            page.screenshot(path=Path(directory) / f"connector-menu-{key}-closed.png")
         for row in rows.all():
             title = row.locator(".connector-row-title bdi, .drive-node-name bdi").first
             expect(title).to_contain_text(LONG_NAME if long_name else "AI")
+            trigger = row.locator("[data-connector-menu] [data-popover-trigger]")
+            expect(trigger).to_have_count(1)
+            expect(trigger).to_be_visible()
+            trigger.scroll_into_view_if_needed()
+            assert_within_dialog(dialog, trigger)
             assert_within_dialog(dialog, title)
-            controls = row.locator("button[data-popover-trigger], button.ui-button-icon")
-            assert controls.count() >= 1
-            for item in controls.all():
-                assert_within_dialog(dialog, item)
-                bounds = rect(item)
-                if width <= 767:
-                    assert bounds["height"] >= 44 and bounds["width"] >= 44
-                assert item.get_attribute("aria-label")
-                if not long_name and width >= 570:
-                    assert abs(center(item) - center(title)) < 5, "title, access and actions should occupy one line"
+            assert rect(title)["y"] < rect(trigger)["y"] + rect(trigger)["height"]
+            assert rect(title)["y"] + rect(title)["height"] > rect(trigger)["y"]
+            if width <= 767:
+                assert rect(trigger)["height"] >= 44 and rect(trigger)["width"] >= 44
+            if long_name:
+                assert title.evaluate(
+                    "el => getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth"
+                )
+            assert row.locator("button:visible, a:visible").count() == 1
+            trigger.click() if directory and width == 390 else trigger.press("Enter")
+            panel = row.locator(".connector-menu-panel")
+            expect(panel).to_be_visible()
+            assert title.text_content() in panel.locator(".connector-menu-name").text_content()
+            assert_within_dialog(dialog, panel)
+            if key.endswith("_calendar"):
+                expect(row.locator("[data-calendar-renew]")).to_have_count(0)
+                expect(panel.get_by_role("menuitem", name="Синхронизировать")).to_be_visible()
+                assert panel.locator('a[target="_blank"][rel*="noopener"]').count() == 1
+                assert row.locator(".connector-current-access").text_content().strip() in (
+                    "Только чтение",
+                    "Чтение и запись",
+                )
+            if key == "yandex_disk":
+                expect(dialog).not_to_contain_text("Какие права получит приложение")
+                expect(row.locator(".connector-current-access")).to_have_text("Только названия")
+                expect(panel.get_by_role("menuitem", name="Отключить папку")).to_be_visible()
+            if directory and width == 390:
+                page.screenshot(path=Path(directory) / f"connector-menu-{key}-open.png")
+            if key.endswith("_calendar") or key == "yandex_disk":
+                toggle = panel.locator("[data-connector-submenu]")
+                toggle.press("Enter")
+                options = panel.locator("[data-connector-options]")
+                expect(options).to_be_visible()
+                expect(options.locator('[aria-checked="true"]')).to_have_count(1)
+                assert_within_dialog(dialog, panel)
+                if directory and width == 390:
+                    page.screenshot(path=Path(directory) / f"connector-menu-{key}-access.png")
+                page.keyboard.press("Escape")
+                expect(options).to_be_hidden()
+                expect(toggle).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(panel).to_be_hidden()
+            expect(trigger).to_be_focused()
         assert page.evaluate("document.documentElement.scrollWidth") <= width
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-        if key.endswith("_calendar") or key == "yandex_disk":
-            row = rows.last
-            trigger = row.locator("button[data-popover-trigger]")
-            expect(trigger).to_be_visible()
-            trigger.press("Enter")
-            panel = row.locator('[role="listbox"]')
-            expect(panel).to_be_visible()
-            assert_within_dialog(dialog, panel)
-            # The options remain readable, including the longer write mode.
-            for option in panel.get_by_role("option").all():
-                assert_within_dialog(dialog, option)
-            page.keyboard.press("Escape")
-            expect(trigger).to_be_focused()
-        if not long_name and width in (390, 570):
-            directory = os.environ.get("SETTINGS_TEST_SCREENSHOTS_DIR")
-            if directory:
-                page.locator("#source-connect-title").click()
-                page.screenshot(path=Path(directory) / f"connector-row-{key}-{width}-{theme}.png")
         page.keyboard.press("Escape")
         expect(opener).to_be_focused()
         assert requests == [key]

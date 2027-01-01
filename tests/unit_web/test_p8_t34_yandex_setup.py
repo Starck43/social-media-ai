@@ -89,7 +89,7 @@ def test_yandex_setup_is_separate_from_mail_and_never_displays_secret():
     assert 'data-workspace-connection="92"' not in html and 'data-yandex-connection="92"' not in html
     assert "mock@example.test" not in html
     assert "Disk &amp; safe" in html and "DO-NOT-RENDER" not in html
-    assert "доступ не проверен" in html and "Запись и удаление отключены" in html
+    assert "Доступ к Диску требует проверки" in html and "Запись и удаление отключены" in html
 
 
 def test_viewer_does_not_get_connection_form():
@@ -149,10 +149,10 @@ def test_cloud_cards_explain_consent_and_separate_provider_actions():
     disk_doc = BeautifulSoup(disk, "html.parser")
     oauth_start = disk_doc.select_one('form[action="/web/settings/yandex-connections/oauth/start"] button')
     assert oauth_start.get_text(strip=True) == "Настроить папки и доступ"
-    assert "Яндекс может разрешить чтение всего Диска" in disk_doc.find(id=oauth_start["aria-describedby"]).get_text()
-    assert disk.index("Яндекс может разрешить чтение всего Диска") < disk.index("Настроить папки и доступ")
-    assert 'aria-describedby="yandex-read-scope"' in disk and "выбранными папками" in disk
-    assert "Сохранено · доступ не проверен" in disk and "Пилот" not in disk
+    assert "Какие права получит приложение" not in disk
+    assert not oauth_start.has_attr("aria-describedby") and "выбранными папками" in disk
+    assert "Доступ не проверен" in disk and "Пилот" not in disk
+    assert disk_doc.select_one("[data-connector-menu] form[action$='/browse']")
     assert "/knowledge/folders/11/permissions" in disk and "/permissions" not in cloud
     for action in ("browse", "disable"):
         assert disk.count(f'/settings/yandex-connections/11/{action}"') == 1

@@ -547,67 +547,105 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     border-top: 1px solid var(--color-border);
 }
 
-/* Names can wrap; access and labelled actions stay together whenever they fit.
-   This shared row replaces the old calendar disk-folder/disk-actions styles
-   and the unconditional mobile line break on connected drive roots. */
+
+/* One row for each saved connection. Only the name may truncate; its
+   full value remains available in the labelled menu and title. */
 .connector-compact-row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: .25rem .45rem;
     min-width: 0;
+    gap: .35rem .45rem;
 }
 .connector-compact-row > :is(.drive-node-name, .connector-row-title) {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
-    max-width: 100%;
 }
-.connector-compact-row :is(.drive-node-name, .connector-row-title) bdi,
-.connector-compact-row .connector-row-title > span {
+.connector-compact-row :is(.drive-node-name, .connector-row-title) bdi {
+    display: block;
     min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.connector-compact-row .connector-title-text {
+    display: flex;
+    align-items: center;
+    gap: .15rem .3rem;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+.connector-title-text > .connector-row-meta { flex: none; white-space: nowrap; }
+.connector-current-access {
+    flex: 0 1 auto;
+    max-inline-size: 42%;
+    text-align: end;
     overflow-wrap: anywhere;
 }
-.connector-compact-row .connector-row-title .connector-row-meta { white-space: nowrap; }
-.connector-compact-controls,
-.connector-compact-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: .2rem;
-    min-width: 0;
-    max-width: 100%;
-}
-.connector-compact-controls { margin-inline-start: auto; }
-.connector-compact-controls > :is(form, .connector-row-meta, .drive-node-meta) { max-width: 100%; min-width: 0; }
-.connector-compact-controls > :is(.connector-row-meta, .drive-node-meta) { flex: 0 1 auto; overflow-wrap: anywhere; }
-.connector-compact-actions > form { margin: 0; }
-.connector-compact-controls .work-picker { width: auto; min-width: 0; max-width: 100%; }
-.ui-shell .connector-compact-controls .work-picker [data-popover-trigger] {
-    display: inline-flex;
-    width: auto;
-    min-height: var(--ui-control-height);
-    padding: .25rem .5rem;
-    gap: .4rem;
-    font-size: .8rem;
-}
-.ui-shell .connector-compact-actions .ui-button-icon {
+.connector-menu { flex: none; }
+.ui-shell .connector-menu-trigger {
     width: var(--ui-control-height);
     min-width: var(--ui-control-height);
     min-height: var(--ui-control-height);
     padding: .35rem;
 }
+.connector-menu-trigger svg { width: 1.25rem; height: 1.25rem; stroke-width: 3; }
+.connector-menu > .connector-menu-panel {
+    position: fixed;
+    inset: auto;
+    width: 15rem;
+    box-sizing: border-box;
+    overscroll-behavior: contain;
+    padding: .35rem;
+    overflow-y: auto;
+}
+.connector-menu-name {
+    color: var(--color-text-secondary);
+    font-size: .75rem;
+    padding: .35rem .45rem;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--color-border);
+}
+.source-connect-dialog .connector-menu-panel form {
+    display: block;
+    margin: 0;
+}
+.connector-menu-panel :is([role="menuitem"], [role="menuitemradio"]) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    gap: .55rem;
+    min-height: var(--ui-control-height);
+    padding: .4rem .45rem;
+    border: 0;
+    background: transparent;
+    text-align: start;
+    color: var(--color-text);
+    font-size: .85rem;
+    border-radius: var(--ui-radius-control);
+}
+.connector-menu-panel :is([role="menuitem"], [role="menuitemradio"]) svg { flex: none; }
+.connector-menu-panel .ui-button-danger-quiet { color: var(--color-danger); }
+.connector-submenu {
+    margin-inline-start: .55rem;
+    padding-inline-start: .3rem;
+    border-inline-start: 1px solid var(--color-border);
+}
+.connector-submenu-chevron { margin-inline-start: auto; transition: transform 150ms ease; }
+[data-connector-submenu][aria-expanded="true"] .connector-submenu-chevron { transform: rotate(180deg); }
+.connector-option-check { margin-inline-start: auto; visibility: hidden; }
+[aria-checked="true"] .connector-option-check { visibility: visible; color: var(--ui-accent); }
 @media (max-width: 767px), (pointer: coarse) {
-    .ui-shell .connector-compact-actions .ui-button-icon {
+    .ui-shell .connector-menu-trigger {
         width: var(--ui-control-height-touch);
         min-width: var(--ui-control-height-touch);
         min-height: var(--ui-control-height-touch);
     }
-    .ui-shell .connector-compact-controls .work-picker [data-popover-trigger] {
+    .connector-menu-panel :is([role="menuitem"], [role="menuitemradio"]) {
         min-height: var(--ui-control-height-touch);
     }
 }
-
 [data-drive-home] > * + *, [data-drive-notice]:not(:empty) { margin-top: .85rem; }
 [data-drive-home] > button { display: flex; }
 .drive-picker-head,

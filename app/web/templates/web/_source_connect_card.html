@@ -1,6 +1,7 @@
 {% extends "web/_source_connect_step.html" %}
 {% from "web/_macros.html" import connection_badge %}
 {% from "web/_icons.html" import icon %}
+{% from "web/_connector_actions.html" import connector_menu %}
 {% block projection %}{% if card.card_key|default('') and card.platform == 'email' %}
 <template data-settings-mail-projection>{% include "web/_settings_mail_card.html" %}</template>
 {% elif settings_dialog|default(false) and card.platform == 'google_drive' %}
@@ -71,9 +72,20 @@
         <p class="text-xs ui-muted">Подключённые чаты · {{ max_rows|length }}</p>
         {% for row in max_rows %}
         <div class="connector-row">
-            <div class="connector-row-head">
-                <span class="connector-row-title">{{ icon('message-circle') }} <bdi>{{ row.label }}</bdi></span>
-                <span class="connector-row-meta font-mono">{{ row.chat_id }}</span>
+            <div class="connector-row-head connector-compact-row">
+                <span class="connector-row-title" title="{{ row.label }}">{{ icon('message-circle') }} <bdi>{{ row.label }}</bdi></span>
+                <span class="connector-row-meta connector-current-access font-mono">{{ row.chat_id }}</span>
+                {% call connector_menu(row.label) %}
+        <form method="post" action="/web/sources/max/connect"
+              data-confirm-title="Отключить чат MAX?" data-confirm-label="Отключить"
+              data-confirm="Бот перестанет читать сообщения из «{{ row.label }}». Собранные данные сохранятся.">
+            <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="disable_id" value="{{ row.id }}">
+            <input type="hidden" name="chat_id" value="{{ row.chat_id }}">
+            <button role="menuitem" class="ui-button ui-button-danger-quiet">{{ icon('close') }}<span>Отключить чат</span></button>
+        </form>
+                {% endcall %}
             </div>
         </div>
         {% endfor %}
@@ -87,21 +99,6 @@
         <label class="connector-field">Токен бота MAX<input class="ui-control" name="bot_token" type="password" required maxlength="2048" autocomplete="new-password"></label>
         <button class="ui-button {{ 'ui-button-soft' if max_rows else 'ui-button-primary' }}">Проверить и подключить</button>
     </form>
-    {% if max_rows %}
-    <div class="connector-danger-footer">
-        {% for row in max_rows %}
-        <form method="post" action="/web/sources/max/connect"
-              data-confirm-title="Отключить чат MAX?" data-confirm-label="Отключить"
-              data-confirm="Бот перестанет читать сообщения из «{{ row.label }}». Собранные данные сохранятся.">
-            <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <input type="hidden" name="disable_id" value="{{ row.id }}">
-            <input type="hidden" name="chat_id" value="{{ row.chat_id }}">
-            <button class="ui-button ui-button-danger-quiet">Отключить {{ row.label }}</button>
-        </form>
-        {% endfor %}
-    </div>
-    {% endif %}
     {% else %}
     <p class="text-xs ui-muted" role="status">Для подключения нужны права на создание источников.</p>
     {% endif %}

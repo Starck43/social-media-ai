@@ -592,7 +592,7 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
     assert 'action="/web/settings/calendar-connections/73/choose"' in html
 
     # Yandex Calendar in-place renewal bound to connection_id=72 & immutable calendar_id
-    assert 'data-calendar-renew="72" open' in html
+    assert BeautifulSoup(html, "html.parser").select_one('details[data-calendar-renew="72"][open]')
     ycal_renew = html.split('data-calendar-renew="72"', 1)[1].split("</details>", 1)[0]
     assert 'name="connection_id" value="72"' in ycal_renew
     assert 'type="hidden" name="calendar_id" value="/calendars/alice@yandex.ru/events-1/"' in ycal_renew

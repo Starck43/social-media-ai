@@ -11,7 +11,7 @@
 {% if calendar_can_create|default(false) %}
     {% if compact and has_ycal and not ycal_oauth %}
     <details class="settings-connector-drawer" data-connector-add{% if ycal_items and not ycal_oauth %} open{% endif %}>
-        <summary class="settings-connector-summary">Добавить ещё календарь</summary>
+        <summary class="settings-connector-summary">Подключить календарь</summary>
     {% endif %}
     {% if ycal_oauth %}
     <form method="post"
@@ -24,7 +24,7 @@
         {% else %}
         {% include 'web/_yandex_calendar_access.html' %}
         {% endif %}
-        <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">{{ 'Добавить ещё календарь' if has_ycal else 'Подключить через Яндекс ID' }}</button>
+        <button type="submit" class="ui-button {{ 'ui-button-soft' if has_ycal else 'ui-button-primary' }}">{{ 'Подключить календарь' if has_ycal else 'Подключить через Яндекс ID' }}</button>
     </form>
     {% else %}
     <form method="post"

@@ -43,23 +43,7 @@
     </div>
     {% if use_drive %}
     {% include 'web/_google_drive_files.html' %}
-    <div data-drive-picker hidden>
-        <div class="drive-picker-head">
-            <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-drive-up aria-label="На уровень выше" title="На уровень выше">{{ icon('arrow-left') }}</button>
-            <strong tabindex="-1" data-drive-current></strong>
-            <button type="button" class="ui-button ui-button-soft" data-drive-done>Готово</button>
-        </div>
-        <ul class="drive-tree" data-drive-list aria-label="Доступные папки"></ul>
-        <button type="button" class="ui-button ui-button-quiet" data-drive-more hidden>Показать ещё</button>
-        <template data-drive-option>
-            <li class="drive-branch">
-                <div class="drive-node">
-                    <button type="button" class="drive-node-name ui-button ui-button-quiet" data-drive-open>{{ icon('folder') }}<bdi></bdi></button>
-                    <button type="button" class="ui-button ui-button-soft" data-drive-select>Выбрать</button>
-                </div>
-            </li>
-        </template>
-    </div>
+    {% include 'web/_drive_folder_picker.html' %}
     {% endif %}
     <p class="ui-muted" role="status" data-drive-notice></p>
 </section>

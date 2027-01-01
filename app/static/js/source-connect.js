@@ -431,7 +431,7 @@
         load(action, new URLSearchParams(new FormData(form, event.submitter)));
     });
     dialog.addEventListener('drive:refresh', event => {
-        if (platform === 'google_drive' && settingsSurface && dialog.open && content.contains(event.target)) {
+        if (['google_drive', 'yandex_disk'].includes(platform) && settingsSurface && dialog.open && content.contains(event.target)) {
             load(endpoint, null, event.detail?.notice || null, false, true);
         }
     });

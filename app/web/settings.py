@@ -715,6 +715,26 @@ async def settings_page(request: Request):
                     for row in workspace_rows
                     if row.get("is_active") and row.get("provider_id") == "yandex_disk"
                 )
+                if (
+                    can_use_yandex_oauth
+                    and card["plan_allowed"]
+                    and _perms_can(request, "source", "view")
+                    and any(
+                        row.get("provider_id") == "yandex_disk"
+                        and row.get("state") == "verified"
+                        and row.get("is_active")
+                        for row in workspace_rows
+                    )
+                ):
+                    from app.services.file_workspace.yandex_picker import yandex_picker_sources
+
+                    try:
+                        context["yandex_picker_sources"] = await yandex_picker_sources(
+                            tenant_id=tenant_id, actor_id=user.id
+                        )
+                    except ConnectionDenied:
+                        # Management and revocation remain available without file access.
+                        context["yandex_picker_sources"] = []
             if card["plan_allowed"] and platform == "telegram":
                 from .telegram_login import telegram_login_begin
 
@@ -2147,6 +2167,77 @@ async def _cloud_form(request: Request, *, max_fields: int) -> dict[str, str]:
     if len(pairs) != len(form):
         raise ValueError
     return form
+
+
+@router.post("/yandex-connections/{connection_id}/picker/{action}")
+async def yandex_existing_picker(request: Request, connection_id: int, action: str):
+    """Browse directories or add one list-only mount using a verified personal OAuth grant."""
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.file_workspace.yandex_disk import MetadataError
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.file_workspace.connections import FolderConnectionInputError
+    from app.services.file_workspace.folder_permissions import FolderPolicyConflict
+    from app.services.file_workspace.yandex_picker import browse_yandex_picker, save_yandex_picker
+
+    headers = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
+
+    def error(code, message, status=400):
+        return JSONResponse({"error": {"code": code, "message": message}}, status_code=status, headers=headers)
+
+    tenant_id = getattr(request.state, "tenant_id", None)
+    try:
+        if not _workspace_access(request, tenant_id) or not all(
+            perms_can(request, "source", op) for op in ("create", "view")
+        ):
+            raise ConnectionDenied()
+        actor_id = request.state.web_user.id
+        form = await _cloud_form(request, max_fields=6)
+        if (
+            not _verify_yandex_browse_csrf(request, form.pop("_csrf", ""))
+            or form.pop("actor_id", "") != str(actor_id)
+            or form.pop("tenant_id", "") != str(tenant_id)
+            or request.headers.get("X-App-User") != str(actor_id)
+            or request.headers.get("X-App-Workspace") != str(tenant_id)
+            or "yandex_disk" in await hidden_for_user(request.state.web_user)
+        ):
+            raise ConnectionDenied()
+        revision = form.pop("revision", "")
+        if not revision or len(revision) > 256 or connection_id <= 0:
+            raise ValueError
+        identity = dict(tenant_id=tenant_id, actor_id=actor_id, connection_id=connection_id, revision=revision)
+        set_current_user(request.state.web_user)
+        with tenant_scope(tenant_id):
+            if action == "select" and set(form) == {"folder_id"}:
+                await save_yandex_picker(**identity, folders=[(form["folder_id"], "list")])
+                return JSONResponse({"ok": True}, headers=headers)
+            if action != "browse" or set(form) - {"parent_id", "page_token"}:
+                raise ValueError
+            token = form.get("page_token", "0")
+            if not token.isascii() or not token.isdecimal() or len(token) > 7 or int(token) > 1_000_000:
+                raise ValueError
+            page = await browse_yandex_picker(**identity, folder=form.get("parent_id", "/"), offset=int(token))
+    except ConnectionDenied:
+        return error("oauth_access_denied", "Проверьте доступ к подключению.", 403)
+    except FolderPolicyConflict:
+        return error("oauth_stale_grant", "Доступ изменился. Выберите папку заново.", 409)
+    except FolderConnectionInputError:
+        return error("invalid_folder", "Выберите другую папку. Проверьте, что она не пересекается с подключёнными.")
+    except (MetadataError, TimeoutError) as exc:
+        if str(exc) == "reauthorization_required":
+            return error("oauth_reauth_required", "Войдите в Яндекс ID заново.", 401)
+        return error("folder_unavailable", "Не удалось открыть папку. Попробуйте ещё раз.", 502)
+    except ValueError:
+        return error("invalid_request", "Проверьте выбранную папку.")
+    return JSONResponse(
+        {
+            "folders": [
+                {"id": item.path.removeprefix("disk:"), "name": item.name} for item in page.items if item.kind == "dir"
+            ],
+            "next_page_token": str(page.next_offset) if page.next_offset is not None else "",
+        },
+        headers=headers,
+    )
 
 
 @router.post("/yandex-connections/disconnect")

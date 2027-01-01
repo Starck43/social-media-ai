@@ -110,7 +110,7 @@ def test_disk_settings_can_add_folder_or_start_reauthorization():
     assert "Требуется повторный вход" in doc.get_text()
     form = doc.select_one('form[action$="/oauth/start"]')
     assert form.has_attr("data-connect-navigate")
-    assert form.select_one("button").get_text(strip=True) == "Настроить папки и доступ"
+    assert form.select_one("button").get_text(strip=True) == "Войти заново"
     assert "Повторный вход создаст новое подключение" in doc.get_text()
 
 
@@ -118,6 +118,9 @@ def test_disk_settings_can_add_folder_or_start_reauthorization():
 def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
     env, ctx = environment(), disk_context()
     submissions = []
+    ctx["request"].state = SimpleNamespace(tenant_id=7, web_user=SimpleNamespace(id=101))
+    source = dict(id=17, revision="current", root="/Projects/<Annual>", roots=["/Projects/<Annual>", "/Other"])
+    ctx["yandex_picker_sources"] = [source]
     ctx["workspace_connection_rows"].append(
         dict(
             id=28,
@@ -148,6 +151,37 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
             )
         if request.method == "POST":
             submissions.append((url.path, parse_qs(request.post_data)))
+            if "/picker/" in url.path:
+                assert request.headers["x-app-workspace"] == "7" and request.headers["x-app-user"] == "101"
+                fields = parse_qs(request.post_data)
+                assert fields.pop("_csrf") == ["browse-only"] and fields.pop("revision") == ["current"]
+                assert fields.pop("tenant_id") == ["7"] and fields.pop("actor_id") == ["101"]
+                if url.path.endswith("/browse"):
+                    assert not fields
+                    return route.fulfill(
+                        json={
+                            "folders": [
+                                {"id": "/Other", "name": "Other"},
+                                {"id": "/New", "name": "New"},
+                            ],
+                            "next_page_token": "",
+                        }
+                    )
+                assert fields == {"folder_id": ["/New"]}
+                source["roots"].append("/New")
+                ctx["workspace_connection_rows"].append(
+                    dict(
+                        id=31,
+                        label="Disk",
+                        provider_id="yandex_disk",
+                        is_active=True,
+                        state="verified",
+                        working_folder="/New",
+                        root_access="list",
+                        policy_revision="v1",
+                    )
+                )
+                return route.fulfill(json={"ok": True})
             if url.path.endswith("/disconnect"):
                 for row in ctx["workspace_connection_rows"]:
                     row.update(is_active=False, state="disabled")
@@ -186,8 +220,21 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
         assert not dialog.locator(".settings-connector-subcard").count()
         disconnect = dialog.get_by_role("button", name="Отключить", exact=True)
-        manage = dialog.get_by_role("button", name="Настроить папки и доступ")
+        manage = dialog.get_by_role("button", name="Добавить папку")
         assert second.bounding_box()["y"] < manage.bounding_box()["y"] < disconnect.bounding_box()["y"]
+        expect(dialog.get_by_role("button", name="Войти с другим Яндекс ID")).to_be_hidden()
+        assert not submissions
+        manage.click()
+        expect(dialog.locator("[data-drive-select]").first).to_be_disabled()
+        dialog.get_by_role("button", name="Выбрать папку «New»").click()
+        expect(dialog.locator("[data-drive-select]").last).to_be_disabled()
+        dialog.get_by_role("button", name="Готово").click()
+        expect(dialog.locator('[data-yandex-connection="31"]')).to_be_visible()
+        assert [url for url, _ in submissions] == [
+            "/web/settings/yandex-connections/17/picker/browse",
+            "/web/settings/yandex-connections/17/picker/select",
+        ]
+        submissions.clear()
         disconnect.click()
         page.locator("[data-confirm-cancel]").click()
         assert not submissions

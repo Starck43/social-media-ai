@@ -22,7 +22,9 @@
         if (!panel || !dialog.open) return;
         const abort = active = new AbortController();
         const {user, workspace, csrf} = panel.dataset;
+        const yandex = panel.hasAttribute('data-yandex-picker');
         let {revision} = panel.dataset;
+        let endpoint = '/web/settings/oauth/google_drive/';
         const live = () => active === abort && dialog.open && dialog.contains(panel) &&
             dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === workspace;
         const el = key => panel.querySelector('[data-drive-' + key + ']');
@@ -39,7 +41,7 @@
             panel.setAttribute('aria-busy', 'true');
             notice.textContent = ['browse', 'files', 'read'].includes(action) ? 'Загружаем…' : 'Сохраняем…';
             try {
-                const response = await fetch('/web/settings/oauth/google_drive/' + action, {
+                const response = await fetch(endpoint + action, {
                     method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
                     cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
                     body: new URLSearchParams({_csrf: csrf, actor_id: user, tenant_id: workspace, revision, ...fields}),
@@ -101,7 +103,7 @@
                 next = data.next_page_token;
                 el('home').hidden = true;
                 el('picker').hidden = false;
-                el('current').textContent = path.at(-1)?.name || 'Мой диск';
+                el('current').textContent = path.at(-1)?.name || (yandex ? 'Яндекс Диск' : 'Мой диск');
                 el('up').disabled = !path.length;
                 el('more').hidden = !next;
                 const list = el('list');
@@ -254,6 +256,12 @@
             else if (button.matches('[data-drive-save]')) await createText();
             else if (button.matches('[data-drive-browse]')) {
                 launcher = button;
+                if (yandex) {
+                    endpoint = '/web/settings/yandex-connections/' + button.dataset.source + '/picker/';
+                    revision = button.dataset.revision;
+                    selected.clear();
+                    for (const root of JSON.parse(button.dataset.roots)) selected.add(root);
+                }
                 browse(JSON.parse(button.dataset.path || '[]'));
             } else if (button.matches('[data-drive-up]')) browse(path.slice(0, -1));
             else if (button.matches('[data-drive-more]') && next) browse(path, next);

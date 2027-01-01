@@ -184,15 +184,29 @@ async def test_one_calendar_skips_picker_and_returns_only_to_launch_surface(brow
     assert_saved(browser, FIRST)
 
 
+def dialog(browser, redirect, *, sources=False):
+    from app.web.deps import templates
+
+    assert redirect.status_code == 303 and redirect.headers["location"] == (SOURCES if sources else SETTINGS)
+    assert redirect.body == b"" and "no-store" in redirect.headers["cache-control"]
+    req = request(browser)
+    picker = web._calendar_picker_context(req, 6, 9)
+    assert picker and picker["handle"] not in redirect.headers["location"]
+    return templates.TemplateResponse(
+        request=req,
+        name="web/_yandex_calendar_picker.html",
+        context={**picker, "csrf":browser.csrf.generate_token(), "settings_dialog":not sources},
+    )
+
+
 async def test_rendered_picker_escapes_labels_posts_only_index_and_rejects_csrf_or_replay(browser):
-    response = await connect(browser, sources=True)
+    response = dialog(browser, await connect(browser, sources=True), sources=True)
     assert response.status_code == 200 and not browser.db.added
     html = response.body.decode()
     assert LABEL not in html and "&lt;script&gt;" in html and "&amp; Team" in html
     assert '<form method="post" action="/web/settings/calendar-connections/yandex/pick"' in html
     assert re.findall(r'name="choice" value="([^"]+)"', html) == ["0", "1", "cancel"]
-    assert "form-action 'self'" in response.headers["content-security-policy"]
-    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert "<html" not in html and "data-connect-external" in html
     fields = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]+)"', html))
     assert fields.keys() == {"_csrf", "handle"}
     try:
@@ -251,7 +265,7 @@ async def test_picker_binding_is_single_use_and_expiry_does_not_depend_on_timer_
     ],
 )
 async def test_picker_cancel_out_of_range_or_web_membership_revoked(browser, choice, kind, notice):
-    response = await connect(browser)
+    response = dialog(browser, await connect(browser))
     handle = response.context["handle"]
     try:
         browser.db.web_member = False
@@ -315,19 +329,20 @@ async def test_settings_sync_reports_actual_service_result(browser, monkeypatch,
 @pytest.mark.parametrize("count", [1, 2])
 async def test_empty_list_can_be_rechecked_without_a_second_oauth_exchange(browser, count):
     calendars, browser.calendars = browser.calendars, []
-    empty = await connect(browser, sources=True)
+    empty = dialog(browser, await connect(browser, sources=True), sources=True)
     assert empty.status_code == 200 and not browser.db.added
-    assert 'href="https://calendar.yandex.ru/"' in empty.body.decode() and 'value="retry"' in empty.body.decode()
+    assert "https://calendar.yandex.ru/" not in empty.body.decode()
+    assert 'value="retry"' in empty.body.decode() and "Создать календарь" in empty.body.decode()
     form = {"_csrf": empty.context["csrf"], "handle": empty.context["handle"], "choice": "retry"}
     denied = await web.yandex_calendar_pick(request(browser, form={**form, "_csrf": "bad"}))
     assert denied.status_code == 403 and browser.calls == ["exchange", "discover"]
-    again = await web.yandex_calendar_pick(request(browser, form=form))
+    again = dialog(browser, await web.yandex_calendar_pick(request(browser, form=form)), sources=True)
     assert again.status_code == 200 and again.context["handle"] != form["handle"]
-    assert "no-store" in again.headers["cache-control"] and TOKEN not in again.body.decode()
+    assert TOKEN not in again.body.decode()
     await web.yandex_calendar_pick(request(browser, form=form))
     assert browser.calls == ["exchange", "discover", "discover"] and not browser.db.added
     browser.calendars = calendars[:count]
-    response = await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]}))
+    response = dialog(browser, await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]})), sources=True)
     assert response.status_code == 200 and len(response.context["labels"]) == count
     assert TOKEN not in response.body.decode() and FIRST not in response.body.decode()
     result = await web.yandex_calendar_pick(
@@ -342,11 +357,11 @@ async def test_empty_calendar_retry_never_extends_expiry(browser, monkeypatch):
     now = 10
     monkeypatch.setattr(yandex_picker, "monotonic", lambda: now)
     browser.calendars = []
-    initial = await connect(browser)
+    initial = dialog(browser, await connect(browser))
     assert initial.status_code == 200
     form = {"_csrf": initial.context["csrf"], "handle": initial.context["handle"], "choice": "retry"}
     now += yandex_picker.DEFAULT_STATE_TTL_SECONDS - 1
-    again = await web.yandex_calendar_pick(request(browser, form=form))
+    again = dialog(browser, await web.yandex_calendar_pick(request(browser, form=form)))
     now += 1
     result = await web.yandex_calendar_pick(request(browser, form={**form, "handle": again.context["handle"]}))
     assert result.headers["location"] == SETTINGS and not browser.db.added
@@ -357,7 +372,7 @@ async def test_empty_calendar_retry_never_extends_expiry(browser, monkeypatch):
 async def test_retry_requires_current_empty_grant_and_membership(browser, monkeypatch, case):
     if case != "nonempty":
         browser.calendars = []
-    initial = await connect(browser)
+    initial = dialog(browser, await connect(browser))
     if case == "membership":
         browser.db.web_member = False
     if case == "client":

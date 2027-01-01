@@ -310,3 +310,54 @@ def test_compact_connector_rows_fit_available_width(key, width, theme, long_name
         expect(opener).to_be_focused()
         assert requests == [key]
         browser.close()
+
+
+def test_google_drive_menu_confirms_wider_scope_without_changing_current_permission():
+    from urllib.parse import parse_qs
+
+    ctx = row_context("google_drive")
+    ctx["connections"][0]["drive_grant_access"] = "list"
+    ctx["connections"][0]["drive_folders"][0]["access"] = "list"
+    posts = []
+
+    def authorize(route):
+        posts.append(parse_qs(route.request.post_data))
+        route.fulfill(content_type="text/html", body="<h1>OAuth fixture</h1>")
+
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 390, "height": 880})
+        page.set_default_timeout(5000)
+        bind_routes(page, ctx, "google_drive")
+        page.route("**/web/settings/oauth/google_drive/start", authorize)
+        page.goto(URL)
+        # Same page fallback when native popup is unavailable.
+        page.evaluate("window.open = () => null")
+        page.locator("#conn-ws-google_drive [data-source-connect]").click()
+        dialog = page.locator("#source-connect-dialog")
+        row = dialog.locator('[data-drive-id="leaf"]')
+        expect(dialog).not_to_contain_text("Как работают права Google")
+        for accept in (False, True):
+            row.locator("[data-popover-trigger]").click()
+            row.locator("[data-connector-submenu]").click()
+            row.get_by_role("menuitemradio", name="Чтение и запись").click()
+            expect(page.locator("#ui-confirm-message")).to_contain_text("доступ ко всему Диску")
+            expect(row.locator(".connector-current-access")).to_have_text("Только названия")
+            assert not posts
+            if not accept:
+                page.locator("[data-confirm-cancel]").click()
+                expect(row.locator("[data-popover-value]")).to_have_value("list")
+            else:
+                page.locator("[data-confirm-accept]").click()
+        expect(page.get_by_text("OAuth fixture")).to_be_visible()
+        assert posts == [
+            dict(
+                _csrf=["fixture"],
+                tenant_id=["7"],
+                actor_id=["101"],
+                revision=["fixture"],
+                folder_id=["leaf"],
+                access=["read_write"],
+            )
+        ]
+        browser.close()

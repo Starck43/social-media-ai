@@ -1,0 +1,47 @@
+<details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
+    <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить пароль и доступ CalDAV' }}</summary>
+    <form method="post"
+          action="/web/settings/calendar-connections/yandex/connect"
+          autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="connection_id" value="{{ row.id }}">
+        <input type="hidden" name="calendar_id" value="{{ row.calendar_id }}">
+        {% if not compact %}<p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (путь сохраняется при обновлении).</p>{% endif %}
+        <div class="connector-field">
+            <label for="ycal-renew-login-{{ cal_ctx }}-{{ row.id }}">Логин Яндекса</label>
+            <input class="ui-control w-full"
+                   id="ycal-renew-login-{{ cal_ctx }}-{{ row.id }}"
+                   name="login"
+                   type="email"
+                   maxlength="320"
+                   placeholder="name@yandex.ru"
+                   required>
+        </div>
+        <div class="connector-field">
+            <label for="ycal-renew-pass-{{ cal_ctx }}-{{ row.id }}">Новый пароль приложения CalDAV</label>
+            <input class="ui-control w-full"
+                   id="ycal-renew-pass-{{ cal_ctx }}-{{ row.id }}"
+                   name="app_password"
+                   type="password"
+                   autocomplete="new-password"
+                   maxlength="2048"
+                   required>
+        </div>
+        <fieldset class="connector-choice-group">
+            <legend>Режим доступа</legend>
+            <label class="ui-choice-control">
+                <input type="radio" name="access_mode" value="read_only"{% if row.read_only|default(true) %} checked{% endif %}>{{ choice_check() }}
+                <span>Только чтение событий</span>
+            </label>
+            <label class="ui-choice-control">
+                <input type="radio" name="access_mode" value="read_write"{% if not row.read_only|default(true) %} checked{% endif %}>{{ choice_check() }}
+                <span>Чтение и запись событий</span>
+            </label>
+        </fieldset>
+        <label class="ui-choice-control">
+            <input type="checkbox" name="write_consent" value="on">{{ choice_check() }}
+            <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
+        </label>
+        <button type="submit" class="ui-button ui-button-soft">{{ 'Обновить подключение Яндекс Календаря' if is_reauth else 'Сохранить новый пароль CalDAV' }}</button>
+    </form>
+</details>

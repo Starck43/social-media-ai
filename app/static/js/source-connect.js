@@ -360,6 +360,43 @@
             field.form.requestSubmit();
         }
     });
+    document.addEventListener('change', async event => {
+        const field = event.target.closest('[data-calendar-access] [data-popover-value]');
+        if (!field) return;
+        const form = field.form;
+        const current = form.dataset.calendarAccess;
+        const mode = field.value;
+        if (mode === current) return;
+
+        // Let the shell finish painting its selection. The row reflects server
+        // state until OAuth completes, including when the user cancels.
+        await Promise.resolve();
+        const picker = field.closest('[data-popover-select]');
+        field.value = current;
+        for (const option of picker.querySelectorAll('[data-popover-option]')) {
+            const selected = option.dataset.popoverOption === current;
+            option.setAttribute('aria-selected', String(selected));
+            if (selected) {
+                picker.querySelector('[data-popover-label]').textContent =
+                    option.querySelector('[data-popover-option-label]').textContent;
+            }
+        }
+        const consent = form.elements.namedItem('write_consent');
+        if (mode === 'read_write') {
+            if (!consent || !await window.uiConfirm?.({
+                title: 'Разрешить запись в календарь?',
+                message: 'Приложение сможет создавать и изменять события этого календаря после вашего подтверждения в задаче.',
+                label: 'Разрешить запись',
+            })) return;
+        }
+        if (!form.isConnected) return;
+        const access = form.elements.namedItem('access_mode');
+        access.value = mode;
+        if (consent) consent.disabled = mode !== 'read_write';
+        form.requestSubmit();
+        access.value = current;
+        if (consent) consent.disabled = true;
+    });
     dialog.addEventListener('submit', event => {
         const form = event.target;
         // Native Settings navigation preserves the provider's authenticated redirect.

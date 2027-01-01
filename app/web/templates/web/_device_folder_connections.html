@@ -6,16 +6,18 @@
     <button type="button" class="ui-button ui-button-soft" data-device-add hidden>{{ icon('plus') }} Добавить папку</button>
     <template data-device-row>
         <li class="drive-branch">
-            <div class="drive-node">
+            <div class="drive-node connector-compact-row">
                 <span class="drive-node-name">{{ icon('folder') }}<bdi></bdi></span>
-                <span class="drive-node-meta"></span>
-                <span class="drive-node-actions">
-                    <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-device-action="restore"
-                            aria-label="Разрешить чтение" title="Разрешить чтение">{{ icon('refresh') }}</button>
-                    <button type="button" class="ui-button ui-button-icon ui-button-danger-quiet" data-device-action="revoke"
-                            aria-label="Отозвать доступ" title="Отозвать доступ">{{ icon('circle-close') }}</button>
-                    <button type="button" class="ui-button ui-button-icon ui-button-danger-quiet" data-device-action="forget"
-                            aria-label="Забыть папку" title="Забыть папку">{{ icon('trash') }}</button>
+                <span class="connector-compact-controls">
+                    <span class="drive-node-meta"></span>
+                    <span class="drive-node-actions connector-compact-actions">
+                        <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-device-action="restore"
+                                aria-label="Разрешить чтение" title="Разрешить чтение">{{ icon('refresh') }}</button>
+                        <button type="button" class="ui-button ui-button-icon ui-button-danger-quiet" data-device-action="revoke"
+                                aria-label="Отозвать доступ" title="Отозвать доступ">{{ icon('circle-close') }}</button>
+                        <button type="button" class="ui-button ui-button-icon ui-button-danger-quiet" data-device-action="forget"
+                                aria-label="Забыть папку" title="Забыть папку">{{ icon('trash') }}</button>
+                    </span>
                 </span>
             </div>
         </li>

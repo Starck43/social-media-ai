@@ -389,10 +389,6 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
 }
 .drive-branch:last-child::before { display: none; }
 .drive-node {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: .25rem .45rem;
     min-height: 2.5rem;
     padding: .25rem .25rem .25rem .35rem;
     border-radius: var(--ui-radius-control);
@@ -407,24 +403,7 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     flex: none;
 }
 .drive-tree bdi { overflow-wrap: anywhere; }
-.drive-node > form { min-width: 0; }
-.drive-node-meta { flex: 1 1 6rem; font-size: .8rem; color: var(--color-text-secondary); }
-.drive-node .work-picker { width: auto; min-width: 0; }
-.drive-node [data-popover-trigger] {
-    width: auto;
-    min-height: 2rem;
-    padding: .25rem .45rem;
-    font-size: .8rem;
-    gap: .45rem;
-}
-.drive-node .shell-popover-panel { min-width: 11rem; }
-.drive-node-actions { gap: .1rem; }
-.ui-shell .drive-node-actions .ui-button-icon {
-    width: 2rem;
-    height: 2rem;
-    min-height: 2rem;
-    padding: .35rem;
-}
+.drive-node-meta { font-size: .8rem; color: var(--color-text-secondary); }
 [data-device-folders] > :is(button, [role=status]) { margin-top: .75rem; }
 .source-connect-dialog :is(.drive-group, .drive-scope) {
     border: 0;
@@ -445,20 +424,10 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     grid-template-columns: minmax(0, 1fr);
 }
 .drive-group > .ui-disclosure-body > .drive-tree { margin: 0 0 0 .65rem; }
-@media (max-width: 600px), (pointer: coarse) {
-    .ui-shell .drive-node-actions .ui-button-icon, .drive-node [data-popover-trigger] {
-        min-width: var(--ui-control-height-touch);
-        min-height: var(--ui-control-height-touch);
-    }
-}
 @media (max-width: 600px) {
     .drive-tree { --branch-indent: .75rem; }
     .drive-group > .ui-disclosure-body > .drive-tree { margin: 0; }
-    .drive-node { display: flex; flex-wrap: wrap; padding-block: .45rem; }
-    .drive-node-name { flex-basis: 100%; }
-    .drive-node-actions { margin-inline-start: auto; }
-    .drive-node .work-picker { display: inline-flex; }
-    .drive-node .shell-popover-panel { left: 0; right: auto; }
+    .drive-node { padding-block: .45rem; }
 }
 /* Unified connector dialog rhythm (modeled on Yandex Disk + UI_STYLE_GUIDE.md) */
 .connector-summary strong,
@@ -576,6 +545,67 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
 .connector-row-danger {
     padding-top: .35rem;
     border-top: 1px solid var(--color-border);
+}
+
+/* Names can wrap; access and labelled actions stay together whenever they fit.
+   This shared row replaces the old calendar disk-folder/disk-actions styles
+   and the unconditional mobile line break on connected drive roots. */
+.connector-compact-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .45rem;
+    min-width: 0;
+}
+.connector-compact-row > :is(.drive-node-name, .connector-row-title) {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+.connector-compact-row :is(.drive-node-name, .connector-row-title) bdi,
+.connector-compact-row .connector-row-title > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.connector-compact-row .connector-row-title .connector-row-meta { white-space: nowrap; }
+.connector-compact-controls,
+.connector-compact-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .2rem;
+    min-width: 0;
+    max-width: 100%;
+}
+.connector-compact-controls { margin-inline-start: auto; }
+.connector-compact-controls > :is(form, .connector-row-meta, .drive-node-meta) { max-width: 100%; min-width: 0; }
+.connector-compact-controls > :is(.connector-row-meta, .drive-node-meta) { flex: 0 1 auto; overflow-wrap: anywhere; }
+.connector-compact-actions > form { margin: 0; }
+.connector-compact-controls .work-picker { width: auto; min-width: 0; max-width: 100%; }
+.ui-shell .connector-compact-controls .work-picker [data-popover-trigger] {
+    display: inline-flex;
+    width: auto;
+    min-height: var(--ui-control-height);
+    padding: .25rem .5rem;
+    gap: .4rem;
+    font-size: .8rem;
+}
+.ui-shell .connector-compact-actions .ui-button-icon {
+    width: var(--ui-control-height);
+    min-width: var(--ui-control-height);
+    min-height: var(--ui-control-height);
+    padding: .35rem;
+}
+@media (max-width: 767px), (pointer: coarse) {
+    .ui-shell .connector-compact-actions .ui-button-icon {
+        width: var(--ui-control-height-touch);
+        min-width: var(--ui-control-height-touch);
+        min-height: var(--ui-control-height-touch);
+    }
+    .ui-shell .connector-compact-controls .work-picker [data-popover-trigger] {
+        min-height: var(--ui-control-height-touch);
+    }
 }
 
 [data-drive-home] > * + *, [data-drive-notice]:not(:empty) { margin-top: .85rem; }

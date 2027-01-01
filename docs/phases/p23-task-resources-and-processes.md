@@ -51,6 +51,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T37](../audit/p23/p23-t37.md) — DONE 2026-12-31. Task event edit and delete integration (24092a094). Live activation tracked separately.
 - [P23-T38](../audit/p23/p23-t38.md) — DONE 2027-01-01. Retry empty Yandex calendar discovery and center OAuth windows (f050c7aa8).
 - [P23-T39](../audit/p23/p23-t39.md) — DONE 2027-01-02. Inline calendar choice and one-off creation consent (5792ea798).
+- [P23-T40](../audit/p23/p23-t40.md) — DONE 2027-01-02. Compact Yandex connector controls and scoped calendar access (f2f86a7a0).
 
 ## First wave handoff
 

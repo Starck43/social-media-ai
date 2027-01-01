@@ -19,7 +19,6 @@ No open items.
 
 ### Priority P1
 
-- [P23-T40](docs/tasks/p23-t40.md) Compact Yandex connector management — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C2`
 
 
 
@@ -58,6 +57,8 @@ No open items.
 
 ### Maintenance and coverage
 
+* [P23-T40](docs/audit/p23/p23-t40.md#reservations) — When the calendar list fails to load, explain why disconnect needs a refreshed list before confirmation.
+
 * [P23-T38](docs/audit/p23/p23-t38.md#reservations) — Two existing import groups in settings.py differ from isort defaults.
 
 * [P23-T37](docs/audit/p23/p23-t37.md#reservations) — Existing isort spacing discrepancy in task_surface.py predates the calendar controls.
@@ -94,11 +95,11 @@ No open items.
 
 ### Owner or provider gates
 
-* [P23-T39](docs/audit/p23/p23-t39.md#reservations) — Enable calendar:calendars.write in the Yandex Calendar client and verify explicit creation with a designated name and owner consent.
+* [P23-T39](docs/audit/p23/p23-t39.md#reservations) — Owner reports calendar:calendars.write enabled. Verify creation only with a designated name and owner consent.
 
 * [P23-T38](docs/audit/p23/p23-t38.md#reservations) — Owner confirmed first connection after creating a calendar. Verify popup placement on the actual display.
 
-* [P23-T37](docs/audit/p23/p23-t37.md#reservations) — Verify OAuth renewal and create, edit and delete one designated test event only after owner consent for write activation.
+* [P23-T37](docs/audit/p23/p23-t37.md#reservations) — Local event write control enabled with owner consent in [T40](docs/audit/p23/p23-t40.md#reservations). Verify OAuth renewal and request separate consent before creating, editing or deleting a designated test event.
 
 * [P23-T35](docs/audit/p23/p23-t35.md#reservations) — Verify owner Google linking and return in the actual browser. Service visibility never enables Google login for ordinary accounts.
 

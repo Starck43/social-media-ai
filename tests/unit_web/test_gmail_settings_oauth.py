@@ -197,7 +197,7 @@ def test_preview_is_transient_and_disconnect_never_revokes_other_workspaces(asgi
 
 
 @pytest.mark.parametrize(("width", "theme"), [(390, "dark"), (1440, "light")])
-def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(width, theme):
+def test_gmail_tile_starts_google_and_restores_mailbox_status_without_preview(width, theme):
     from app.integrations.catalog import WORKSPACE_PROVIDERS
     from app.web.settings_connector_cards import expand_mail_cards
 
@@ -264,11 +264,8 @@ def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(w
             sent.append("callback")
             return route.fulfill(content_type="text/html", body=f'<script>location.replace("{BACK}")</script>')
         if url.path == GMAIL + "/preview":
-            assert req.method == "POST" and req.headers["x-source-connect"] == "gmail"
             sent.append("preview")
-            return route.fulfill(
-                content_type="text/html", body=env.get_template("web/_gmail_preview.html").render(messages=[MESSAGE])
-            )
+            return route.abort()
         if url.path == "/web/settings":
             return route.fulfill(
                 content_type="text/html", body=settings_html(bool(req.headers.get("x-source-connect")))
@@ -290,15 +287,11 @@ def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(w
         expect(dialog.get_by_text("fictional-mailbox@example.test")).to_be_visible()
         assert page.url == URL
         assert dialog.bounding_box()["width"] <= min(545, width - 16)
-        dialog.get_by_role("button", name="Посмотреть заголовки писем").click()
-        expect(dialog.get_by_role("heading", name="Заголовки последних писем")).to_be_visible()
-        expect(dialog.get_by_text("<script>not executable</script>", exact=True)).to_be_visible()
-        expect(dialog.locator("script")).to_have_count(0)
-        dialog.get_by_role("button", name="К настройкам Gmail").click()
-        expect(dialog.get_by_text("fictional-mailbox@example.test")).to_be_visible()
+        expect(dialog.locator('form[action$="/preview"], a[href*="myaccount.google.com"]')).to_have_count(0)
+        expect(dialog.get_by_role("button", name="Отключить", exact=True)).to_be_visible()
         page.keyboard.press("Escape")
         expect(gmail).to_be_focused()
-        assert sent == ["start", "google", "callback", "preview"]
+        assert sent == ["start", "google", "callback"]
         browser.close()
 
 

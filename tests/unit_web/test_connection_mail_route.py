@@ -143,7 +143,7 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
         assert gmail_card.section["data-service-state"] == "connected"
         assert "fixture-4@example.test" in gmail_card.get_text()
         assert (
-            gmail_card.select_one('form[action="/settings/oauth/gmail/preview"] [name="_csrf"]')["value"]
+            gmail_card.select_one('form[action="/settings/oauth/gmail/disconnect"] [name="_csrf"]')["value"]
             == "bound-csrf"
         )
         assert issued_to == [11]

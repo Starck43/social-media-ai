@@ -9,41 +9,28 @@
 <div class="connector-summary">
     <strong role="status">{{ icon('circle-check') }} Gmail подключён</strong>
     <p class="ui-muted">Только чтение заголовков писем.</p>
-    <div class="disk-folder">
-        <span class="disk-path connector-row-title">{{ icon('circle-check') }}<bdi>{{ card.gmail_oauth_account }}</bdi></span>
-        <div class="disk-actions">
-            {% if card.gmail_oauth_offer|default(false) and not card.management_only|default(false) %}
-            <form method="post" action="/settings/oauth/gmail/start" data-connect-navigate>
-                {{ gmail_scope() }}
-                <button class="ui-button ui-button-quiet ui-button-icon" aria-label="Войти в Google заново" title="Войти в Google заново">{{ icon('arrow-up-right') }}</button>
-            </form>
-            {% endif %}
-            <a class="ui-button ui-button-quiet ui-button-icon" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer" title="Доступ приложений в Google" aria-label="Доступ приложений в Google">{{ icon('settings') }}</a>
+</div>
+<div class="connector-items connector-items--compact">
+    <article class="connector-row">
+        <div class="connector-row-head connector-summary">
+            <strong class="connector-row-title" role="status" aria-label="Подключено · {{ card.gmail_oauth_account }}">
+                {{ icon('circle-check') }}<bdi>{{ card.gmail_oauth_account }}</bdi>
+            </strong>
         </div>
-    </div>
+    </article>
 </div>
 {% elif not card.management_only|default(false) %}
 <p class="settings-connector-hint">Только чтение заголовков писем. Тексты и вложения недоступны.</p>
-{% endif %}
 {% if card.gmail_oauth_offer|default(false) %}
-    {% if verified %}
-    <form method="post" action="/settings/oauth/gmail/preview">
-        {{ gmail_scope() }}
-        <button class="ui-button ui-button-soft">Посмотреть заголовки писем</button>
-    </form>
-    {% else %}
-    <form method="post" action="/settings/oauth/gmail/start" data-connect-navigate>
-        {{ gmail_scope() }}
-        <button class="ui-button ui-button-primary">{{ 'Войти в Google заново' if card.gmail_oauth_state|default('') == 'reauth' else 'Войти через Google' }}</button>
-    </form>
-    {% endif %}
-{% elif not verified %}
+<form method="post" action="/settings/oauth/gmail/start" data-connect-navigate>
+    {{ gmail_scope() }}
+    <button class="ui-button ui-button-primary">{{ 'Войти в Google заново' if card.gmail_oauth_state|default('') == 'reauth' else 'Войти через Google' }}</button>
+</form>
+{% else %}
 <p class="text-xs ui-muted" role="status">Подключение Gmail через Google временно недоступно. Обратитесь к администратору.</p>
 {% endif %}
-{% if card.gmail_oauth_state|default('') %}
-{% if not verified %}
-<a class="ui-button ui-button-quiet" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Доступ приложений в Google</a>
 {% endif %}
+{% if card.gmail_oauth_state|default('') %}
 <div class="connector-danger-footer">
     <form method="post" action="/settings/oauth/gmail/disconnect"
           data-confirm="Связь с Gmail будет удалена только в этом пространстве. Письма и другие подключения не изменятся."

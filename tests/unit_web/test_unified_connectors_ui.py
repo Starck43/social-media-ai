@@ -100,14 +100,12 @@ def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, 
     assert not doc.select('input[type="password"], input[name="app_password"], input[name="account_login"]')
     assert not doc.select('form[action="/web/settings/workspace-connections"]')
     assert not doc.select("details[open], details form")
-    assert bool(doc.select_one('a[href="https://myaccount.google.com/connections"]')) is bool(state)
+    assert not doc.select_one('a[href="https://myaccount.google.com/connections"]')
     _assert_projected_tile(doc, "gmail")
     forms = doc.select("form")
     expected = []
-    if offer:
+    if offer and state != "verified":
         expected.append("/settings/oauth/gmail/start")
-        if state == "verified":
-            expected.append("/settings/oauth/gmail/preview")
     if state:
         expected.append("/settings/oauth/gmail/disconnect")
     assert [form["action"] for form in forms] == expected

@@ -91,7 +91,7 @@ def test_mail_recovery_and_reader_permissions(state):
     assert not mail("yandex_mail", state, workspace_connection_write=False).select("form")
 
 
-def test_gmail_keeps_preview_and_confirmation_without_repeating_success():
+def test_verified_gmail_shows_mailbox_status_and_confirmed_disconnect():
     card = dict(
         platform="email",
         card_key="gmail",
@@ -109,9 +109,9 @@ def test_gmail_keeps_preview_and_confirmation_without_repeating_success():
     doc = render("gmail", card, workspace_connection_rows=[])
     assert doc.select_one(".connector-summary bdi").get_text() == "mail@example.test"
     assert doc.get_text().count("Только чтение") == 1
-    assert doc.select_one('form[action$="/preview"]') and doc.select_one('form[action$="/disconnect"][data-confirm]')
-    assert doc.select_one('a[href="https://myaccount.google.com/connections"]')
-    assert not doc.select("details") and doc.select_one('form[data-connect-navigate][action$="/start"]')
+    assert doc.select_one('.connector-row-head.connector-summary .connector-row-title svg')
+    assert not doc.select("details, a[href], form[data-connect-navigate]")
+    assert doc.select("form") == [doc.select_one('form[action$="/disconnect"][data-confirm]')]
 
 
 @pytest.mark.parametrize("key", ["google_calendar", "yandex_calendar"])

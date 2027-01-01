@@ -13,6 +13,15 @@
     {% endfor %}
 {% endif %}
 {% set cal_ctx = 'dialog' if source_connect|default(false) else 'settings' %}
+{% if compact and card.platform == 'yandex_calendar' and cal_rows %}
+<div class="connector-summary">
+    {% if cal_rows|selectattr('state', 'equalto', 'verified')|list %}
+    <strong role="status">{{ icon('circle-check') }} Яндекс Календарь подключён</strong>
+    {% else %}
+    <strong role="status">Доступ к Яндекс Календарю требует проверки</strong>
+    {% endif %}
+</div>
+{% endif %}
 {% if calendar_choice_required|default(false) and cal_rows %}
 <p class="text-xs ui-muted" role="status">Выберите основной календарь для отображения событий в планировщике.</p>
 {% endif %}

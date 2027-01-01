@@ -458,3 +458,31 @@ async def test_inline_create_calendar_once_with_transient_extra_consent(browser,
         assert not browser.db.added and browser.session["_flashes"][-1]["kind"] == "error"
     await web.yandex_calendar_pick(request(browser, form=fields))
     assert browser.calls.count("create") == (0 if outcome == "revoked" else 1)
+
+
+async def test_disconnect_all_requires_delete_csrf_and_exact_revision_form(browser, monkeypatch):
+    from app.services.calendar.service import calendar_service
+
+    received = []
+
+    async def disconnect(revision):
+        received.append(revision)
+
+    monkeypatch.setattr(calendar_service, "disconnect_yandex", disconnect)
+    form = {"_csrf": browser.csrf.generate_token(), "revision": "a" * 64}
+    denied = await web.yandex_calendar_disconnect_all(request(browser, form=form))
+    assert denied.status_code == 403
+    for fields, status in [
+        ({**form, "revision": ""}, 400),
+        ({**form, "owner_user_id": "1"}, 400),
+        ({**form, "_csrf": "invalid"}, 403),
+        (form, 303),
+    ]:
+        req = request(browser, form=fields)
+        req.state.web_perms.can = lambda model, action: (model, action) == ("plannertask", "delete")
+        response = await web.yandex_calendar_disconnect_all(req)
+        assert response.status_code == status
+        if status != 303:
+            assert not received
+    assert received == [form["revision"]]
+    assert response.headers["location"].endswith(SETTINGS) and "no-store" in response.headers["cache-control"]

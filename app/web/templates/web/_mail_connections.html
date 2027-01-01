@@ -16,7 +16,7 @@
                   data-confirm-title="{% if compact_yandex %}Отключить «{{ row.account_login }}»?{% else %}Отключить почтовый ящик?{% endif %}" data-confirm-label="Отключить"
                   data-confirm="{% if compact_yandex %}Задачи потеряют доступ к ящику через подключение «{{ row.label }}» №{{ row.id }} в этом пространстве. Письма в Яндекс Почте сохранятся.{% else %}Задачи потеряют доступ к «{{ row.account_login if compact else row.label }}». Письма в почтовом ящике сохранятся.{% endif %}">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button class="ui-button ui-button-danger-quiet">Отключить{% if compact_yandex %} <bdi>{{ row.account_login }}</bdi>{% endif %}</button>
+                <button class="ui-button ui-button-danger-quiet">Отключить{% if compact_yandex and not single_mailbox %} <bdi>{{ row.account_login }}</bdi>{% endif %}</button>
             </form>
         {% if not compact_yandex %}</div>{% endif %}
 {% endmacro %}
@@ -29,7 +29,7 @@
     {% else %}
     <strong role="status">Доступ к Яндекс Почте требует проверки</strong>
     {% endif %}
-    <p class="ui-muted">Задачи могут читать письма из подключённых ящиков.</p>
+    <p class="ui-muted">Только чтение писем.</p>
 </div>
 {% elif compact %}
     {% if not mail_rows and workspace_connection_write|default(false) %}

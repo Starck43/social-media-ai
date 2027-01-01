@@ -70,9 +70,12 @@ def test_healthy_mail_has_one_address_and_one_access_mode(key):
         s in text for s in ("Account-technical", "IMAP", "UTC", "internal status", "OAuth", "Отправка писем")
     )
     assert doc.select_one(".connector-summary svg") and not doc.select('form[action$="/check"]')
-    assert doc.select_one(
-        f'details[data-connector-add]:not([open]) form[data-connect-navigate][action$="/{key}/oauth/start"]'
-    )
+    add = doc.select_one(f'form[data-connect-navigate][action$="/{key}/oauth/start"]')
+    if key == "yandex_mail":
+        assert add.find_parent("details") is None and "Добавить ящик" in add.get_text()
+    else:
+        assert add.find_parent("details").has_attr("data-connector-add")
+        assert not add.find_parent("details").has_attr("open")
     disable = doc.select_one('form[data-confirm][action$="/31/disable"]')
     assert disable.find_parent("details") is None
     assert doc.select("form")[-1] == disable
@@ -82,7 +85,7 @@ def test_healthy_mail_has_one_address_and_one_access_mode(key):
 @pytest.mark.parametrize("state", ["error", "unverified", "reauth"])
 def test_mail_recovery_and_reader_permissions(state):
     doc = mail("yandex_mail", state, service_state="renew")
-    assert not doc.select(".connector-summary")
+    assert not doc.select(".connector-summary svg") and "требует проверки" in doc.get_text()
     action = "/oauth/start" if state == "reauth" else "/check"
     assert doc.select_one(f'form[action$="{action}"]').find_parent("details") is None
     assert not mail("yandex_mail", state, workspace_connection_write=False).select("form")
@@ -132,23 +135,36 @@ def test_calendar_mode_and_actions_survive_compact_view(key, read_only):
         yandex_calendar_oauth_configured=True,
     )
     entry = doc.select_one("[data-calendar-connection]")
-    assert entry.select_one(".connector-summary bdi").get_text() == "work@example.test"
-    assert entry.select_one(".connector-row-meta").get_text() == ("Только чтение" if read_only else "Чтение и запись")
+    assert entry.select_one(".connector-row-title bdi").get_text() == "work@example.test"
+    mode = entry.select_one(".connector-row-meta, [data-popover-label]")
+    assert mode.get_text(strip=True) == ("Только чтение" if read_only else "Чтение и запись")
     assert not any(
         s in doc.get_text() for s in ("Подключённые календари", "Подключено и проверено", "отображаются в планировщике")
     )
-    for suffix in ("choose", "sync", "disconnect"):
+    for suffix in ("choose", "sync"):
         assert entry.select_one(f'form[action$="/25/{suffix}"] input[name="_csrf"]')
-    assert entry.select_one('form[data-confirm][action$="/disconnect"]').find_parent("details") is None
+    if key == "yandex_calendar":
+        assert not doc.select("details")
+        disconnect = doc.select("form")[-1]
+        assert disconnect["action"].endswith("/yandex/disconnect-all")
+        assert disconnect.has_attr("data-confirm") and disconnect.select_one('input[name="_csrf"]')
+        add = doc.select_one('input[name="choose"][value="1"]').find_parent("form")
+        assert add.has_attr("data-connect-navigate") and not add.select_one('input[name="connection_id"]')
+        assert add.select_one('input[name="access_mode"][value="read_only"]')
+        assert not doc.select('input[name="write_consent"], input[type="password"]')
+        renew = entry.select_one("form[data-calendar-renew][data-connect-navigate]")
+        if read_only:
+            assert renew.select_one('input[name="connection_id"]')["value"] == "25"
+            assert renew.select_one('input[name="access_mode"][value="read_only"]')
+        else:
+            assert renew is None and entry.select_one('form[data-calendar-access="read_write"]')
+        return
+    assert entry.select_one('form[data-confirm][action$="/25/disconnect"]').find_parent("details") is None
+    assert entry.select_one('form[action$="/25/disconnect"] input[name="_csrf"]')
     renew = entry.select_one('details[data-calendar-renew="25"]:not([open]) form[data-connect-navigate]')
     assert renew.select_one('input[name="connection_id"]')["value"] == "25"
     add = doc.select_one("details[data-connector-add]:not([open]) form[data-connect-navigate]")
     assert not add.select_one('input[name="connection_id"]')
-    if key == "yandex_calendar":
-        for form in (add, renew):
-            assert not form.select('input[name="write_consent"], input[value="read_write"], input[type="password"]')
-            assert "только для чтения" in form.get_text() or "только чтение" in form.get_text()
-        return
     assert renew.select_one('input[name="access_mode"][checked]')["value"] == (
         "read_only" if read_only else "read_write"
     )
@@ -173,7 +189,8 @@ def test_legacy_oauth_path_offers_a_fresh_selection_without_overwriting_existing
         calendar_can_create=True,
         yandex_calendar_oauth_configured=True,
     )
-    panel = doc.select_one('details[data-calendar-renew="25"][open]')
+    panel = doc.select_one('article[data-calendar-connection="25"]')
+    assert panel.select_one('form[data-calendar-renew="25"] input[name="choose"][value="1"]')
     assert "Старое подключение сохранится" in panel.get_text()
     assert not panel.select_one('input[name="connection_id"]')
     assert panel.select_one('form[action$="/yandex/oauth/start"] input[name="_csrf"]')

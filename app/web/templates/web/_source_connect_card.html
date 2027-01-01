@@ -21,7 +21,11 @@
     {% endwith %}
 {% elif card.management_only|default(false) and card.platform in ('google_calendar', 'yandex_calendar') %}
     {% with calendar_can_create=false %}
+    {% if card.platform == 'yandex_calendar' %}
+    {% include "web/_yandex_calendar_connections.html" %}
+    {% else %}
     {% include "web/_calendar_connection_rows.html" %}
+    {% endif %}
     {% endwith %}
 {% elif card.platform == 'vk' and card.management_only|default(false) %}
     <p class="settings-connector-hint">Управление сохранённым доступом ВКонтакте</p>

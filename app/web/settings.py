@@ -757,6 +757,12 @@ async def settings_page(request: Request):
                             service_state = "unavailable"
                     else:
                         service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
+            if platform == "yandex_calendar" and calendar_can_delete:
+                from app.services.calendar.service import calendar_revision
+
+                context["yandex_calendar_revision"] = calendar_revision(
+                    tenant_id, user.id, (r["id"] for r in calendar_data["items"] if r["provider"] == platform)
+                )
             if platform == "yandex_calendar" and calendar_can_create and card["plan_allowed"]:
                 picker = _calendar_picker_context(request, tenant_id, user.id)
                 if picker:
@@ -2806,6 +2812,39 @@ async def calendar_connection_sync(request: Request, connection_id: int):
         else:
             add_flash(request, "error", "Не удалось синхронизировать календарь. Повторите попытку позже.")
     return _private_redirect(back)
+
+
+@router.post("/calendar-connections/yandex/disconnect-all")
+async def yandex_calendar_disconnect_all(request: Request):
+    from app.admin.csrf import SESSION_ID_KEY
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.services.calendar import yandex_picker
+    from app.services.calendar.service import calendar_service
+    from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=2)
+        if set(form) != {"_csrf", "revision"} or len(form["revision"]) != 64:
+            raise ValueError
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    scope = _calendar_actor_scope(request)
+    if not scope or not perms_can(request, "plannertask", "delete") or not ensure_csrf(request, form["_csrf"]):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    tenant_id, user = scope
+    try:
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await calendar_service.disconnect_yandex(form["revision"])
+    except PlannerConflict:
+        add_flash(request, "error", "Список календарей изменился. Проверьте его перед отключением.")
+    except (PlannerUnavailable, PermissionError):
+        add_flash(request, "error", "Нет доступа к отключению Яндекс Календаря.")
+    else:
+        yandex_picker.clear(tenant_id=tenant_id, actor_id=user.id, session_id=request.session.get(SESSION_ID_KEY))
+        add_flash(request, "success", "Яндекс Календарь отключён.")
+    return _private_redirect(_YCAL_SETTINGS)
 
 
 @router.post("/calendar-connections/{connection_id}/disconnect")

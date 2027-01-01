@@ -51,6 +51,11 @@ def digest(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()
 
 
+def calendar_revision(tenant_id, actor_id, connection_ids):
+    """Bind service-wide disconnect to the Yandex connections the owner saw."""
+    return digest(["yandex_calendar", tenant_id, actor_id, sorted(connection_ids)])
+
+
 def event_view(row):
     return {
         "id": row.id,
@@ -328,14 +333,42 @@ class CalendarService:
     async def disconnect(self, connection_id, session):
         identity = await planner_service._actor(session, ActionType.DELETE)
         conn = await self._connection(session, connection_id, identity, verified=False)
+        await self._disable_calendar(session, conn, await self._choice(session, identity))
+        return {"connection_id": conn.id, "state": conn.state}
+
+    @staticmethod
+    async def _disable_calendar(session, conn, choice):
         conn.is_active, conn.state = False, "disabled"
         secret = await session.get(WorkspaceConnectionSecret, conn.id)
         if secret is not None:
             secret.secret_encrypted = ""
-        choice = await self._choice(session, identity)
         if choice.connection_id == conn.id:
             choice.connection_id = None
-        return {"connection_id": conn.id, "state": conn.state}
+
+    @with_db_session
+    async def disconnect_yandex(self, revision, session):
+        identity = await planner_service._actor(session, ActionType.DELETE, member_channel="web")
+        tenant_id, actor_id, _ = identity
+        if not await provider_allowed(session, actor_id, "yandex_calendar"):
+            raise PlannerUnavailable("calendar_unavailable")
+        rows = list(
+            await session.scalars(
+                select(WorkspaceConnection)
+                .where(
+                    WorkspaceConnection.tenant_id == tenant_id,
+                    WorkspaceConnection.owner_user_id == actor_id,
+                    WorkspaceConnection.provider_id == "yandex_calendar",
+                    WorkspaceConnection.is_active.is_(True),
+                )
+                .order_by(WorkspaceConnection.id)
+                .with_for_update()
+            )
+        )
+        if not rows or revision != calendar_revision(tenant_id, actor_id, (row.id for row in rows)):
+            raise PlannerConflict("calendar_list_changed")
+        choice = await self._choice(session, identity)
+        for row in rows:
+            await self._disable_calendar(session, row, choice)
 
     async def _event(self, session, event_id, conn):
         row = await session.scalar(

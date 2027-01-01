@@ -139,27 +139,29 @@ class _GrantGroup:
     members: tuple = ()
 
     async def lock(self, session, tenant_id, actor_id, connection_id):
-        rows = (
-            await session.scalars(
-                select(WorkspaceConnection)
-                .where(
-                    WorkspaceConnection.tenant_id == tenant_id,
-                    WorkspaceConnection.owner_user_id == actor_id,
-                    WorkspaceConnection.provider_id == "yandex_disk",
-                    WorkspaceConnection.platform == "yandex_disk",
-                    WorkspaceConnection.auth_method == "oauth_token",
-                    WorkspaceConnection.schema_version == CATALOG_VERSION,
-                    (
-                        (WorkspaceConnection.account_key == self.prefix)
-                        | WorkspaceConnection.account_key.startswith(f"{self.prefix}:", autoescape=True)
-                    ),
-                    WorkspaceConnection.is_active.is_(True),
-                    WorkspaceConnection.state == "verified",
-                )
-                .order_by(WorkspaceConnection.id)
-                .with_for_update()
+        query = (
+            select(WorkspaceConnection)
+            .where(
+                WorkspaceConnection.tenant_id == tenant_id,
+                WorkspaceConnection.owner_user_id == actor_id,
+                WorkspaceConnection.provider_id == "yandex_disk",
+                WorkspaceConnection.platform == "yandex_disk",
+                WorkspaceConnection.auth_method == "oauth_token",
+                WorkspaceConnection.schema_version == CATALOG_VERSION,
+                (
+                    (WorkspaceConnection.account_key == self.prefix)
+                    | WorkspaceConnection.account_key.startswith(f"{self.prefix}:", autoescape=True)
+                ),
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "verified",
             )
-        ).all()
+            .order_by(WorkspaceConnection.id)
+            .with_for_update()
+        )
+        # The first snapshot may predate a folder added while waiting for
+        # its donor lock. Include that mount before rotating the shared token.
+        await session.scalars(query)
+        rows = (await session.scalars(query)).all()
         ids = [row.id for row in rows]
         if connection_id not in ids:
             raise ConnectionDenied()

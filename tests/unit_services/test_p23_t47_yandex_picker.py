@@ -73,6 +73,8 @@ def picker(monkeypatch):
         return row
 
     class Session:
+        waited_for_donor = False
+
         @asynccontextmanager
         async def begin(self):
             yield
@@ -88,7 +90,12 @@ def picker(monkeypatch):
                 (ids,) = query.compile().params.values()
                 return [secret for key, secret in secrets.items() if key in ids]
             assert "FOR UPDATE" in str(query)
-            return SimpleNamespace(all=lambda: [row for row in rows.values() if row.is_active])
+            active = [row for row in rows.values() if row.is_active]
+            if "LIKE" in str(query) and not self.waited_for_donor:
+                # First group-lock snapshot cannot yet see the concurrent picker addition.
+                self.waited_for_donor = True
+                active = active[:1]
+            return SimpleNamespace(all=lambda: active)
 
         async def get(self, model, key):
             assert model is WorkspaceConnectionSecret

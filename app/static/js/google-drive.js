@@ -3,6 +3,8 @@
     'use strict';
     const dialog = document.getElementById('source-connect-dialog');
     if (!dialog) return;
+    // Retain only signed IDs and draft hashes across folder refreshes in this tab.
+    const pendingCreates = new Map();
     let active;
     const stop = () => {
         active?.abort();
@@ -11,6 +13,7 @@
     dialog.addEventListener('close', () => { if (!dialog.open) stop(); });
     window.addEventListener('app:context-changed', () => {
         stop();
+        pendingCreates.clear();
         dialog.querySelector('[data-drive-panel]')?.remove();
     });
     dialog.addEventListener('shell:popover-mount', event => {
@@ -30,7 +33,7 @@
             new CustomEvent('drive:refresh', {bubbles: true, detail: {notice: message}})
         );
 
-        async function run(action, fields, callback) {
+        async function run(action, fields, callback, onError) {
             if (busy || !live()) return;
             busy = true;
             panel.setAttribute('aria-busy', 'true');
@@ -45,6 +48,7 @@
                 const data = await response.json();
                 if (!live()) return;
                 if (!response.ok) {
+                    onError?.(data.error?.code);
                     const message = data.error?.message || 'Не удалось обновить подключение.';
                     if (action !== 'access' && data.error?.code?.startsWith('oauth_')) refresh(message);
                     else notice.textContent = message;
@@ -127,7 +131,7 @@
         });
 
         const docs = el('documents');
-        let currentRow, fileNext, fileTrigger, submittedDraft;
+        let currentRow, fileNext, fileTrigger;
         function showDocument(view, title) {
             el('home').hidden = true;
             docs.hidden = false;
@@ -186,10 +190,13 @@
             try {
                 // A timed-out upload may already exist even before Drive lists its name.
                 // Keep the signed Drive ID for every retry of this submitted draft.
-                const sameDraft = submittedDraft && Object.keys(fields).every(
-                    key => fields[key] === submittedDraft.fields[key]
-                );
-                const intent = sameDraft ? submittedDraft.intent : await run('prepare-create', fields);
+                const encoded = new TextEncoder().encode(JSON.stringify([user, workspace, revision, fields]));
+                const key = new Uint8Array(await crypto.subtle.digest('SHA-256', encoded)).join('.');
+                if (!live()) return;
+                const previous = pendingCreates.get(key);
+                const intent = previous
+                    ? {name: fields.name, confirmation: previous}
+                    : await run('prepare-create', fields);
                 if (!intent || !live()) return;
                 const accepted = await window.uiConfirm?.({
                     title: 'Создать файл «' + intent.name + '»?',
@@ -197,10 +204,12 @@
                     label: 'Создать файл',
                 });
                 if (!accepted || !live()) return;
-                submittedDraft = {fields, intent};
-                const result = await run('create', {...fields, confirmation: intent.confirmation});
+                pendingCreates.set(key, intent.confirmation);
+                const result = await run('create', {...fields, confirmation: intent.confirmation}, null, code => {
+                    if (code === 'drive_confirmation_required') pendingCreates.delete(key);
+                });
                 if (!result || !live()) return;
-                submittedDraft = null;
+                pendingCreates.delete(key);
                 el('name').value = el('body').value = '';
                 showDocument('index', folderName());
                 const listed = await listTexts();
@@ -222,7 +231,6 @@
                 el('texts').replaceChildren();
                 launcher.focus();
             } else {
-                submittedDraft = null;
                 el('name').value = el('body').value = '';
                 showDocument('index', folderName());
                 (fileTrigger || el('new')).focus();

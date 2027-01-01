@@ -62,7 +62,9 @@ def test_drive_folder_actions_and_boundaries():
                     service_state=card["drive_state"],
                     settings_dialog=True,
                 )
-            return route.fulfill(content_type="text/html", body=html)
+            return route.fulfill(
+                content_type="text/html", body=html.replace("http://fixture.test", "https://fixture.test")
+            )
         assert request.method == "POST" and url.path.startswith("/web/settings/oauth/google_drive/")
         fields = parse_qs(request.post_data)
         assert (fields.pop("_csrf"), fields.pop("actor_id"), fields.pop("tenant_id")) == (["fixture"], ["101"], ["7"])
@@ -89,7 +91,7 @@ def test_drive_folder_actions_and_boundaries():
         if action in {"prepare-create", "create"}:
             if action == "create":
                 assert fields.pop("confirmation") == ["preview-2"]
-                if sum(name == "create" for name, _ in calls) == 1:
+                if sum(name == "create" for name, _ in calls) <= 2:
                     return route.fulfill(
                         status=400, json={"error": {"code": "drive_create_unknown", "message": "Проверьте папку."}}
                     )
@@ -110,7 +112,7 @@ def test_drive_folder_actions_and_boundaries():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_default_timeout(4000)
         page.route("**/*", respond)
-        page.goto("http://fixture.test/web/settings?tab=connections")
+        page.goto("https://fixture.test/web/settings?tab=connections")
         page.locator("#conn-ws-google_drive [data-source-connect]").click()
         dialog = page.locator("#source-connect-dialog")
         expect(dialog.get_by_text("Добавить папку")).to_be_visible()
@@ -157,8 +159,18 @@ def test_drive_folder_actions_and_boundaries():
         expect(dialog.locator("[data-drive-body]")).to_have_value("Данные")
         dialog.locator("[data-drive-save]").click()
         page.locator("[data-confirm-accept]").click()
+        expect(dialog.locator("[data-drive-notice]")).to_have_text("Проверьте папку.")
+        dialog.locator("[data-drive-back]").click()
+        page.locator("[data-confirm-accept]").click()
+        dialog.locator("[data-drive-back]").click()
+        row.locator("[data-drive-files]").click()
+        dialog.locator("[data-drive-new]").click()
+        dialog.locator("[data-drive-name]").fill("Новый.txt")
+        dialog.locator("[data-drive-body]").fill("Данные")
+        dialog.locator("[data-drive-save]").click()
+        page.locator("[data-confirm-accept]").click()
         expect(dialog.locator("[data-drive-notice]")).to_have_text("Файл «Новый.txt» создан.")
-        assert [name for name, _ in calls][-4:] == ["prepare-create", "create", "create", "files"]
+        assert [name for name, _ in calls][-6:] == ["prepare-create", "create", "create", "files", "create", "files"]
         dialog.locator("[data-drive-back]").click()
         row.locator("[data-drive-remove]").click()
         page.locator("[data-confirm-accept]").click()

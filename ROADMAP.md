@@ -19,6 +19,8 @@ No open items.
 
 ### Priority P1
 
+- [P23-T40](docs/tasks/p23-t40.md) Compact Yandex connector management — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C2`
+
 
 
 - [P4-T01](docs/tasks/p4-t01.md) Operator recovery without duplicate delivery on authorized staging — **BLOCKED** · unassigned · — · `P1` · `C3`

@@ -19,6 +19,7 @@ from app.services.calendar.contracts import CalendarError
 HOSTS = ("www.googleapis.com", "caldav.yandex.ru")
 MAX_BODY = 8 * 1024 * 1024
 YANDEX_CALENDAR_API = "https://cloud-api.yandex.net/v1/calendar"
+YANDEX_CALENDAR_CREATE = YANDEX_CALENDAR_API + "/calendars"
 # Restrict the initial REST integration to the documented UUID examples.
 YANDEX_REST_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 YANDEX_ITERATION = re.compile(r"[a-zA-Z0-9_+/=-]{1,2048}")
@@ -74,6 +75,14 @@ def _yandex_event_change_endpoint(method, url, headers, params, content):
     return permits_change_wire(method, headers, content)
 
 
+def _yandex_calendar_create_endpoint(method, url, headers, params, content):
+    if method != "POST" or url != YANDEX_CALENDAR_CREATE or params is not None:
+        return False
+    from app.integrations.calendar.yandex_create_calendar import permits_create_wire
+
+    return permits_create_wire(headers, content)
+
+
 class CalendarTransport:
     async def request(self, method, url, *, headers=None, content=None, params=None):
         parsed = urlsplit(url)
@@ -83,6 +92,7 @@ class CalendarTransport:
         if (
             parsed.hostname not in HOSTS
             and not create_event
+            and not _yandex_calendar_create_endpoint(method, url, headers, params, content)
             and not _yandex_read_endpoint(method, url, params, content)
             and not _yandex_event_change_endpoint(method, url, headers, params, content)
         ):

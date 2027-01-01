@@ -21,7 +21,6 @@ No open items.
 
 - [P23-T45](docs/tasks/p23-t45.md) Google Drive OAuth and folder selection — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C2`
 
-- [P23-T44](docs/tasks/p23-t44.md) Folder tree and local drive controls — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C2`
 
 
 - [P23-T42](docs/tasks/p23-t42.md) Consistent connection states and VK actions — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 01:09 MSK` · `P1` · `C2`

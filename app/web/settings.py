@@ -757,11 +757,11 @@ async def settings_page(request: Request):
                             service_state = "unavailable"
                     else:
                         service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
-            if platform == "yandex_calendar" and calendar_can_delete:
+            if platform in {"yandex_calendar", "google_calendar"} and calendar_can_delete:
                 from app.services.calendar.service import calendar_revision
 
-                context["yandex_calendar_revision"] = calendar_revision(
-                    tenant_id, user.id, (r["id"] for r in calendar_data["items"] if r["provider"] == platform)
+                context[f"{platform}_revision"] = calendar_revision(
+                    tenant_id, user.id, (r["id"] for r in calendar_data["items"] if r["provider"] == platform), platform
                 )
             if platform == "yandex_calendar" and calendar_can_create and card["plan_allowed"]:
                 picker = _calendar_picker_context(request, tenant_id, user.id)
@@ -2816,6 +2816,15 @@ async def calendar_connection_sync(request: Request, connection_id: int):
 
 @router.post("/calendar-connections/yandex/disconnect-all")
 async def yandex_calendar_disconnect_all(request: Request):
+    return await _calendar_disconnect_all(request, "yandex_calendar")
+
+
+@router.post("/calendar-connections/google/disconnect-all")
+async def google_calendar_disconnect_all(request: Request):
+    return await _calendar_disconnect_all(request, "google_calendar")
+
+
+async def _calendar_disconnect_all(request: Request, provider: str):
     from app.admin.csrf import SESSION_ID_KEY
     from app.core.permissions import set_current_user
     from app.core.tenant_context import tenant_scope
@@ -2836,15 +2845,19 @@ async def yandex_calendar_disconnect_all(request: Request):
     try:
         set_current_user(user)
         with tenant_scope(tenant_id):
-            await calendar_service.disconnect_yandex(form["revision"])
+            if provider == "google_calendar":
+                await calendar_service.disconnect_provider(provider, form["revision"])
+            else:
+                await calendar_service.disconnect_yandex(form["revision"])
     except PlannerConflict:
         add_flash(request, "error", "Список календарей изменился. Проверьте его перед отключением.")
     except (PlannerUnavailable, PermissionError):
-        add_flash(request, "error", "Нет доступа к отключению Яндекс Календаря.")
+        add_flash(request, "error", "Нет доступа к отключению календарей.")
     else:
-        yandex_picker.clear(tenant_id=tenant_id, actor_id=user.id, session_id=request.session.get(SESSION_ID_KEY))
-        add_flash(request, "success", "Яндекс Календарь отключён.")
-    return _private_redirect(_YCAL_SETTINGS)
+        if provider == "yandex_calendar":
+            yandex_picker.clear(tenant_id=tenant_id, actor_id=user.id, session_id=request.session.get(SESSION_ID_KEY))
+        add_flash(request, "success", "Календари отключены.")
+    return _private_redirect(_calendar_back_url(provider))
 
 
 @router.post("/calendar-connections/{connection_id}/disconnect")

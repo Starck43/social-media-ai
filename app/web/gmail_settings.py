@@ -99,6 +99,20 @@ async def start(request: Request):
     return _private(RedirectResponse(target, status_code=303))
 
 
+_GMAIL_ERRORS = {
+    "gmail_api_disabled": "Gmail API выключен. Включите его в проекте Google Cloud и повторите подключение через несколько минут.",
+    "gmail_access_denied": "Google не разрешил доступ к Gmail. Проверьте разрешения и ограничения аккаунта.",
+    "oauth_scope_mismatch": "Google не подтвердил доступ только к заголовкам писем. Проверьте разрешения Gmail.",
+    "oauth_account_mismatch": "Выберите тот же ящик Google. Чтобы сменить ящик, сначала отключите текущий.",
+    "oauth_state_invalid": "Сеанс подключения Gmail истёк. Начните подключение заново.",
+    "gmail_rate_limited": "Google временно ограничил запросы. Повторите подключение позже.",
+    "connection_denied": "Недостаточно прав для подключения Gmail в этом пространстве.",
+    "google_unavailable": "Нет связи с Google. Попробуйте позже.",
+    "gmail_unavailable": "Gmail временно недоступен. Попробуйте позже.",
+    "oauth_exchange_failed": "Google не выдал доступ к Gmail. Проверьте настройки OAuth и повторите вход.",
+}
+
+
 @router.get("/callback")
 async def callback(request: Request, state: str = "", code: str = "", error: str = ""):
     try:
@@ -126,8 +140,10 @@ async def callback(request: Request, state: str = "", code: str = "", error: str
             add_flash(request, "success", "Gmail подключён через Google.")
         else:
             raise ValueError
-    except (GmailConnectionError, PermissionError, ValueError):
-        add_flash(request, "error", "Не удалось подтвердить подключение Gmail. Попробуйте войти ещё раз.")
+    except GmailConnectionError as exc:
+        add_flash(request, "error", _GMAIL_ERRORS.get(exc.code, "Не удалось проверить ящик Gmail. Повторите вход."))
+    except (PermissionError, ValueError):
+        add_flash(request, "error", "Не удалось подтвердить сеанс Gmail. Начните подключение заново.")
     return _return()
 
 
@@ -148,8 +164,12 @@ async def preview(request: Request):
     try:
         with tenant_scope(tenant_id):
             messages = await gmail_connection.preview(tenant_id=tenant_id, actor_id=actor_id)
-    except GmailConnectionError:
-        add_flash(request, "error", "Не удалось прочитать список писем. Проверьте подключение Gmail.")
+    except GmailConnectionError as exc:
+        add_flash(
+            request,
+            "error",
+            _GMAIL_ERRORS.get(exc.code, "Не удалось прочитать список писем. Проверьте подключение Gmail."),
+        )
         return _return()
     return _private(render(request, "web/_gmail_preview.html", messages=messages))
 

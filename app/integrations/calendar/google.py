@@ -1,5 +1,6 @@
 """Google Calendar wire adapter, conditional writes and complete incremental pages."""
 
+import hashlib
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -12,8 +13,33 @@ from app.services.calendar.contracts import CalendarError, EventInput, Precondit
 class GoogleCalendar:
     def __init__(self, token, calendar_id, *, transport=None):
         self.transport = transport or CalendarTransport()
+        self.calendar_id = calendar_id
         self.headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
         self.base = "https://www.googleapis.com/calendar/v3/calendars/" + quote(calendar_id, safe="") + "/events"
+
+    async def verify_access(self, *, write: bool):
+        """Check the account behind primary and the selected calendar, without fetching events."""
+        response = await self.transport.request(
+            "GET",
+            "https://www.googleapis.com/calendar/v3/users/me/calendarList/primary",
+            headers=self.headers,
+            params={"fields": "id"},
+        )
+        if response.status_code != 200:
+            raise CalendarError("google_calendar_unavailable")
+        try:
+            primary = response.json().get("id")
+        except (ValueError, AttributeError):
+            raise CalendarError("invalid_calendar_response") from None
+        if not isinstance(primary, str) or not primary.strip():
+            raise CalendarError("invalid_calendar_response")
+        info = await self._request("GET", params={"fields": "accessRole,summary", "maxResults": 1})
+        roles = {"writer", "owner"} if write else {"reader", "writer", "owner"}
+        if info.get("accessRole") not in roles:
+            raise CalendarError("calendar_access_denied")
+        title = info.get("summary")
+        label = title.strip() if isinstance(title, str) else ""
+        return hashlib.sha256(primary.encode()).hexdigest(), (label or self.calendar_id)[:100]
 
     async def _request(self, method, suffix="", *, params=None, payload=None, etag=None):
         headers = dict(self.headers)

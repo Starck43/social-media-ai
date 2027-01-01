@@ -10,7 +10,7 @@
           {% include 'web/_google_calendar_oauth_attrs.html' %}
           autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <p class="text-xs ui-muted">По умолчанию — только чтение основного календаря.</p>
+        <p class="text-xs ui-muted">Google запросит чтение списка календарей для проверки аккаунта. По умолчанию — только чтение основного календаря.</p>
         <details class="settings-connector-drawer">
             <summary class="settings-connector-summary">Другой календарь или запись событий</summary>
             <div class="space-y-3">

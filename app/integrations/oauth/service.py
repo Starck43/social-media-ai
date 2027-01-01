@@ -312,9 +312,13 @@ class WorkspaceOAuthService:
             ).scalar_one_or_none()
             if row is None or row.provider_id != provider_id:
                 raise OAuthFlowError("connection_denied")
-            row.config = clean_config
-            row.state = "unverified"
-            row.is_active = True
+            if provider_id == "google_calendar":
+                if not row.is_active or row.config.get("calendar_id") != clean_config.get("calendar_id"):
+                    raise OAuthFlowError("connection_denied")
+            else:
+                row.config = clean_config
+                row.state = "unverified"
+                row.is_active = True
 
         pending: OAuthPendingState = self._state_store.issue(
             tenant_id=tenant_id,
@@ -472,6 +476,25 @@ class WorkspaceOAuthService:
             row.checked_at = now
             await session.flush()
             raise OAuthFlowError("oauth_exchange_failed")
+
+        if provider_id == "google_calendar":
+            from app.integrations.calendar.google import GoogleCalendar
+
+            granted = token_payload.get("scope")
+            if not isinstance(granted, str) or set(granted.split()) != set(method.scopes):
+                raise OAuthFlowError("calendar_scope_mismatch")
+            if not refresh_token or str(token_payload.get("token_type", "")).lower() != "bearer":
+                raise OAuthFlowError("oauth_exchange_failed")
+            if row.config.get("pending_google_method") != method.id:
+                raise OAuthFlowError("connection_denied")
+            primary, label = await GoogleCalendar(access_token, row.config["calendar_id"]).verify_access(
+                write=method.id == "oauth2"
+            )
+            previous = row.config.get("google_primary")
+            if previous != primary and (previous or row.state in {"verified", "reauth"}):
+                raise OAuthFlowError("calendar_account_mismatch")
+            row.config = {**row.config, "google_primary": primary}
+            row.label = label
 
         secret_row = await session.get(WorkspaceConnectionSecret, row.id)
         if secret_row is None:

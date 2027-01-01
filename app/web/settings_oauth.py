@@ -94,9 +94,18 @@ async def oauth_callback(request: Request, provider_id: str, state: str = "", co
                     state_token=state,
                     code=code,
                 )
-    except (OAuthFlowError, CalendarError, PlannerUnavailable, PermissionError, ValueError):
+    except (OAuthFlowError, CalendarError, PlannerUnavailable, PermissionError, ValueError) as exc:
         if provider_id == "google_calendar" and error == "access_denied" and not code:
             add_flash(request, "info", "Вход через Google отменён.")
+        elif provider_id == "google_calendar":
+            reason = getattr(exc, "code", "")
+            message = {
+                "calendar_scope_mismatch": "Подтвердите доступ к списку календарей и выбранный режим доступа к событиям.",
+                "calendar_account_mismatch": "Не удалось подтвердить прежний аккаунт. Выберите тот же аккаунт Google или подключите календарь отдельно.",
+                "google_calendar_unavailable": "Проверьте, включён ли Google Calendar API и есть ли у аккаунта доступ к календарю.",
+                "calendar_access_denied": "У этого аккаунта нет выбранных прав на календарь.",
+            }.get(reason, "Не удалось подтвердить доступ к календарю. Проверьте аккаунт Google и ID календаря.")
+            add_flash(request, "error", message)
         else:
             add_flash(request, "error", "Не удалось подтвердить OAuth-авторизацию провайдера.")
         return _oauth_redirect(target, status_code=303 if from_sources else 302)

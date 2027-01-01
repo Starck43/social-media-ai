@@ -164,3 +164,10 @@ def test_response_cannot_rebind_message_or_thread(google):
     google(lambda r: httpx.Response(200, json=next(data)))
     with pytest.raises(gmail_api.GmailAPIError, match="^gmail_invalid_response$"):
         asyncio.run(gmail_api.read_gmail_headers("fixture-token", expected_email="fixture@corp.example"))
+
+
+@pytest.mark.parametrize("field,reason", [("details", "SERVICE_DISABLED"), ("errors", "accessNotConfigured")])
+def test_disabled_service_is_distinct_from_a_denied_grant(google, field, reason):
+    google(lambda req: httpx.Response(403, json={"error": {field: [{"reason": reason}], "message": "private"}}))
+    with pytest.raises(gmail_api.GmailAPIError, match="^gmail_api_disabled$"):
+        asyncio.run(gmail_api.verify_gmail_account("fixture-token"))

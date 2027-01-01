@@ -300,3 +300,29 @@ def test_gmail_tile_starts_google_and_restores_same_dialog_with_header_preview(w
         expect(gmail).to_be_focused()
         assert sent == ["start", "google", "callback", "preview"]
         browser.close()
+
+
+@pytest.mark.parametrize(
+    "reason,notice",
+    [
+        ("gmail_api_disabled", "Google Cloud"),
+        ("oauth_scope_mismatch", "заголовкам"),
+        ("oauth_account_mismatch", "тот же ящик"),
+        ("fixture-private-value", "Не удалось проверить"),
+    ],
+)
+def test_callback_offers_safe_remedy(asgi_lane, reason, notice):
+    from app.integrations.email.gmail_connection import GmailConnectionError
+
+    lane = asgi_lane
+
+    async def check():
+        await lane.post(GMAIL + "/start", data=lane.action)
+        lane.service.callback.side_effect = GmailConnectionError(reason)
+        res = await lane.get(GMAIL + "/callback", state="fixture-state", code="fake-code")
+        assert res.headers["location"] == BACK
+        flash = lane.session["_flashes"][-1]
+        assert flash["kind"] == "error" and notice in flash["text"]
+        assert reason not in flash["text"] and "fake-code" not in flash["text"]
+
+    asyncio.run(check())

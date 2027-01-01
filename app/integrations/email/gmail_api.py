@@ -70,16 +70,27 @@ def _client(access_token: str) -> httpx.AsyncClient:
     )
 
 
+def _disabled(body: bytearray) -> bool:
+    """Recognize only Google's service switch, never return upstream text."""
+    try:
+        error = json.loads(body).get("error", {})
+        return any(
+            isinstance(item, dict) and item.get("reason") == reason
+            for key, reason in (("details", "SERVICE_DISABLED"), ("errors", "accessNotConfigured"))
+            for item in error.get(key, [])
+        )
+    except (AttributeError, ValueError, TypeError, RecursionError):
+        return False
+
+
 async def _get(client: httpx.AsyncClient, suffix: str, params) -> dict:
     try:
         async with client.stream("GET", _ENDPOINT + suffix, params=params) as response:
             if response.status_code == 401:
                 raise GmailAPIError("gmail_reauth_required")
-            if response.status_code == 403:
-                raise GmailAPIError("gmail_access_denied")
             if response.status_code == 429:
                 raise GmailAPIError("gmail_rate_limited")
-            if response.status_code != 200:
+            if response.status_code not in (200, 403):
                 raise GmailAPIError("gmail_unavailable")
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise GmailAPIError("gmail_invalid_response")
@@ -88,6 +99,8 @@ async def _get(client: httpx.AsyncClient, suffix: str, params) -> dict:
                 if len(body) + len(chunk) > _MAX_RESPONSE:
                     raise GmailAPIError("gmail_invalid_response")
                 body.extend(chunk)
+            if response.status_code == 403:
+                raise GmailAPIError("gmail_api_disabled" if _disabled(body) else "gmail_access_denied")
     except httpx.HTTPError:
         raise GmailAPIError("gmail_unavailable") from None
     try:

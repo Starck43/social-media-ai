@@ -51,9 +51,9 @@ def digest(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()
 
 
-def calendar_revision(tenant_id, actor_id, connection_ids):
-    """Bind service-wide disconnect to the Yandex connections the owner saw."""
-    return digest(["yandex_calendar", tenant_id, actor_id, sorted(connection_ids)])
+def calendar_revision(tenant_id, actor_id, connection_ids, provider="yandex_calendar"):
+    """Bind service-wide disconnect to the provider connections the owner saw."""
+    return digest([provider, tenant_id, actor_id, sorted(connection_ids)])
 
 
 def event_view(row):
@@ -150,7 +150,11 @@ class CalendarService:
             raise CalendarError("calendar_oauth_not_configured")
         if request.connection_id is not None:
             conn = await self._connection(session, request.connection_id, identity, verified=False)
-            if conn.provider_id != "google_calendar" or conn.config["calendar_id"] != request.calendar_id:
+            if (
+                not conn.is_active
+                or conn.provider_id != "google_calendar"
+                or conn.config["calendar_id"] != request.calendar_id
+            ):
                 raise PlannerConflict("calendar_identity_immutable")
         # The callback remains authenticated and binds state to actor/workspace.
         result = await self.oauth.start_authorization(
@@ -170,7 +174,12 @@ class CalendarService:
             session=session,
         )
         conn = await self._connection(session, result["connection_id"], identity, verified=False)
-        conn.config = {**conn.config, "oauth_state_hash": digest(result["state"])}
+        # A cancelled grant must leave the active method and consent unchanged.
+        conn.config = {
+            **conn.config,
+            "oauth_state_hash": digest(result["state"]),
+            "pending_google_method": "oauth2_readonly" if request.read_only else "oauth2",
+        }
         await self._choice(session, identity)  # Never choose by creation order.
         return {
             "connection_id": result["connection_id"],
@@ -192,17 +201,30 @@ class CalendarService:
                 )
             )
         conn = await self._connection(session, connection_id, identity, verified=False)
-        if conn.provider_id != "google_calendar":
+        method = conn.config.get("pending_google_method")
+        if (
+            conn.provider_id != "google_calendar"
+            or not conn.is_active
+            or conn.config.get("oauth_state_hash") != digest(request.state)
+            or method not in {"oauth2", "oauth2_readonly"}
+        ):
             raise PermissionError("calendar_denied")
         await self.oauth.complete_callback(
             tenant_id=identity[0],
             actor_id=identity[1],
             provider_id=conn.provider_id,
-            method_id=conn.auth_method,
+            method_id=method,
             state_token=request.state,
             code=request.code,
             expected_connection_id=conn.id,
             session=session,
+        )
+        config = dict(conn.config)
+        config.pop("oauth_state_hash", None)
+        config.pop("pending_google_method", None)
+        conn.auth_method = method
+        conn.config = dict(
+            config, read_only=method == "oauth2_readonly", write_consent=method == "oauth2", consented_by=identity[1]
         )
         return {"connection_id": conn.id, "state": conn.state}
 
@@ -312,7 +334,9 @@ class CalendarService:
                     "auth_method": r.auth_method,
                     "state": r.state,
                     "calendar_id": r.config["calendar_id"],
-                    "calendar_label": r.label if r.config.get("calendar_api") == "rest" else None,
+                    "calendar_label": (
+                        r.label if r.config.get("calendar_api") == "rest" or r.config.get("google_primary") else None
+                    ),
                     "read_only": r.config["read_only"],
                 }
                 for r in rows
@@ -345,11 +369,16 @@ class CalendarService:
         if choice.connection_id == conn.id:
             choice.connection_id = None
 
+    async def disconnect_yandex(self, revision):
+        return await self.disconnect_provider("yandex_calendar", revision)
+
     @with_db_session
-    async def disconnect_yandex(self, revision, session):
+    async def disconnect_provider(self, provider, revision, session):
+        if provider not in {"google_calendar", "yandex_calendar"}:
+            raise PlannerUnavailable("calendar_unavailable")
         identity = await planner_service._actor(session, ActionType.DELETE, member_channel="web")
         tenant_id, actor_id, _ = identity
-        if not await provider_allowed(session, actor_id, "yandex_calendar"):
+        if not await provider_allowed(session, actor_id, provider):
             raise PlannerUnavailable("calendar_unavailable")
         rows = list(
             await session.scalars(
@@ -357,14 +386,14 @@ class CalendarService:
                 .where(
                     WorkspaceConnection.tenant_id == tenant_id,
                     WorkspaceConnection.owner_user_id == actor_id,
-                    WorkspaceConnection.provider_id == "yandex_calendar",
+                    WorkspaceConnection.provider_id == provider,
                     WorkspaceConnection.is_active.is_(True),
                 )
                 .order_by(WorkspaceConnection.id)
                 .with_for_update()
             )
         )
-        if not rows or revision != calendar_revision(tenant_id, actor_id, (row.id for row in rows)):
+        if not rows or revision != calendar_revision(tenant_id, actor_id, (row.id for row in rows), provider):
             raise PlannerConflict("calendar_list_changed")
         choice = await self._choice(session, identity)
         for row in rows:

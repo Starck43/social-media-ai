@@ -335,3 +335,115 @@ async def test_disconnect_yandex_snapshot_scoped_and_atomic(world, monkeypatch):
     with actor(world, user=1):
         assert await secret(foreign) == foreign_secret
         assert [i["id"] for i in (await calendar_service.connections())["items"]] == [foreign]
+
+
+async def test_google_scoped_renewal_preserves_verified_grant_until_success(world, monkeypatch):
+    from pydantic import SecretStr
+
+    from app.integrations.oauth.service import OAuthFlowError, WorkspaceOAuthService
+    from app.models import ConnectorProvider
+    from app.services.calendar.contracts import CalendarError, CallbackInput, GoogleConnect
+    from app.services.calendar.service import CalendarService, calendar_revision
+
+    monkeypatch.setattr(settings, "GOOGLE_CALENDAR_CLIENT_ID", "fixture-google-calendar")
+    monkeypatch.setattr(settings, "GOOGLE_CALENDAR_CLIENT_SECRET", SecretStr("fixture-secret"))
+    async with async_session_maker() as db, db.begin():
+        provider = await db.get(ConnectorProvider, "google_calendar", with_for_update=True)
+        original = provider.superuser_only
+        provider.superuser_only = False
+
+    primary = "first@example.test"
+    role = "owner"
+    granted = ""
+
+    def exchange(req):
+        assert req.url.host == "oauth2.googleapis.com" and req.method == "POST"
+        return httpx.Response(
+            200,
+            json=dict(
+                access_token="test-access",
+                refresh_token="test-refresh",
+                token_type="Bearer",
+                expires_in=3600,
+                scope=granted,
+            ),
+        )
+
+    async def calendar(self, method, url, *, headers, params):
+        assert method == "GET" and headers["Authorization"] == "Bearer test-access"
+        if url.endswith("/calendarList/primary"):
+            assert params == {"fields": "id"}
+            return httpx.Response(200, json={"id": primary})
+        assert url.endswith("/calendars/primary/events") and params == {"fields": "accessRole,summary", "maxResults": 1}
+        return httpx.Response(200, json=dict(accessRole=role, summary="Personal"))
+
+    monkeypatch.setattr(CalendarTransport, "request", calendar)
+
+    def resolve(host, port):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", port))]
+
+    try:
+        with actor(world) as owner:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(exchange)) as client:
+                svc = CalendarService(oauth=WorkspaceOAuthService(http_client=client, resolver=resolve))
+
+                async def start(cid=None, write=False):
+                    nonlocal granted
+                    result = await svc.connect_google(
+                        GoogleConnect(
+                            calendar_id="primary", connection_id=cid, read_only=not write, write_consent=write
+                        )
+                    )
+                    query = parse_qs(urlsplit(result["authorize_url"]).query)
+                    assert query["access_type"] == ["offline"] and query["prompt"] == ["consent"]
+                    granted = query["scope"][0]
+                    assert set(granted.split()) == {
+                        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+                        "https://www.googleapis.com/auth/calendar.events" + ("" if write else ".readonly"),
+                    }
+                    return result["connection_id"], CallbackInput(state=result["state"], code="fixture-code")
+
+                cid, initial = await start()
+                await svc.callback_google(initial)
+                await svc.choose(cid)
+                first = await secret(cid)
+                assert first
+                _, stale = await start(cid, True)
+                _, other = await start(cid, True)
+                with pytest.raises(PermissionError):
+                    await svc.callback_google(stale)
+                primary = "other@example.test"
+                with pytest.raises(OAuthFlowError) as exc:
+                    await svc.callback_google(other)
+                assert exc.value.code == "calendar_account_mismatch"
+                primary = "first@example.test"
+                _, limited = await start(cid, True)
+                role = "reader"
+                with pytest.raises(CalendarError):
+                    await svc.callback_google(limited)
+                role = "owner"
+                _, narrower = await start(cid, True)
+                granted = granted.split()[0]
+                with pytest.raises(OAuthFlowError) as exc:
+                    await svc.callback_google(narrower)
+                assert exc.value.code == "calendar_scope_mismatch"
+                assert await secret(cid) == first
+                for write in (True, False):
+                    _, renewal = await start(cid, write)
+                    before = (await svc.connections())["items"][0]
+                    assert before["state"] == "verified" and before["read_only"] is write
+                    await svc.callback_google(renewal)
+                    view = await svc.connections()
+                    assert view["selected_connection_id"] == cid
+                    after = view["items"][0]
+                    assert after["read_only"] is not write and after["calendar_label"] == "Personal"
+                    assert after["auth_method"] == ("oauth2" if write else "oauth2_readonly")
+                revision = calendar_revision(owner["tenant_id"], owner["actor_id"], [cid], "google_calendar")
+                with pytest.raises(PlannerConflict):
+                    await svc.disconnect_yandex(revision)
+                await svc.disconnect_provider("google_calendar", revision)
+                assert await secret(cid) == "" and not (await svc.connections())["items"]
+    finally:
+        async with async_session_maker() as db, db.begin():
+            provider = await db.get(ConnectorProvider, "google_calendar", with_for_update=True)
+            provider.superuser_only = original

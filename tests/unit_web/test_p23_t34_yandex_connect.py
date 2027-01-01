@@ -486,3 +486,23 @@ async def test_disconnect_all_requires_delete_csrf_and_exact_revision_form(brows
             assert not received
     assert received == [form["revision"]]
     assert response.headers["location"].endswith(SETTINGS) and "no-store" in response.headers["cache-control"]
+
+
+async def test_google_disconnect_all_is_separate_from_yandex(browser, monkeypatch):
+    from app.services.calendar.service import calendar_service
+
+    received = []
+
+    async def disconnect(provider, revision):
+        received.append((provider, revision))
+
+    monkeypatch.setattr(calendar_service, "disconnect_provider", disconnect)
+    form = {"_csrf": browser.csrf.generate_token(), "revision": "b" * 64}
+    req = request(browser, form=form)
+    assert (await web.google_calendar_disconnect_all(req)).status_code == 403
+    assert not received
+    req = request(browser, form=form)
+    req.state.web_perms.can = lambda model, action: (model, action) == ("plannertask", "delete")
+    result = await web.google_calendar_disconnect_all(req)
+    assert result.status_code == 303 and result.headers["location"].endswith("#conn-ws-google_calendar")
+    assert received == [("google_calendar", form["revision"])]

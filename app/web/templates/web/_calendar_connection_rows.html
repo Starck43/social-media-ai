@@ -13,12 +13,13 @@
     {% endfor %}
 {% endif %}
 {% set cal_ctx = 'dialog' if source_connect|default(false) else 'settings' %}
-{% if compact and card.platform == 'yandex_calendar' and cal_rows %}
+{% if compact and card.platform in ('google_calendar','yandex_calendar') and cal_rows %}
+{% set vendor = 'Яндекс' if card.platform == 'yandex_calendar' else 'Google' %}
 <div class="connector-summary">
     {% if cal_rows|selectattr('state', 'equalto', 'verified')|list %}
-    <strong role="status">{{ icon('circle-check') }} Яндекс Календарь подключён</strong>
+    <strong role="status">{{ icon('circle-check') }} {{ vendor }} Календарь подключён</strong>
     {% else %}
-    <strong role="status">Доступ к Яндекс Календарю требует проверки</strong>
+    <strong role="status">Доступ к {{ vendor }} Календарю требует проверки</strong>
     {% endif %}
 </div>
 {% endif %}

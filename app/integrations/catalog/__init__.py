@@ -455,7 +455,10 @@ GOOGLE_CALENDAR = Provider(
             fields=(),
             authorize_url="https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent",
             token_url="https://oauth2.googleapis.com/token",
-            scopes=("https://www.googleapis.com/auth/" + scope,),
+            scopes=(
+                "https://www.googleapis.com/auth/" + scope,
+                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            ),
             client_config_keys=("GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET"),
             allowed_hosts=("accounts.google.com", "oauth2.googleapis.com"),
         )

@@ -110,7 +110,8 @@ def test_gmail_keeps_preview_and_confirmation_without_repeating_success():
     assert doc.select_one(".connector-summary bdi").get_text() == "mail@example.test"
     assert doc.get_text().count("Только чтение") == 1
     assert doc.select_one('form[action$="/preview"]') and doc.select_one('form[action$="/disconnect"][data-confirm]')
-    assert doc.select_one('details:not([open]) a[href="https://myaccount.google.com/connections"]')
+    assert doc.select_one('a[href="https://myaccount.google.com/connections"]')
+    assert not doc.select("details") and doc.select_one('form[data-connect-navigate][action$="/start"]')
 
 
 @pytest.mark.parametrize("key", ["google_calendar", "yandex_calendar"])

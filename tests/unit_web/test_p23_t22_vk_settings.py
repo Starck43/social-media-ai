@@ -159,7 +159,7 @@ def test_vk_disconnect_cancel_then_accept_and_reread(width, theme):
         assert posts == [("POST", "101", "7", {"_csrf": ["fictional-bound-token"]})]
         assert calls == [("vk", "GET", "tab=connections")] * 2
         page.keyboard.press("Escape")
-        expect(page.locator("#conn-ws-vk .settings-connector-badge-wrap")).to_contain_text("Не подключён")
+        expect(page.locator("#conn-ws-vk .settings-connector-badge-wrap")).to_contain_text("Не подключено")
         browser.close()
 
 

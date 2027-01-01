@@ -81,6 +81,23 @@ def test_all_verified_badges_match_and_unknown_accounts_never_turn_green():
     )
 
 
+def test_same_empty_and_operator_states_across_social_mail_and_other_cards():
+    ctx = settings_context(attention=False)
+    vk = ctx["connections"][0]
+    raw = dict(vk, platform="email", status=None, provider_forms=WORKSPACE_PROVIDERS)
+    ctx["connections"] = expand_mail_cards([*ctx["connections"], raw], [], True)
+    ctx["workspace_connection_rows"] = []
+    template = environment().get_template("web/settings.html")
+    for configured, expected in ((True, "Не подключено"), (False, "Не настроено")):
+        for card in ctx["connections"]:
+            card["show_unconfigured"] = not configured
+        doc = BeautifulSoup(template.render(**ctx), "html.parser")
+        for key in ("vk", "max", "gmail", "mailru_mail", "custom_mail", "yandex_mail", "google_calendar", "onec"):
+            tile = doc.select_one(f"#conn-ws-{key}")
+            assert tile.select_one(".settings-connector-pill--idle").get_text(strip=True) == expected
+            assert bool(tile.select_one("[data-source-connect]")) is configured
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("meta", "step", "label"),

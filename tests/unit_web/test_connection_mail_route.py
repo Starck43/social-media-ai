@@ -179,7 +179,7 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
         (True, True, True, "verified", "connected", "Подключено"),
         (True, True, True, "unverified", "saved", "Доступ не проверен"),
         (True, True, True, "reauth", "renew", "Нужен повторный вход"),
-        (True, True, False, "verified", "add", "Не подключён"),
+        (True, True, False, "verified", "add", "Не подключено"),
         (True, False, True, "verified", "unavailable", "Недоступно"),
         (False, True, True, "verified", "unavailable", "Недоступно"),
     ],

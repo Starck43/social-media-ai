@@ -2228,6 +2228,11 @@ async def build_system_prompt(*, actor_user_id: int | None = None, is_owner: boo
             lines = "\n".join(f"- {f.key}: {f.value}" for f in legacy)
             sections.append(f"Унаследованные факты общей памяти для владельца (могут устареть):\n{lines}")
 
+    if tid is not None:
+        from app.services.workspace.memory import load_active_memory_blocks
+
+        sections.extend(await load_active_memory_blocks(tid, actor_user_id))
+
     return "\n\n".join(sections)
 
 

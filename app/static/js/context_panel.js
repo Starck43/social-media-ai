@@ -130,6 +130,127 @@
         const boundaryInput = dock.querySelector('[data-dock-input-boundary]');
         const conversationInput = dock.querySelector('[data-dock-input-conversation]');
         const draftInput = dock.querySelector('[data-dock-input-draft]');
+        const sidebarEl = dock.querySelector('[data-dock-context-sidebar]');
+        const sidebarTitleEl = dock.querySelector('[data-dock-sidebar-title]');
+        const sidebarBodyEl = dock.querySelector('[data-dock-sidebar-body]');
+        const sidebarToggleBtn = dock.querySelector('[data-dock-sidebar-toggle]');
+        const sidebarCloseBtn = dock.querySelector('[data-dock-sidebar-close]');
+
+        function safeDockHref(raw) {
+            if (!raw || typeof raw !== 'string') return '';
+            const trimmed = raw.trim();
+            if (trimmed.startsWith('/')) return trimmed;
+            try {
+                const parsed = new URL(trimmed, window.location.origin);
+                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+            } catch (_) { /* ignore invalid */ }
+            return '';
+        }
+
+        function setDockSidebarOpen(open) {
+            if (!sidebarEl) return;
+            sidebarEl.hidden = !open;
+            dock.classList.toggle('is-sidebar-open', Boolean(open));
+            if (sidebarToggleBtn) sidebarToggleBtn.setAttribute('aria-expanded', String(Boolean(open)));
+        }
+
+        function renderDockSidebar(pageData) {
+            if (!sidebarEl || !sidebarBodyEl || !sidebarToggleBtn) return;
+            sidebarBodyEl.replaceChildren();
+            const mem = pageData?.memory_sidebar;
+            const briefPrios = Array.isArray(pageData?.brief_priorities) ? pageData.brief_priorities : [];
+            const stepPreview = pageData?.step_preview;
+            const teamRules = Array.isArray(mem?.team) ? mem.team : [];
+            const personalRules = Array.isArray(mem?.personal) ? mem.personal : [];
+            const hasMemory = teamRules.length > 0 || personalRules.length > 0 || briefPrios.length > 0;
+            const hasSteps = Boolean(stepPreview && Array.isArray(stepPreview.steps) && stepPreview.steps.length > 0);
+            const hasAny = hasMemory || hasSteps;
+            sidebarToggleBtn.hidden = !hasAny;
+            if (!hasAny) {
+                setDockSidebarOpen(false);
+                return;
+            }
+            if (hasSteps) {
+                if (sidebarTitleEl) sidebarTitleEl.textContent = stepPreview.title || 'Превью шагов сценария';
+                const list = document.createElement('ol');
+                list.className = 'chat-dock-sidebar-list';
+                for (const step of stepPreview.steps) {
+                    const li = document.createElement('li');
+                    li.className = 'chat-dock-sidebar-item';
+                    const head = document.createElement('strong');
+                    head.textContent = step.label || step.kind || 'Шаг';
+                    const desc = document.createElement('p');
+                    desc.textContent = step.summary || '';
+                    li.append(head, desc);
+                    list.append(li);
+                }
+                sidebarBodyEl.append(list);
+            } else {
+                if (sidebarTitleEl) sidebarTitleEl.textContent = 'Память и утренний бриф';
+                if (briefPrios.length) {
+                    const h = document.createElement('p');
+                    h.className = 'chat-dock-sidebar-kicker';
+                    h.textContent = 'Приоритеты брифа';
+                    sidebarBodyEl.append(h);
+                    const list = document.createElement('ol');
+                    list.className = 'chat-dock-sidebar-list';
+                    for (const p of briefPrios) {
+                        const li = document.createElement('li');
+                        li.className = 'chat-dock-sidebar-item';
+                        const href = safeDockHref(p.source_href);
+                        if (href) {
+                            const a = document.createElement('a');
+                            a.href = href;
+                            a.className = 'chat-dock-sidebar-link';
+                            a.textContent = `#${p.rank || ''} ${p.title || ''}`.trim();
+                            li.append(a);
+                        } else {
+                            const span = document.createElement('strong');
+                            span.textContent = `#${p.rank || ''} ${p.title || ''}`.trim();
+                            li.append(span);
+                        }
+                        if (p.source_label) {
+                            const meta = document.createElement('p');
+                            meta.textContent = p.source_label;
+                            li.append(meta);
+                        }
+                        list.append(li);
+                    }
+                    sidebarBodyEl.append(list);
+                }
+                const appendMemGroup = (heading, items) => {
+                    if (!items.length) return;
+                    const h = document.createElement('p');
+                    h.className = 'chat-dock-sidebar-kicker';
+                    h.textContent = heading;
+                    sidebarBodyEl.append(h);
+                    const ul = document.createElement('ul');
+                    ul.className = 'chat-dock-sidebar-list';
+                    for (const item of items) {
+                        const li = document.createElement('li');
+                        li.className = 'chat-dock-sidebar-item';
+                        const badge = document.createElement('span');
+                        badge.className = 'chat-dock-sidebar-cat';
+                        badge.textContent = item.category_label || 'Правило';
+                        const text = document.createElement('p');
+                        text.textContent = item.rule_text || '';
+                        li.append(badge, text);
+                        ul.append(li);
+                    }
+                    sidebarBodyEl.append(ul);
+                };
+                appendMemGroup('Командная память', teamRules.filter(r => r.is_active !== false));
+                appendMemGroup('Личная память', personalRules.filter(r => r.is_active !== false));
+            }
+            const wideScreen = typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 64rem)').matches;
+            setDockSidebarOpen(wideScreen);
+        }
+
+        sidebarToggleBtn?.addEventListener('click', () => setDockSidebarOpen(sidebarEl?.hidden));
+        sidebarCloseBtn?.addEventListener('click', () => setDockSidebarOpen(false));
+        document.addEventListener('chat-dock:update-sidebar', (event) => {
+            if (event?.detail) renderDockSidebar(event.detail);
+        });
 
         function readLiveDraftProvider() {
             if (typeof window === 'undefined' || typeof window.__chatDockDraftContextProvider !== 'function') {
@@ -415,6 +536,7 @@
         function openDock(launcher) {
             activeLauncher = launcher || toggleBtn;
             applyDockContext(detectPageContext(launcher));
+            renderDockSidebar(readPageDockData());
             if (dockCloseTimer) {
                 clearTimeout(dockCloseTimer);
                 dockCloseTimer = null;
@@ -424,7 +546,7 @@
             // and close cleanup once the dock announces its opening.
             dock.shellLauncher = activeLauncher;
             if (!dock.open) {
-                dock.classList.remove('is-open', 'is-closing');
+                dock.classList.remove('is-open', 'is-closing', 'is-sidebar-open');
                 if (typeof dock.showModal === 'function') dock.showModal();
                 else dock.setAttribute('open', '');
                 if (prefersReducedMotion()) {
@@ -473,7 +595,7 @@
                 dock.addEventListener('transitionend', onTransitionEnd);
                 dockCloseTimer = window.setTimeout(finishClose, 320);
             } else {
-                dock.classList.remove('is-open', 'is-closing');
+                dock.classList.remove('is-open', 'is-closing', 'is-sidebar-open');
                 dock.removeAttribute('open');
                 dock.dispatchEvent(new Event('close'));
             }
@@ -531,7 +653,7 @@
                 dockCloseTimer = null;
             }
             dockClosing = false;
-            dock.classList.remove('is-open', 'is-closing');
+            dock.classList.remove('is-open', 'is-closing', 'is-sidebar-open');
             toggleBtn.setAttribute('aria-expanded', 'false');
         });
 

@@ -2051,6 +2051,9 @@ class TodayProjection:
 def build_today_dock_context(
     snapshot: dict[str, Any] | None,
     recent_runs_24h: list[dict[str, Any]] | None = None,
+    *,
+    morning_brief: dict[str, Any] | None = None,
+    memory_rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build safe, permission-filtered question suggestions for the global Ask Agent dock on Today."""
     by_key = (snapshot or {}).get("by_key") or {}
@@ -2168,6 +2171,32 @@ def build_today_dock_context(
         summary_parts.append(f"внимание: {len(attention_items)}")
     summary = " · ".join(summary_parts) if summary_parts else "Сегодня открытых срочных сигналов нет"
 
+    brief_priorities = list((morning_brief or {}).get("priorities") or [])
+    if brief_priorities:
+        top_titles = "; ".join(str(p.get("title") or "")[:38] for p in brief_priorities[:3])
+        suggestions.insert(
+            0,
+            {
+                "label": "Разобрать топ-3 утреннего брифа",
+                "prompt": (
+                    f"Разбери топ-{len(brief_priorities)} приоритета из утреннего брифа на странице «Сегодня» ({top_titles}) "
+                    "с учётом активных правил памяти пространства. Ничего не отправляй без моего подтверждения."
+                ),
+            },
+        )
+    team_mem = list((memory_rules or {}).get("team") or [])
+    personal_mem = list((memory_rules or {}).get("personal") or [])
+    if team_mem or personal_mem:
+        suggestions.append(
+            {
+                "label": "Проверить правила памяти",
+                "prompt": (
+                    f"Какие активные правила командной ({len(team_mem)}) и личной ({len(personal_mem)}) памяти "
+                    "сейчас влияют на мой утренний бриф и ответы?"
+                ),
+            }
+        )
+
     return {
         "title": "Сегодня",
         "context_type": "page",
@@ -2175,4 +2204,34 @@ def build_today_dock_context(
         "boundary": "cloud",
         "summary": summary,
         "suggestions": suggestions[:5],
+        "memory_sidebar": {
+            "team": [
+                {
+                    "id": r.get("id"),
+                    "category_label": r.get("category_label", ""),
+                    "rule_text": r.get("rule_text", ""),
+                    "is_active": bool(r.get("is_active", True)),
+                }
+                for r in team_mem[:10]
+            ],
+            "personal": [
+                {
+                    "id": r.get("id"),
+                    "category_label": r.get("category_label", ""),
+                    "rule_text": r.get("rule_text", ""),
+                    "is_active": bool(r.get("is_active", True)),
+                }
+                for r in personal_mem[:10]
+            ],
+        },
+        "brief_priorities": [
+            {
+                "rank": p.get("rank"),
+                "title": p.get("title"),
+                "badge_label": p.get("badge_label"),
+                "source_label": p.get("source_label"),
+                "source_href": p.get("source_href"),
+            }
+            for p in brief_priorities[:3]
+        ],
     }

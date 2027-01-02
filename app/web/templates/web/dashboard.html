@@ -1,7 +1,7 @@
 {% extends "web/base.html" %}
 {% set has_source_launcher = not start_here_only|default(false) %}
 {% from "web/_icons.html" import brand_icon %}
-{% from "web/_macros.html" import choice_check, empty_state_card, icon with context %}
+{% from "web/_macros.html" import choice_check, empty_state_card, icon, popover_select, switch_toggle with context %}
 {% from "web/_ui_components.html" import status_chip, sidebar_close_button %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сегодня — AI Assistant{% endblock %}
@@ -206,7 +206,7 @@
             <section data-today-section="brief" class="ui-card today-brief-card" aria-label="Сводка дня">
                 <div class="today-brief-top">
                     <div class="today-brief-head">
-                        <p class="today-kicker">Сводка дня{% if brief.get('time_label') %} · {{ brief.time_label }}{% endif %}</p>
+                        <p class="today-kicker">Утренний бриф{% if brief.get('time_label') %} · {{ brief.time_label }}{% endif %}{% if workspace_memory|default({}) and workspace_memory.get('enabled') %} · <a href="#today-workspace-memory" class="today-signal-link">Память: {{ (morning_brief|default({})).get('total_active_memory_count', 0) }}</a>{% endif %}</p>
                         <h2 class="today-brief-title">Что требует внимания</h2>
                     </div>
                     {% if can_open_chat %}
@@ -314,6 +314,80 @@
                         Срочных задач, решений и входящих сейчас нет — можно спокойно планировать день.
                     {%- endif -%}
                 </p>
+                {% endif %}
+
+                {% set _mb = morning_brief|default({}) %}
+                {% if _mb.get('priorities') %}
+                <div class="today-morning-brief" data-morning-brief-priorities aria-label="Топ-3 приоритета утреннего брифа">
+                    <div class="today-morning-brief-head">
+                        <span class="today-morning-brief-label">Топ-{{ _mb.priorities|length }} приоритета на сегодня</span>
+                        <span class="today-row-meta">Черновики не отправляются автоматически — только после вашего подтверждения</span>
+                    </div>
+                    <ol class="today-morning-brief-grid">
+                        {% for prio in _mb.priorities %}
+                        <li class="today-brief-prio today-brief-prio--{{ prio.tone }}" data-brief-priority="{{ prio.id }}">
+                            <div class="today-brief-prio-top">
+                                <span class="today-brief-prio-rank">#{{ prio.rank }}</span>
+                                {{ status_chip(prio.badge_label, tone=('warning' if prio.tone == 'warn' else ('danger' if prio.tone == 'bad' else 'accent'))) }}
+                                <a href="{{ prio.source_href }}" class="today-brief-prio-source">{{ prio.source_label }} →</a>
+                            </div>
+                            <h3 class="today-brief-prio-title">
+                                <a href="{{ prio.source_href }}" class="today-row-title">{{ prio.title }}</a>
+                            </h3>
+                            <p class="today-row-meta today-clamp-2">{{ prio.summary }}</p>
+                            {% if prio.memory_hint %}
+                            <p class="today-brief-prio-memory" title="Учтено правило памяти пространства">
+                                {{ icon('sparkles', 'today-action-icon') }}<span>Память: {{ prio.memory_hint }}</span>
+                            </p>
+                            {% endif %}
+                            {% if prio.draft_preview %}
+                            <p class="today-brief-prio-draft" data-brief-draft-preview>{{ prio.draft_preview }}</p>
+                            {% endif %}
+                            <div class="today-brief-prio-actions">
+                                {% if prio.action_kind == 'decision' %}
+                                <button type="button"
+                                        class="ui-button ui-button-small ui-button-primary"
+                                        data-today-decision-review
+                                        data-item-key="{{ prio.item_key }}"
+                                        data-title="{{ prio.title }}"
+                                        data-origin="{{ prio.origin }}"
+                                        data-recipient="{{ prio.recipient }}"
+                                        data-preview="{{ prio.draft_preview or prio.summary }}"
+                                        data-approve-url="{{ prio.approve_url }}"
+                                        data-reject-url="{{ prio.reject_url }}"
+                                        data-payload-hash="{{ prio.payload_hash }}"
+                                        data-hash-field="{{ prio.hash_field }}"
+                                        data-href="{{ prio.source_href }}">Одобрить / Править</button>
+                                {% elif prio.action_kind == 'reply' %}
+                                <button type="button"
+                                        class="ui-button ui-button-small ui-button-soft"
+                                        data-today-reply-open
+                                        data-thread-id="{{ prio.thread_id }}"
+                                        data-inbound-id="{{ prio.inbound_message_id }}"
+                                        data-sender="{{ prio.sender_name }}"
+                                        data-subject="{{ prio.subject }}"
+                                        data-meta="{{ prio.source_label }}"
+                                        data-inbound-text="{{ prio.summary }}"
+                                        data-prefill-draft="{{ prio.draft_preview }}"
+                                        data-href="{{ prio.source_href }}">Править ответ</button>
+                                {% else %}
+                                <a href="{{ prio.source_href }}" class="ui-button ui-button-small ui-button-soft">Открыть</a>
+                                {% endif %}
+                                {% if prio.item_key %}
+                                <form method="post" action="/web/today/item-state" class="inline-flex">
+                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                    <input type="hidden" name="item_key" value="{{ prio.item_key }}">
+                                    <input type="hidden" name="operation" value="snooze">
+                                    <input type="hidden" name="snooze_minutes" value="240">
+                                    {{ today_view_inputs(today) }}
+                                    <button type="submit" class="ui-button ui-button-small ui-button-quiet">Отложить</button>
+                                </form>
+                                {% endif %}
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ol>
+                </div>
                 {% endif %}
 
                 <div class="today-brief-results">
@@ -539,6 +613,105 @@
         </div>
         {% endif %}
 
+        {% set _wmem = workspace_memory|default({}) %}
+        {% if _wmem.get('enabled') %}
+        <div class="today-memory-slot" id="today-workspace-memory">
+            <section class="ui-card today-section today-memory-card" data-today-memory-panel aria-label="Память пространства">
+                <div class="today-section-head today-memory-head">
+                    <div>
+                        <h2>Память пространства</h2>
+                        <p class="today-row-meta">Явные правила и предпочтения, которые агент учитывает в утреннем брифе и ответах.</p>
+                    </div>
+                    <div class="ui-segments" role="tablist" aria-label="Область памяти" data-memory-tabs>
+                        <button type="button" role="tab" class="ui-segment is-active" aria-selected="true" data-memory-tab="team">
+                            Командная <span class="today-count" data-memory-count="team">{{ _wmem.team|length }}</span>
+                        </button>
+                        <button type="button" role="tab" class="ui-segment" aria-selected="false" data-memory-tab="personal">
+                            Личная <span class="today-count" data-memory-count="personal">{{ _wmem.personal|length }}</span>
+                        </button>
+                    </div>
+                </div>
+
+                {% for vis, rules, can_edit, empty_hint, privacy_note in (
+                    ('team', _wmem.team, _wmem.can_manage_team, 'Общих правил команды пока нет — добавьте регламент, лимит или стиль ответов.', 'Видна участникам пространства; редактируется владельцем и менеджерами.'),
+                    ('personal', _wmem.personal, _wmem.can_manage_personal, 'Личных предпочтений пока нет — добавьте формат утреннего брифа или свои акценты.', 'Приватная память: видна только вам и никогда не передаётся коллегам.'),
+                ) %}
+                <div class="today-memory-pane" data-memory-pane="{{ vis }}" {% if vis != 'team' %}hidden{% endif %}>
+                    <p class="today-memory-privacy">{{ icon('lock' if vis == 'personal' else 'users', 'today-action-icon') }}<span>{{ privacy_note }}</span></p>
+
+                    {% if can_edit %}
+                    <form method="post" action="/web/today/memory" class="today-memory-add-form" data-memory-create-form data-memory-visibility="{{ vis }}">
+                        <input type="hidden" name="_csrf" value="{{ csrf }}">
+                        <input type="hidden" name="visibility" value="{{ vis }}">
+                        {{ today_view_inputs(today) }}
+                        <div class="ui-inline-form-row today-memory-form-row">
+                            <div class="today-memory-cat-picker">
+                                {{ popover_select('category', 'today-memory-cat-' ~ vis, _wmem.categories, 'operations', 'Категория', false, 'Категория правила', work=true) }}
+                            </div>
+                            <input type="text"
+                                   name="rule_text"
+                                   required
+                                   maxlength="500"
+                                   class="ui-control today-memory-input"
+                                   aria-label="Текст правила памяти"
+                                   placeholder="{% if vis == 'team' %}Например: Счета свыше 300 000 ₽ согласует финдиректор{% else %}Например: Утренний бриф начинай со срочных писем и счетов{% endif %}">
+                            <button type="submit" class="ui-button ui-button-primary">Запомнить</button>
+                        </div>
+                        <p class="text-xs ui-muted" role="status" aria-live="polite" data-memory-form-status></p>
+                    </form>
+                    {% endif %}
+
+                    <ul class="today-memory-list" data-memory-list="{{ vis }}">
+                        {% for rule in rules %}
+                        <li class="today-memory-item{% if not rule.is_active %} is-inactive{% endif %}" data-memory-rule-id="{{ rule.id }}">
+                            <div class="today-memory-item-main">
+                                <span class="today-memory-cat-badge">{{ rule.category_label }}</span>
+                                <span class="today-memory-text" data-memory-rule-text>{{ rule.rule_text }}</span>
+                            </div>
+                            {% if can_edit %}
+                            <div class="today-memory-item-actions">
+                                <form method="post" action="/web/today/memory/{{ rule.id }}" class="inline-flex" data-memory-toggle-form>
+                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                    <input type="hidden" name="is_active_present" value="1">
+                                    {{ today_view_inputs(today) }}
+                                    {{ switch_toggle('is_active', 'Активно', checked=rule.is_active, attrs={'data-memory-active-toggle': '1'}) }}
+                                </form>
+                                <button type="button" class="ui-button ui-button-small ui-button-quiet" data-memory-edit-open aria-label="Изменить правило">Править</button>
+                                <form method="post"
+                                      action="/web/today/memory/{{ rule.id }}/delete"
+                                      class="inline-flex"
+                                      data-memory-delete-form
+                                      data-confirm="Удалить правило из памяти пространства? Агент перестанет учитывать его в брифе и ответах."
+                                      data-confirm-title="Удалить правило памяти?"
+                                      data-confirm-label="Удалить">
+                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                    {{ today_view_inputs(today) }}
+                                    <button type="submit" class="ui-button ui-button-small ui-button-danger-quiet">Удалить</button>
+                                </form>
+                            </div>
+                            <form method="post" action="/web/today/memory/{{ rule.id }}" class="today-memory-edit-form" data-memory-edit-form hidden>
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                {{ today_view_inputs(today) }}
+                                <div class="ui-inline-form-row">
+                                    <input type="text" name="rule_text" value="{{ rule.rule_text }}" required maxlength="500" class="ui-control" aria-label="Редактировать правило">
+                                    <button type="submit" class="ui-button ui-button-small ui-button-primary">Сохранить</button>
+                                    <button type="button" class="ui-button ui-button-small ui-button-quiet" data-memory-edit-cancel>Отмена</button>
+                                </div>
+                            </form>
+                            {% else %}
+                            <span class="today-row-meta">{{ 'Активно' if rule.is_active else 'Отключено' }}</span>
+                            {% endif %}
+                        </li>
+                        {% else %}
+                        <li class="today-empty-inline" data-memory-empty>{{ empty_hint }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endfor %}
+            </section>
+        </div>
+        {% endif %}
+
         <aside id="today-inbox-sidebar"
                class="today-cols-rail today-docked-sidebar ui-panel-motion"
                data-today-sidebar
@@ -755,12 +928,24 @@
             <h3 class="font-semibold" data-decision-title></h3>
             <p class="text-xs ui-muted">Получатель: <strong data-decision-recipient></strong></p>
             <p class="today-reply-bubble" data-decision-preview></p>
+            <div class="today-decision-editor" data-decision-editor>
+                <label for="today-decision-draft" class="block text-xs font-medium mb-1">Правка черновика перед согласованием (опционально)</label>
+                <textarea id="today-decision-draft" rows="3" class="ui-control w-full" data-decision-draft-input></textarea>
+                <div class="today-decision-diff" data-decision-diff hidden>
+                    <p class="text-xs font-medium">Изменения в черновике (запишутся в аудит):</p>
+                    <p class="today-decision-diff-old" data-decision-diff-old></p>
+                    <p class="today-decision-diff-new" data-decision-diff-new></p>
+                </div>
+                <p role="status" aria-live="polite" class="text-xs ui-muted" data-decision-edit-status></p>
+            </div>
             <p class="text-xs ui-muted">После подтверждения агент получит разрешение выполнить это действие.</p>
             <div class="flex flex-wrap items-center gap-2">
                 <form method="post" action="" data-decision-approve-form class="inline-flex">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <input type="hidden" name="payload_hash" value="" data-decision-hash-input>
-                    <button type="submit" class="ui-button ui-button-primary">Согласовать</button>
+                    <input type="hidden" name="item_key" value="" data-decision-item-key-input>
+                    <input type="hidden" name="edited_draft" value="" data-decision-edited-input>
+                    <button type="submit" class="ui-button ui-button-primary" data-decision-approve-btn>Согласовать</button>
                 </form>
                 <form method="post" action="" data-decision-reject-form class="inline-flex">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">

@@ -58,7 +58,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T44](../audit/p23/p23-t44.md) — DONE 2027-01-02. Connected folder trees and local drive controls (17efe4422).
 - [P23-T45](../audit/p23/p23-t45.md) — DONE 2027-01-02. Google Drive OAuth and folder selection (2d29ef9e1).
 - [P23-T46](../audit/p23/p23-t46.md) — DONE 2027-01-02. Google Drive folder access and text files (722bdd574).
-- [P23-T48](../tasks/p23-t48.md) — Compact Google and Yandex folder picker.
+- [P23-T48](../audit/p23/p23-t48.md) — DONE 2027-01-02. Compact Google and Yandex picker for individually selected folders; isolated PG persistence and revocation accepted (ca36e4293). Whole-disk access and live-provider checks tracked separately.
 - [P23-T47](../audit/p23/p23-t47.md) — DONE 2027-01-02. Yandex Disk folder selection with existing authorization (8c611169b).
 - [P23-T49](../tasks/p23-t49.md) — Google Drive in document tasks.
 - [P23-T50](../tasks/p23-t50.md) — End-to-end calendar checks from connected accounts to task events.

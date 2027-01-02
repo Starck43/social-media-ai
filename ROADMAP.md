@@ -25,7 +25,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
-- [P23-T48](docs/tasks/p23-t48.md) Compact Google and Yandex folder picker — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 04:00 MSK` · `P1` · `C3`
 - [P23-T49](docs/tasks/p23-t49.md) Google Drive in document tasks — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C4`
 - [P23-T50](docs/tasks/p23-t50.md) End-to-end calendar checks from connected accounts to task events — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
 - [P23-T51](docs/tasks/p23-t51.md) End-to-end file checks from selected folders to task results — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
@@ -110,6 +109,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T48](docs/audit/p23/p23-t48.md#reservations) — Claim a separate whole-disk security contract before adding root access; distinct account/tenant/actor-bound names-only or explicitly consented read-only authority, root/membership proofs, bounded traversal, runtime checks and revoke/epoch/restore semantics. Complete synthetic and isolated DB acceptance before separately authorized provider rollout. Real Google/Yandex account/folder and physical browser checks are still required before rollout.
 
 * [P23-T42](docs/audit/p23/p23-t42.md#reservations) — Verify the read-only system folder chooser/permission wording on an authorized synthetic folder in the owner's browser; provider sign-in, renewal and revoke require designated test accounts and separate consent. Do not infer provenance for older local scans or retroactively reclassify independent manual scans; any migration requires an explicit design and owner decision.
 

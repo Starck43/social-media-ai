@@ -25,6 +25,9 @@ No open items.
 
 - [P23-T42](docs/tasks/p23-t42.md) Consistent connection states and VK actions — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 01:09 MSK` · `P1` · `C2`
 - [P23-T48](docs/tasks/p23-t48.md) Compact Google and Yandex folder picker — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 04:00 MSK` · `P1` · `C3`
+- [P23-T49](docs/tasks/p23-t49.md) Google Drive in document tasks — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C4`
+- [P23-T50](docs/tasks/p23-t50.md) End-to-end calendar checks from connected accounts to task events — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
+- [P23-T51](docs/tasks/p23-t51.md) End-to-end file checks from selected folders to task results — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
 
 
 

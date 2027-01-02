@@ -1,5 +1,6 @@
 """Synthetic Settings, private picker and browser with all HTTP intercepted."""
 
+import os
 from urllib.parse import parse_qs
 
 import pytest
@@ -51,7 +52,10 @@ def test_settings_browse_and_selection_use_same_consent_choice(width, theme):
         posts.append(parse_qs(route.request.post_data))
         route.fulfill(content_type="text/html", body=review)
 
-    with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+    with (
+        sync_playwright() as runtime,
+        runtime.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN")) as browser,
+    ):
         page = browser.new_page(viewport={"width": width, "height": 820}, color_scheme=theme)
         page.set_default_timeout(5000)
         browser_routes(page, ctx)
@@ -62,12 +66,11 @@ def test_settings_browse_and_selection_use_same_consent_choice(width, theme):
         page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
         page.locator("#conn-ws-yandex_disk [data-source-connect]").click()
         dialog = page.locator("#source-connect-dialog")
-        expect(dialog).to_contain_text("редактирование документов")
-        expect(dialog).to_contain_text("Разрешение на запись действует на весь Диск")
-        expect(dialog).not_to_contain_text("Для записи нужно отдельное подключение Яндекса")
-        trigger = dialog.locator("[data-disk-access] [data-popover-trigger]")
-        trigger.click()
-        page.get_by_role("option", name="Чтение и запись").click()
+        expect(dialog).not_to_contain_text("Какие права получит приложение")
+        expect(dialog).not_to_contain_text("Разрешение на запись действует на весь Диск")
+        dialog.locator("[data-connector-menu] [data-popover-trigger]").click()
+        dialog.locator("[data-disk-access] [data-connector-submenu]").click()
+        dialog.get_by_role("menuitemradio", name="Чтение и запись").click()
         expect(page.get_by_role("link", name="Продолжить в Яндексе")).to_be_visible()
         assert posts == [dict(_csrf=["bound"], revision=["revision"], access=["read_write"])]
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -114,6 +117,14 @@ def test_unconfigured_write_is_hidden_and_explained_on_all_three_surfaces():
     )
     for html in (settings, browse(), picker()):
         doc = BeautifulSoup(html, "html.parser")
-        assert not doc.select('[data-popover-option="read_write"]')
-        assert "Для записи нужно отдельное подключение Яндекса" in doc.get_text()
-        assert doc.select('[data-popover-option="read"]')
+        # Picker options are inert until the client clones the selected-folder
+        # template. SoupSieve excludes that content from document-wide queries.
+        template = doc.select_one("template#selected-folder")
+        options = BeautifulSoup(template.decode_contents(), "html.parser") if template else doc
+        assert not options.select('[data-popover-option="read_write"]')
+        assert options.select('[data-popover-option="read"]')
+        if html == settings:
+            assert "Какие права получит приложение" not in doc.get_text()
+            assert doc.select_one(".connector-current-access").get_text(strip=True) == "Чтение"
+        else:
+            assert "Для записи нужно отдельное подключение Яндекса" in doc.get_text()

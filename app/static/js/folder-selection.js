@@ -37,7 +37,7 @@
         session = null;
         s.abort.abort();
         if (dialog.open) dialog.close();
-        if (s.launcher?.isConnected) s.launcher.focus({preventScroll:true});
+        if (s.launcher?.isConnected) (s.launcher.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || s.launcher).focus({preventScroll:true});
         s.resolve(value);
     }
     async function json(s, url, body) {
@@ -294,7 +294,7 @@
         const dialog = document.getElementById('source-connect-dialog');
         if (!dialog) return;
         const states = {
-            ready: 'Чтение разрешено',
+            ready: 'Только чтение',
             revoked: 'Доступ отозван',
             stale: 'Папка недоступна',
             'permission-required': 'Требуется разрешение',
@@ -325,7 +325,10 @@
                 dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === tenant;
             const status = panel.querySelector('[data-device-status]');
             const list = panel.querySelector('[data-device-list]');
-            const add = panel.querySelector('[data-device-add]');
+            const empty = panel.querySelector('[data-device-empty]');
+            const savedList = panel.querySelector('[data-device-saved]');
+            const count = panel.querySelector('[data-device-count]');
+            const add = [...panel.querySelectorAll('[data-device-add]')];
             const template = panel.querySelector('[data-device-row]');
             const grants = window.FolderDeviceGrants;
             let busy = false;
@@ -347,6 +350,13 @@
                 list.replaceChildren(...folders.map(folder => {
                     const row = template.content.firstElementChild.cloneNode(true);
                     row.querySelector('bdi').textContent = folder.label;
+                    row.querySelector('.drive-node-name').title = folder.label;
+                    const menu = row.querySelector('[data-connector-menu]');
+                    const label = 'Действия: ' + folder.label;
+                    menu.querySelector('[data-popover-trigger]').setAttribute('aria-label', label);
+                    menu.querySelector('[data-popover-trigger]').title = label;
+                    menu.querySelector('.connector-menu-panel').setAttribute('aria-label', label);
+                    menu.querySelector('.connector-menu-name').textContent = folder.label;
                     row.querySelector('.drive-node-meta').textContent = states[folder.status];
                     for (const button of row.querySelectorAll('[data-device-action]')) {
                         const action = button.dataset.deviceAction;
@@ -362,8 +372,13 @@
                     }
                     return row;
                 }));
-                list.hidden = !folders.length;
-                status.textContent = folders.length ? '' : 'Папки ещё не добавлены.';
+                empty.hidden = folders.length !== 0;
+                savedList.hidden = folders.length === 0;
+                count.textContent = 'Рабочие папки · ' + folders.length;
+                // Mount only newly cloned row menus, not the surrounding
+                // connector dialog (which would restart permission discovery).
+                list.dispatchEvent(new CustomEvent('shell:popover-mount', {bubbles: true}));
+                status.textContent = '';
             }
 
             async function change(device, action, ref, row) {
@@ -380,16 +395,17 @@
                     const index = row ? [...list.children].indexOf(row) : -1;
                     const returnFocus = row?.contains(document.activeElement);
                     await refresh(device);
-                    if (live() && returnFocus) {
-                        const target = list.children[index]?.querySelector('button') || add;
-                        target.focus({preventScroll: true});
+                    if (live() && (returnFocus || !row)) {
+                        const target = list.children[index]?.querySelector('button') ||
+                            add.find(button => !button.closest('[hidden]'));
+                        target?.focus({preventScroll: true});
                     }
                 } catch (error) {
                     if (!live() || error.name === 'AbortError') return;
                     if (saved) {
                         list.replaceChildren();
-                        list.hidden = true;
-                        add.hidden = true;
+                        savedList.hidden = true;
+                        empty.hidden = true;
                         status.textContent = 'Не удалось обновить список папок. Откройте подключение заново.';
                         status.focus({preventScroll: true});
                     } else {
@@ -412,8 +428,7 @@
                 const device = grants.forScope(user, tenant, verify);
                 await refresh(device);
                 if (!live()) return;
-                add.hidden = false;
-                add.onclick = () => change(device, 'choose');
+                add.forEach(button => button.onclick = () => change(device, 'choose'));
             } catch {
                 if (live()) status.textContent = 'Не удалось загрузить локальные папки.';
             }

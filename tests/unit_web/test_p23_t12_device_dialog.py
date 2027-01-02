@@ -280,3 +280,118 @@ def test_personal_cleanup_fences_restored_access_and_erases_only_the_local_orpha
         assert page.evaluate("window.inspectIndex()") == [0, 0]
         assert requests and server.row["folder_id"] == folder_id
         assert server.calls == ["start", "complete"] and page.evaluate("window.reads") == ["private.txt"]
+
+
+def test_settings_linked_scan_stops_on_revocation_and_does_not_inherit_restored_ref():
+    with workspace() as (context, server):
+        page = context.new_page()
+        page.goto(PAGE)
+        ref = page.evaluate(
+            """async () => {
+                await write("private.txt", "local content");
+                const grant = await FolderDeviceGrants.forScope(11, 22).choose();
+                window.FolderSelection = {open: async ({allowedRefs}) => {
+                    if (!allowedRefs.includes(grant.ref)) throw Error('Grant not offered');
+                    return [grant.ref];
+                }};
+                window.hold = "private.txt";
+                window.permissionRequests = 0;
+                const request = FileSystemHandle.prototype.requestPermission;
+                FileSystemHandle.prototype.requestPermission = function(options) {
+                    window.permissionRequests++;
+                    return request.call(this, options);
+                };
+                return grant.ref;
+            }"""
+        )
+        page.get_by_text("Open", exact=True).click()
+        page.locator("[data-bf=granted]").click()
+        expect(page.locator("html")).to_have_attribute("data-held", "true")
+        assert page.evaluate("window.permissionRequests") == 0
+        other = context.new_page()
+        other.goto(PAGE)
+        revoked = other.evaluate(
+            """async ref => {
+                const grants = FolderDeviceGrants.forScope(11, 22);
+                await grants.list();
+                return grants.revoke(ref);
+            }""",
+            ref,
+        )
+        expect(page.locator("[data-bf=progress]")).to_contain_text("Доступ к папке отозван")
+        assert server.calls == ["start", "pause"] and server.row["processed"] == 0
+        page.evaluate("window.release()")
+        expect(page.locator("[data-bf=scan]")).to_be_hidden()
+        expect(page.locator("[data-bf=search]")).to_be_hidden()
+        assert (
+            page.evaluate(
+                """async () => {
+                const db = await FolderDeviceGrants.open("browser-folders:11:22");
+                try {
+                    return await new Promise(resolve => {
+                        const request = db.transaction("files").objectStore("files").count();
+                        request.onsuccess = () => resolve(request.result);
+                    });
+                } finally { db.close(); }
+            }"""
+            )
+            == 0
+        )
+        restored = other.evaluate(
+            """async ref => {
+                const grants = FolderDeviceGrants.forScope(11, 22);
+                await grants.list();
+                return grants.restore(ref);
+            }""",
+            revoked["ref"],
+        )
+        assert restored["ref"] not in (ref, revoked["ref"])
+        other.close()
+        page.keyboard.press("Escape")
+        page.get_by_text("Open", exact=True).click()
+        expect(page.locator("[data-bf=progress]")).to_contain_text("Доступ к папке отозван")
+        expect(page.locator("[data-bf=scan]")).to_be_hidden()
+        expect(page.locator("[data-bf=search]")).to_be_hidden()
+        assert server.calls == ["start", "pause"]
+        assert page.evaluate("window.permissionRequests") == 0
+
+
+def test_revoking_settings_grant_hides_completed_index_and_existing_matches():
+    with workspace() as (context, server):
+        page = context.new_page()
+        page.goto(PAGE)
+        ref = page.evaluate(
+            """async () => {
+                await write("report.txt", "unique confidential fixture text");
+                const grant = await FolderDeviceGrants.forScope(11, 22).choose();
+                window.FolderSelection = {open: async () => [grant.ref]};
+                return grant.ref;
+            }"""
+        )
+        page.get_by_text("Open", exact=True).click()
+        page.locator("[data-bf=granted]").click()
+        expect(page.locator("[data-bf=progress]")).to_contain_text("Индекс готов")
+        page.locator("[data-bf=query]").fill("unique confidential")
+        page.locator("[data-bf=find]").click()
+        expect(page.locator("[data-bf=results] article")).to_have_count(1)
+        other = context.new_page()
+        other.goto(PAGE)
+        other.evaluate(
+            """async ref => {
+                const grants = FolderDeviceGrants.forScope(11, 22);
+                await grants.list();
+                await grants.revoke(ref);
+            }""",
+            ref,
+        )
+        expect(page.locator("[data-bf=results] article")).to_have_count(0)
+        expect(page.locator("[data-bf=search]")).to_be_hidden()
+        assert server.calls == ["start", "complete"]
+        other.close()
+        page.close()
+        reopened = context.new_page()
+        reopened.goto(PAGE + "?browser_folder=" + server.row["folder_id"])
+        expect(reopened.locator("[data-bf=progress]")).to_contain_text("Доступ к папке отозван")
+        expect(reopened.locator("[data-bf=search]")).to_be_hidden()
+        expect(reopened.locator("[data-bf=scan]")).to_be_hidden()
+        assert server.calls == ["start", "complete"]

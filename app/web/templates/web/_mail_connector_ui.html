@@ -1,0 +1,42 @@
+{% from "web/_icons.html" import icon %}
+{% from "web/_connector_actions.html" import connector_menu %}
+
+{# Shared mailbox presentation. There is no selectable access-mode endpoint
+   for these connectors: the current application mode is informational. #}
+{% macro mail_summary(connected_title, all_verified, available, any_verified=false, can_manage=true) -%}
+<div class="connector-summary mail-connector-summary">
+    <strong role="status">
+        {% if all_verified and available %}{{ icon('circle-check') }} {{ connected_title }}
+        {% elif not available %}{{ 'Доступно только отключение' if can_manage else 'Почта недоступна' }}
+        {% elif any_verified %}Не все ящики подключены
+        {% else %}Доступ к почте требует проверки{% endif %}
+    </strong>
+</div>
+{%- endmacro %}
+
+{% macro mailbox_row(address, state, detail='') -%}
+    {% set actions = caller() %}
+    {% set status = {
+        'verified': 'Только заголовки',
+        'reauth': 'Нужен вход',
+        'error': 'Ошибка проверки',
+        'management': 'Недоступно',
+        'legacy': 'Устаревший IMAP'
+    }.get(state, 'Не проверено') %}
+    <div class="connector-row-head connector-compact-row mail-connector-row-head" data-mail-state="{{ state }}">
+        <span class="connector-row-title" title="{{ address }}">{{ icon('source') }}<bdi>{{ address }}</bdi></span>
+        <span class="connector-row-meta connector-current-access" role="status">{{ status }}</span>
+        {% if actions|trim %}
+        {% call connector_menu(address) %}
+            <p class="mail-connector-menu-info" data-mail-access-info>
+                {% if state == 'legacy' %}Устаревший способ входа. Для нового подключения используйте Google.
+                {% elif state == 'management' %}Чтение писем недоступно.
+                {% elif state == 'verified' %}В приложении: чтение только заголовков писем.
+                {% else %}После проверки доступа: чтение только заголовков писем.{% endif %}
+                {% if detail %}<span>{{ detail }}</span>{% endif %}
+            </p>
+            {{ actions }}
+        {% endcall %}
+        {% endif %}
+    </div>
+{%- endmacro %}

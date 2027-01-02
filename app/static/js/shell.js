@@ -31,14 +31,18 @@
                 const switcher = popover.querySelector('.shell-workspace-switcher[open]');
                 if (switcher) switcher.open = false;
             }
-            if (focus) popover.querySelector('[data-popover-trigger]').focus();
+            if (popover.hasAttribute('data-connector-menu')) {
+                popover.querySelectorAll('[data-connector-submenu]').forEach(toggle => toggle.setAttribute('aria-expanded', 'false'));
+                popover.querySelectorAll('[data-connector-options]').forEach(options => options.hidden = true);
+            }
+            if (focus) popover.querySelector('[data-popover-trigger]').focus({preventScroll: true});
         };
         const initializedPopovers = new WeakSet();
         const usable = el => Boolean(el && !el.disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length);
         // One option list for both entry and movement: only select options that
         // are visible, enabled and in the focus order (never hidden/inert ones).
         const selectOptions = panel => Array.from(panel.querySelectorAll(
-            panel.parentElement?.hasAttribute('data-popover-commands') ? '[role="menuitem"]' : '[data-popover-option]'
+            panel.parentElement?.hasAttribute('data-popover-commands') ? '[role="menuitem"], [role="menuitemradio"]' : '[data-popover-option]'
         ))
             .filter(option => option.tabIndex >= 0 && usable(option));
         // Keyboard navigation shared by popover-select option lists; Tab and
@@ -113,13 +117,42 @@
                         refresh();
                     }
                 }
+                const connectorMenu = popover.hasAttribute('data-connector-menu');
+                const placeConnectorMenu = () => {
+                    if (!connectorMenu || panel.hidden) return;
+                    const rect = trigger.getBoundingClientRect();
+                    const bounds = popover.closest('dialog[open]')?.getBoundingClientRect();
+                    const top = Math.max(8, (bounds?.top ?? 0) + 8);
+                    const bottom = Math.min(innerHeight - 8, (bounds?.bottom ?? innerHeight) - 8);
+                    const left = Math.max(8, (bounds?.left ?? 0) + 8);
+                    const right = Math.min(innerWidth - 8, (bounds?.right ?? innerWidth) - 8);
+                    panel.style.maxWidth = Math.max(0, right - left) + 'px';
+                    const width = panel.getBoundingClientRect().width;
+                    panel.style.left = Math.max(left, Math.min(rect.right - width, right - width)) + 'px';
+                    const above = Math.max(0, rect.top - top - 4);
+                    const below = Math.max(0, bottom - rect.bottom - 4);
+                    const desired = Math.min(panel.scrollHeight + 2, 320);
+                    const upwards = below < desired && above > below;
+                    if (rect.bottom < top || rect.top > bottom) {
+                        closePopover(popover);
+                        return;
+                    }
+                    // Prefer an anchored menu. If neither side has room, shift
+                    // the panel over the row instead of clipping the commands.
+                    const height = Math.min(desired, Math.max(0, bottom - top));
+                    panel.style.maxHeight = height + 'px';
+                    const actual = panel.getBoundingClientRect().height;
+                    panel.style.top = Math.max(top, Math.min(upwards ? rect.top - 4 - actual : rect.bottom + 4, bottom - actual)) + 'px';
+                };
+                if (connectorMenu) popover.addEventListener('connector-menu:position', placeConnectorMenu);
                 let timer, openedByHover = false;
                 const open = (fromHover = false) => {
                     if (panel.hidden) openedByHover = fromHover;
                     clearTimeout(timer);
                     document.querySelectorAll('[data-shell-popover]').forEach(other => { if (other !== popover) closePopover(other); });
                     panel.hidden = false;
-                    if (popover.matches('[data-popover-select], [data-member-picker], [data-popover-commands]')) {
+                    if (connectorMenu) placeConnectorMenu();
+                    else if (popover.matches('[data-popover-select], [data-member-picker], [data-popover-commands]')) {
                         // Keep option/command lists inside both the viewport and a scrolling dialog.
                         const rect = trigger.getBoundingClientRect();
                         const dialog = popover.closest('dialog:modal, [role="dialog"]')?.getBoundingClientRect();
@@ -194,6 +227,15 @@
                     if (event.key === 'Escape' && !panel.hidden) {
                         event.preventDefault();
                         event.stopPropagation();
+                        const submenu = connectorMenu && event.target.closest('[data-connector-options]');
+                        if (submenu) {
+                            submenu.hidden = true;
+                            const toggle = submenu.previousElementSibling;
+                            toggle.setAttribute('aria-expanded', 'false');
+                            placeConnectorMenu();
+                            toggle.focus({preventScroll: true});
+                            return;
+                        }
                         const switcher = panel.querySelector('.shell-workspace-switcher[open]');
                         if (switcher) {
                             switcher.open = false;
@@ -231,6 +273,47 @@
                 // Popover-select options (model pickers, selectors): delegated on `panel`
                 // so dynamically filtered/rebuilt option lists stay interactive without re-init.
                 panel.addEventListener('click', event => {
+                    if (connectorMenu) {
+                        const toggle = event.target.closest('[data-connector-submenu]');
+                        if (toggle) {
+                            const submenu = toggle.nextElementSibling;
+                            submenu.hidden = !submenu.hidden;
+                            toggle.setAttribute('aria-expanded', String(!submenu.hidden));
+                            placeConnectorMenu();
+                            if (!submenu.hidden && !event.detail) submenu.querySelector('[aria-checked="true"], [role="menuitemradio"]')?.focus({preventScroll: true});
+                            return;
+                        }
+                        const option = event.target.closest('[data-connector-option]');
+                        if (option) {
+                            const field = option.closest('[data-connector-access]')?.querySelector('[data-popover-value]');
+                            const value = option.dataset.popoverOption;
+                            closePopover(popover, true);
+                            if (field && field.value !== value) {
+                                field.value = value;
+                                field.dispatchEvent(new Event('change', {bubbles: true}));
+                            }
+                            return;
+                        }
+                        if (event.target.closest('[data-connector-edit]')) {
+                            const editor = popover.closest('.connector-row')?.querySelector('[data-connector-editor]');
+                            closePopover(popover, true);
+                            if (editor) {
+                                editor.hidden = false;
+                                editor.open = true;
+                                editor.querySelector('input:not([type="hidden"]), summary')?.focus();
+                                if (!editor.dataset.connectorEditorMounted) {
+                                    editor.dataset.connectorEditorMounted = 'true';
+                                    editor.addEventListener('toggle', () => {
+                                        if (!editor.open) {
+                                            editor.hidden = true;
+                                            trigger.focus({preventScroll: true});
+                                        }
+                                    });
+                                }
+                            }
+                            return;
+                        }
+                    }
                     if (popover.hasAttribute('data-popover-commands') && event.target.closest?.('[role="menuitem"]')) {
                         closePopover(popover, true); // Keep the selected link's native action.
                         return;
@@ -337,6 +420,16 @@
                 if (!popover.contains(event.target)) closePopover(popover);
             });
         });
+        const repositionConnectorMenus = event => {
+            document.querySelectorAll('[data-connector-menu]').forEach(menu => {
+                const panel = menu.querySelector('.shell-popover-panel');
+                if (!panel.hidden && !(event.target instanceof Node && panel.contains(event.target))) {
+                    menu.dispatchEvent(new Event('connector-menu:position'));
+                }
+            });
+        };
+        window.addEventListener('resize', repositionConnectorMenus);
+        document.addEventListener('scroll', repositionConnectorMenus, true);
         // Registered shell dialogs are the only ones the shell manages.
         const shellDialogs = Array.from(document.querySelectorAll('dialog.shell-dialog, dialog.shell-drawer, dialog.shell-right-panel'));
         // Exact inline overflow saved by the first managed opening; the last

@@ -111,7 +111,8 @@ def test_disk_settings_can_add_folder_or_start_reauthorization():
     form = doc.select_one('form[action$="/oauth/start"]')
     assert form.has_attr("data-connect-navigate")
     assert form.select_one("button").get_text(strip=True) == "Войти заново"
-    assert "Повторный вход создаст новое подключение" in doc.get_text()
+    assert "Повторный вход создаст новое подключение" in form.select_one("button")["data-confirm"]
+    assert "Какие права получит приложение" not in doc.get_text()
 
 
 @pytest.mark.parametrize("width", [390, 1280])
@@ -215,15 +216,15 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         dialog = page.locator("#source-connect-dialog")
         first = dialog.locator('[data-yandex-connection="17"]')
         second = dialog.locator('[data-yandex-connection="28"]')
-        button = first.get_by_role("button", name="Отключить папку", exact=True)
+        button = first.get_by_role("menuitem", name="Отключить папку", exact=True)
         branch = dialog.locator(".drive-group > summary").filter(has_text="Projects")
         branch.press("Enter")
         expect(first).to_be_hidden()
         branch.press("Space")
-        expect(first.get_by_text("<Annual>", exact=True)).to_be_visible()
-        expect(second.get_by_text("Other", exact=True)).to_be_visible()
-        expect(first.get_by_text("Только чтение", exact=False)).to_be_visible()
-        expect(button).to_be_visible(timeout=3000)
+        expect(first.locator("bdi").filter(has_text="<Annual>")).to_be_visible()
+        expect(second.locator("bdi").filter(has_text="Other")).to_be_visible()
+        expect(first.locator(".connector-current-access")).to_have_text("Чтение")
+        expect(button).to_be_hidden()
         if width == 390:
             page.evaluate("document.documentElement.classList.add('dark')")
         assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
@@ -254,7 +255,8 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         page.locator("[data-confirm-cancel]").click()
         assert not submissions
         second.locator("[data-popover-trigger]").click()
-        second.get_by_role("option", name="Чтение").click()
+        second.locator("[data-connector-submenu]").click()
+        second.get_by_role("menuitemradio", name="Чтение").click()
         expect(second.locator('[name="revision"][value="v2"]')).to_have_count(1)
         assert submissions.pop() == (
             "/web/settings/yandex-connections/28/access",
@@ -264,15 +266,18 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
                 "access": ["read"],
             },
         )
+        first.locator("[data-popover-trigger]").click()
         button.click()
         expect(page.locator("#ui-confirm-message")).to_contain_text("disk:/Projects/<Annual>")
         page.locator("[data-confirm-cancel]").click()
         assert not submissions
+        expect(first.locator("[data-popover-trigger]")).to_be_focused()
+        first.locator("[data-popover-trigger]").click()
         button.click()
         page.locator("[data-confirm-accept]").click()
         expect(first).to_have_count(0)
-        expect(first.get_by_text("<Annual>", exact=True)).to_have_count(0)
-        expect(second.get_by_text("Other", exact=True)).to_be_visible()
+        expect(first.locator("bdi").filter(has_text="<Annual>")).to_have_count(0)
+        expect(second.locator("bdi").filter(has_text="Other")).to_be_visible()
         expect(button).to_have_count(0)
         dialog.locator("[data-dialog-close]").click()
         expect(tile.locator(".settings-connector-pill")).to_have_text("Подключено")

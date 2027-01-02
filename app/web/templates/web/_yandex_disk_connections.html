@@ -1,5 +1,4 @@
 {% from "web/_icons.html" import icon %}
-{% from "web/_disk_access.html" import limits with context %}
 {% from "web/_ui_components.html" import disclosure %}
 {% set active_folders = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_disk')|selectattr('is_active')|list if settings_dialog|default(false) else [] %}
 {% set reauth = active_folders|selectattr('state', 'equalto', 'reauth')|list %}
@@ -21,12 +20,6 @@
 </div>
 {% else %}
 <p class="settings-connector-hint">Выберите папки для задач. {% if writable %}Можно разрешить просмотр названий или чтение файлов.{% else %}Только чтение. Запись и удаление недоступны.{% endif %}</p>
-{% endif %}
-{% if writable and yandex_oauth_configured|default(false) and (not sources or reauth) %}
-{% call disclosure("Какие права получит приложение", open=not active_folders or reauth|length > 0, extra_class="drive-scope") %}
-{{ limits() }}
-<p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. Приложение ограничит доступ выбранными папками.{% if reauth %} Для повторного входа выберите ту же папку. Повторный вход создаст новое подключение. Затем выберите его в задачах и отключите старое.{% endif %}</p>
-{% endcall %}
 {% endif %}
 {% if active_folders %}
 <div class="disk-folders">
@@ -57,7 +50,8 @@
     {% macro sign_in(label) %}
     <form method="post" action="/web/settings/yandex-connections/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"{% if settings_dialog|default(false) %} data-connect-navigate{% elif source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
-        <button aria-describedby="yandex-read-scope" class="ui-button {{ 'ui-button-soft' if active_folders else 'ui-button-primary' }}">{{ label }}</button>
+        <button{% if active_folders %} data-confirm-title="Подключить аккаунт Яндекса?" data-confirm-label="Продолжить" data-confirm="Яндекс может разрешить чтение всего Диска; в приложении доступ ограничен выбранными папками. Повторный вход создаст новое подключение, старое сохранится; затем выберите новое подключение в задачах."{% endif %}
+                class="ui-button {{ 'ui-button-soft' if active_folders else 'ui-button-primary' }}">{{ label }}</button>
     </form>
     {% endmacro %}
     {% if sources and not reauth %}

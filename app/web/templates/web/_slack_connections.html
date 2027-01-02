@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_connector_actions.html" import connector_menu, editor_action %}
 {% set slack_rows = slack_connections|default([]) %}
 {% if not slack_rows %}
     {% set slack_rows = [] %}
@@ -14,9 +15,20 @@
     {% for row in slack_rows %}
     {% set usable = row.usable_state|default('disabled' if not row.is_active|default(false) else ('reauth' if row.state|default('') == 'reauth' else 'saved')) %}
     <article class="connector-row" data-slack-connection="{{ row.id }}" data-slack-usable-state="{{ usable }}">
-        <div class="connector-row-head">
-            <span class="connector-row-title">{{ icon('hash') }} <bdi>{{ row.hostname or row.label }}</bdi></span>
+        <div class="connector-row-head connector-compact-row">
+            <span class="connector-row-title" title="{{ row.hostname or row.label }}">{{ icon('hash') }} <bdi>{{ row.hostname or row.label }}</bdi></span>
             {% if row.namespace and not settings_dialog|default(false) %}<span class="connector-row-meta font-mono">{{ row.namespace }}</span>{% endif %}
+            {% call connector_menu(row.hostname or row.label) %}
+                {% if row.is_active and workspace_connection_write|default(false) %}
+                {{ editor_action('Разрешённые каналы') }}
+            <form method="post" class="inline" action="/web/settings/slack-connections/{{ row.id }}/disconnect"
+                  data-confirm-title="Отключить Slack?" data-confirm-label="Отключить"
+                  data-confirm="Задачи потеряют доступ к каналам «{{ row.hostname or row.label }}». Сообщения в Slack сохранятся.">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button role="menuitem" class="ui-button ui-button-danger-quiet">{{ icon('close') }}<span>Отключить</span></button>
+            </form>
+                {% endif %}
+            {% endcall %}
         </div>
         <p class="text-xs ui-muted" role="status">
             {% if usable == 'disabled' %}Отключено{% elif usable == 'connected' %}Доступ активен · каналов: {{ row.resources|default([])|length }}{% elif usable == 'reauth' %}{% if row.token_expired|default(false) %}Срок действия токена истёк — требуется повторная авторизация{% else %}Требуется повторная авторизация{% endif %}{% elif row.state|default('') == 'verified' and not row.transport_enabled|default(false) %}Авторизация сохранена, но транспорт Slack на сервере не активен · каналов: {{ row.resources|default([])|length }}{% else %}Авторизация сохранена · доступ не подтверждён{% endif %}
@@ -28,6 +40,8 @@
         <p class="text-[11px] ui-muted">Срок токена: <time datetime="{{ row.expires_at }}">{{ row.expires_at }}</time></p>
         {% endif %}
         {% if row.is_active and workspace_connection_write|default(false) %}
+        <details class="settings-connector-drawer" data-connector-editor hidden>
+            <summary class="settings-connector-summary">Разрешённые каналы</summary>
         <form method="post" action="/web/settings/slack-connections/{{ row.id }}/channels" autocomplete="off">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <div class="connector-field">
@@ -41,14 +55,7 @@
             </div>
             <button class="ui-button ui-button-soft">Сохранить каналы</button>
         </form>
-        <div class="connector-row-danger">
-            <form method="post" class="inline" action="/web/settings/slack-connections/{{ row.id }}/disconnect"
-                  data-confirm-title="Отключить Slack?" data-confirm-label="Отключить"
-                  data-confirm="Задачи потеряют доступ к каналам «{{ row.hostname or row.label }}». Сообщения в Slack сохранятся.">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button class="ui-button ui-button-danger-quiet">Отключить</button>
-            </form>
-        </div>
+        </details>
         {% endif %}
     </article>
     {% endfor %}

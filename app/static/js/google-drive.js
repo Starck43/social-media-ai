@@ -17,9 +17,9 @@
         dialog.querySelector('[data-drive-panel]')?.remove();
     });
     dialog.addEventListener('shell:popover-mount', event => {
-        stop();
         const panel = event.target.querySelector('[data-drive-panel]');
         if (!panel || !dialog.open) return;
+        stop();
         const abort = active = new AbortController();
         const {user, workspace, csrf} = panel.dataset;
         const yandex = panel.hasAttribute('data-yandex-picker');
@@ -159,13 +159,25 @@
             const field = event.target.closest('[data-drive-access] [data-popover-value]');
             if (!field || !live()) return;
             const row = field.closest('[data-drive-id]');
-            if (row.dataset.access === field.value) return;
+            const mode = field.value;
+            field.value = row.dataset.access;
+            if (row.dataset.access === mode) return;
             if (busy) return refresh();
-            if (levels.indexOf(field.value) > levels.indexOf(panel.dataset.grantAccess)) {
-                // Keep the provider popup in the user gesture, using the shared Settings return path.
+            if (levels.indexOf(mode) > levels.indexOf(panel.dataset.grantAccess)) {
+                // The wider provider scope is relevant only when changing access.
+                // The existing OAuth consent and account binding remain authoritative.
+                const accepted = await window.uiConfirm?.({
+                    title: 'Обновить разрешения Google Диска?',
+                    message: 'Google может запросить доступ ко всему Диску. В приложении выбранный режим действует только для этой папки.',
+                    label: 'Продолжить в Google',
+                });
+                if (!accepted || !live()) return;
+                // Submit from the confirmation gesture through the shared Settings return path.
+                field.value = mode;
                 field.form.requestSubmit();
+                field.value = row.dataset.access;
             } else {
-                const data = await run('access', {folder_id: row.dataset.driveId, access: field.value});
+                const data = await run('access', {folder_id: row.dataset.driveId, access: mode});
                 if (live()) refresh(data ? '' : notice.textContent);
             }
         });
@@ -282,7 +294,7 @@
             if (!button || busy || !live()) return;
             if (button.matches('[data-drive-files]')) {
                 currentRow = button.closest('[data-drive-id]');
-                launcher = button;
+                launcher = button.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || button;
                 listTexts();
             } else if (button.matches('[data-drive-next]') && fileNext) listTexts(fileNext);
             else if (button.matches('[data-drive-new]')) {
@@ -293,7 +305,7 @@
             } else if (button.matches('[data-drive-back]')) await documentsBack();
             else if (button.matches('[data-drive-save]')) await createText();
             else if (button.matches('[data-drive-browse]')) {
-                launcher = button;
+                launcher = button.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || button;
                 if (yandex) {
                     useYandexGrant(button.dataset.source, button.dataset.revision);
                     alternatives = JSON.parse(button.dataset.alternatives);

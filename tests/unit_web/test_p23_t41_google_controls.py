@@ -66,15 +66,13 @@ def test_compact_rows_submit_immutable_calendar_and_separate_actions():
         access = row.select_one(f'form[data-calendar-access="{mode}"][data-connect-navigate]')
         assert access["action"] == START and _hidden_fields(access) == expected
         assert access.select_one('input[name="write_consent"][disabled]')["value"] == "on"
-        assert access.select_one('[aria-selected="true"]')["data-popover-option"] == mode
-        assert [option["data-popover-option"] for option in access.select('[role="option"]')] == [
+        assert access.select_one('[aria-checked="true"]')["data-popover-option"] == mode
+        assert [option["data-popover-option"] for option in access.select('[role="menuitemradio"]')] == [
             "read_only",
             "read_write",
         ]
-        renew = row.select_one(f'form[data-calendar-renew="{connection_id}"][data-connect-navigate]')
-        assert renew["action"] == START and _hidden_fields(renew) == expected
-        consent = renew.select_one('button[name="write_consent"][data-confirm]')
-        assert (consent["value"] if consent else None) == ("on" if mode == "read_write" else None)
+        assert not row.select("form[data-calendar-renew]")
+        assert access.find_parent(attrs={"data-connector-menu": True})
         for action in ("sync", "disconnect"):
             form = row.select_one(f'form[action="{CALENDARS}/{connection_id}/{action}"]')
             assert _hidden_fields(form) == {"_csrf": "calendar-csrf", "provider": "google_calendar"}
@@ -87,7 +85,7 @@ def test_compact_rows_submit_immutable_calendar_and_separate_actions():
     add, disconnect = page.select("form")[-2:]
     assert add["action"] == START and add.has_attr("data-connect-navigate")
     assert add.find_parent("details") is None
-    assert add.select_one("button").get_text() == "Добавить ещё календарь"
+    assert add.select_one("button").get_text() == "Подключить календарь"
     assert not add.select("details")
     assert {field["name"] for field in add.select("input[name]")} == {"_csrf", "choose"}
     assert _hidden_fields(add) == {"_csrf": "calendar-csrf", "choose": "1"}
@@ -123,6 +121,24 @@ def test_fallback_row_never_submits_display_label_as_calendar_id():
 def test_sources_oauth_retains_external_return():
     page = _render([_calendar(25, "primary")], settings_dialog=False)
     forms = page.select(f'form[action="{START}?from_sources=1"]')
-    assert len(forms) == 3
+    assert len(forms) == 2
     assert all(form.has_attr("data-connect-external") and form["target"] == "_blank" for form in forms)
     assert not page.select("[data-connect-navigate]")
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_google_recovery_keeps_exact_binding_and_write_consent(read_only):
+    row = _calendar(25, "private@example.test", read_only=read_only)
+    row["state"] = "reauth"
+    page = _render([row])
+    renew = page.select_one('form[data-calendar-renew="25"][data-connect-navigate]')
+    assert renew["action"] == START
+    assert _hidden_fields(renew) == {
+        "_csrf": "calendar-csrf",
+        "connection_id": "25",
+        "calendar_id": "private@example.test",
+        "access_mode": "read_only" if read_only else "read_write",
+    }
+    consent = renew.select_one('button[name="write_consent"][data-confirm]')
+    assert (consent["value"] if consent else None) == ("on" if not read_only else None)
+    assert renew.find_parent(attrs={"data-connector-menu": True})

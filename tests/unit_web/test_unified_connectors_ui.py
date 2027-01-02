@@ -73,8 +73,8 @@ def test_connector_templates_use_custom_ui_and_no_legacy_controls():
         (False, "", "", "unavailable"),
     ],
 )
-def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, account, service_state):
-    """Gmail never renders email/password IMAP inputs; disconnect is uncollapsed at the bottom."""
+def test_gmail_dialog_is_google_oauth_only_with_mailbox_menu(offer, state, account, service_state):
+    """Gmail never renders email/password IMAP inputs; disconnect stays in the saved mailbox menu."""
     ctx = context("connections")
     card = _mail_card("gmail")
     card.update(
@@ -119,16 +119,18 @@ def test_gmail_dialog_is_google_oauth_only_with_bottom_disconnect(offer, state, 
     if state == "verified":
         assert doc.select_one(".connector-summary") is not None
         assert doc.select_one('.connector-summary [role="status"]').get_text(strip=True) == "Gmail подключён"
-        assert doc.select_one(".connector-summary bdi").get_text() == account
+        assert doc.select_one("[data-gmail-connection] .connector-row-title bdi").get_text() == account
     if state:
         assert forms[-1]["action"] == "/settings/oauth/gmail/disconnect"
-        assert forms[-1].find_parent(class_="connector-danger-footer") is not None
+        assert forms[-1].find_parent(attrs={"data-connector-menu": True}) is not None and forms[-1].has_attr(
+            "data-confirm"
+        )
         btn = forms[-1].select_one("button")
         assert "ui-button-danger-quiet" in btn.get("class", [])
 
 
-def test_single_content_dialogs_render_expanded_and_disconnect_at_bottom():
-    """Mail.ru Cloud (empty) and Slack (connected) render their primary content without <details>, with disconnect last."""
+def test_single_content_dialogs_render_cloud_form_and_slack_menu():
+    """Mail.ru Cloud shows the initial form; Slack keeps editing and revocation accessible in the row menu."""
     env = environment()
     ctx = context("connections")
 
@@ -156,7 +158,7 @@ def test_single_content_dialogs_render_expanded_and_disconnect_at_bottom():
     assert cloud_form.select_one('input[type="email"][name="account"][required]')["value"] == ctx["user"].email
     assert cloud_form.select_one('input[type="password"][name="password"][required]').get("value", "") == ""
 
-    # Slack connected: allowed channels form is directly visible; disconnect is the last form in the row
+    # Slack connected: channel editing and disconnect are scoped to the saved row.
     slack_html = env.get_template("web/_source_connect_card.html").render(
         **dict(
             ctx,
@@ -187,11 +189,13 @@ def test_single_content_dialogs_render_expanded_and_disconnect_at_bottom():
     row = slack_doc.select_one('[data-slack-connection="91"]')
     assert row is not None
     channels_form = row.select_one('form[action="/web/settings/slack-connections/91/channels"]')
-    assert channels_form is not None and channels_form.find_parent("details") is None
-    row_forms = row.select("form")
-    assert row_forms[-1]["action"] == "/web/settings/slack-connections/91/disconnect"
-    assert row_forms[-1].find_parent(class_="connector-row-danger") is not None
-    assert "ui-button-danger-quiet" in row_forms[-1].select_one("button").get("class", [])
+    assert channels_form.find_parent("details").has_attr("data-connector-editor")
+    assert channels_form.find_parent("details").has_attr("hidden")
+    menu = row.select_one("[data-connector-menu]")
+    assert menu.select_one("[data-connector-edit]") is not None
+    disconnect = menu.select_one('form[action="/web/settings/slack-connections/91/disconnect"]')
+    assert disconnect.has_attr("data-confirm")
+    assert "ui-button-danger-quiet" in disconnect.select_one("button").get("class", [])
 
 
 def test_yandex_calendar_discovery_uses_custom_picker_not_native_select():
@@ -325,7 +329,9 @@ def test_yandex_mail_reconnect_keeps_existing_row_and_only_offers_configured_reg
     if offered:
         assert renew.select_one('input[name="_csrf"]') is not None
         assert renew.select_one('input[name="connection_id"][value="72"]') is not None
-        assert "Подключить заново через Яндекс ID" in renew.get_text(" ", strip=True)
+        assert renew.get_text(" ", strip=True) == "Обновить подключение"
+        assert "Яндекс ID" in renew.select_one("button")["aria-label"]
+        assert renew.find_parent(attrs={"data-connector-menu": True})
     else:
         assert renew is None
 

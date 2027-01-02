@@ -5,13 +5,13 @@
     <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/choose">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="provider" value="{{ provider_id }}">
-        <button class="ui-button ui-button-quiet ui-button-icon" title="Сделать основным" aria-label="Сделать основным">{{ icon('check') }}</button>
+        <button role="menuitem" class="ui-button ui-button-quiet" title="Сделать основным" aria-label="Сделать основным">{{ icon('check') }}<span>Сделать основным</span></button>
     </form>
     {% endif %}
     <form method="post" class="inline" action="/web/settings/calendar-connections/{{ row.id }}/sync">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="provider" value="{{ provider_id }}">
-        <button class="ui-button ui-button-quiet ui-button-icon" title="Синхронизировать" aria-label="Синхронизировать">{{ icon('refresh') }}</button>
+        <button role="menuitem" class="ui-button ui-button-quiet" title="Синхронизировать" aria-label="Синхронизировать">{{ icon('refresh') }}<span>Синхронизировать</span></button>
     </form>
 {% endif %}
 {% endmacro %}
@@ -23,7 +23,7 @@
       data-confirm="События «{{ calendar_name }}» больше не будут синхронизироваться. События в {{ provider_title }} сохранятся.">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="provider" value="{{ provider_id }}">
-    <button class="ui-button ui-button-danger-quiet ui-button-icon" title="Убрать календарь" aria-label="Убрать календарь «{{ calendar_name }}»">{{ icon('close') }}</button>
+    <button role="menuitem" class="ui-button ui-button-danger-quiet" title="Убрать календарь" aria-label="Убрать календарь «{{ calendar_name }}»">{{ icon('close') }}<span>Убрать календарь</span></button>
 </form>
 {% endif %}
 {% endmacro %}

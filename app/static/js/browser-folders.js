@@ -7,12 +7,15 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
     const device = window.FolderDeviceGrants;
     const unavailable = 'Нет связи или изменился доступ. Проверьте подключение и обновите страницу.';
     const denied = 'Разрешите чтение папки в браузере и повторите попытку.';
+    const grantDenied = 'Доступ к папке отозван или изменился в «Моих подключениях». Выберите разрешённую папку заново.';
     const paused = 'Работа приостановлена. Сохранённые файлы будут использованы при продолжении.';
     const limit = 'Достигнут предел проверки. Выберите папку меньшего размера.';
     const storage = 'Не удалось открыть локальные данные. Проверьте свободное место и разрешения сайта.';
     let db, selected, active, insert;
     let attached = false, scanning = false, invalid = false, canStart = false;
     let version = 0, preparation = 0;
+    let unsubscribe;
+    const scopedGrants = () => device.forScope(page.userId, page.tenantId, () => !invalid);
 
     class Notice extends Error {}
     class FolderLimit extends Notice {}
@@ -102,7 +105,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         clearSearch();
         selected = folder;
         el('folder').hidden = !folder;
-        el('search').hidden = folder?.state !== 'complete' || !folder.handle;
+        el('search').hidden = folder?.state !== 'complete' || !folder.handle || folder.grantUnavailable;
         if (!folder) return;
         for (const button of el('folders').children) {
             button.setAttribute('aria-pressed', String(button.value === folder.id));
@@ -123,7 +126,8 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         } else if (!folder.handle) {
             el('progress').textContent += '. Откройте в том браузере, где выбрали папку, или выберите её заново.';
         }
-        el('scan').hidden = !folder.handle || folder.state === 'running' || (!canStart && folder.state !== 'paused');
+        if (folder.grantUnavailable) el('progress').textContent = grantDenied;
+        el('scan').hidden = !folder.handle || folder.grantUnavailable || folder.state === 'running' || (!canStart && folder.state !== 'paused');
         el('scan').textContent = folder.state === 'complete' ? 'Обновить индекс' : 'Продолжить';
         el('remove').hidden = Boolean(folder.pending);
         el('remove').textContent = folder.handle || folder.state === 'orphan' ? 'Забыть папку' : 'Убрать запись';
@@ -143,6 +147,9 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
                 const missing = row.state === 'orphan' ? 'Недоступная папка' : 'Другой браузер';
                 const name = item ? (item.handle.name || 'Локальная папка') : missing + ' · ' + row.folder_id.slice(0, 8);
                 const folder = {...row, ...item, id: row.folder_id, name};
+                if (folder.grant_ref) {
+                    try { await allowed(folder); } catch { folder.grantUnavailable = true; }
+                }
                 folders.set(folder.id, folder);
                 const button = document.createElement('button');
                 button.className = 'ui-button';
@@ -165,12 +172,29 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
     function check(run) {
         if (invalid || run.stopped || active !== run || Date.now() >= run.expires) throw new Notice(paused);
     }
-    async function allowed(handle) {
-        if (await device.query(handle) !== 'granted') throw new Notice(denied);
+    async function allowed(folder) {
+        if (folder.grant_ref) {
+            try {
+                const authorized = await scopedGrants().readHandle(folder.grant_ref);
+                if (!await device.same(authorized, folder.handle)) throw new Error();
+            } catch {
+                throw new Notice(grantDenied);
+            }
+        } else if (await device.query(folder.handle) !== 'granted') throw new Notice(denied);
+    }
+    function grantChanged(ref) {
+        if (active?.folder.grant_ref === ref) stop(grantDenied);
+        if (selected?.grant_ref === ref) {
+            preparation++;
+            selected.grantUnavailable = true;
+            show(selected);
+            notify(grantDenied);
+        }
     }
     async function discover(run, handle, prefix = '', depth = 0) {
         if (depth > 12) throw new Notice(limit);
         for await (const [name, child] of handle.entries()) {
+            if (run.folder.grant_ref) await allowed(run.folder);
             check(run);
             run.lastProgress = Date.now();
             if (++run.entries > 5000) throw new Notice(limit);
@@ -194,7 +218,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
     }
     async function index(run) {
         const {id, handle} = run.folder;
-        await allowed(handle);
+        await allowed(run.folder);
         check(run);
         await discover(run, handle);
         check(run);
@@ -212,9 +236,10 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
                 run.reused++;
                 if (cached.text === null) run.skipped++;
             } else {
-                await allowed(handle);
+                await allowed(run.folder);
                 check(run);
                 const bytes = await file.arrayBuffer();
+                if (run.folder.grant_ref) await allowed(run.folder);
                 check(run);
                 let text = null;
                 try {
@@ -230,7 +255,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
             el('progress').textContent = 'Обработано файлов: ' + run.count + ' из ' + run.files.size +
                 ' · Без изменений: ' + run.reused;
         }
-        await allowed(handle);
+        await allowed(run.folder);
         check(run);
     }
 
@@ -244,7 +269,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         try {
             check(run);
             if (now - run.lastProgress > 60000) throw new Notice('Папка долго не отвечает. Проверьте доступ и продолжите.');
-            await allowed(run.folder.handle);
+            await allowed(run.folder);
             check(run);
             const result = await api('heartbeat', run.folder, run);
             if (result.state !== 'running') throw new Notice(paused);
@@ -282,13 +307,14 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
     function checkStart(ticket) {
         if (invalid || ticket !== preparation || !navigator.onLine) throw new Notice(unavailable);
     }
-    async function reserve(handle, previous, ticket) {
+    async function reserve(handle, previous, ticket, grantRef) {
         checkStart(ticket);
         const {rows, local} = await snapshot();
         checkStart(ticket);
         let existing;
         for (const root of local) {
-            if (root.task_id !== task || (previous && previous.id !== root.id)) continue;
+            if (root.task_id !== task || (previous && previous.id !== root.id) ||
+                (root.grant_ref || null) !== grantRef) continue;
             const row = rows.find(item => item.folder_id === root.id && item.task_id === task);
             // Only an explicit new pick may retry an unresolved UUID without a visible row.
             if (!row && (previous || !root.pending)) continue;
@@ -301,6 +327,13 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         }
         if (previous && previous.generation !== existing?.generation) throw new Notice(changed);
         const folder = {id: existing?.id || crypto.randomUUID(), handle, task_id: task, generation: crypto.randomUUID()};
+        // Preserve the origin of Settings-selected scans locally. Independent,
+        // explicitly picked scans remain separate and never inherit this grant.
+        if (grantRef) {
+            folder.grant_ref = grantRef;
+            await allowed(folder);
+            checkStart(ticket);
+        }
         // Persist the first handle before start, even if permission was denied or the tab closes.
         if (!existing) {
             await transaction('readwrite', store => store.add({...folder, pending: true}));
@@ -338,7 +371,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         }
         return run;
     }
-    async function scan(handle, previous) {
+    async function scan(handle, previous, grantRef = previous?.grant_ref || null) {
         if (invalid || !attached || scanning) return;
         const ticket = preparation;
         scanning = true;
@@ -350,12 +383,14 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         try {
             checkStart(ticket);
             // Permission prompts must start in the click gesture, before lock or network waits.
-            const granted = await device.request(handle).catch(error => {
+            let granted = 'granted';
+            if (grantRef) await allowed({handle, grant_ref: grantRef});
+            else granted = await device.request(handle).catch(error => {
                 if (error.name === 'NotAllowedError') return 'denied';
                 throw error;
             });
             checkStart(ticket);
-            run = await withRegistry(() => reserve(handle, previous, ticket));
+            run = await withRegistry(() => reserve(handle, previous, ticket, grantRef));
             checkStart(ticket);
             const {folder} = run;
             window.dispatchEvent(new Event('app:browser-folder-changed'));
@@ -431,7 +466,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
             if (!refs || epoch !== version) return;
             if (refs.length !== 1) throw new Notice('Для проверки выберите одну папку.');
             const handle = await grants.readHandle(refs[0]);
-            if (epoch === version) await scan(handle);
+            if (epoch === version) await scan(handle, undefined, refs[0]);
         } catch (error) {
             if (epoch === version) notify(problem(error));
         }
@@ -485,7 +520,8 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
             !rows.some(row => row.folder_id === folder.id && row.state === 'complete' && row.task_id === folder.task_id)) {
             throw new Notice('Индекс изменился или недоступен. Проверьте статус.');
         }
-        await allowed(folder.handle);
+        if ((root.grant_ref || null) !== (folder.grant_ref || null)) throw new Notice(grantDenied);
+        await allowed(root);
         if (epoch !== version) throw new Notice('');
     }
     function addMatch(folder, path, text, epoch) {
@@ -553,7 +589,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         notify('');
         if (!query || folder?.state !== 'complete') return;
         try {
-            if (await device.request(folder.handle) !== 'granted') throw new Notice(denied);
+            if (!folder.grant_ref && await device.request(folder.handle) !== 'granted') throw new Notice(denied);
             await verifySearch(folder, epoch);
             const matches = [];
             await transaction('readonly', (_, files) => {
@@ -593,6 +629,7 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
             try {
                 db = await connect();
                 if (!attached || invalid) return db.close();
+                unsubscribe ||= scopedGrants().subscribe(grantChanged);
                 await refresh(id);
             } catch (error) {
                 notify(problem(error));
@@ -607,6 +644,8 @@ window.BrowserFolderScan = function (page, task, body, onIdle) {
         dispose() {
             if (attached || scanning) return false;
             db?.close();
+            unsubscribe?.();
+            unsubscribe = null;
             return true;
         },
         interrupt(revoke = false) {

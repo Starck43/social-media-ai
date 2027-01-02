@@ -1,8 +1,10 @@
-{% from 'web/_disk_access.html' import permission with context %}
+{% from 'web/_connector_actions.html' import connector_menu, access_menu %}
 {% set access = row.access|default('list') %}
+{% set options = [('list', 'Только названия'), ('read', 'Чтение'), ('read_write', 'Чтение и запись')] %}
 <div class="drive-node connector-compact-row" role="group" aria-label="{{ row.name }}" data-drive-id="{{ row.id }}" data-access="{{ access }}">
     <span class="drive-node-name" title="{{ row.path|map(attribute='name')|join(' / ') }}">{{ icon('folder') }}<bdi>{{ name }}</bdi></span>
-    <div class="connector-compact-controls">
+    <span class="drive-node-meta connector-current-access">{{ dict(options).get(access, '') }}</span>
+    {% call connector_menu(row.name) %}
         {% if use_drive %}
         <form method="post" action="/web/settings/oauth/google_drive/start" class="inline" data-drive-access data-connect-navigate>
             <input type="hidden" name="_csrf" value="{{ card.drive_csrf }}">
@@ -10,18 +12,14 @@
             <input type="hidden" name="actor_id" value="{{ card.drive_user }}">
             <input type="hidden" name="revision" value="{{ card.drive_revision }}">
             <input type="hidden" name="folder_id" value="{{ row.id }}">
-            {{ permission('drive-access-' ~ row.id, 'access', access, 'Доступ к папке ' ~ row.name, allow_write=true) }}
+            {{ access_menu('access', access, options, 'Доступ к папке ' ~ row.name) }}
         </form>
+        <button type="button" role="menuitem" class="ui-button ui-button-quiet" data-drive-files
+                aria-label="Текстовые файлы" title="Текстовые файлы">{{ icon('document') }}<span>Текстовые файлы</span></button>
+        <button type="button" role="menuitem" class="ui-button ui-button-quiet" data-drive-browse data-path="{{ row.path|tojson|forceescape }}"
+                aria-label="Открыть папку" title="Открыть папку">{{ icon('arrow-up-right') }}<span>Открыть папку</span></button>
         {% endif %}
-        <div class="drive-node-actions connector-compact-actions">
-            {% if use_drive %}
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon" data-drive-files
-                    aria-label="Текстовые файлы" title="Текстовые файлы">{{ icon('document') }}</button>
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon" data-drive-browse data-path="{{ row.path|tojson|forceescape }}"
-                    aria-label="Открыть папку" title="Открыть папку">{{ icon('arrow-up-right') }}</button>
-            {% endif %}
-            <button type="button" class="ui-button ui-button-danger-quiet ui-button-icon" data-drive-remove
-                    aria-label="Отключить папку" title="Отключить папку">{{ icon('close') }}</button>
-        </div>
-    </div>
+        <button type="button" role="menuitem" class="ui-button ui-button-danger-quiet" data-drive-remove
+                aria-label="Отключить папку" title="Отключить папку">{{ icon('close') }}<span>Отключить папку</span></button>
+    {% endcall %}
 </div>

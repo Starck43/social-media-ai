@@ -70,16 +70,16 @@ def test_calendar_rows_and_service_actions_use_separate_scopes():
         access = row.select_one("form[data-calendar-access][data-connect-navigate]")
         assert access["action"] == START and _fields(access) == oauth_fields
         assert (
-            access.select_one("[data-popover-trigger]")["aria-label"] == f"Доступ к календарю Calendar {connection_id}"
+            access.select_one("[data-connector-submenu]")["aria-label"]
+            == f"Доступ к календарю Calendar {connection_id}"
         )
-        assert access.select_one('[aria-selected="true"]')["data-popover-option"] == access_mode
-        assert [option["data-popover-option"] for option in access.select('[role="option"]')] == [
+        assert access.select_one('[aria-checked="true"]')["data-popover-option"] == access_mode
+        assert [option["data-popover-option"] for option in access.select('[role="menuitemradio"]')] == [
             "read_only",
             "read_write",
         ]
-        renew = row.select_one("form[data-calendar-renew][data-connect-navigate]")
-        assert renew["action"] == START and _fields(renew) == oauth_fields
-        assert bool(renew.select_one("button[data-confirm][name=write_consent]")) == (access_mode == "read_write")
+        assert not row.select("form[data-calendar-renew]")  # verified, not a recovery request
+        assert access.find_parent(attrs={"data-connector-menu": True})
         assert row.select_one(f'form[action="{CALENDARS}/{connection_id}/sync"]')
         remove = row.select_one(f'form[action="{CALENDARS}/{connection_id}/disconnect"][data-confirm]')
         assert "Убрать календарь" in remove.select_one("button")["aria-label"]
@@ -87,7 +87,7 @@ def test_calendar_rows_and_service_actions_use_separate_scopes():
     assert page.select_one(f'form[action="{CALENDARS}/26/choose"]')
     assert not page.select_one(f'form[action="{CALENDARS}/25/choose"]')
     add, disconnect = page.select("form")[-2:]
-    assert add["action"] == START and add.select_one("button").get_text() == "Добавить ещё календарь"
+    assert add["action"] == START and add.select_one("button").get_text() == "Подключить календарь"
     assert _fields(add) == {"_csrf": "calendar-csrf", "choose": "1", "access_mode": "read_only"}
     assert disconnect["action"] == DISCONNECT_ALL and disconnect.has_attr("data-confirm")
     assert _fields(disconnect) == {"_csrf": "calendar-csrf", "revision": "calendar-revision"}
@@ -169,9 +169,11 @@ def test_calendar_access_popup_blocked_falls_back_with_scoped_fields_and_explici
         page.goto(SETTINGS)
         page.evaluate("window.open = () => null")
         page.get_by_role("button", name="Яндекс Календарь").click()
-        trigger = page.locator("[data-calendar-access] [data-popover-trigger]")
+        trigger = page.locator("[data-calendar-access] [data-connector-submenu]")
+        menu = page.locator("[data-calendar-connection] [data-popover-trigger]")
         option = page.locator(f'[data-calendar-access] [data-popover-option="{mode}"]')
         confirm = page.locator("#ui-confirm")
+        menu.press("Enter")
         trigger.press("Enter")
         option.press("Enter")
         fields = {"_csrf": ["calendar-csrf"], "connection_id": ["25"], "access_mode": [mode]}
@@ -179,8 +181,9 @@ def test_calendar_access_popup_blocked_falls_back_with_scoped_fields_and_explici
             expect(confirm).to_be_visible()
             assert not posts
             confirm.locator("[data-confirm-cancel]").click()
-            expect(trigger).to_have_text("Только чтение")
+            expect(page.locator(".connector-current-access")).to_have_text("Только чтение")
             assert not posts and page.url == SETTINGS
+            menu.press("Enter")
             trigger.press("Enter")
             option.press("Enter")
             confirm.get_by_role("button", name="Разрешить запись").click()
@@ -188,3 +191,19 @@ def test_calendar_access_popup_blocked_falls_back_with_scoped_fields_and_explici
         page.wait_for_url(f"https://fixture.test{START}")
         assert posts == [(True, fields)]
         browser.close()
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_yandex_recovery_only_when_scope_needs_reauthorization(read_only):
+    page = BeautifulSoup(
+        _html([_calendar(25, read_only=read_only, state="reauth")], yandex_calendar_write_enabled=True), "html.parser"
+    )
+    renew = page.select_one("form[data-calendar-renew][data-connect-navigate]")
+    assert renew["action"] == START
+    assert _fields(renew) == {
+        "_csrf": "calendar-csrf",
+        "connection_id": "25",
+        "access_mode": "read_only" if read_only else "read_write",
+    }
+    assert bool(renew.select_one("button[data-confirm][name=write_consent]")) == (not read_only)
+    assert renew.find_parent(attrs={"data-connector-menu": True})

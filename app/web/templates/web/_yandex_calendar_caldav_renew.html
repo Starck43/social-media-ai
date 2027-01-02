@@ -1,4 +1,4 @@
-<details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
+<details class="settings-connector-drawer settings-connector-drawer--dashed" data-calendar-renew="{{ row.id }}" data-connector-editor{% if is_reauth %} open{% else %} hidden{% endif %}>
     <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить пароль и доступ CalDAV' }}</summary>
     <form method="post"
           action="/web/settings/calendar-connections/yandex/connect"

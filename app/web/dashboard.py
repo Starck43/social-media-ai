@@ -668,7 +668,42 @@ async def dashboard(request: Request):
         and _today_reads_complete(today, tenant_id, user, extra_context.get("task_state_unknown", False))
         and await _needs_first_task(tenant_id, user)
     )
-    today_dock = build_today_dock_context(today, recent_runs_24h)
+    from app.services.workspace.memory import (
+        MEMORY_CATEGORY_META,
+        can_manage_personal_memory,
+        can_manage_team_memory,
+        can_view_memory,
+        list_memory_rules,
+    )
+    from app.services.workspace.morning_brief import synthesize_morning_brief
+
+    effective_tenant_id = filter_tenant_id if is_superuser else tenant_id
+    actor_user_id = getattr(user, "id", None) if user is not None else None
+    memory_view_allowed = can_view_memory(perms) and effective_tenant_id is not None
+    memory_rules = (
+        await list_memory_rules(effective_tenant_id, actor_user_id)
+        if memory_view_allowed
+        else {"team": [], "personal": []}
+    )
+    workspace_memory = {
+        "enabled": memory_view_allowed,
+        "team": memory_rules["team"],
+        "personal": memory_rules["personal"],
+        "can_manage_team": can_manage_team_memory(perms) and effective_tenant_id is not None,
+        "can_manage_personal": can_manage_personal_memory(actor_user_id, perms) and effective_tenant_id is not None,
+        "categories": MEMORY_CATEGORY_META,
+    }
+    morning_brief = synthesize_morning_brief(
+        today,
+        team_rules=memory_rules["team"],
+        personal_rules=memory_rules["personal"],
+    )
+    today_dock = build_today_dock_context(
+        today,
+        recent_runs_24h,
+        morning_brief=morning_brief,
+        memory_rules=memory_rules if memory_view_allowed else None,
+    )
     open_task_create = False
     if start_here_only:
         from .nav import allows, section_of
@@ -727,6 +762,8 @@ async def dashboard(request: Request):
         personal_feed=personal_feed,
         other_priority=other_priority,
         feed_older=feed_older,
+        morning_brief=morning_brief,
+        workspace_memory=workspace_memory,
         **extra_context,
     )
 
@@ -900,3 +937,185 @@ async def today_open_other_task(request: Request, workspace_id: int, task_id: in
         f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "private, no-store"}
     )
     return remember_workspace(request, response, user.id, workspace_id)
+
+
+def _is_ajax_request(request: Request) -> bool:
+    accept = (request.headers.get("accept") or "").lower()
+    return "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest"
+
+
+def _parse_bool_flag(value: Any, default: bool = True) -> bool:
+    raw = str(value if value is not None else "").strip().lower()
+    if raw in {"1", "true", "on", "yes"}:
+        return True
+    if raw in {"0", "false", "off", "no"}:
+        return False
+    return default
+
+
+@router.post("/today/memory")
+async def today_memory_create(request: Request):
+    """Create a team or personal WorkspaceMemoryRule with strict RBAC and CSRF checks."""
+    from fastapi.responses import JSONResponse
+
+    from app.services.workspace.memory import create_memory_rule
+    from app.web.deps import ensure_csrf
+
+    headers = {"Cache-Control": "private, no-store"}
+    user = getattr(request.state, "web_user", None)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    perms = getattr(request.state, "web_perms", None)
+    if user is None or not getattr(user, "is_active", False) or tenant_id is None:
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401, headers=headers)
+
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf") or "")):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403, headers=headers)
+
+    visibility = str(form.get("visibility") or "team").strip().lower()
+    category = str(form.get("category") or "general").strip().lower()
+    rule_text = str(form.get("rule_text") or "")
+    is_active = _parse_bool_flag(form.get("is_active"), default=True)
+
+    try:
+        rule = await create_memory_rule(
+            tenant_id,
+            user.id,
+            visibility=visibility,
+            category=category,
+            rule_text=rule_text,
+            is_active=is_active,
+            perms=perms,
+        )
+    except PermissionError:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403, headers=headers)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": "validation_error", "message": str(exc)}, status_code=422, headers=headers)
+    except SQLAlchemyError:
+        return JSONResponse({"ok": False, "error": "storage_unavailable"}, status_code=503, headers=headers)
+
+    if _is_ajax_request(request):
+        return JSONResponse({"ok": True, "rule": rule}, status_code=201, headers=headers)
+    return _today_return(form)
+
+
+@router.post("/today/memory/{rule_id}")
+async def today_memory_update(request: Request, rule_id: int):
+    """Edit text/category or toggle is_active on an accessible WorkspaceMemoryRule."""
+    from fastapi.responses import JSONResponse
+
+    from app.services.workspace.memory import update_memory_rule
+    from app.web.deps import ensure_csrf
+
+    headers = {"Cache-Control": "private, no-store"}
+    user = getattr(request.state, "web_user", None)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    perms = getattr(request.state, "web_perms", None)
+    if user is None or not getattr(user, "is_active", False) or tenant_id is None:
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401, headers=headers)
+
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf") or "")):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403, headers=headers)
+
+    if not (0 < rule_id < 2**31):
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404, headers=headers)
+
+    category = str(form.get("category")).strip().lower() if "category" in form and form.get("category") else None
+    rule_text = str(form.get("rule_text")) if "rule_text" in form and form.get("rule_text") is not None else None
+    is_active = _parse_bool_flag(form.get("is_active"), default=False) if "is_active_present" in form or "is_active" in form else None
+
+    try:
+        rule = await update_memory_rule(
+            tenant_id,
+            user.id,
+            rule_id,
+            category=category,
+            rule_text=rule_text,
+            is_active=is_active,
+            perms=perms,
+        )
+    except PermissionError:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403, headers=headers)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": "validation_error", "message": str(exc)}, status_code=422, headers=headers)
+    except SQLAlchemyError:
+        return JSONResponse({"ok": False, "error": "storage_unavailable"}, status_code=503, headers=headers)
+
+    if rule is None:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404, headers=headers)
+    if _is_ajax_request(request):
+        return JSONResponse({"ok": True, "rule": rule}, headers=headers)
+    return _today_return(form)
+
+
+@router.post("/today/memory/{rule_id}/delete")
+async def today_memory_delete(request: Request, rule_id: int):
+    """Delete an accessible WorkspaceMemoryRule (confirmed via ui-confirm in UI)."""
+    from fastapi.responses import JSONResponse
+
+    from app.services.workspace.memory import delete_memory_rule
+    from app.web.deps import ensure_csrf
+
+    headers = {"Cache-Control": "private, no-store"}
+    user = getattr(request.state, "web_user", None)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    perms = getattr(request.state, "web_perms", None)
+    if user is None or not getattr(user, "is_active", False) or tenant_id is None:
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401, headers=headers)
+
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf") or "")):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403, headers=headers)
+
+    if not (0 < rule_id < 2**31):
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404, headers=headers)
+
+    try:
+        deleted = await delete_memory_rule(tenant_id, user.id, rule_id, perms=perms)
+    except PermissionError:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403, headers=headers)
+    except SQLAlchemyError:
+        return JSONResponse({"ok": False, "error": "storage_unavailable"}, status_code=503, headers=headers)
+
+    if not deleted:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404, headers=headers)
+    if _is_ajax_request(request):
+        return JSONResponse({"ok": True, "deleted_id": rule_id}, headers=headers)
+    return _today_return(form)
+
+
+@router.post("/today/brief-draft-audit")
+async def today_brief_draft_audit(request: Request):
+    """Record inline HITL draft edits with diff before explicit confirmation (never auto-sends)."""
+    from fastapi.responses import JSONResponse
+
+    from app.services.workspace.morning_brief import record_inline_draft_edit
+    from app.web.deps import ensure_csrf
+
+    headers = {"Cache-Control": "private, no-store"}
+    user = getattr(request.state, "web_user", None)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if user is None or not getattr(user, "is_active", False) or tenant_id is None:
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401, headers=headers)
+
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf") or "")):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403, headers=headers)
+
+    item_key = str(form.get("item_key") or "").strip()
+    original_draft = str(form.get("original_draft") or "")
+    edited_draft = str(form.get("edited_draft") or "")
+
+    try:
+        audit = record_inline_draft_edit(
+            tenant_id=tenant_id,
+            actor_user_id=user.id,
+            item_key=item_key,
+            original_draft=original_draft,
+            edited_draft=edited_draft,
+        )
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": "validation_error", "message": str(exc)}, status_code=422, headers=headers)
+
+    return JSONResponse({"ok": True, "audit": audit}, headers=headers)

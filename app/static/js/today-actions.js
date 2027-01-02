@@ -237,7 +237,7 @@
         form.querySelector('input[name="inbound_message_id"]').value = inboundId;
         form.querySelector('input[name="subject"]').value = subject;
       }
-      if (textarea) textarea.value = loadDraft(tid);
+      if (textarea) textarea.value = loadDraft(tid) || replyTrigger.dataset.prefillDraft || "";
       if (status) status.replaceChildren();
       if (submitBtn) submitBtn.disabled = !inboundId;
       drawer.showModal();
@@ -264,6 +264,24 @@
       dialog.querySelector('[data-decision-title]').textContent = title;
       dialog.querySelector('[data-decision-recipient]').textContent = recipient;
       dialog.querySelector('[data-decision-preview]').textContent = preview;
+      const draftInput = dialog.querySelector('[data-decision-draft-input]');
+      const diffBox = dialog.querySelector('[data-decision-diff]');
+      const diffOld = dialog.querySelector('[data-decision-diff-old]');
+      const diffNew = dialog.querySelector('[data-decision-diff-new]');
+      const editStatus = dialog.querySelector('[data-decision-edit-status]');
+      const approveBtn = dialog.querySelector('[data-decision-approve-btn]');
+      const itemKeyInput = dialog.querySelector('[data-decision-item-key-input]');
+      const editedInput = dialog.querySelector('[data-decision-edited-input]');
+      dialog.dataset.originalDraft = preview;
+      dialog.dataset.itemKey = decisionTrigger.dataset.itemKey || '';
+      if (draftInput) draftInput.value = preview;
+      if (diffBox) diffBox.hidden = true;
+      if (diffOld) diffOld.textContent = preview;
+      if (diffNew) diffNew.textContent = preview;
+      if (editStatus) editStatus.textContent = '';
+      if (approveBtn) approveBtn.textContent = 'Согласовать';
+      if (itemKeyInput) itemKeyInput.value = decisionTrigger.dataset.itemKey || '';
+      if (editedInput) editedInput.value = '';
 
       const approveForm = dialog.querySelector('[data-decision-approve-form]');
       const rejectForm = dialog.querySelector('[data-decision-reject-form]');
@@ -392,6 +410,151 @@
       const jump = event.target.closest('[data-today-sidebar-jump]');
       if (!jump || !wide.matches || desktopOpen) return;
       applySidebar(true, true);
+    });
+  }
+
+  // P23-T53: Inline HITL draft diff preview & audit recording on Today decision dialog
+  document.addEventListener('input', (event) => {
+    const draftInput = event.target.closest('[data-decision-draft-input]');
+    if (!draftInput) return;
+    const dialog = draftInput.closest('#today-decision-dialog');
+    if (!dialog) return;
+    const original = (dialog.dataset.originalDraft || '').trim();
+    const current = draftInput.value.trim();
+    const changed = Boolean(current && current !== original);
+    const diffBox = dialog.querySelector('[data-decision-diff]');
+    const diffOld = dialog.querySelector('[data-decision-diff-old]');
+    const diffNew = dialog.querySelector('[data-decision-diff-new]');
+    const approveBtn = dialog.querySelector('[data-decision-approve-btn]');
+    const editedInput = dialog.querySelector('[data-decision-edited-input]');
+    if (diffBox) diffBox.hidden = !changed;
+    if (diffOld) diffOld.textContent = original;
+    if (diffNew) diffNew.textContent = current;
+    if (approveBtn) approveBtn.textContent = changed ? 'Одобрить с правками' : 'Согласовать';
+    if (editedInput) editedInput.value = changed ? current : '';
+  });
+
+  document.addEventListener('submit', async (event) => {
+    const approveForm = event.target.closest('[data-decision-approve-form]');
+    if (!approveForm || approveForm.dataset.auditDone === '1') return;
+    const dialog = approveForm.closest('#today-decision-dialog');
+    const draftInput = dialog?.querySelector('[data-decision-draft-input]');
+    if (!dialog || !draftInput) return;
+    const original = (dialog.dataset.originalDraft || '').trim();
+    const edited = draftInput.value.trim();
+    if (!edited || edited === original) return;
+    event.preventDefault();
+    const statusEl = dialog.querySelector('[data-decision-edit-status]');
+    const csrf = approveForm.querySelector('input[name="_csrf"]')?.value || '';
+    try {
+      const fd = new FormData();
+      fd.set('_csrf', csrf);
+      fd.set('item_key', dialog.dataset.itemKey || '');
+      fd.set('original_draft', original);
+      fd.set('edited_draft', edited);
+      const res = await fetch('/web/today/brief-draft-audit', {
+        method: 'POST',
+        body: fd,
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      if (!res.ok) {
+        if (statusEl) statusEl.textContent = 'Не удалось сохранить правки в аудит. Проверьте текст.';
+        return;
+      }
+      if (statusEl) statusEl.textContent = 'Правки записаны в аудит, отправляем подтверждение…';
+      approveForm.dataset.auditDone = '1';
+      approveForm.submit();
+    } catch (_) {
+      if (statusEl) statusEl.textContent = 'Ошибка сети при сохранении правок в аудит.';
+    }
+  });
+
+  // P23-T53: Workspace & Personal Memory tabs + AJAX toggle/edit
+  const memoryPanel = document.querySelector('[data-today-memory-panel]');
+  if (memoryPanel) {
+    memoryPanel.addEventListener('click', (event) => {
+      const tab = event.target.closest('[data-memory-tab]');
+      if (tab) {
+        const target = tab.dataset.memoryTab;
+        memoryPanel.querySelectorAll('[data-memory-tab]').forEach((btn) => {
+          const active = btn.dataset.memoryTab === target;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-selected', String(active));
+        });
+        memoryPanel.querySelectorAll('[data-memory-pane]').forEach((pane) => {
+          pane.hidden = pane.dataset.memoryPane !== target;
+        });
+        return;
+      }
+      const editOpen = event.target.closest('[data-memory-edit-open]');
+      if (editOpen) {
+        const row = editOpen.closest('[data-memory-rule-id]');
+        const form = row?.querySelector('[data-memory-edit-form]');
+        if (form) {
+          form.hidden = !form.hidden;
+          if (!form.hidden) form.querySelector('input[name="rule_text"]')?.focus();
+        }
+        return;
+      }
+      const editCancel = event.target.closest('[data-memory-edit-cancel]');
+      if (editCancel) {
+        const form = editCancel.closest('[data-memory-edit-form]');
+        if (form) form.hidden = true;
+      }
+    });
+
+    memoryPanel.addEventListener('change', async (event) => {
+      const toggle = event.target.closest('[data-memory-active-toggle]');
+      if (!toggle) return;
+      const form = toggle.closest('[data-memory-toggle-form]');
+      const row = toggle.closest('[data-memory-rule-id]');
+      if (!form || !row) return;
+      toggle.disabled = true;
+      try {
+        const fd = new FormData(form);
+        fd.set('is_active', toggle.checked ? '1' : '0');
+        const res = await fetch(form.action, {
+          method: 'POST',
+          body: fd,
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        if (!res.ok) {
+          toggle.checked = !toggle.checked;
+        } else {
+          row.classList.toggle('is-inactive', !toggle.checked);
+        }
+      } catch (_) {
+        toggle.checked = !toggle.checked;
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+
+    memoryPanel.addEventListener('submit', async (event) => {
+      const editForm = event.target.closest('[data-memory-edit-form]');
+      if (!editForm) return;
+      event.preventDefault();
+      const row = editForm.closest('[data-memory-rule-id]');
+      const btn = editForm.querySelector('[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(editForm.action, {
+          method: 'POST',
+          body: new FormData(editForm),
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const textEl = row?.querySelector('[data-memory-rule-text]');
+          if (textEl && data?.rule?.rule_text) textEl.textContent = data.rule.rule_text;
+          editForm.hidden = true;
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
   }
 })();

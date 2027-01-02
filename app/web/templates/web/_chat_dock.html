@@ -32,12 +32,23 @@
                 hidden
             ></span>
         </div>
-        <button
-            type="button"
-            class="shell-icon-button"
-            data-chat-dock-close
-            aria-label="Закрыть панель агента"
-        >{{ icon('close') }}</button>
+        <div class="flex items-center gap-1 shrink-0">
+            <button
+                type="button"
+                class="shell-icon-button"
+                data-dock-sidebar-toggle
+                aria-expanded="false"
+                aria-label="Контекстная панель памяти и брифа"
+                title="Память и контекст"
+                hidden
+            >{{ icon('panel-right') }}</button>
+            <button
+                type="button"
+                class="shell-icon-button"
+                data-chat-dock-close
+                aria-label="Закрыть панель агента"
+            >{{ icon('close') }}</button>
+        </div>
     </div>
 
     {% if tab|default('') == 'connections' and connections|default([]) %}
@@ -47,6 +58,7 @@
         <p class="mt-2 ui-muted">Открою карточку со статусом и доступными действиями. Пароли и коды вводите только в форме входа.</p>
     </section>
     {% endif %}
+    <div class="chat-dock-layout" data-dock-layout>
     <div class="chat-dock-body text-xs">
         <div
             class="flex items-center justify-between gap-2 rounded-lg border border-cyan-200 bg-cyan-50/70 dark:border-cyan-900/60 dark:bg-cyan-950/30 px-2.5 py-2"
@@ -122,6 +134,14 @@
                 >{{ icon('send') }}</button>
             </div>
         </form>
+    </div>
+    <aside class="chat-dock-sidebar text-xs" data-dock-context-sidebar hidden aria-label="Контекстная панель">
+        <div class="chat-dock-sidebar-head">
+            <h3 class="text-xs font-semibold" data-dock-sidebar-title>Память и бриф</h3>
+            <button type="button" class="shell-icon-button" data-dock-sidebar-close aria-label="Свернуть боковую панель">{{ icon('close') }}</button>
+        </div>
+        <div class="chat-dock-sidebar-body" data-dock-sidebar-body></div>
+    </aside>
     </div>
 
     <script type="application/json" data-dock-section-defaults>

@@ -41,7 +41,8 @@
     {% if sources %}
     {% macro launch(source) %}
     <button type="button" class="ui-button ui-button-soft" data-drive-browse data-source="{{ source.id }}"
-            data-revision="{{ source.revision }}" data-roots="{{ source.roots|tojson|forceescape }}">
+            data-revision="{{ source.revision }}" data-alternatives="{{ source.alternatives|default([])|tojson|forceescape }}"
+            data-roots="{{ source.roots|tojson|forceescape }}">
         {{ icon('plus') }}{% if sources|length == 1 %} Добавить папку{% else %} Диск с папкой <bdi>{{ source.root }}</bdi>{% endif %}
     </button>
     {% endmacro %}

@@ -120,6 +120,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
     submissions = []
     ctx["request"].state = SimpleNamespace(tenant_id=7, web_user=SimpleNamespace(id=101))
     source = dict(id=17, revision="current", root="/Projects/<Annual>", roots=["/Projects/<Annual>", "/Other"])
+    source["alternatives"] = [{"id": 28, "revision": "other"}] if width == 390 else []
     ctx["yandex_picker_sources"] = [source]
     expired = False
     ctx["workspace_connection_rows"].append(
@@ -155,11 +156,13 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
             if "/picker/" in url.path:
                 assert request.headers["x-app-workspace"] == "7" and request.headers["x-app-user"] == "101"
                 fields = parse_qs(request.post_data)
-                assert fields.pop("_csrf") == ["browse-only"] and fields.pop("revision") == ["current"]
+                first_grant = "/17/picker/" in url.path
+                assert fields.pop("_csrf") == ["browse-only"]
+                assert fields.pop("revision") == ["current" if first_grant else "other"]
                 assert fields.pop("tenant_id") == ["7"] and fields.pop("actor_id") == ["101"]
                 if url.path.endswith("/browse"):
                     assert not fields
-                    if expired:
+                    if expired or (width == 390 and first_grant):
                         return route.fulfill(
                             status=401,
                             json={"error": {"code": "oauth_reauth_required", "message": "Войдите в Яндекс ID заново."}},
@@ -236,10 +239,10 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         expect(dialog.locator("[data-drive-select]").last).to_be_disabled()
         dialog.get_by_role("button", name="Готово").click()
         expect(dialog.locator('[data-yandex-connection="31"]')).to_be_visible()
-        assert [url for url, _ in submissions] == [
-            "/web/settings/yandex-connections/17/picker/browse",
-            "/web/settings/yandex-connections/17/picker/select",
-        ]
+        opened = [17, 28] if width == 390 else [17]
+        expected = [f"/web/settings/yandex-connections/{key}/picker/browse" for key in opened]
+        expected.append(f"/web/settings/yandex-connections/{opened[-1]}/picker/select")
+        assert [url for url, _ in submissions] == expected
         expired = True
         manage.click()
         expect(dialog.get_by_role("button", name="Войти заново")).to_be_visible()

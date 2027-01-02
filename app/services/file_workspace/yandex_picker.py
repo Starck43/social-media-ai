@@ -88,6 +88,7 @@ async def yandex_picker_sources(*, tenant_id: int, actor_id: int) -> list[dict]:
         ).all()
         roots = {}
         sources = {}
+        seen_grants = set()
         for row, secret in rows:
             key = grant_group_key(row.account_key)
             if key is None:
@@ -99,14 +100,24 @@ async def yandex_picker_sources(*, tenant_id: int, actor_id: int) -> list[dict]:
                 continue
             root = "/" + "/".join(_components(stored_root))
             roots.setdefault(key, []).append(root)
-            if key in sources or row.state != "verified" or not policy.permits(stored_root, FileOperation.LIST):
+            if row.state != "verified" or not policy.permits(stored_root, FileOperation.LIST):
                 continue
             try:
                 view = policy_view(row)
                 _plaintext(secret)
             except ConnectionDenied:
                 continue
-            sources[key] = {"id": row.id, "revision": _revision(row, view), "root": root}
+            # One selection can hold distinct grants for read and write. Never
+            # fail over across groups or retry the same replicated credential.
+            generation = (key, secret.secret_encrypted)
+            if generation in seen_grants:
+                continue
+            seen_grants.add(generation)
+            action = {"id": row.id, "revision": _revision(row, view)}
+            if key in sources:
+                sources[key]["alternatives"].append(action)
+            else:
+                sources[key] = {**action, "root": root, "alternatives": []}
         return [{**source, "roots": roots[key]} for key, source in sources.items()]
 
 

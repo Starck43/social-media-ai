@@ -24,7 +24,11 @@
         const {user, workspace, csrf} = panel.dataset;
         const yandex = panel.hasAttribute('data-yandex-picker');
         let {revision} = panel.dataset;
-        let endpoint = '/web/settings/oauth/google_drive/';
+        let endpoint = '/web/settings/oauth/google_drive/', alternatives = [];
+        function useYandexGrant(id, version) {
+            endpoint = '/web/settings/yandex-connections/' + id + '/picker/';
+            revision = version;
+        }
         const live = () => active === abort && dialog.open && dialog.contains(panel) &&
             dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === workspace;
         const el = key => panel.querySelector('[data-drive-' + key + ']');
@@ -41,14 +45,22 @@
             panel.setAttribute('aria-busy', 'true');
             notice.textContent = ['browse', 'files', 'read'].includes(action) ? 'Загружаем…' : 'Сохраняем…';
             try {
-                const response = await fetch(endpoint + action, {
-                    method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
-                    cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
-                    body: new URLSearchParams({_csrf: csrf, actor_id: user, tenant_id: workspace, revision, ...fields}),
-                    headers: {Accept: 'application/json', 'X-App-Workspace': workspace, 'X-App-User': user},
-                });
-                const data = await response.json();
-                if (!live()) return;
+                let response, data;
+                while (true) {
+                    response = await fetch(endpoint + action, {
+                        method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+                        cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
+                        body: new URLSearchParams({_csrf: csrf, actor_id: user, tenant_id: workspace, revision, ...fields}),
+                        headers: {Accept: 'application/json', 'X-App-Workspace': workspace, 'X-App-User': user},
+                    });
+                    data = await response.json();
+                    if (!live()) return;
+                    if (!yandex || response.status !== 401 || data.error?.code !== 'oauth_reauth_required' ||
+                        !alternatives.length) break;
+                    // Each mount goes through fresh server-side guards for this same account group.
+                    const other = alternatives.shift();
+                    useYandexGrant(other.id, other.revision);
+                }
                 if (!response.ok) {
                     onError?.(data.error?.code);
                     const message = data.error?.message || 'Не удалось обновить подключение.';
@@ -283,8 +295,8 @@
             else if (button.matches('[data-drive-browse]')) {
                 launcher = button;
                 if (yandex) {
-                    endpoint = '/web/settings/yandex-connections/' + button.dataset.source + '/picker/';
-                    revision = button.dataset.revision;
+                    useYandexGrant(button.dataset.source, button.dataset.revision);
+                    alternatives = JSON.parse(button.dataset.alternatives);
                     selected.clear();
                     for (const root of JSON.parse(button.dataset.roots)) selected.add(root);
                 }

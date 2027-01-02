@@ -245,3 +245,17 @@ async def test_picker_write_donor_rotates_all_readonly_mounts_without_granting_w
     assert pending.from_write_picker and pending.choices == (("disk:/Projects", "read_write"),)
     with pytest.raises(ConnectionDenied):
         _write_root(child)
+
+
+@pytest.mark.asyncio
+async def test_picker_keeps_independent_grants_in_the_same_setup_only(picker):
+    read = picker.add(group=_GROUP + ":0")
+    write = picker.add(group=_GROUP + ":1", root="/Work", write=True)
+    sibling = picker.add(group=_GROUP + ":2", root="/Other")
+    picker.secrets[sibling.id].secret_encrypted = picker.secrets[read.id].secret_encrypted
+    separate = picker.add(group=_OTHER, root="/Different")
+    first, second = await yandex_picker.yandex_picker_sources(**_OWNER)
+    assert first["id"] == read.id and second["id"] == separate.id and second["alternatives"] == []
+    (alternate,) = first["alternatives"]
+    assert set(alternate) == {"id", "revision"} and alternate["id"] == write.id
+    assert picker.requests == []

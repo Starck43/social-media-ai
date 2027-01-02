@@ -66,6 +66,9 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T52](../tasks/p23-t52.md) — Clickable inline source citations in agent chat and digests.
 - [P23-T53](../tasks/p23-t53.md) — Proactive morning brief on Today dashboard and editable workspace memory.
 - [P23-T54](../tasks/p23-t54.md) — Natural-language scenario builder with step preview and role templates.
+- [P23-T55](../tasks/p23-t55.md) — Unified Cmd+K cross-source search across channels, disks, 1C, and local folders.
+- [P23-T56](../tasks/p23-t56.md) — MCP servers, webhook connectors with HITL/read-only controls, and Bitrix24 / amoCRM.
+- [P23-T57](../tasks/p23-t57.md) — Role-based workspace sub-agents (@mentions with BYOK model binding) and inline HITL editing.
 
 ## First wave handoff
 

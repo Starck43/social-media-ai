@@ -23,7 +23,6 @@ No open items.
 
 
 
-- [P23-T42](docs/tasks/p23-t42.md) Consistent connection states and VK actions — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 01:09 MSK` · `P1` · `C2`
 - [P23-T48](docs/tasks/p23-t48.md) Compact Google and Yandex folder picker — **IN_PROGRESS** · Dot · `ChatGPT 2027-01-02 04:00 MSK` · `P1` · `C3`
 - [P23-T49](docs/tasks/p23-t49.md) Google Drive in document tasks — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C4`
 - [P23-T50](docs/tasks/p23-t50.md) End-to-end calendar checks from connected accounts to task events — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
@@ -67,6 +66,8 @@ No open items.
 
 ### Maintenance and coverage
 
+* [P23-T42](docs/audit/p23/p23-t42.md#reservations) — Fix stale T112 caption and missing fixture member, and re-evaluate the five historical Google OAuth/calendar assertions before counting those cases as regression coverage.
+
 * [P23-T40](docs/audit/p23/p23-t40.md#reservations) — When the calendar list fails to load, explain why disconnect needs a refreshed list before confirmation.
 
 * [P23-T38](docs/audit/p23/p23-t38.md#reservations) — Two existing import groups in settings.py differ from isort defaults.
@@ -104,6 +105,8 @@ No open items.
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T42](docs/audit/p23/p23-t42.md#reservations) — Verify the read-only system folder chooser/permission wording on an authorized synthetic folder in the owner's browser; provider sign-in, renewal and revoke require designated test accounts and separate consent. Do not infer provenance for older local scans or retroactively reclassify independent manual scans; any migration requires an explicit design and owner decision.
 
 * [P23-T39](docs/audit/p23/p23-t39.md#reservations) — Owner reports calendar:calendars.write enabled. Verify creation only with a designated name and owner consent.
 

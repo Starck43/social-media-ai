@@ -47,7 +47,7 @@
                 {% endif %}
                 {% if receipt.get('can_create_disk_file') and _run_task_id %}
                 <a class="ui-button ui-button-soft" href="/web/tasks/{{ _run_task_id }}/runs/{{ receipt.run_id }}/disk-create"
-                   data-disk-create-link>Создать файл на Яндекс Диске</a>
+                   data-disk-create-link>Создать файл на диске</a>
                 {% endif %}
                 {% if receipt.live and _run_task_id and receipt.get('can_cancel', editable | default(false)) %}
                 <form method="post" action="/web/tasks/{{ _run_task_id }}/runs/{{ receipt.run_id }}/cancel"

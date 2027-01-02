@@ -1,0 +1,31 @@
+{% extends "web/base.html" %}
+{% block title %}Файлы Google Диска{% endblock %}
+{% block page_heading %}Google Диск{% endblock %}
+{% block page_context %}Задача №{{ task_id }} · Запуск №{{ run_id }}{% endblock %}
+{% block content %}
+<div class="max-w-2xl space-y-4">
+    {% if error %}
+    <p role="alert">Файл или папка недоступны. Проверьте подключение и обновите список в задаче.</p>
+    <a class="ui-button" href="/web/settings?tab=connections#conn-ws-google_drive">Проверить подключение</a>
+    {% else %}
+    <h2 class="break-words"><bdi>{{ label }}</bdi></h2>
+    {% if document %}
+    <h3 class="break-words"><bdi>{{ document.name }}</bdi></h3>
+    <pre class="whitespace-pre-wrap break-words">{{ document.text }}</pre>
+    {% else %}
+    {% for file in files %}
+    <form class="ui-card flex flex-wrap gap-2 items-center justify-between" method="post" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="binding" value="{{ binding }}">
+        <input type="hidden" name="index" value="{{ file.index }}">
+        <span class="min-w-0 break-words"><bdi>{{ file.name }}</bdi> · {{ file.size }} Б</span>
+        {% if can_read %}<button type="submit" class="ui-button ui-button-soft">Прочитать текст</button>{% endif %}
+    </form>
+    {% endfor %}
+    {% if changed %}<p role="status">Некоторые файлы изменились или стали недоступны. Запустите задачу заново.</p>{% endif %}
+    {% if not can_read %}<a class="ui-button" href="/web/settings?tab=connections#conn-ws-google_drive">Только список · Настроить доступ</a>{% endif %}
+    {% endif %}
+    {% endif %}
+    <a class="ui-button ui-button-quiet" href="/web/tasks/{{ task_id }}/results?run_id={{ run_id }}">К результатам</a>
+</div>
+{% endblock %}

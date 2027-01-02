@@ -2,8 +2,8 @@
 
 Walks pages through ``catalog_refresh.refresh_catalog_page`` so every page
 rechecks ownership, active connection state, folder policy and catalog quota.
-Provider selection goes through one explicit factory registry keyed on the
-admitted capability's provider rather than a branching provider chain.
+Path-based readers use the catalog factory registry. Drive uses its existing
+personal OAuth client and stable file IDs, never a path-based catalog mount.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import ResourceKind
 from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.integrations.file_workspace.yandex_http import YandexMetadataClient
+from app.integrations.google_drive.connection import DriveError, google_drive_connection, task_grant
 from app.models.managers.file_catalog_manager import (
     CatalogCapacityError,
     CatalogInputError,
@@ -160,8 +161,59 @@ async def _verify_prefix(prefix, offset, request):
     return page.items[-1]
 
 
+async def _walk_drive(context, resource, entry, binding, maximum):
+    """Keep names in encrypted run evidence only. Drive IDs are not catalog paths."""
+    from app.core.database import async_session_maker
+
+    if not context.disk_authorize or (resource.tenant_id, resource.actor_id) != (
+        context.tenant_id,
+        context.principal_id,
+    ):
+        raise ConnectionDenied()
+    selection = resource.selection
+    async with async_session_maker() as session, session.begin():
+        try:
+            await context.disk_authorize(session, binding, resource)
+            row, pin, folders = await task_grant(
+                session, context.tenant_id, context.principal_id, selection.resource_id
+            )
+            if selection.workspace_account != pin or selection.path not in folders:
+                raise ConnectionDenied()
+            async with google_drive_connection.locked_api(session, row, folder_id=selection.path, required="list") as (
+                _,
+                api,
+                root,
+            ):
+                observations, pages, truncated = await api.task_listing(
+                    root, selection.path, maximum, budget=384 * 1024 // len(context.plan.bindings)
+                )
+            await context.disk_authorize(session, binding, resource)
+            return {
+                **entry,
+                "status": "done",
+                "admitted": len(observations),
+                "pages": pages,
+                "truncated": truncated,
+                "policy": _policy_key(row.config),
+                "drive_files": observations,
+            }
+        except DriveError as exc:
+            if exc.code in {"oauth_reauth_required", "oauth_scope_mismatch", "oauth_account_mismatch"}:
+                code = "reauthorization_required"
+            elif exc.code in {"drive_invalid_folder", "drive_access_denied", "connection_denied"}:
+                code = "policy_revoked"
+            else:
+                code = "provider_unavailable"
+            return {**entry, "status": "unavailable", "error": code}
+
+
 async def _walk_folder(context, resource, step, binding, folders, entry, offset, maximum):
     from app.services.task_run_worker import TaskRunStopped
+
+    if entry["provider"] == "google_drive":
+        if offset or entry.get("policy"):
+            raise TaskRunStopped("task_step_outcome_requires_review")
+        return await _walk_drive(context, resource, entry, binding, maximum)
 
     factory = DISK_PROVIDER_FACTORIES.get(entry["provider"])
     if factory is None:
@@ -290,11 +342,20 @@ async def list_disk_folder(_session, context, step, _inputs, resources) -> StepO
                 "objects": [],
             }
         )
+        if (entry["provider"], entry["connection_id"], entry["folder"]) != (
+            capability.provider,
+            resource.selection.resource_id,
+            resource.selection.path,
+        ):
+            raise TaskRunStopped("task_step_outcome_requires_review")
         if entry["status"] == "pending":
             entry = await _walk_folder(context, resource, step, binding, folders, entry, offset, maximum)
             offset = 0
         folders.append(entry)
-        coverage.append({k: v for k, v in entry.items() if k not in {"binding", "objects", "policy"}})
+        private = {"binding", "objects", "policy", "drive_files"}
+        if entry["provider"] == "google_drive":
+            private.add("folder")
+        coverage.append({k: v for k, v in entry.items() if k not in private})
         if entry["status"] == "unavailable":
             denied = entry["error"] in {"policy_revoked", "reauthorization_required"}
             if denied or step.on_failure != "continue_partial":

@@ -44,10 +44,13 @@ class WorkspaceAccountPin:
             raise ValueError("invalid_account_pin")
 
     @classmethod
-    def from_connection(cls, row, *, source_id=None):
+    def from_connection(cls, row, *, source_id=None, grant=None):
         values = (row.tenant_id, row.id, row.owner_user_id, row.provider_id, row.auth_method, row.account_key)
         domain = b"task-account-v1\0"
         connection_id = None
+        if grant is not None:
+            domain = b"task-grant-v1\0"
+            values += (grant,)
         if source_id is not None:
             domain = b"task-social-account-v1\0"
             values += (source_id,)

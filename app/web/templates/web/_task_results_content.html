@@ -74,6 +74,18 @@
     </div>
     {% endif %}
 
+    {% for folder in drive_reviews|default([]) %}
+    <form class="ui-card flex flex-wrap gap-3 items-center justify-between" method="post"
+          action="/web/tasks/{{ task.id }}/runs/{{ folder.run_id }}/drive-files" data-drive-result>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="binding" value="{{ folder.binding }}">
+        <div class="min-w-0">
+            <strong class="break-words">Google Диск · <bdi>{{ folder.label }}</bdi></strong>
+            <p class="ui-muted text-sm">Запуск №{{ folder.run_id }} · {% if folder.count %}Файлов .txt: {{ folder.count }}{% if folder.truncated %} · Частичный список{% endif %}{% else %}Нет доступных файлов .txt{% endif %}</p>
+        </div>
+        {% if folder.count %}<button type="submit" class="ui-button ui-button-soft">Показать файлы</button>{% endif %}
+    </form>
+    {% endfor %}
     {% if deal_reviews %}{% include "web/_task_deal_results.html" %}{% endif %}
     {% for brief in web_research | default([]) %}
     {% set answer = result_answer_view('web', brief) if brief.summary and result_answer_view is defined else none %}
@@ -367,7 +379,7 @@
         </section>
     {% endif %}
 
-    {% if not deal_reviews and not web_research and not conclusions and not digests and not collected_items and mode != 'correspondence' %}
+    {% if not drive_reviews and not deal_reviews and not web_research and not conclusions and not digests and not collected_items and mode != 'correspondence' %}
     <section class="ui-card task-results-empty" role="status">
         <h2>Пока нет сохранённых результатов</h2>
         <p class="task-results-hint">

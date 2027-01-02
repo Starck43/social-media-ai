@@ -46,6 +46,7 @@ _PLATFORM_LABELS = {
 }
 
 _MODE_LABELS = {
+    "drive": "Файлы",
     "web": "Веб-исследование",
     "deal_review": "Сверка сделок и файлов",
     "analysis": "Анализ по сценарию",
@@ -817,6 +818,9 @@ async def build_task_results_payload(
         reverse=True,
     )
 
+    from app.services.file_workspace.drive_tasks import drive_summaries
+
+    drive_reviews = await drive_summaries(session, identity, row, runs) if include_deal_reviews else []
     reviews = []
     for run in list(deal_runs.values())[-MAX_REVIEWS:][::-1]:
         try:
@@ -826,7 +830,9 @@ async def build_task_results_payload(
         if review:
             reviews.append(review)
     web_refs.reverse()
-    if reviews and not (web_refs or conclusions or digests or collected_items or correspondence_refs):
+    if drive_reviews and not (web_refs or conclusions or digests or collected_items or correspondence_refs or reviews):
+        mode = "drive"
+    elif reviews and not (web_refs or conclusions or digests or collected_items or correspondence_refs):
         mode = "deal_review"
     elif web_refs and not (conclusions or digests or collected_items or correspondence_refs):
         mode = "web"
@@ -1075,6 +1081,7 @@ async def build_task_results_payload(
         "collected_items": collected_items,
         "unanalyzed_items": unanalyzed_items,
         "web_research": web_refs,
+        "drive_reviews": drive_reviews,
         "deal_reviews": reviews,
         "deal_reviews_limited": bool(reviews) and len(deal_runs) > MAX_REVIEWS,
         "correspondence_groups": correspondence_refs,
@@ -1092,6 +1099,8 @@ def _displayed_run_ids(payload: dict[str, Any]) -> set[int]:
             ids.add(entry["run_id"])
 
     for entry in payload.get("web_research") or []:
+        add(entry)
+    for entry in payload.get("drive_reviews") or []:
         add(entry)
     for entry in payload.get("deal_reviews") or []:
         add(entry)

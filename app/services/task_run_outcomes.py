@@ -92,6 +92,7 @@ _ACTIONS = {
     "gmail": (_MAIL, "Gmail"),
     "custom_mail": (_MAIL, "IMAP"),
     "mailru_cloud": (_CONNECTIONS + "#conn-ws-mailru_cloud", "Облака Mail.ru"),
+    "google_drive": (_CONNECTIONS + "#conn-ws-google_drive", "Google Диска"),
     "yandex_disk": (_CONNECTIONS + "#conn-ws-yandex_disk", "Яндекс Диска"),
     "bitrix24": (_CONNECTIONS + "#conn-ws-bitrix24", "Битрикс24"),
 }

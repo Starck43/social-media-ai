@@ -9,12 +9,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <title>{{ self.heading() }} · {{ cloud }}</title>
-    {% for css in ['theme', 'ui', 'shell', 'cloud-folders'] %}
+    {% for css in ['theme', 'ui', 'shell', 'cloud-folders', 'cloud-folder-picker'] %}
     <link rel="stylesheet" href="{{ static_v('css/' ~ css ~ '.css') }}">
     {% endfor %}
 </head>
 <body class="ui-shell">
-<main class="cloud-folders">
+<main class="cloud-folders{% block picker_class %}{% endblock %}">
     <header class="cloud-line">
         <span class="cloud-brand">{{ icon('cloud') }} {{ cloud }}</span>
         {% block exit %}{% endblock %}

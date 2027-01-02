@@ -1,0 +1,28 @@
+{% from 'web/_icons.html' import icon %}
+{% from 'web/_macros.html' import choice_check %}
+
+{% macro folder_access_menu(name='', allow_write=false, write_label='Чтение и запись', note='') %}
+<div class="shell-popover cloud-pick-menu" data-shell-popover data-popover-commands data-folder-menu>
+    <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-popover-trigger aria-haspopup="menu"
+            aria-expanded="false" aria-label="Права папки {{ name }}" title="Права папки">{{ icon('more-vertical') }}</button>
+    <div class="shell-popover-panel" role="menu" aria-label="Права папки {{ name }}" hidden>
+        <p class="cloud-pick-menu-name" data-folder-menu-name title="{{ name }}">{{ name }}</p>
+        <p class="cloud-pick-menu-note">Права доступа</p>
+        {% for mode, label in [('none', 'Нет доступа'), ('list', 'Только названия'), ('read', 'Чтение файлов')] + ([('read_write', write_label)] if allow_write else []) %}
+        <button type="button" class="ui-button ui-button-quiet" role="menuitem" data-folder-mode="{{ mode }}" aria-current="false">
+            <span class="cloud-pick-radio" aria-hidden="true"></span>{{ label }}
+        </button>
+        {% endfor %}
+        {% if note %}<p class="cloud-pick-menu-note">{{ note }}</p>{% endif %}
+    </div>
+</div>
+{% endmacro %}
+
+{% macro folder_empty(message) %}
+<div class="cloud-pick-empty">
+    <span class="cloud-pick-empty-icon" aria-hidden="true">{{ icon('folder') }}</span>
+    <strong>Папки и доступ</strong>
+    <p>{{ message }}</p>
+    {{ caller() }}
+</div>
+{% endmacro %}

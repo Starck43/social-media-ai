@@ -1,10 +1,15 @@
 {% from 'web/_icons.html' import icon %}
+{% from 'web/_cloud_picker_controls.html' import folder_empty %}
 {% set active_folders = card.drive_folders %}
 {% set use_drive = card.drive_state == 'connected' and not card.management_only %}
 <section data-drive-panel data-grant-access="{{ card.drive_grant_access|default('list') }}" data-user="{{ card.drive_user }}" data-workspace="{{ card.drive_workspace }}"
          data-csrf="{{ card.drive_csrf }}" data-revision="{{ card.drive_revision }}" aria-label="Папки Google Диска">
     <div data-drive-home>
-        {% if card.drive_connected %}
+        {% if use_drive and not active_folders %}
+        {% call folder_empty("Выберите рабочие папки и разрешения для них.") %}
+            <button type="button" class="ui-button ui-button-soft" data-drive-browse>Настроить папки</button>
+        {% endcall %}
+        {% elif card.drive_connected %}
         <div class="disk-summary">
             {% if card.management_only %}<strong role="status">Доступно только отключение</strong>
             {% elif use_drive %}<strong role="status">{{ icon('circle-check') }} Google Диск подключён</strong>
@@ -26,9 +31,9 @@
         </div>
         {% endif %}
         {% endif %}
-        {% if use_drive %}
-        <button type="button" class="ui-button ui-button-soft" data-drive-browse>{{ icon('plus') }} Добавить папку</button>
-        {% elif not card.management_only %}
+        {% if use_drive and active_folders %}
+        <button type="button" class="ui-button ui-button-soft" data-drive-browse>Настроить папки</button>
+        {% elif not use_drive and not card.management_only %}
         <p class="settings-connector-hint">Google разрешит просмотр метаданных файлов на Диске. В приложении вы сможете выбрать папки из раздела «Мой диск».</p>
         <form method="post" action="/web/settings/oauth/google_drive/start" data-connect-navigate>
             <input type="hidden" name="_csrf" value="{{ card.drive_csrf }}">

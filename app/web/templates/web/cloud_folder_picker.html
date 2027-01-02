@@ -1,12 +1,14 @@
 {% extends 'web/_cloud_folders.html' %}
 {% from "web/_icons.html" import icon %}
 {% from 'web/_macros.html' import choice_check %}
+{% from 'web/_cloud_picker_controls.html' import folder_access_menu %}
 {% set batch = provider|default('yandex_disk') == 'yandex_disk' %}
 {% set selected = choices|default([]) %}
 {% set invalid = lookup_error|default('') %}
 {% macro control(label, path, action='list', offset=0, kind='', glyph='', name=none) %}
 <form method="post" autocomplete="off" {% if kind == 'lookup' %}class="ui-inline-form-row"{% endif %}
       {% if action == 'confirm' %}data-single{% if selected %} hidden{% endif %}{% endif %}
+      {% if kind == 'cloud-pick-name' %}class="cloud-pick-name"{% endif %}
       action="/web/settings/cloud-folders/pick{% if from_sources|default(false) %}?from_sources=1{% if kind == 'lookup' %}&amp;lookup=1{% endif %}{% elif kind == 'lookup' %}?lookup=1{% endif %}">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="handle" value="{{ handle }}">
@@ -18,8 +20,8 @@
     {% endif %}
     <input type="hidden" name="offset" value="{{ offset }}">
     {% if action == 'save' %}<input type="hidden" name="choices" value='{{ selected|tojson }}'>{% endif %}
-    <button type="submit" class="ui-button {{ kind or 'ui-button-quiet' }}" name="action" value="{{ action }}"
-            {% if name %}aria-label="Выбрать папку {{ name }}"{% endif %}>
+    <button type="submit" class="ui-button {{ kind or 'ui-button-quiet' }}{% if kind == 'cloud-pick-name' %} ui-button-quiet{% endif %}" name="action" value="{{ action }}"
+            {% if name %}aria-label="Выбрать папку {{ name }}"{% elif kind == 'cloud-pick-name' %}title="{{ label }}" aria-label="Открыть папку {{ label }}"{% endif %}>
         {% if glyph %}{{ icon(glyph) }}{% endif %}<bdi>{{ label }}</bdi>
         {% if kind == 'cloud-open' %}{{ icon('chevron-down', 'cloud-next') }}{% endif %}
     </button>
@@ -28,27 +30,26 @@
 {% macro mark(path) %}
     {% if batch %}
     {% set path = path[5:] if path.startswith('disk:/') else path %}
-    <label class="cloud-mark" hidden>
+    <label class="cloud-mark cloud-pick-mark" hidden>
         <input type="checkbox" data-folder="{{ path }}" aria-label="Отметить папку {{ path }}" autocomplete="off">
         {{ choice_check() }}
     </label>
     {% endif %}
 {% endmacro %}
 
-{% block exit %}{{ control('Отменить', folder, 'cancel', glyph='close') }}{% endblock %}
+{% block picker_class %}{% if batch %} cloud-pick-page{% endif %}{% endblock %}
+{% block exit %}{{ control('Отменить', folder, 'cancel', kind='cloud-pick-header-close' if batch else '', glyph='close') }}{% endblock %}
 {% block heading %}{{ 'Выберите папки' if batch else 'Выберите папку' }}{% endblock %}
 {% block hint %}
-<p>Нажмите на название, чтобы открыть папку. {% if batch %}Отметьте до 10 папок и укажите права для каждой. Нельзя одновременно выбрать папку и её подпапку.
+{% if not batch %}<p>Нажмите на название, чтобы открыть папку. {% if batch %}Отметьте до 10 папок и укажите права для каждой. Нельзя одновременно выбрать папку и её подпапку.
     <span data-single{% if selected %} hidden{% endif %}>«Выбрать» сразу подключит одну папку для чтения.</span>
-    {% else %}«Выбрать» сразу подключит папку.{% endif %}</p>
+    {% else %}«Выбрать» сразу подключит папку.{% endif %}</p>{% endif %}
 {% endblock %}
 
 {% block permissions %}
 {% if batch %}
 <section class="ui-card cloud-card" data-selection hidden aria-labelledby="selection-title">
-    <h2 id="selection-title" tabindex="-1">Доступ к выбранным папкам</h2>
-    <p>По умолчанию видны только названия. Чтение разрешает доступ к содержимому файлов.</p>
-    {{ limits() }}
+    <h2 id="selection-title" tabindex="-1">Выбранные папки на других страницах</h2>
     <div data-folders></div>
     <template id="selected-folder">
         <div class="cloud-line cloud-selected">
@@ -66,6 +67,24 @@
     <nav aria-label="Навигация по папкам">{{ control('Все папки', '/', glyph='folder') }}</nav>
     <p role="alert">{{ invalid }}</p>
     {% else %}
+    {% if batch %}
+    <nav class="cloud-pick-navigation" aria-label="Навигация по папкам">
+        {% if parent is not none %}{{ control('На уровень выше', parent, kind='cloud-pick-up ui-button-quiet ui-button-icon', glyph='arrow-left') }}{% endif %}
+        <div class="cloud-pick-location">
+            <small class="cloud-pick-current">{{ 'Мой диск' ~ (' / ' ~ folder.rsplit('/', 1)[0].strip('/') if folder.count('/') > 1 else '') if folder != '/' else 'Папки и доступ' }}</small>
+            <strong class="cloud-pick-current" title="{{ folder }}">{{ folder.rstrip('/').rsplit('/', 1)[-1] if folder != '/' else 'Мой диск' }}</strong>
+        </div>
+    </nav>
+    {% if can_confirm %}
+    <div class="cloud-pick-row" data-cloud-picker-row>
+        {{ mark(folder) }}
+        <span class="cloud-pick-name" title="{{ folder }}">{{ icon('folder') }}<bdi>{{ folder.rstrip('/').rsplit('/', 1)[-1] }}</bdi></span>
+        <span class="cloud-pick-meta" data-folder-access hidden></span>
+        <div data-folder-menu-host hidden>{{ folder_access_menu(folder, disk_write_configured|default(false), note='Права применяются к выбранной папке и её вложенным папкам.') }}</div>
+        {{ control('Использовать эту папку', folder, 'confirm', kind='ui-button-soft') }}
+    </div>
+    {% endif %}
+    {% else %}
     {% if parent is not none %}
     <nav class="ui-toolbar" aria-label="Навигация по папкам">
         {{ control('На уровень выше', parent, glyph='arrow-left') }}
@@ -78,6 +97,7 @@
         {% if can_confirm %}{{ control('Использовать эту папку', folder, 'confirm', kind='ui-button-soft', glyph='check') }}{% endif %}
     </div>
     {% endif %}
+    {% endif %}
     {% if not can_confirm and folder == '/' %}
     <details{% if invalid %} open{% endif %}>
         <summary>Открыть по пути</summary>
@@ -86,15 +106,27 @@
     </details>
     {% endif %}
     {% if not invalid %}
+    {% if batch %}<div class="cloud-pick-list">{% endif %}
     {% for item in items %}
+    {% if batch %}
+    <div class="cloud-pick-row" data-cloud-picker-row>
+        {{ mark(item.path) }}
+        {{ control(item.name, item.path, kind='cloud-pick-name', glyph='folder') }}
+        <span class="cloud-pick-meta" data-folder-access hidden></span>
+        <div data-folder-menu-host hidden>{{ folder_access_menu(item.name, disk_write_configured|default(false), note='Права применяются к выбранной папке и её вложенным папкам.') }}</div>
+        {{ control('Выбрать', item.path, 'confirm', kind='ui-button-soft', name=item.name) }}
+    </div>
+    {% else %}
     <div class="row cloud-line cloud-item">
         {{ mark(item.path) }}
         {{ control(item.name, item.path, kind='cloud-open', glyph='folder') }}
         {{ control('Выбрать', item.path, 'confirm', kind='ui-button-soft', name=item.name) }}
     </div>
+    {% endif %}
     {% else %}
     <p class="cloud-empty">{{ 'На этой странице нет папок' if offset or next_offset is not none else 'Вложенных папок нет' }}</p>
     {% endfor %}
+    {% if batch %}</div>{% endif %}
     {% endif %}
 {% endblock %}
 {% block paging %}
@@ -104,13 +136,11 @@
 {% endif %}
 {% endblock %}
 {% block footer %}
-{% if not can_confirm %}<p>Весь Яндекс Диск подключить нельзя.</p>{% endif %}
 {% if batch %}
-<footer class="cloud-line cloud-save" hidden>
-    <button type="button" class="ui-button ui-button-quiet" data-review>
-        {{ icon('sliders') }} Права <span class="ui-count" aria-live="polite" data-count></span>
-    </button>
-    {{ control('Подключить', folder, 'save', kind='ui-button-primary') }}
+<footer class="cloud-pick-foot cloud-save">
+    <span class="cloud-pick-count" role="status" data-count>Папки не выбраны</span>
+    <div data-batch-close>{{ control('Закрыть', folder, 'cancel', kind='ui-button-soft') }}</div>
+    <div data-batch-save hidden>{{ control('Подключить', folder, 'save', kind='ui-button-primary') }}</div>
 </footer>
-{% endif %}
+{% elif not can_confirm %}<p>Весь Яндекс Диск подключить нельзя.</p>{% endif %}
 {% endblock %}

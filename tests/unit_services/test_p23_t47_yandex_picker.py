@@ -258,4 +258,7 @@ async def test_picker_keeps_independent_grants_in_the_same_setup_only(picker):
     assert first["id"] == read.id and second["id"] == separate.id and second["alternatives"] == []
     (alternate,) = first["alternatives"]
     assert set(alternate) == {"id", "revision"} and alternate["id"] == write.id
+    assert {mount["id"] for mount in first["mounts"]} == {read.id, write.id, sibling.id}
+    assert {mount["id"] for mount in second["mounts"]} == {separate.id}
+    assert next(mount for mount in first["mounts"] if mount["id"] == write.id)["access"] == "read_write"
     assert picker.requests == []

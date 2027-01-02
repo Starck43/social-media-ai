@@ -60,9 +60,9 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T46](../audit/p23/p23-t46.md) — DONE 2027-01-02. Google Drive folder access and text files (722bdd574).
 - [P23-T48](../audit/p23/p23-t48.md) — DONE 2027-01-02. Compact Google and Yandex picker for individually selected folders; isolated PG persistence and revocation accepted (ca36e4293). Whole-disk access and live-provider checks tracked separately.
 - [P23-T47](../audit/p23/p23-t47.md) — DONE 2027-01-02. Yandex Disk folder selection with existing authorization (8c611169b).
-- [P23-T49](../tasks/p23-t49.md) — Google Drive in document tasks.
+- [P23-T49](../audit/p23/p23-t49.md) — DONE 2027-01-02. Scoped Google Drive task listing, explicit read and confirmed creation (6a4a2ab15c39d2b84bfb9d80c24d0b0fda028cc7).
 - [P23-T50](../audit/p23/p23-t50.md) — DONE 2027-01-02. Google and Yandex calendar task creation, sync and planner projection verified with synthetic providers on PostgreSQL (3b111e024a24d4302fe913f6c7118b9e6de4ae40).
-- [P23-T51](../tasks/p23-t51.md) — End-to-end file checks from selected folders to task results.
+- [P23-T51](../audit/p23/p23-t51.md) — DONE 2027-01-02. Verified two Yandex roots, provenance, revocation and Drive results (e7e45b3ae769641c37050104a827abab626d2a60).
 - [P23-T52](../tasks/p23-t52.md) — Clickable inline source citations in agent chat and digests.
 - [P23-T53](../tasks/p23-t53.md) — Proactive morning brief on Today dashboard and editable workspace memory.
 - [P23-T54](../tasks/p23-t54.md) — Natural-language scenario builder with step preview and role templates.

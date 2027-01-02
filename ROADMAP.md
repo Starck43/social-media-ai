@@ -25,8 +25,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
-- [P23-T49](docs/tasks/p23-t49.md) Google Drive in document tasks — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C4`
-- [P23-T51](docs/tasks/p23-t51.md) End-to-end file checks from selected folders to task results — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
 - [P23-T55](docs/tasks/p23-t55.md) Unified Cmd+K cross-source search across channels, disks, 1C, and local folders — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
 - [P23-T56](docs/tasks/p23-t56.md) MCP servers, webhook connectors with HITL/read-only controls, and Bitrix24 / amoCRM — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
 
@@ -108,6 +106,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T49](docs/audit/p23/p23-t49.md#reservations) and [P23-T51](docs/audit/p23/p23-t51.md#reservations) — Verify live Drive and Yandex journeys with scoped consent, including concurrent same-name creation. Keep P12-T12 activation separate. Track T02 visibility fixtures and T10 browser logo failures reproduced on the baseline.
 
 * [P23-T50](docs/audit/p23/p23-t50.md#reservations) — Verify the calendar journey in a local browser and obtain separate consent for live accounts. Update the T31 form expectations and T16 visibility fixture without weakening access checks.
 

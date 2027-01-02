@@ -82,7 +82,8 @@ async def test_drive_job_and_one_shot_receipt(workspace, monkeypatch):
             plan, _ = await editor_plan(session, identity, form, task_id=task.id)
         ref = await execution_plan_service.publish(task.id, task.version, json.dumps(plan), require_runnable=True)
         async with async_session_maker() as session:
-            current = await execution_plan_service._revision(session, task)
+            persisted = await task_service._task(session, task.id, identity)
+            current = await execution_plan_service._revision(session, persisted)
             assert _decode_editor_plan(current)["disk_key"] == only["disk_key"]
         run = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="drive-test")
     job = await JobManager.claim_job(run.job_id)

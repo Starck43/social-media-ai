@@ -101,7 +101,8 @@ async def test_same_leaf_in_separate_yandex_roots(workspace, monkeypatch):
                 plan, _ = await editor_plan(session, identity, form, task_id=task.id, browser_session=request.session)
             ref = await execution_plan_service.publish(task.id, task.version, json.dumps(plan), require_runnable=True)
             async with async_session_maker() as session:
-                reopened = _decode_editor_plan(await execution_plan_service._revision(session, task))
+                persisted = await task_service._task(session, task.id, identity)
+                reopened = _decode_editor_plan(await execution_plan_service._revision(session, persisted))
                 assert reopened["disk_key"] == keys
             run = await task_run_service.admit_manual(
                 task.id, expected_revision=ref.revision, request_key="two-drive-roots"

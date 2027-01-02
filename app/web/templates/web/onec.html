@@ -3,6 +3,7 @@
 {% extends "web/_source_connect_step.html" if source_connect else "web/base.html" %}
 {% from "web/_pickers.html" import work_picker %}
 {% from "web/_icons.html" import icon %}
+{% from "web/_connector_actions.html" import connector_menu, editor_action %}
 {% block title %}Подключение 1С — AI Monitor{% endblock %}
 {% block page_heading %}Подключение 1С{% endblock %}
 {% block page_context %}Активное пространство{% endblock %}
@@ -13,18 +14,28 @@
   <p class="text-xs ui-muted">Подключения 1С · {{ rows|length }}</p>
   {% for row in rows %}
   <article class="connector-row" data-onec-connection="{{ row.id }}">
-    <div class="connector-row-head">
-      <span class="connector-row-title">{{ icon('database') }} <bdi>{{ row.label }}</bdi></span>
-      <span class="connector-row-meta">{{ row.host }} · {{ row.interface }}</span>
-    </div>
-    <p class="text-xs ui-muted">{{ row.state }}{% if row.check_code %} · {{ row.check_code }}{% endif %}</p>
-    {% if not source_connect or source_can_write|default(false) %}
-    {% if row.is_active %}
-    <div class="connector-row-actions">
-      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/health" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-button ui-button-quiet">Проверить доступ</button></form>
-    </div>
+    <div class="connector-row-head connector-compact-row">
+      <span class="connector-row-title" title="{{ row.label }}">{{ icon('database') }} <bdi>{{ row.label }}</bdi></span>
+      <span class="connector-row-meta connector-current-access">{{ row.state }}</span>
+      {% call connector_menu(row.label) %}
+        {% if not source_connect or source_can_write|default(false) %}
+        {% if row.is_active %}      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/health" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><button role="menuitem" class="ui-button ui-button-quiet">{{ icon('check') }}<span>Проверить доступ</span></button></form>
+        {% endif %}
+        {{ editor_action('Заменить учётные данные') }}
+    {% if row.is_active and (not source_connect or settings_dialog) %}
+      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/disable" class="inline"
+            data-confirm-title="Отключить подключение 1С?" data-confirm-label="Отключить"
+            data-confirm="Задачи потеряют доступ к «{{ row.label }}». Данные в 1С не изменятся.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button role="menuitem" class="ui-button ui-button-danger-quiet">{{ icon('close') }}<span>Отключить</span></button>
+      </form>
     {% endif %}
-    <details class="settings-connector-drawer settings-connector-drawer--dashed"{% if source_connect and row.state == "reauth" %} open{% endif %}>
+        {% endif %}
+      {% endcall %}
+    </div>
+    <p class="text-xs ui-muted">{{ row.host }} · {{ row.interface }}{% if row.check_code %} · {{ row.check_code }}{% endif %}</p>
+    {% if not source_connect or source_can_write|default(false) %}
+    <details class="settings-connector-drawer settings-connector-drawer--dashed" data-connector-editor{% if source_connect and row.state == "reauth" %} open{% else %} hidden{% endif %}>
       <summary class="settings-connector-summary">Заменить учётные данные{% if not row.is_active %} и восстановить подключение{% endif %}</summary>
       <p class="text-xs ui-muted">Заново укажите логин и пароль. Предыдущий результат проверки будет сброшен.</p>
       <form method="post" action="/web/settings/onec/connections/{{ row.id }}/credentials" class="mt-2 space-y-2.5">
@@ -38,16 +49,6 @@
         <button class="ui-button ui-button-soft">Сохранить учётные данные</button>
       </form>
     </details>
-    {% if row.is_active and (not source_connect or settings_dialog) %}
-    <div class="connector-row-danger">
-      <form method="post" action="/web/settings/onec/connections/{{ row.id }}/disable" class="inline"
-            data-confirm-title="Отключить подключение 1С?" data-confirm-label="Отключить"
-            data-confirm="Задачи потеряют доступ к «{{ row.label }}». Данные в 1С не изменятся.">
-        <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <button class="ui-button ui-button-danger-quiet">Отключить</button>
-      </form>
-    </div>
-    {% endif %}
     {% endif %}
   </article>
   {% endfor %}

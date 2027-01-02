@@ -1,0 +1,35 @@
+{% from "web/_icons.html" import icon %}
+{# This is one command disclosure, not a second picker inside a shell popover. #}
+{% macro connector_menu(label, display_name=none) -%}
+    {% set commands = caller() %}
+    {% if commands|trim %}
+    <div class="shell-popover connector-menu" data-shell-popover data-popover-commands data-connector-menu>
+        <button type="button" class="ui-button ui-button-quiet ui-button-icon connector-menu-trigger" data-popover-trigger aria-haspopup="menu" aria-expanded="false" aria-label="Действия: {{ label }}" title="Действия: {{ label }}">{{ icon('more-vertical') }}</button>
+        <div class="shell-popover-panel connector-menu-panel" hidden role="menu" aria-label="Действия: {{ label }}">
+            <p class="connector-menu-name" aria-hidden="true">{{ display_name or label }}</p>
+            {{ commands }}
+        </div>
+    </div>
+    {% endif %}
+{%- endmacro %}
+
+{% macro access_menu(name, current, options, label) -%}
+    <div data-connector-access data-popover-select>
+        <input type="hidden"{% if name %} name="{{ name }}"{% endif %} value="{{ current }}" data-popover-value>
+        <button type="button" role="menuitem" class="ui-button ui-button-quiet" data-connector-submenu aria-expanded="false" aria-label="{{ label }}">
+            {{ icon('sliders') }}<span>Режим доступа</span>{{ icon('chevron-down', 'connector-submenu-chevron') }}
+        </button>
+        <div class="connector-submenu" data-connector-options hidden role="group" aria-label="{{ label }}">
+            {% for value, text in options %}
+            <button type="button" role="menuitemradio" data-connector-option data-popover-option="{{ value }}" aria-checked="{{ 'true' if value == current else 'false' }}">
+                <span data-popover-option-label>{{ text }}</span>{{ icon('check', 'connector-option-check') }}
+            </button>
+            {% endfor %}
+        </div>
+        <span data-popover-label hidden>{{ dict(options).get(current, '') }}</span>
+    </div>
+{%- endmacro %}
+
+{% macro editor_action(label) -%}
+    <button type="button" role="menuitem" data-connector-edit class="ui-button ui-button-quiet">{{ icon('edit') }}<span>{{ label }}</span></button>
+{%- endmacro %}

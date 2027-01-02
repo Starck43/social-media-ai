@@ -34,6 +34,34 @@
         const name = 'folder-device-grants:' + scopeId(userId) + ':' + scopeId(tenantId);
         let cache = new Map();
         let refresh = 0;
+        const changed = name + ':changed';
+        // The application grant is distinct from the browser's own permission.
+        // A ref changes on revoke/restore; consumers must stop using the old ref.
+        function emit(ref) {
+            window.dispatchEvent(new CustomEvent(changed, {detail: ref}));
+            if (window.BroadcastChannel) {
+                try {
+                    const channel = new BroadcastChannel(changed);
+                    try { channel.postMessage(ref); } finally { channel.close(); }
+                } catch { /* Every consumer still rechecks the grant before use. */ }
+            }
+        }
+        function subscribe(listener) {
+            const local = event => listener(event.detail);
+            const remote = event => listener(event.data);
+            window.addEventListener(changed, local);
+            let channel;
+            if (window.BroadcastChannel) {
+                try {
+                    channel = new BroadcastChannel(changed);
+                    channel.addEventListener('message', remote);
+                } catch { /* Live grant checks also enforce revocation without notifications. */ }
+            }
+            return () => {
+                window.removeEventListener(changed, local);
+                channel?.close();
+            };
+        }
         async function checkCurrent() {
             if (await verify() !== true) throw failure();
         }
@@ -122,8 +150,11 @@
 
         async function change(ref, restore) {
             const cached = cache.get(ref);
-            // Start the native prompt during the click; without a current list entry, fail closed.
-            if (restore && (!cached || await request(cached.handle) !== 'granted')) throw failure();
+            // Restore the application grant without another browser prompt when
+            // read permission is still valid. Only an explicit restore click may
+            // request reading if the browser has withdrawn its permission.
+            if (restore && (!cached || (await query(cached.handle) !== 'granted' &&
+                await request(cached.handle) !== 'granted'))) throw failure();
 
             return use(async db => {
                 const before = await read(db);
@@ -135,6 +166,7 @@
                 await commit(db, before, before.rows.map(row => row.ref === ref ? replacement : row));
                 cache.delete(ref);
                 cache.set(replacement.ref, replacement);
+                emit(ref);
                 return view(replacement, restore ? 'ready' : 'revoked');
             }, true);
         }
@@ -172,7 +204,7 @@
         const validateMany = async refs => (await resolveGranted(refs)).map(row => view(row, 'ready'));
         // The shared picker still returns opaque refs. Only an explicit manual scan resolves a handle.
         const readHandle = async ref => (await resolveGranted([ref]))[0].handle;
-        return Object.freeze({supported, list, choose, forget, validateMany, readHandle,
+        return Object.freeze({supported, list, choose, forget, validateMany, readHandle, subscribe,
             validate: async ref => (await validateMany([ref]))[0],
             restore: ref => change(ref, true), revoke: ref => change(ref, false)});
     }

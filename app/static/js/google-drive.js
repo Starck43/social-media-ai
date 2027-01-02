@@ -138,14 +138,13 @@
             }
         }
 
-        function applyPicker(data, message) {
+        function applyPicker(data) {
             // Read the canonical selection/revision returned by the server; never infer a grant.
             if (!Array.isArray(data.selected_folders)) throw new Error('Invalid folder selection');
             selected.clear();
             for (const folder of data.selected_folders) selected.set(folder.id, folder.access || 'list');
             changed = true;
             updatePicker();
-            notice.textContent = message;
         }
 
         async function changePickerMode(folder, mode) {
@@ -173,13 +172,13 @@
                     label: 'Отключить',
                 });
                 if (!accepted || !live()) return;
-                await run('remove', {folder_id: folder.id}, data => applyPicker(data, 'Выбор обновлён.'));
+                await run('remove', {folder_id: folder.id}, applyPicker);
                 return;
             }
             if (previous === 'none') {
                 // Selection authorizes only names. Reading (or writing) is a separate operation.
                 if (mode !== 'list') return;
-                await run('select', {folder_id: folder.id}, data => applyPicker(data, 'Папка добавлена.'));
+                await run('select', {folder_id: folder.id}, applyPicker);
                 return;
             }
             if (levels.indexOf(mode) > levels.indexOf(panel.dataset.grantAccess)) {
@@ -196,7 +195,7 @@
                 form.requestSubmit();
                 return;
             }
-            await run('access', {folder_id: folder.id, access: mode}, data => applyPicker(data, 'Права папки изменены.'));
+            await run('access', {folder_id: folder.id, access: mode}, applyPicker);
         }
 
         function option(folder) {
@@ -273,13 +272,25 @@
             const field = event.target.closest('[data-drive-access] [data-popover-value]');
             if (!field || !live()) return;
             const row = field.closest('[data-drive-id]');
-            if (row.dataset.access === field.value) return;
+            const mode = field.value;
+            field.value = row.dataset.access;
+            if (row.dataset.access === mode) return;
             if (busy) return refresh();
-            if (levels.indexOf(field.value) > levels.indexOf(panel.dataset.grantAccess)) {
-                // Keep the provider popup in the user gesture, using the shared Settings return path.
+            if (levels.indexOf(mode) > levels.indexOf(panel.dataset.grantAccess)) {
+                // The wider provider scope is relevant only when changing access.
+                // The existing OAuth consent and account binding remain authoritative.
+                const accepted = await window.uiConfirm?.({
+                    title: 'Обновить разрешения Google Диска?',
+                    message: 'Google может запросить доступ ко всему Диску. В приложении выбранный режим действует только для этой папки.',
+                    label: 'Продолжить в Google',
+                });
+                if (!accepted || !live()) return;
+                // Submit from the confirmation gesture through the shared Settings return path.
+                field.value = mode;
                 field.form.requestSubmit();
+                field.value = row.dataset.access;
             } else {
-                const data = await run('access', {folder_id: row.dataset.driveId, access: field.value});
+                const data = await run('access', {folder_id: row.dataset.driveId, access: mode});
                 if (live()) refresh(data ? '' : notice.textContent);
             }
         });
@@ -396,7 +407,7 @@
             if (!button || busy || !live()) return;
             if (button.matches('[data-drive-files]')) {
                 currentRow = button.closest('[data-drive-id]');
-                launcher = button;
+                launcher = button.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || button;
                 listTexts();
             } else if (button.matches('[data-drive-next]') && fileNext) listTexts(fileNext);
             else if (button.matches('[data-drive-new]')) {
@@ -407,7 +418,7 @@
             } else if (button.matches('[data-drive-back]')) await documentsBack();
             else if (button.matches('[data-drive-save]')) await createText();
             else if (button.matches('[data-drive-browse]')) {
-                launcher = button;
+                launcher = button.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || button;
                 if (yandex) {
                     useYandexGrant(button.dataset.source, button.dataset.revision);
                     alternatives = JSON.parse(button.dataset.alternatives);
@@ -433,7 +444,7 @@
                 await run('save', {choices: JSON.stringify(choices)}, data => {
                     if (data.ok !== true) throw new Error('Invalid folder selection');
                     yandexDrafts.clear();
-                    refresh('Папки подключены. Доступ проверен.');
+                    refresh();
                 });
             } else if (button.matches('[data-drive-done]')) {
                 if (changed) return refresh();

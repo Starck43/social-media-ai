@@ -6,6 +6,10 @@
     const approved = new WeakSet();
     let pending = null;
 
+    // Compact connector commands close their menu before confirmation.
+    // Restore the visible launcher rather than a now-hidden menu item.
+    const visibleLauncher = element => element?.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || element;
+
     function dismiss(result = false) {
         if (!pending) return;
         const { focus, overflow, resolve } = pending;
@@ -51,7 +55,7 @@
         if (pending || !dialog || typeof dialog.showModal !== 'function') return;
         pending = {
             form, submitter,
-            focus: submitter || document.activeElement,
+            focus: visibleLauncher(submitter || document.activeElement),
             overflow: document.body.style.overflow,
         };
         const active = pending;
@@ -105,7 +109,7 @@
             return;
         }
         pending = {
-            focus: document.activeElement,
+            focus: visibleLauncher(document.activeElement),
             overflow: document.body.style.overflow,
             resolve,
         };

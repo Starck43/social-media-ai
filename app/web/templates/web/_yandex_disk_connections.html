@@ -53,7 +53,7 @@
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
         <button class="ui-button {{ 'ui-button-quiet' if secondary else 'ui-button-soft' if active_folders else 'ui-button-primary' }}"
                 data-confirm-title="Подключить Яндекс Диск?" data-confirm-label="Продолжить в Яндекс"
-                data-confirm="Яндекс может разрешить чтение всего Диска. Приложение ограничит доступ выбранными папками.{% if reauth %} Повторный вход создаст новое подключение. Затем выберите его в задачах и отключите старое.{% endif %}">{{ label }}</button>
+                data-confirm="Яндекс может разрешить чтение всего Диска. Приложение ограничит доступ выбранными папками.{% if reauth %} Повторный вход создаст новое подключение; старое сохранится. Затем выберите новое в задачах и отключите старое.{% elif secondary %} Будет создано новое подключение; текущее сохранится.{% endif %}">{{ label }}</button>
     </form>
     {% endmacro %}
     {% if sources %}

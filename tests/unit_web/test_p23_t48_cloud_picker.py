@@ -73,6 +73,8 @@ def test_google_picker_selection_access_failure_and_reopen(width, theme):
         if action == "browse":
             assert fields in ({}, {"parent_id": ["long"]})
             names = [nested] if fields else [folder, {"id": "other", "name": "Проекты"}]
+            if width == 320 and not fields:
+                names.extend({"id": f"folder-{i}", "name": f"Папка {i}"} for i in range(40))
             return route.fulfill(json={"folders": names, "next_page_token": ""})
         assert fields.pop("folder_id") == ["long"]  # No root or foreign object may be submitted.
         if action == "select":
@@ -111,6 +113,24 @@ def test_google_picker_selection_access_failure_and_reopen(width, theme):
         checkbox = row.locator("[data-drive-select]")
         expect(dialog.locator("[data-drive-up]")).to_be_hidden()
         expect(dialog.locator("[data-drive-count]")).to_have_text("Папки не выбраны")
+        if width == 320:
+            footer = dialog.locator(".cloud-pick-foot")
+            body = dialog.locator(".sources-dialog-body")
+            assert body.evaluate("el=>el.scrollHeight>el.clientHeight")
+            assert (
+                footer.bounding_box()["y"] + footer.bounding_box()["height"]
+                <= body.bounding_box()["y"] + body.bounding_box()["height"]
+            )
+            body.evaluate("el=>el.scrollTop=el.scrollHeight")
+            assert (
+                footer.bounding_box()["y"] + footer.bounding_box()["height"]
+                <= body.bounding_box()["y"] + body.bounding_box()["height"]
+            )
+            last = dialog.locator('[data-picker-id="folder-39"]')
+            last.locator("[data-popover-trigger]").click()
+            expect(last.get_by_role("menu")).to_be_visible()
+            page.keyboard.press("Escape")
+            body.evaluate("el=>el.scrollTop=0")
         caption = row.locator("bdi")
         expect(caption).to_have_css("text-overflow", "ellipsis")
         expect(caption).to_have_css("white-space", "nowrap")

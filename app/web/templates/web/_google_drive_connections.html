@@ -16,12 +16,6 @@
             {% else %}<strong role="status">Войдите в Google заново</strong>{% endif %}
             {% if use_drive %}
             <p class="ui-muted">Выберите доступ для каждой папки. Открывать и создавать можно файлы .txt.</p>
-            {% if active_folders %}
-            {% from 'web/_ui_components.html' import disclosure %}
-            {% call disclosure("Как работают права Google", extra_class="drive-scope") %}
-                <p class="text-xs ui-muted">Google может разрешить чтение всего Диска. Приложение открывает только выбранные файлы в разрешённых папках. Запись создаёт новый файл после подтверждения. При снижении прав ограничение применяется в приложении.</p>
-            {% endcall %}
-            {% endif %}
             {% endif %}
         </div>
         {% if active_folders %}

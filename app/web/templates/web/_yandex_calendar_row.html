@@ -1,5 +1,5 @@
 {% from "web/_calendar_row_actions.html" import update_actions, remove_action %}
-{% from 'web/_pickers.html' import work_picker %}
+{% from 'web/_connector_actions.html' import connector_menu, access_menu, editor_action %}
 {% set verified = row.state|default('') == 'verified' %}
 {% set read_only = row.read_only|default(true) %}
 {% set write_enabled = yandex_calendar_write_enabled|default(false) %}
@@ -17,9 +17,10 @@
     <div class="connector-compact-row">
         <span class="connector-row-title" title="{{ calendar_name }}">
             {{ icon('circle-check' if verified else 'calendar') }}
-            <span><bdi>{{ calendar_name }}</bdi>{% if is_selected %} <span class="connector-row-meta">Основной</span>{% endif %}</span>
+            <span class="connector-title-text"><bdi>{{ calendar_name }}</bdi>{% if is_selected %} <span class="connector-row-meta">Основной</span>{% endif %}</span>
         </span>
-        <div class="connector-compact-controls">
+        <span class="connector-row-meta connector-current-access">{{ 'Только чтение' if read_only else 'Чтение и запись' }}</span>
+        {% call connector_menu(calendar_name) %}
             {% if can_change_access %}
             {% set access = 'read_only' if read_only else 'read_write' %}
             <form method="post" class="inline" data-calendar-access="{{ access }}" {% include 'web/_yandex_calendar_oauth_attrs.html' %}>
@@ -28,14 +29,12 @@
                 <input type="hidden" name="access_mode" value="{{ access }}">
                 {% if write_enabled %}<input type="hidden" name="write_consent" value="on" disabled>{% endif %}
                 {% set options = [('read_only', 'Только чтение'), ('read_write', 'Чтение и запись')] %}
-                {{ work_picker('', 'ycal-access-' ~ cal_ctx ~ '-' ~ row.id, options, access, 'Доступ к календарю ' ~ calendar_name) }}
+                {{ access_menu('', access, options, 'Доступ к календарю ' ~ calendar_name) }}
             </form>
-            {% else %}
-            <span class="connector-row-meta">{{ 'Только чтение' if read_only else 'Чтение и запись' }}</span>
             {% endif %}
-            <div class="connector-compact-actions">
+            {% if verified %}<a role="menuitem" class="ui-button ui-button-quiet" href="https://calendar.yandex.ru/" target="_blank" rel="noopener noreferrer">{{ icon('arrow-up-right') }}<span>Открыть Яндекс Календарь</span></a>{% endif %}
                 {{ update_actions(row, "yandex_calendar", verified, calendar_can_update|default(false), is_selected, csrf) }}
-                {% if can_oauth and (read_only or write_enabled) %}
+                {% if can_oauth and not verified and (read_only or write_enabled) %}
                 {% set renew_label = 'Выбрать календарь заново' if legacy_path else 'Войти в Яндекс заново' %}
                 <form method="post" class="inline" data-calendar-renew="{{ row.id }}" {% include 'web/_yandex_calendar_oauth_attrs.html' %}>
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -45,24 +44,26 @@
                     <input type="hidden" name="connection_id" value="{{ row.id }}">
                     {% endif %}
                     <input type="hidden" name="access_mode" value="{{ 'read_only' if read_only else 'read_write' }}">
-                    <button type="submit" class="ui-button ui-button-quiet ui-button-icon" title="{{ renew_label }}" aria-label="{{ renew_label }}"
+                    <button type="submit" role="menuitem" class="ui-button ui-button-quiet" title="{{ renew_label }}" aria-label="{{ renew_label }}"
                             {% if not read_only %}name="write_consent" value="on"
                             data-confirm-title="Сохранить доступ на запись?"
                             data-confirm="Приложение сможет создавать и изменять события этого календаря после вашего подтверждения в задаче."
-                            data-confirm-label="Разрешить запись"{% endif %}>{{ icon('arrow-up-right') }}</button>
+                            data-confirm-label="Разрешить запись"{% endif %}>{{ icon('refresh') }}<span>{{ renew_label }}</span></button>
                 </form>
                 {% endif %}
+                {% if calendar_can_create|default(false) and row.auth_method|default('') == 'app_password' %}
+                {{ editor_action('Изменить подключение CalDAV') }}
+                {% endif %}
                 {{ remove_action(row, "yandex_calendar", "Яндекс Календаре", calendar_name, cal_rows|length > 1 and calendar_can_delete|default(false), csrf) }}
-            </div>
-        </div>
+        {% endcall %}
     </div>
     {% if not verified %}
     <p class="text-xs ui-muted" role="status">{{ 'Требуется повторный вход.' if is_reauth else 'Доступ ещё не подтверждён.' }}</p>
     {% endif %}
-    {% if can_oauth and legacy_path %}
+    {% if can_oauth and not verified and legacy_path %}
     <p class="text-xs ui-muted">При повторном входе выберите календарь заново. Старое подключение сохранится.</p>
     {% endif %}
-    {% if can_oauth and not read_only and not write_enabled %}
+    {% if can_oauth and not verified and not read_only and not write_enabled %}
     <p class="text-xs ui-muted">Повторный вход с записью доступен после включения записи администратором.</p>
     {% endif %}
     {% if calendar_can_create|default(false) and row.auth_method|default('') == 'app_password' %}

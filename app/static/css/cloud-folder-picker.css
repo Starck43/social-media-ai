@@ -126,3 +126,22 @@
 }
 .cloud-pick-page .cloud-pick-count { margin-inline-start: 0; }
 .cloud-pick-service-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .5rem; border-top: 1px solid var(--color-border); padding-top: .5rem; margin-top: .75rem; }
+
+/* Keep the dialog's existing comfortable width and intrinsic height. When a
+   folder page grows past the shell's viewport cap, its body stays the only
+   scroller and the picker navigation/footer remain available. */
+.source-connect-dialog:has([data-drive-picker]:not([hidden])) .sources-dialog-body {
+    scroll-padding-block: 3rem 4rem;
+}
+[data-drive-picker] .cloud-pick-navigation {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--color-surface);
+}
+[data-drive-picker] .cloud-pick-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    background: var(--color-surface);
+}

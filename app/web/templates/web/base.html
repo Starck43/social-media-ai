@@ -116,7 +116,7 @@
     <script defer src="{{ static_v('js/source-connect.js') }}"></script>
 {% endif %}
 {% endif %}
-{% if user and tenant %}{% include "web/_browser_folder_dialog.html" %}{% endif %}
+{% if user and tenant and section != "settings" %}{% include "web/_browser_folder_dialog.html" %}{% endif %}
 {% include "web/_confirm.html" %}
 </body>
 </html>

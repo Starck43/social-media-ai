@@ -169,7 +169,19 @@ def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch, se
     for key in ("email", "gmail", "mailru_mail"):
         result, denied = fetch(key, NS(id=3, is_active=True, plan="fixture"))
         assert result.status_code == 200 and denied.section["data-service-state"] == "unavailable"
-        assert not denied.select("form, [data-workspace-connection], [data-connector-attention-action]")
+        # The subscription denies login/check/use. Unlike Sources, the
+        # actor's Settings must still allow revocation of saved mailboxes.
+        assert not denied.select("[data-connector-attention-action], form[data-connect-navigate], input[type=password]")
+        if settings_surface and key in {"gmail", "mailru_mail"}:
+            expected = {"1", "3"} if key == "gmail" else {"2"}
+            assert {r["data-workspace-connection"] for r in denied.select("[data-workspace-connection]")} == expected
+            forms = denied.select("form")
+            assert {form["action"] for form in forms} == {
+                f"/web/settings/workspace-connections/{id_}/disable" for id_ in expected
+            }
+            assert all(form.has_attr("data-confirm") and form.select_one("[name=_csrf]") for form in forms)
+        else:
+            assert not denied.select("form, [data-workspace-connection]")
         assert "Недоступно" in denied.get_text() and "Mailbox-" not in denied.get_text()
 
 

@@ -16,6 +16,7 @@ from app.core.tenant_context import tenant_scope
 from app.integrations.catalog import CATALOG_VERSION
 from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.models import (
+    ConnectorProvider,
     FileCatalogObject,
     Tenant,
     TenantUser,
@@ -76,11 +77,18 @@ class Store:
         entity = statement.column_descriptions[0]["entity"]
         if entity is WorkspaceConnection:
             assert not statement._for_update_arg.read
-            assert {1, 2, 3}.issubset(statement.compile().params.values())
+            params = statement.compile().params.values()
+            assert all(key in params for key in (1, 2, 3))
         item = {User: 2, Tenant: 1, TenantUser: self.member, WorkspaceRole: "manager", WorkspaceConnection: self.row}[
             entity
         ]
         return SimpleNamespace(scalar_one_or_none=lambda: item)
+
+    async def scalars(self, statement):
+        assert self.lock.locked()
+        assert statement.column_descriptions[0]["entity"] is ConnectorProvider
+        assert ARGS["actor_id"] in statement.compile().params.values()
+        return ["yandex_disk"]
 
     async def get(self, model, key):
         assert self.lock.locked() and model is WorkspaceConnectionSecret and key == 3

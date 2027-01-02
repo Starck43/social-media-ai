@@ -241,7 +241,14 @@ accessible permission submenu for changing an existing grant. Keep menu
 actions scoped to the displayed record, place long menus inside the dialog,
 and retain confirmations on write permission and revocation. A healthy
 calendar does not offer reauthentication; its sync action belongs to that
-calendar, not the provider header. The empty local-device connection uses a
+calendar, not the provider header. Mail connectors share one verified service
+status (one green check) and neutral-weight mailbox rows. Show the actual
+application mode (headers only), or the pending/error state, beside each mailbox.
+Put scoped recovery, editing and confirmed revocation in the row menu. Do not
+offer a synthetic permission switch for a fixed mail transport. The add-mailbox
+action is `Добавить ящик`, with provider sign-in indicated as a tooltip; a
+single-slot Gmail API connection only offers recovery or removal once saved.
+The empty local-device connection uses a
 centered folder glyph, one short explanation and a single accent action
 (`Настроить папки`); populated rows use the same folder tree, visible
 `Только чтение` status and command menu as cloud folders. Do not load or

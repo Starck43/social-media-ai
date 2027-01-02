@@ -36,12 +36,14 @@ def _stored_policy(config: object) -> ReadOnlyFolderPolicy:
         if not isinstance(config, dict):
             raise ValueError
         data = config.get("file_policy")
-        if not isinstance(data, dict) or set(data) - {"write_consent"} not in (
+        if not isinstance(data, dict) or set(data) - {"write_consent", "picker_readonly_grant"} not in (
             {"version", "root", "restrictions"},
             {"version", "root", "restrictions", "epoch"},
         ):
             raise ValueError
         if data.get("write_consent", True) is not True:
+            raise ValueError
+        if "picker_readonly_grant" in data and (data["picker_readonly_grant"] is not True or "write_consent" in data):
             raise ValueError
         if type(data["version"]) is not int or data["version"] != 1 or not isinstance(data["restrictions"], list):
             raise ValueError

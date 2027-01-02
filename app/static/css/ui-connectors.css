@@ -677,3 +677,30 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
 [data-drive-size] { flex: 1; }
 [data-drive-editor] textarea { resize: vertical; min-height: 7rem; }
 [data-drive-documents] [data-drive-heading] { font-size: .9rem; }
+
+/* Mail accounts share connector rows without competing with the service status. */
+.mail-connector-row-head .connector-row-title {
+    font-weight: 400;
+}
+.mail-connector-row-head .connector-row-title svg {
+    color: var(--color-text-secondary);
+}
+.mail-connector-menu-info {
+    margin: 0;
+    padding: .4rem .5rem .55rem;
+    font-size: .75rem;
+    line-height: 1.45;
+    color: var(--color-text-secondary);
+    border-bottom: 1px solid var(--color-border);
+    overflow-wrap: anywhere;
+}
+.mail-connector-menu-info span { display: block; margin-top: .3rem; }
+
+.mail-connector-add > summary {
+    display: inline-flex;
+    width: fit-content;
+    list-style: none;
+    cursor: pointer;
+}
+.mail-connector-add > summary::-webkit-details-marker { display: none; }
+.mail-connector-add[open] > summary { margin-bottom: .75rem; }

@@ -22,7 +22,13 @@
         stop();
         const abort = active = new AbortController();
         const {user, workspace, csrf} = panel.dataset;
+        const yandex = panel.hasAttribute('data-yandex-picker');
         let {revision} = panel.dataset;
+        let endpoint = '/web/settings/oauth/google_drive/', alternatives = [];
+        function useYandexGrant(id, version) {
+            endpoint = '/web/settings/yandex-connections/' + id + '/picker/';
+            revision = version;
+        }
         const live = () => active === abort && dialog.open && dialog.contains(panel) &&
             dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === workspace;
         const el = key => panel.querySelector('[data-drive-' + key + ']');
@@ -39,18 +45,46 @@
             panel.setAttribute('aria-busy', 'true');
             notice.textContent = ['browse', 'files', 'read'].includes(action) ? 'Загружаем…' : 'Сохраняем…';
             try {
-                const response = await fetch('/web/settings/oauth/google_drive/' + action, {
-                    method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
-                    cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
-                    body: new URLSearchParams({_csrf: csrf, actor_id: user, tenant_id: workspace, revision, ...fields}),
-                    headers: {Accept: 'application/json', 'X-App-Workspace': workspace, 'X-App-User': user},
-                });
-                const data = await response.json();
-                if (!live()) return;
+                let response, data;
+                while (true) {
+                    response = await fetch(endpoint + action, {
+                        method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+                        cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
+                        body: new URLSearchParams({_csrf: csrf, actor_id: user, tenant_id: workspace, revision, ...fields}),
+                        headers: {Accept: 'application/json', 'X-App-Workspace': workspace, 'X-App-User': user},
+                    });
+                    data = await response.json();
+                    if (!live()) return;
+                    if (!yandex || response.status !== 401 || data.error?.code !== 'oauth_reauth_required' ||
+                        !alternatives.length) break;
+                    // Each mount goes through fresh server-side guards for this same account group.
+                    const other = alternatives.shift();
+                    useYandexGrant(other.id, other.revision);
+                }
                 if (!response.ok) {
                     onError?.(data.error?.code);
                     const message = data.error?.message || 'Не удалось обновить подключение.';
-                    if (action !== 'access' && data.error?.code?.startsWith('oauth_')) refresh(message);
+                    if (yandex && data.error?.code === 'oauth_reauth_required') {
+                        // The provider can reject a token while the saved mount still looks verified.
+                        el('picker').hidden = true;
+                        el('home').hidden = false;
+                        if (launcher) launcher.hidden = true;
+                        const summary = panel.querySelector('.disk-summary strong');
+                        if (summary && !panel.querySelector('[data-drive-browse]:not([hidden])')) {
+                            summary.textContent = 'Требуется повторный вход';
+                        }
+                        const login = panel.querySelector('form[action$="/oauth/start"] button');
+                        const optional = login?.closest('details');
+                        if (optional) {
+                            optional.open = true;
+                            optional.querySelector('summary').hidden = true;
+                        }
+                        if (login) {
+                            login.textContent = 'Войти заново';
+                            login.focus();
+                        }
+                        notice.textContent = message;
+                    } else if (action !== 'access' && data.error?.code?.startsWith('oauth_')) refresh(message);
                     else notice.textContent = message;
                     return;
                 }
@@ -82,6 +116,12 @@
                 choose.disabled = true;
             };
             if (selected.has(folder.id)) mark();
+            else if (yandex && [...selected].some(root => folder.id.startsWith(root + '/') || root.startsWith(folder.id + '/'))) {
+                choose.disabled = true;
+                choose.textContent = 'Пересечение';
+                choose.title = 'Эта папка содержит подключённую папку или входит в неё.';
+                choose.setAttribute('aria-label', choose.title);
+            }
             choose.onclick = () => run('select', {folder_id: folder.id}, () => {
                 changed = true;
                 selected.add(folder.id);
@@ -101,7 +141,7 @@
                 next = data.next_page_token;
                 el('home').hidden = true;
                 el('picker').hidden = false;
-                el('current').textContent = path.at(-1)?.name || 'Мой диск';
+                el('current').textContent = path.at(-1)?.name || (yandex ? 'Яндекс Диск' : 'Мой диск');
                 el('up').disabled = !path.length;
                 el('more').hidden = !next;
                 const list = el('list');
@@ -266,6 +306,12 @@
             else if (button.matches('[data-drive-save]')) await createText();
             else if (button.matches('[data-drive-browse]')) {
                 launcher = button.closest('[data-connector-menu]')?.querySelector('[data-popover-trigger]') || button;
+                if (yandex) {
+                    useYandexGrant(button.dataset.source, button.dataset.revision);
+                    alternatives = JSON.parse(button.dataset.alternatives);
+                    selected.clear();
+                    for (const root of JSON.parse(button.dataset.roots)) selected.add(root);
+                }
                 browse(JSON.parse(button.dataset.path || '[]'));
             } else if (button.matches('[data-drive-up]')) browse(path.slice(0, -1));
             else if (button.matches('[data-drive-more]') && next) browse(path, next);

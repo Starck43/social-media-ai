@@ -258,20 +258,21 @@ class WorkspaceConnectionManager:
             await _authorize(session, tenant_id, actor_id, write=True)
             if not await provider_allowed(session, actor_id, "yandex_disk"):
                 raise ConnectionDenied()
+            active_disk = (
+                WorkspaceConnection.tenant_id == tenant_id,
+                WorkspaceConnection.owner_user_id == actor_id,
+                WorkspaceConnection.provider_id == "yandex_disk",
+                WorkspaceConnection.is_active.is_(True),
+            )
             rows = (
                 await session.scalars(
-                    select(WorkspaceConnection)
-                    .where(
-                        WorkspaceConnection.tenant_id == tenant_id,
-                        WorkspaceConnection.owner_user_id == actor_id,
-                        WorkspaceConnection.provider_id == "yandex_disk",
-                        WorkspaceConnection.is_active.is_(True),
-                    )
-                    .order_by(WorkspaceConnection.id)
-                    .with_for_update()
+                    select(WorkspaceConnection).where(*active_disk).order_by(WorkspaceConnection.id).with_for_update()
                 )
             ).all()
-            if not rows or revision != yandex_service_revision(row.id for row in rows):
+            # A folder save can insert a row while the first statement waits
+            # for its donor lock. Read again with this transaction's locks held.
+            ids = (await session.scalars(select(WorkspaceConnection.id).where(*active_disk))).all()
+            if not rows or set(ids) != {row.id for row in rows} or revision != yandex_service_revision(ids):
                 raise ConnectionDenied()
             for row in rows:
                 await self._disable_locked(session, row, tenant_id)

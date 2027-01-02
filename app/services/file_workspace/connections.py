@@ -166,39 +166,61 @@ async def _create_folder_connections(
         if not await provider_allowed(session, actor_id, provider):
             raise ConnectionDenied()
         key = "file-conn:" + secrets.token_hex(16)
-        rows = []
-        for index, (root, access) in enumerate(folders):
-            restrictions = [{"path": root, "deny": ["read"]}] if access == "list" else []
-            policy = {"version": 1, "root": root, "restrictions": restrictions}
-            if access == "read_write":
-                policy["write_consent"] = True
-            connection = WorkspaceConnection(
-                tenant_id=tenant_id,
-                owner_user_id=actor_id,
-                platform=provider,
-                provider_id=provider,
-                auth_method=method,
-                schema_version=CATALOG_VERSION,
-                label=label,
-                account_key=key if len(folders) == 1 else f"{key}:{index}",
-                config={"file_policy": policy},
-                is_active=True,
-                state="verified" if verified else "unverified",
-                checked_at=datetime.now(timezone.utc) if verified else None,
-            )
-            session.add(connection)
-            rows.append(connection)
-        await session.flush()
-        # Each root has its own revocable secret row. Equal ciphertext identifies
-        # the exact grant generation when rotating this batch atomically.
+        mounts = []
         encrypted = {}
-        for row, (_, access) in zip(rows, folders):
+        for index, (root, access) in enumerate(folders):
             write = access == "read_write"
             if write not in encrypted:
                 encrypted[write] = encrypt_secret(write_grant if write else secret)
-            session.add(WorkspaceConnectionSecret(connection_id=row.id, secret_encrypted=encrypted[write]))
-        await session.flush()
-        return [
-            {"id": row.id, "label": row.label, "root": root, "state": row.state}
-            for row, (root, _) in zip(rows, folders)
-        ]
+            account_key = key if len(folders) == 1 else f"{key}:{index}"
+            mounts.append((root, access, account_key, encrypted[write]))
+        return await _insert_folder_connections(
+            session,
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            label=label,
+            mounts=mounts,
+            provider=provider,
+            method=method,
+            verified=verified,
+        )
+
+
+async def _insert_folder_connections(
+    session, *, tenant_id, actor_id, label, mounts, provider, method, verified, picker_readonly_grant=False
+):
+    """Persist already verified mounts inside the caller's authorized transaction."""
+    rows = []
+    for root, access, account_key, ciphertext in mounts:
+        restrictions = [{"path": root, "deny": ["read"]}] if access == "list" else []
+        policy = {"version": 1, "root": root, "restrictions": restrictions}
+        if access == "read_write":
+            policy["write_consent"] = True
+        elif picker_readonly_grant:
+            policy["picker_readonly_grant"] = True
+        connection = WorkspaceConnection(
+            tenant_id=tenant_id,
+            owner_user_id=actor_id,
+            platform=provider,
+            provider_id=provider,
+            auth_method=method,
+            schema_version=CATALOG_VERSION,
+            label=label,
+            account_key=account_key,
+            config={"file_policy": policy},
+            is_active=True,
+            state="verified" if verified else "unverified",
+            checked_at=datetime.now(timezone.utc) if verified else None,
+        )
+        session.add(connection)
+        rows.append((connection, ciphertext))
+    await session.flush()
+    # Each mount has its own revocable row. Shared ciphertext lets the existing
+    # rotation update only the mounts that still use that exact grant.
+    for row, ciphertext in rows:
+        session.add(WorkspaceConnectionSecret(connection_id=row.id, secret_encrypted=ciphertext))
+    await session.flush()
+    return [
+        {"id": row.id, "label": row.label, "root": row.config["file_policy"]["root"], "state": row.state}
+        for row, _ in rows
+    ]

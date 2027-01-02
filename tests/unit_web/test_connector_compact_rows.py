@@ -23,6 +23,7 @@ def card(key):
         "yandex_disk": "Яндекс.Диск",
         "local_gateway": "Локальный диск",
         "google_drive": "Google Диск",
+        "gmail": "Gmail",
         "yandex_mail": "Яндекс Почта",
         "mailru_mail": "Почта Mail.ru",
         "custom_mail": "Другой почтовый ящик",
@@ -46,16 +47,27 @@ def card(key):
             drive_revision="fixture",
             management_only=False,
         )
-    if key in ("yandex_mail", "mailru_mail", "custom_mail"):
+    if key in ("yandex_mail", "mailru_mail", "custom_mail", "gmail"):
         provider = next(p for p in WORKSPACE_PROVIDERS if p.id == key)
         base.update(
             platform="email",
             card_key=key,
-            title=provider.label,
+            title="Другой почтовый ящик" if key == "custom_mail" else provider.label,
             provider_forms=[provider],
             mail_count=1,
             mail_unverified=True,
             mail_attention=True,
+        )
+    if key == "gmail":
+        base.update(
+            mail_count=0,
+            mail_attention=False,
+            mail_unverified=False,
+            gmail_oauth_offer=True,
+            gmail_oauth_state="verified",
+            gmail_oauth_tenant=7,
+            gmail_oauth_actor=101,
+            gmail_oauth_csrf="fixture",
         )
     return base
 
@@ -103,7 +115,7 @@ def row_context(key, long_name=False):
                 account_login=f"{name.replace(' ', '')}@example.test",
                 is_active=True,
                 state="unverified",
-                auth_method="oauth2",
+                auth_method="app_password" if key == "custom_mail" else "oauth2",
             )
         )
     elif key in ("mailru_cloud", "slack", "max"):
@@ -130,8 +142,11 @@ def row_context(key, long_name=False):
         disk_write_configured=True,
         file_catalog_enabled=True,
         yandex_mail_oauth_configured=True,
+        mailru_mail_oauth_configured=True,
         mailru_cloud_email="fixture@example.test",
     )
+    if key == "gmail":
+        ctx["connections"][0]["gmail_oauth_account"] = f"{name.replace(' ', '')}@example.test"
     if key == "google_drive":
         ctx["connections"][0]["drive_folders"] = [
             dict(id="leaf", name=name, access="read_write", path=[dict(id="leaf", name=name)])
@@ -206,6 +221,7 @@ def assert_within_dialog(dialog, locator):
         "google_calendar",
         "yandex_disk",
         "google_drive",
+        "gmail",
         "yandex_mail",
         "local_gateway",
         "mailru_mail",
@@ -246,7 +262,7 @@ def test_compact_connector_rows_fit_available_width(key, width, theme, long_name
         dialog = page.locator("#source-connect-dialog")
         expect(dialog.locator(f'[data-connector-platform="{key}"]')).to_be_visible()
         rows = dialog.locator(
-            "[data-calendar-connection], [data-yandex-connection], [data-workspace-connection], [data-drive-id], [data-device-list] .drive-node, [data-slack-connection], [data-connector-platform=max] .connector-row, [data-connector-platform=mailru_cloud] article"
+            "[data-calendar-connection], [data-yandex-connection], [data-workspace-connection], [data-gmail-connection], [data-drive-id], [data-device-list] .drive-node, [data-slack-connection], [data-connector-platform=max] .connector-row, [data-connector-platform=mailru_cloud] article"
         )
         expect(rows).to_have_count(2 if key.endswith("_calendar") and long_name else 1)
         directory = os.environ.get("SETTINGS_TEST_SCREENSHOTS_DIR")

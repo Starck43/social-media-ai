@@ -208,7 +208,7 @@ async def _apply_change(change, grant, tenant_id, actor_id):
     async def same_account(old, new):
         # Yandex's id is account-wide. psuid changes with the application.
         write = _needs_write(change)
-        previous_client, _ = disk_client(not write)
+        previous_client, _ = disk_client(change.from_write_picker or not write)
         next_client, _ = disk_client(write)
         if await yandex_account_id(old, previous_client) != await yandex_account_id(new, next_client):
             raise YandexOAuthError("account_changed")

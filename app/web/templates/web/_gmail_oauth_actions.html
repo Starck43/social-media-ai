@@ -1,42 +1,56 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_mail_connector_ui.html" import mail_summary, mailbox_row %}
 {% macro gmail_scope() -%}
     <input type="hidden" name="_csrf" value="{{ card.gmail_oauth_csrf }}">
     <input type="hidden" name="tenant_id" value="{{ card.gmail_oauth_tenant }}">
     <input type="hidden" name="actor_id" value="{{ card.gmail_oauth_actor }}">
 {%- endmacro %}
-{% set verified = card.gmail_oauth_state|default('') == 'verified' and card.gmail_oauth_account|default('') %}
-{% if verified %}
-<div class="connector-summary">
-    <strong role="status">{{ icon('circle-check') }} Gmail подключён</strong>
-    <p class="ui-muted">Только чтение заголовков писем.</p>
-</div>
-<div class="connector-items connector-items--compact">
-    <article class="connector-row">
-        <div class="connector-row-head connector-summary connector-compact-row">
-            <strong class="connector-row-title" title="{{ card.gmail_oauth_account }}" role="status" aria-label="Подключено · {{ card.gmail_oauth_account }}">
-                {{ icon('circle-check') }}<bdi>{{ card.gmail_oauth_account }}</bdi>
-            </strong>
-        </div>
-    </article>
-</div>
-{% elif not card.management_only|default(false) %}
-<p class="settings-connector-hint">Только чтение заголовков писем. Тексты и вложения недоступны.</p>
-{% if card.gmail_oauth_offer|default(false) %}
-<form method="post" action="/settings/oauth/gmail/start" data-connect-navigate>
-    {{ gmail_scope() }}
-    <button class="ui-button ui-button-primary">{{ 'Войти в Google заново' if card.gmail_oauth_state|default('') == 'reauth' else 'Войти через Google' }}</button>
-</form>
-{% else %}
-<p class="text-xs ui-muted" role="status">Подключение Gmail через Google временно недоступно. Обратитесь к администратору.</p>
+{% set linked = card.gmail_oauth_state|default('') %}
+{% set available = card.gmail_oauth_offer|default(false) and card.plan_allowed|default(true) and not card.management_only|default(false) %}
+{% set verified = linked == 'verified' and card.gmail_oauth_account|default('') and available %}
+{% set legacy_rows = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'gmail')|selectattr('is_active')|list %}
+{% if linked or legacy_rows %}
+    {# Only the dedicated API slot is evidence of usable Gmail authorization. #}
+    {{ mail_summary('Gmail подключён', verified, available, verified) }}
+    <div class="connector-items connector-items--compact">
+        {% if linked %}
+        <article class="connector-row" data-gmail-connection>
+            {% call mailbox_row(card.gmail_oauth_account|default('') or 'Ящик Gmail', 'verified' if verified else linked if available else 'management') %}
+                {% if available and not verified %}
+                <form method="post" action="/settings/oauth/gmail/start" data-connect-navigate>
+                    {{ gmail_scope() }}
+                    <button type="submit" role="menuitem" class="ui-button ui-button-quiet" title="Войти через Google">{{ icon('refresh') }}<span>Обновить подключение</span></button>
+                </form>
+                {% endif %}
+                <form method="post" action="/settings/oauth/gmail/disconnect"
+                      data-confirm="Связь с Gmail будет удалена только в этом пространстве. Письма и другие подключения не изменятся."
+                      data-confirm-title="Отключить доступ Google к Gmail?" data-confirm-label="Отключить">
+                    {{ gmail_scope() }}
+                    <button type="submit" role="menuitem" class="ui-button ui-button-danger-quiet">{{ icon('close') }}<span>Отключить</span></button>
+                </form>
+            {% endcall %}
+        </article>
+        {% endif %}
+        {% for row in legacy_rows %}
+        <article class="connector-row" data-workspace-connection="{{ row.id }}">
+            {% call mailbox_row(row.account_login, 'legacy') %}
+                <form method="post" action="/web/settings/workspace-connections/{{ row.id }}/disable"
+                      data-confirm-title="Отключить устаревшее IMAP-подключение Gmail?" data-confirm-label="Отключить"
+                      data-confirm="Подключение «{{ row.label }}» будет отключено. Для работы с Gmail используйте вход через Google.">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button type="submit" role="menuitem" class="ui-button ui-button-danger-quiet">{{ icon('close') }}<span>Отключить IMAP</span></button>
+                </form>
+            {% endcall %}
+        </article>
+        {% endfor %}
+    </div>
 {% endif %}
-{% endif %}
-{% if card.gmail_oauth_state|default('') %}
-<div class="connector-danger-footer">
-    <form method="post" action="/settings/oauth/gmail/disconnect"
-          data-confirm="Связь с Gmail будет удалена только в этом пространстве. Письма и другие подключения не изменятся."
-          data-confirm-title="Отключить доступ Google к Gmail?" data-confirm-label="Отключить">
+{% if not linked and available %}
+    {% if not legacy_rows %}<p class="settings-connector-hint">Только заголовки писем.</p>{% endif %}
+    <form method="post" action="/settings/oauth/gmail/start" data-connect-navigate>
         {{ gmail_scope() }}
-        <button class="ui-button ui-button-danger-quiet">Отключить</button>
+        <button type="submit" class="ui-button {{ 'ui-button-soft' if legacy_rows else 'ui-button-primary' }}" title="Войти через Google">Добавить ящик</button>
     </form>
-</div>
+{% elif not available and not linked and not legacy_rows and not card.management_only|default(false) and card.plan_allowed|default(true) %}
+    <p class="text-xs ui-muted" role="status">Подключение Gmail через Google временно недоступно. Обратитесь к администратору.</p>
 {% endif %}

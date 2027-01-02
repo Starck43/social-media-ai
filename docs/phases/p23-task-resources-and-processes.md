@@ -69,6 +69,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T55](../tasks/p23-t55.md) — Unified Cmd+K cross-source search across channels, disks, 1C, and local folders.
 - [P23-T56](../tasks/p23-t56.md) — MCP servers, webhook connectors with HITL/read-only controls, and Bitrix24 / amoCRM.
 - [P23-T57](../tasks/p23-t57.md) — Role-based workspace sub-agents (@mentions with BYOK model binding) and inline HITL editing.
+- [P23-T58](../tasks/p23-t58.md) — Prioritize everyday business tasks for solo users and future teams.
 
 ## First wave handoff
 

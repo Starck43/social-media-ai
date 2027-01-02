@@ -9,6 +9,12 @@ cd "$(git rev-parse --show-toplevel)"
 [[ -z "$(git status --porcelain)" ]] || { echo "Use a clean dedicated worktree at the acceptance SHA." >&2; exit 2; }
 export DB_TEST_SCHEMA=test_schema
 export PYTHONDONTWRITEBYTECODE=1
+# Migration-head inspection can import application Settings before pytest.
+# Always supply a synthetic working configuration, never the checkout's real
+# secret or database. The root conftest redirects only to TEST_POSTGRES_URL.
+export POSTGRES_URL='postgresql+asyncpg://fixture:fixture@127.0.0.1:1/not_a_database'
+export DB_SCHEMA=public
+export SECRET_KEY='fixture-t48-local-pg-not-a-real-secret'
 echo "T48 commit $(git rev-parse HEAD), tree $(git rev-parse HEAD^{tree})"
 report="$(mktemp -d -t p23-t48-pg.XXXXXXXX)"
 echo "Aggregate before/after evidence: $report"
@@ -78,13 +84,11 @@ PY
 snapshot_counts "$report/before-rows.json"
 .venv/bin/python scripts/ci/schema_inventory.py test_schema "$report/before-schema.json"
 
-# The working connection below is deliberately unreachable. The root conftest
-# redirects to explicitly provided TEST_POSTGRES_URL and test_schema.
+# The root conftest redirects the synthetic working connection to the
+# explicitly provided isolated TEST_POSTGRES_URL and test_schema.
 set +e
-POSTGRES_URL='postgresql+asyncpg://fixture:fixture@127.0.0.1:1/not_a_database' DB_SCHEMA=public \
-    SECRET_KEY='fixture-t48-local-pg-not-a-real-secret' \
-    .venv/bin/python -m pytest tests/files/test_p23_t48_yandex_picker_db.py \
-        -p no:cacheprovider -o addopts='' -q --tb=short --no-header
+.venv/bin/python -m pytest tests/files/test_p23_t48_yandex_picker_db.py \
+    -p no:cacheprovider -o addopts='' -q --tb=short --no-header
 test_status=$?
 snapshot_counts "$report/after-rows.json"
 rows_status=$?

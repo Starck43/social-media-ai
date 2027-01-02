@@ -1,6 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon %}
-{% from "web/_macros.html" import empty_state_card %}
+{% from "web/_macros.html" import choice_check, empty_state_card, popover_select, switch_toggle with context %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сценарии{% endblock %}
 {% block page_heading %}Сценарии{% endblock %}
@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="{{ static_v('css/scenarios.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <script src="{{ static_v('js/scenario-editor.js') }}"></script>
+<script defer src="{{ static_v('js/scenario-nl-builder.js') }}"></script>
 {% endblock %}
 {% block content %}
 {% set can_create_btn = can_create if can_create is defined else (perms and perms.can('agentscenario', 'create')) %}
@@ -36,6 +37,181 @@
     <p class="scenario-hub-lead">
         Методики анализа для разных типов задач: используйте базовые шаблоны или создавайте собственные сценарии.
     </p>
+
+    {% if can_create_btn and nl_trigger_options is defined %}
+    <section class="ui-card scenario-nl-panel" data-nl-scenario-builder aria-label="Конструктор сценария словами">
+        <div class="scenario-nl-head">
+            <div>
+                <p class="scenario-nl-kicker">Конструктор сценариев · 5 шагов</p>
+                <h2>Опишите сценарий словами или выберите ролевой шаблон</h2>
+            </div>
+            <button type="button" class="ui-button ui-button-small ui-button-soft" data-nl-open-dock>
+                {{ icon('sparkles') }}<span>Обсудить с агентом</span>
+            </button>
+        </div>
+
+        <form method="post" action="/web/scenarios/nl-draft" class="scenario-nl-prompt-form" data-nl-prompt-form>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <div class="ui-inline-form-row scenario-nl-prompt-row">
+                <input type="text"
+                       name="prompt"
+                       maxlength="1000"
+                       class="ui-control scenario-nl-prompt-input"
+                       data-nl-prompt-input
+                       aria-label="Опишите сценарий словами"
+                       placeholder="Например: Каждое утро в 9:00 проверять почту и Telegram по счетам, сверять с 1С, при росте цены готовить черновик и выгружать Excel">
+                <button type="submit" class="ui-button ui-button-primary" data-nl-generate-btn>
+                    {{ icon('sparkles') }}<span>Собрать 5 шагов</span>
+                </button>
+            </div>
+            <p class="text-xs ui-muted" role="status" aria-live="polite" data-nl-status></p>
+        </form>
+
+        <form method="post" action="/web/scenarios/nl-save" class="scenario-nl-preview" data-nl-step-preview hidden>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="template_slug" value="" data-nl-field="template_slug">
+            <input type="hidden" name="task_type" value="general" data-nl-field="task_type">
+            <input type="hidden" name="description" value="" data-nl-field="description">
+
+            <div class="scenario-nl-preview-head">
+                <div class="scenario-nl-name-wrap">
+                    <label for="nl-scenario-name" class="text-xs font-medium">Название сценария</label>
+                    <input id="nl-scenario-name" type="text" name="name" required maxlength="120" class="ui-control" data-nl-field="name">
+                </div>
+                <div class="scenario-nl-preview-actions">
+                    <button type="button" class="ui-button ui-button-small ui-button-quiet" data-nl-sync-dock>
+                        {{ icon('panel-right') }}<span>Показать в сайдбаре агента</span>
+                    </button>
+                    <button type="submit" class="ui-button ui-button-primary" data-nl-save-btn>
+                        {{ icon('circle-check') }}<span>Сохранить сценарий</span>
+                    </button>
+                </div>
+            </div>
+
+            <ol class="scenario-nl-steps" aria-label="Пять шагов сценария">
+                <li class="scenario-nl-step" data-nl-step="trigger">
+                    <div class="scenario-nl-step-head">
+                        <span class="scenario-nl-step-num">1</span>
+                        <strong>Триггер запуска</strong>
+                    </div>
+                    <div class="scenario-nl-step-body">
+                        {{ popover_select('trigger', 'nl-step-trigger', nl_trigger_options, 'daily_0900', 'Выберите триггер', false, 'Триггер запуска', work=true) }}
+                    </div>
+                </li>
+
+                <li class="scenario-nl-step" data-nl-step="sources">
+                    <div class="scenario-nl-step-head">
+                        <span class="scenario-nl-step-num">2</span>
+                        <strong>Сбор источников</strong>
+                        <span class="scenario-nl-step-meta" data-nl-missing-hint></span>
+                    </div>
+                    <div class="scenario-nl-checks" data-nl-sources-list>
+                        {% for key, meta in nl_connector_meta.items() %}
+                        {% set is_conn = key in nl_connected_keys %}
+                        <div class="scenario-nl-source-chip{% if not is_conn %} is-missing{% endif %}" data-nl-source-row="{{ key }}">
+                            <label class="scenario-nl-check-label">
+                                <input type="checkbox" name="sources" value="{{ key }}" data-nl-source-check="{{ key }}">
+                                {{ choice_check() }}
+                                <span>{{ meta.label }}</span>
+                            </label>
+                            {% if is_conn %}
+                            <span class="scenario-nl-conn-badge is-ok">Подключён</span>
+                            {% else %}
+                            <a href="{{ meta.connect_href }}" class="scenario-nl-conn-badge is-warn">Подключить →</a>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                </li>
+
+                <li class="scenario-nl-step" data-nl-step="analysis">
+                    <div class="scenario-nl-step-head">
+                        <span class="scenario-nl-step-num">3</span>
+                        <strong>AI-анализ и навыки команды (Skills)</strong>
+                    </div>
+                    <div class="scenario-nl-step-body space-y-2">
+                        <div class="scenario-nl-checks" data-nl-skills-list>
+                            {% for skill in workspace_skills %}
+                            <label class="scenario-nl-check-label scenario-nl-skill-chip" title="{{ skill.hint }}">
+                                <input type="checkbox" name="skills" value="{{ skill.key }}" data-nl-skill-check="{{ skill.key }}">
+                                {{ choice_check() }}
+                                <span>{{ skill.label }}</span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                        <textarea name="instruction" rows="3" required maxlength="2000" class="ui-control w-full" data-nl-field="instruction" aria-label="Инструкция анализа"></textarea>
+                    </div>
+                </li>
+
+                <li class="scenario-nl-step" data-nl-step="hitl">
+                    <div class="scenario-nl-step-head">
+                        <span class="scenario-nl-step-num">4</span>
+                        <strong>Проверка человеком (HITL)</strong>
+                    </div>
+                    <div class="scenario-nl-step-body">
+                        {{ switch_toggle('require_hitl', 'Обязательное подтверждение человеком перед внешним действием', checked=true, attrs={'data-nl-hitl-toggle': '1'}) }}
+                        <p class="text-xs ui-muted mt-1" data-nl-hitl-note>Для черновиков ответов, задач и рассылок внешние записи никогда не активируются автоматически.</p>
+                    </div>
+                </li>
+
+                <li class="scenario-nl-step" data-nl-step="action">
+                    <div class="scenario-nl-step-head">
+                        <span class="scenario-nl-step-num">5</span>
+                        <strong>Действие и экспорт отчёта (Word / Excel / PDF)</strong>
+                    </div>
+                    <div class="ui-inline-form-row scenario-nl-action-row">
+                        <div class="scenario-nl-picker-col">
+                            {{ popover_select('action', 'nl-step-action', nl_action_options, 'today_brief', 'Действие', false, 'Основное действие', work=true) }}
+                        </div>
+                        <div class="scenario-nl-picker-col">
+                            {{ popover_select('export_format', 'nl-step-export', nl_export_options, 'none', 'Экспорт отчёта', false, 'Формат экспорта отчёта', work=true) }}
+                        </div>
+                    </div>
+                </li>
+            </ol>
+        </form>
+
+        {% if role_templates is defined and role_templates %}
+        <details class="scenario-role-gallery" data-role-template-gallery open>
+            <summary class="scenario-role-gallery-summary">
+                <span>10 готовых ролевых шаблонов для бизнеса (RU/СНГ)</span>
+                <span class="ui-count">{{ role_templates|length }}</span>
+            </summary>
+            <div class="scenario-role-grid">
+                {% for rt in role_templates %}
+                <article class="scenario-role-card" data-role-template-card="{{ rt.slug }}">
+                    <div class="scenario-role-card-top">
+                        <span class="scenario-role-badge">{{ rt.role }}</span>
+                        {% if rt.export_format != 'none' %}
+                        <span class="scenario-role-export">{{ rt.export_label }}</span>
+                        {% endif %}
+                    </div>
+                    <h3 class="scenario-role-title">{{ rt.name }}</h3>
+                    <p class="scenario-role-desc">{{ rt.description }}</p>
+                    <div class="scenario-role-sources">
+                        {% for src in rt.source_statuses %}
+                        {% if src.connected %}
+                        <span class="scenario-nl-conn-badge is-ok">{{ src.label }}</span>
+                        {% else %}
+                        <a href="{{ src.connect_href }}" class="scenario-nl-conn-badge is-warn" title="Сервис не подключён — нажмите, чтобы подключить">{{ src.label }} · подключить</a>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+                    <div class="scenario-role-card-foot">
+                        <button type="button"
+                                class="ui-button ui-button-small ui-button-soft"
+                                data-nl-load-template="{{ rt.slug }}">
+                            {{ icon('zap') }}<span>Открыть 5 шагов</span>
+                        </button>
+                    </div>
+                </article>
+                {% endfor %}
+            </div>
+        </details>
+        {% endif %}
+    </section>
+    {% endif %}
+
 
     {% if has_scenarios %}
     <div class="scenario-hub-toolbar" aria-label="Фильтры сценариев">
@@ -285,4 +461,7 @@
 </div>
 
 {% include "web/_task_editor_dialog.html" %}
+{% if scenarios_dock is defined %}
+<script type="application/json" data-page-dock-context>{{ scenarios_dock | tojson }}</script>
+{% endif %}
 {% endblock %}

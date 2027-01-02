@@ -1637,3 +1637,80 @@ dialog.shell-drawer {
 @media (max-width: 767px) and (orientation: portrait) {
     body:has(> .work-mobile-nav) .search-pause-mobile { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
 }
+
+/* ── P23-T54: Wide-screen expanded contextual sidebar inside Chat Dock ──── */
+.chat-dock-layout {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    gap: 1rem;
+    overflow: hidden;
+}
+
+.chat-dock-layout > .chat-dock-body {
+    min-width: 0;
+}
+
+.chat-dock-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: .65rem;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: 1px solid var(--color-border);
+    padding-top: .75rem;
+}
+
+.chat-dock-sidebar[hidden] {
+    display: none;
+}
+
+.chat-dock-sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+.chat-dock-sidebar-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: .45rem;
+}
+
+.chat-dock-sidebar-item {
+    border: 1px solid var(--color-border);
+    border-radius: .55rem;
+    padding: .5rem .65rem;
+    background: var(--color-bg);
+}
+
+.chat-dock-sidebar-item p {
+    margin: .2rem 0 0;
+    color: var(--color-text-secondary);
+    line-height: 1.4;
+}
+
+@media (max-width: 63.99rem) {
+    .chat-dock-layout {
+        flex-direction: column;
+    }
+}
+
+@media (min-width: 64rem) {
+    dialog.chat-dock-drawer.is-sidebar-open {
+        width: min(820px, 94vw);
+        max-width: min(820px, 94vw);
+    }
+
+    .chat-dock-sidebar {
+        flex: 0 0 18.5rem;
+        border-top: 0;
+        border-left: 1px solid var(--color-border);
+        padding-top: 0;
+        padding-left: .95rem;
+    }
+}

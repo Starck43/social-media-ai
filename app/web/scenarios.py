@@ -435,11 +435,39 @@ async def scenarios_list(request: Request):
         for tt in ScenarioTaskType.ordered()
         if grouped_items[tt.value]
     ]
+    from app.services.ai.nl_scenario_builder import (
+        ACTION_OPTIONS,
+        CONNECTOR_META,
+        EXPORT_FORMAT_OPTIONS,
+        TRIGGER_OPTIONS,
+        WORKSPACE_SKILLS,
+        build_scenarios_dock_context,
+        list_role_templates_with_status,
+    )
+
     service_ctx: dict = {}
-    if not (rows or templates):
+    connected_keys: set[str] = set()
+    try:
         from app.web.section_services import section_service_context
 
-        service_ctx = await section_service_context(request, "scenarios")
+        fetched_ctx = await section_service_context(request, "scenarios")
+        if not (rows or templates):
+            service_ctx = fetched_ctx
+        states = fetched_ctx.get("connector_states") or {}
+        if isinstance(states, dict):
+            for plat, st in states.items():
+                tone = getattr(st, "tone", None) if not isinstance(st, dict) else st.get("tone")
+                if tone == "ok":
+                    connected_keys.add(str(plat))
+    except Exception:
+        pass
+
+    role_templates = list_role_templates_with_status(connected_keys)
+    missing_connectors = len({k for k in CONNECTOR_META if k not in connected_keys})
+    scenarios_dock = build_scenarios_dock_context(
+        template_count=len(role_templates),
+        missing_connectors=missing_connectors,
+    )
 
     return render(
         request,
@@ -457,6 +485,14 @@ async def scenarios_list(request: Request):
         can_create_task=can_create_task,
         can_view_tasks=can_view_tasks,
         is_superuser=is_superuser,
+        role_templates=role_templates,
+        workspace_skills=WORKSPACE_SKILLS,
+        nl_connector_meta=CONNECTOR_META,
+        nl_connected_keys=sorted(connected_keys),
+        nl_trigger_options=TRIGGER_OPTIONS,
+        nl_action_options=ACTION_OPTIONS,
+        nl_export_options=EXPORT_FORMAT_OPTIONS,
+        scenarios_dock=scenarios_dock,
     )
 
 
@@ -542,6 +578,142 @@ async def _load_models_for_request(request: Request, *, wired_model_id: int | No
 
 
 # ── single-page designer ─────────────────────────────────────────────────────
+
+
+
+async def _connected_connector_keys(request: Request) -> set[str]:
+    connected: set[str] = set()
+    try:
+        from app.web.section_services import section_service_context
+
+        ctx = await section_service_context(request, "scenarios")
+        states = ctx.get("connector_states") or {}
+        if isinstance(states, dict):
+            for plat, st in states.items():
+                tone = getattr(st, "tone", None) if not isinstance(st, dict) else st.get("tone")
+                if tone == "ok":
+                    connected.add(str(plat))
+    except Exception:
+        pass
+    return connected
+
+
+@router.post("/nl-draft")
+async def scenario_nl_draft(request: Request):
+    """Parse a Russian NL description or role template into a 5-step preview without writing DB."""
+    from fastapi.responses import JSONResponse
+
+    from app.services.ai.nl_scenario_builder import parse_nl_scenario_draft
+
+    headers = {"Cache-Control": "private, no-store"}
+    if not (perms_can(request, "agentscenario", "create") or perms_can(request, "agentscenario", "view")):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403, headers=headers)
+
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf") or "")):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403, headers=headers)
+
+    prompt = str(form.get("prompt") or "")
+    template_slug = str(form.get("template_slug") or "")
+    connected_keys = await _connected_connector_keys(request)
+
+    try:
+        draft = parse_nl_scenario_draft(
+            prompt=prompt,
+            template_slug=template_slug,
+            connected_keys=connected_keys,
+        )
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": "validation_error", "message": str(exc)}, status_code=422, headers=headers)
+
+    return JSONResponse({"ok": True, "draft": draft}, headers=headers)
+
+
+@router.post("/nl-save")
+async def scenario_nl_save(request: Request):
+    """Validate and save an edited 5-step NL scenario into canonical AgentScenario storage."""
+    from fastapi.responses import JSONResponse
+
+    from app.services.ai.nl_scenario_builder import build_canonical_scenario_payload
+    from app.services.ai.scenario import PlanLimitError, scenario_service
+
+    headers = {"Cache-Control": "private, no-store"}
+    is_ajax = "application/json" in (request.headers.get("accept") or "").lower() or (
+        request.headers.get("x-requested-with") == "XMLHttpRequest"
+    )
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf") or "")):
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403, headers=headers)
+        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
+        return RedirectResponse("/web/scenarios", status_code=303)
+
+    if not perms_can(request, "agentscenario", "create"):
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403, headers=headers)
+        return guard_web(request, "agentscenario", "create", back="/web/scenarios")
+
+    sources = [str(v) for v in form.getlist("sources") if str(v).strip()]
+    skills = [str(v) for v in form.getlist("skills") if str(v).strip()]
+    raw_hitl = str(form.get("require_hitl") or "").strip().lower()
+    require_hitl = raw_hitl in {"1", "true", "on", "yes"}
+
+    try:
+        payload = build_canonical_scenario_payload(
+            name=str(form.get("name") or ""),
+            description=str(form.get("description") or ""),
+            task_type=str(form.get("task_type") or "general"),
+            trigger=str(form.get("trigger") or "daily_0900"),
+            sources=sources,
+            skills=skills,
+            instruction=str(form.get("instruction") or ""),
+            action=str(form.get("action") or "today_brief"),
+            export_format=str(form.get("export_format") or "none"),
+            require_hitl=require_hitl,
+            template_slug=str(form.get("template_slug") or ""),
+        )
+    except ValueError as exc:
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": "validation_error", "message": str(exc)}, status_code=422, headers=headers)
+        add_flash(request, "error", str(exc))
+        return RedirectResponse("/web/scenarios", status_code=303)
+
+    try:
+        scenario = await scenario_service.create_scenario(
+            name=payload["name"],
+            description=payload["description"],
+            task_type=payload["task_type"],
+            thinking_effort=payload["thinking_effort"],
+            tenant_id=request.state.tenant_id,
+            analysis_types=payload["analysis_types"],
+            content_types=payload["content_types"],
+            scope=payload["scope"],
+            base_prompt=payload["base_prompt"],
+            media_overrides={},
+            summary_prompt=None,
+            is_active=payload["is_active"],
+            is_default=False,
+            max_tokens=None,
+            llm_strategy=None,
+            text_llm_model_id=None,
+            image_llm_model_id=None,
+            video_llm_model_id=None,
+        )
+    except (PlanLimitError, ScenarioSchemaError) as exc:
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": "save_failed", "message": str(exc)}, status_code=409, headers=headers)
+        add_flash(request, "error", str(exc))
+        return RedirectResponse("/web/scenarios", status_code=303)
+
+    redirect_url = f"/web/scenarios/{scenario.id}"
+    if is_ajax:
+        return JSONResponse(
+            {"ok": True, "scenario_id": scenario.id, "redirect_url": redirect_url},
+            status_code=201,
+            headers=headers,
+        )
+    add_flash(request, "success", f"Сценарий «{scenario.name}» сохранён (HITL защищён)")
+    return RedirectResponse(redirect_url, status_code=303)
 
 
 @router.get("/new")

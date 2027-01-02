@@ -7,7 +7,7 @@
 <div class="connector-summary mail-connector-summary">
     <strong role="status">
         {% if all_verified and available %}{{ icon('circle-check') }} {{ connected_title }}
-        {% elif not available %}{{ 'Доступно только отключение' if can_manage else 'Доступ к почте недоступен' }}
+        {% elif not available %}{{ 'Доступно только отключение' if can_manage else 'Почта недоступна' }}
         {% elif any_verified %}Не все ящики подключены
         {% else %}Доступ к почте требует проверки{% endif %}
     </strong>
@@ -30,7 +30,7 @@
         {% call connector_menu(address) %}
             <p class="mail-connector-menu-info" data-mail-access-info>
                 {% if state == 'legacy' %}Устаревший способ входа. Для нового подключения используйте Google.
-                {% elif state == 'management' %}Доступ к почте сейчас недоступен.
+                {% elif state == 'management' %}Чтение писем недоступно.
                 {% elif state == 'verified' %}В приложении: чтение только заголовков писем.
                 {% else %}После проверки доступа: чтение только заголовков писем.{% endif %}
                 {% if detail %}<span>{{ detail }}</span>{% endif %}

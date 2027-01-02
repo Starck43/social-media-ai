@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
+from app.services.task_source_eligibility import disk_choice_key
 from tests.shared.settings_layout_fixtures import ROOT, environment
 from tests.unit_web.test_p23_t04_folder_dialog import CSRF, ROOT_REF, ROOT_ROW, SCOPE, DialogTransport
 
@@ -15,11 +16,12 @@ DRAFT = "a" * 32
 
 
 def _folder(provider, slot, key):
+    binding = {"resource_id": slot, "path": "/" + key, "capability": provider + ".folders.list"}
     return {
-        "disk_key": key,
+        "disk_key": disk_choice_key(binding),
         "disk_name": provider + " · Reports",
         "provider": provider,
-        "binding": {"resource_id": slot},
+        "binding": binding,
     }
 
 
@@ -30,6 +32,7 @@ def test_task_inputs_survive_refresh_without_reassigning_equal_names(width):
     second = _folder("google_drive", 41, "second")
     yandex = _folder("yandex_disk", 22, "third")
     choices = [first, second, yandex]
+    a, b, c = [row["disk_key"] for row in choices]
     calls = []
     dialog = (
         environment()
@@ -39,7 +42,7 @@ def test_task_inputs_survive_refresh_without_reassigning_equal_names(width):
     panel = environment().get_template("web/_task_folder_panel.html")
     html = panel.render(
         picker_id=13,
-        values={"task_type": "documents", "disk_key": "first"},
+        values={"task_type": "documents", "disk_key": a},
         automation={"disk_folders": choices, "drive_visible": True},
     )
 
@@ -60,7 +63,7 @@ def test_task_inputs_survive_refresh_without_reassigning_equal_names(width):
             return route.fulfill(json={"sources": choices, "truncated": False})
         assert req.method == "POST" and url.path == "/web/tasks/folders/22/select"
         form = {k: v[0] for k, v in parse_qs(req.post_data, keep_blank_values=True).items()}
-        assert (form["task_id"], form["key"], form["access"], form["_csrf"]) == ("13", "third", "list", "fixture")
+        assert (form["task_id"], form["key"], form["access"], form["_csrf"]) == ("13", c, "list", "fixture")
         calls.append(form["action"])
         if form["action"] == "open":
             return route.fulfill(json=dict(transport.view(), draft=DRAFT))
@@ -93,30 +96,30 @@ def test_task_inputs_survive_refresh_without_reassigning_equal_names(width):
         def selected():
             return form.evaluate("form=>new FormData(form).getAll('disk_key')")
 
-        assert selected() == ["first"]
-        third = form.locator('input[value="third"]')
+        assert selected() == [a]
+        third = form.locator(f'input[value="{c}"]')
         third.press("Space")
         check = page.locator("[data-fs-check]")
         expect(check).to_be_enabled()
         check.press("Space")
         page.keyboard.press("Escape")
-        assert selected() == ["first"] and calls == ["open", "list"]
+        assert selected() == [a] and calls == ["open", "list"]
         third.press("Space")
         check.press("Space")
         page.locator("[data-fs-apply]").click()
         expect(form.locator("[name=disk_draft]")).to_have_value(DRAFT)
-        assert selected() == ["first", "third"]
-        form.locator('input[value="second"]').press("Space")
-        assert selected() == ["first", "third", "second"]
+        assert selected() == [a, c]
+        form.locator(f'input[value="{b}"]').press("Space")
+        assert selected() == [a, c, b]
         assert calls == ["open", "list", "open", "list", "return"]
         # Revoke only one of two identically labelled resources in Settings.
         choices.remove(first)
         form.locator("[data-refresh-disks]").click()
         expect(form.locator("[data-disk-status]")).to_contain_text("Источник недоступен")
-        assert selected() == ["first", "third", "second"]
-        form.locator('input[value="first"]').press("Space")
-        assert selected() == ["third", "second"]
+        assert selected() == [a, c, b]
+        form.locator(f'input[value="{a}"]').press("Space")
+        assert selected() == [c, b]
         form.locator("[data-refresh-disks]").click()
-        expect(form.locator('input[value="first"]')).to_have_count(0)
-        assert selected() == ["third", "second"] and not errors
+        expect(form.locator(f'input[value="{a}"]')).to_have_count(0)
+        assert selected() == [c, b] and not errors
         browser.close()

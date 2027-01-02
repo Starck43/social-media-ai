@@ -15,7 +15,9 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P0
 
-No open items.
+- [P23-T52](docs/tasks/p23-t52.md) Clickable inline source citations in agent chat and digests — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C3`
+- [P23-T53](docs/tasks/p23-t53.md) Proactive morning brief on Today dashboard and editable workspace memory — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C4`
+- [P23-T54](docs/tasks/p23-t54.md) Natural-language scenario builder with step preview and role templates — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C4`
 
 ### Priority P1
 

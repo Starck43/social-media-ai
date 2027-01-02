@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import icon, work_picker %}
+{% from "web/_macros.html" import icon, switch_toggle, work_picker %}
 {% from "web/_model_picker.html" import model_picker, model_caps %}
 {% block title %}Чат с агентом{% endblock %}
 
@@ -253,7 +253,25 @@
                             ]">
                             <div x-show="message.role !== 'user'"
                                  class="agent-msg break-words msg-prose"
-                                 x-html="message.confirmation ? renderMarkdown(message.content.slice(0, -message.confirmation.length)) : renderMarkdown(message.content || '')"></div>
+                                 @click="handleCitationClick($event, message)"
+                                 x-html="message.confirmation ? renderMarkdown(message.content.slice(0, -message.confirmation.length), message.source_refs || []) : renderMarkdown(message.content || '', message.source_refs || [])"></div>
+                            <div x-show="message.role !== 'user' && ((message.source_refs || []).length || message.strict_grounded)"
+                                 x-cloak
+                                 class="chat-citation-strip"
+                                 data-message-citations>
+                                <span x-show="message.strict_grounded" class="chat-grounded-badge">Только по источникам</span>
+                                <template x-for="ref in (message.source_refs || [])" :key="ref.index">
+                                    <button type="button"
+                                            class="chat-citation-chip"
+                                            data-citation-chip
+                                            :data-citation-index="ref.index"
+                                            :aria-pressed="inspectedSource && inspectedMessageId === message.id && inspectedSource.index === ref.index ? 'true' : 'false'"
+                                            @click="inspectSourceRef(ref, message.id)">
+                                        <span class="chat-citation-chip-num" x-text="'[' + ref.index + ']'"></span>
+                                        <span class="truncate" x-text="ref.title"></span>
+                                    </button>
+                                </template>
+                            </div>
                             <p x-show="message.confirmation" class="whitespace-pre-wrap break-words"
                                x-text="message.confirmation"></p>
                             <div x-show="message.role === 'user'"
@@ -546,6 +564,9 @@
                     <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-attach" @click="handleAttachClick()" :disabled="pending || awaitingConfirmation || modelSaving || modelUnsynced"
                             :aria-label="attachmentEnabled() ? 'Прикрепить фото или документ' : 'Прикрепить файл — о доступности'"
                             title="Фото и документы">{{ icon('clip') }}</button>
+                    <span class="chat-grounded-toggle" data-chat-strict-grounded>
+                        {{ switch_toggle('strict_grounded', 'Только по источникам', checked=false, attrs={'x-model': 'strictGrounded', 'aria-label': 'Отвечать строго по источникам'}) }}
+                    </span>
                 </div>
                 <button type="button" class="ui-button ui-button-icon ui-composer-send chat-send" :class="sending ? 'chat-send-stop' : 'ui-button-primary'"
                         @click="sending ? stopGeneration() : sendMessage()"

@@ -20,9 +20,37 @@
 {%- endmacro %}
 
 {% macro answer_body(item, answer, body) -%}
-<div class="task-answer">
+<div class="task-answer" data-task-answer>
     {% if answer %}
     <div class="task-answer-markdown">{{ answer.html }}</div>
+    {% if answer.source_refs|default(()) %}
+    <script type="application/json" data-answer-source-refs>{{ answer.source_refs | tojson }}</script>
+    <div class="task-answer-citations" data-answer-citation-bar role="group" aria-label="Источники ответа">
+        {% for ref in answer.source_refs[:8] %}
+        <button type="button" class="ui-button ui-button-quiet task-answer-citation-chip" data-citation-pin data-citation-index="{{ ref.index }}" aria-pressed="false">
+            <span class="task-answer-citation-num">[{{ ref.index }}]</span>
+            <span class="truncate">{{ ref.title }}</span>
+        </button>
+        {% endfor %}
+    </div>
+    <aside class="ui-card task-answer-inspector" data-answer-source-inspector hidden aria-label="Инспектор источника">
+        <div class="task-answer-inspector-head">
+            <div class="task-answer-inspector-badges">
+                <span class="ui-citation-pin" aria-pressed="true" data-answer-inspector-index>[1]</span>
+                <span class="task-answer-inspector-tag" data-answer-inspector-type></span>
+                <span class="task-answer-inspector-tag" data-answer-inspector-boundary></span>
+            </div>
+            <button type="button" class="ui-button ui-button-quiet task-answer-inspector-close" data-answer-inspector-close aria-label="Закрыть инспектор источника">×</button>
+        </div>
+        <p class="font-semibold text-sm" data-answer-inspector-title></p>
+        <p class="task-results-hint" data-answer-inspector-meta hidden></p>
+        <blockquote class="task-answer-inspector-excerpt" data-answer-inspector-excerpt hidden></blockquote>
+        <div class="task-answer-inspector-actions">
+            <a href="#" target="_blank" rel="noopener noreferrer" class="ui-button ui-button-soft" data-answer-inspector-open hidden>Открыть оригинал ↗</a>
+            <button type="button" class="ui-button" data-answer-inspector-ask>Спросить по этому факту</button>
+        </div>
+    </aside>
+    {% endif %}
     {% if item.run_id and not answer.formats and body %}<p class="task-results-hint">Ответ доступен для копирования, но слишком велик для экспорта.</p>{% endif %}
     {% else %}
     <p class="task-result-conclusion-summary whitespace-pre-line">{{ body }}</p>

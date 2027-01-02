@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.services.citations import source_refs_from_task_result
+
 import json
 import logging
 import re
@@ -736,6 +738,7 @@ async def build_task_results_payload(
                 "analytics_url": analytics_url,
                 "raw_posts": raw_posts,
                 "raw_posts_count": len(raw_posts),
+                "source_refs": source_refs_from_task_result("analysis", {"raw_posts": raw_posts}, tenant_id=identity[0]),
                 "_sort_dt": sort_dt,
             }
         )
@@ -782,6 +785,7 @@ async def build_task_results_payload(
                 "content": d_row.content or "",
                 "raw_posts": raw_digest_posts,
                 "raw_posts_count": len(raw_digest_posts),
+                "source_refs": source_refs_from_task_result("digest", {"raw_posts": raw_digest_posts}, tenant_id=identity[0]),
                 "_sort_dt": sort_dt,
             }
         )

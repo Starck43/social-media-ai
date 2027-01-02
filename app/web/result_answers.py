@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
+
+from app.services.citations import inject_inline_citation_buttons_html, source_refs_from_task_result
 
 from markdown_it import MarkdownIt
 from markupsafe import Markup, escape
@@ -39,6 +41,7 @@ class Answer:
     fingerprint: str
     table: tuple[tuple[str, ...], ...]
     formats: tuple[str, ...]
+    source_refs: tuple[dict[str, Any], ...] = ()
 
 
 def _inline(token):
@@ -140,19 +143,23 @@ def describe(kind, item):
         notes.append("Неполный анализ: " + (reasons or "обработана часть материалов."))
     text = "\n\n".join(filter(None, (body, "\n".join(notes))))
     fingerprint = hashlib.sha256(text.encode()).hexdigest()
+    source_refs = tuple(source_refs_from_task_result(kind, item))
     if not body or len(text) > MAX_CHARS:
         return Answer(
-            Markup("<pre>{}</pre>").format(escape(body)), text, title, text, tuple(notes), fingerprint, (), ()
+            Markup("<pre>{}</pre>").format(escape(body)), text, title, text, tuple(notes), fingerprint, (), (), source_refs
         )
     env = {}
     tokens = _PARSER.parse(body, env)
-    rendered = Markup(_PARSER.renderer.render(tokens, _PARSER.options, env))
+    raw_rendered = _PARSER.renderer.render(tokens, _PARSER.options, env)
+    if source_refs:
+        raw_rendered = inject_inline_citation_buttons_html(raw_rendered, list(source_refs))
+    rendered = Markup(raw_rendered)
     table = _table(tokens)
     formats = ("docx", "pdf")
     if table:
         formats += ("xlsx",)
     document = "\n\n".join(filter(None, (_readable(tokens), "\n".join(notes))))
-    return Answer(rendered, text, title, document, tuple(notes), fingerprint, table, formats)
+    return Answer(rendered, text, title, document, tuple(notes), fingerprint, table, formats, source_refs)
 
 
 def find_answer(payload, kind, run_id, item_id, fingerprint):

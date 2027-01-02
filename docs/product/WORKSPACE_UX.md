@@ -31,6 +31,9 @@ where owner decisions are recorded below.
    pending, failed and unknown outcomes are shown, never rendered as empty truth.
 7. **Progressive disclosure.** Queue, action log, audit, models and operator
    tools sit under «Система» for roles that have them; daily users do not need them.
+   A single user can start with a verifiable answer, a reviewable draft or a
+   saved personal task. Reusable roles, team memory, additional connectors and
+   scheduled exports become options when the work needs them.
 
 The [Task type rollout](TASK_TYPE_ROLLOUT.md) tracks concrete page-to-task journeys
 and distinguishes an existing sidebar entry from a verified feature.
@@ -99,6 +102,11 @@ editor), brief (attention items).
 
 **Chat dock.** «Спросить агента» uses the global conversation with an object context chip and page-specific question suggestions (such as Today priorities, overdue tasks, and unanswered threads). On task cards, the separate «Поручить агенту» link opens a right-hand drawer for that specific task for open work without an attached scenario, subject to workspace AI and task access. Both surfaces render messages and the composer through the same chat component. [P22 conversation contract](UNIVERSAL_TASKS.md#task-conversations)
 
+Planned [source citations](../tasks/p23-t52.md) lead to the authorized excerpt and
+show when access is unavailable. Planned [workspace search](../tasks/p23-t55.md)
+lets the user choose individual results as removable context before asking a
+question. Both flows use current source grants and show their coverage.
+
 ## Today page
 
 In a selected space with a verified absence of accessible tasks, sources and local work, authorized creators see one «С чего начать» card instead of empty dashboard panels. Useful unread results and priorities from other readable spaces remain in a separate block. Failed or partial local reads do not establish emptiness. An account-wide expired VK credential is a workspace signal only when an active source in that space is bound to that person's credential; personal settings remain available independently.
@@ -108,6 +116,14 @@ In an active space, Today starts with a personal brief, not a workspace switcher
 The plan, current/overdue/snoozed lists and decision/reply queues belong to the current workspace. Within a task group, higher priority precedes deadline; due dates follow the workspace’s local day. An ordinary open task can be overdue; a repeating schedule never is. Finished series leave the agenda. The repeat badge displays the latest actual admission status and a next time only when known. Ordinary personal tasks closed today remain in a separate completed list. The round control opens a confirmation for the canonical task (or occurrence), not a dismissal. Personal task snooze/hide is independent of task completion and run read receipts. «Все результаты задачи» opens the standard task-wide results dialog, not a promise to focus one run. «Просмотрено» still applies only to the identified run.
 
 «Поручить агенту» requires an editable open task and a supported runnable saved plan with its current source/payer checks; the link opens the task's chat, not a run. «Перейти в чат» opens the shared dock. Quick questions from Today prefill an editable draft; they never post automatically or copy titles from other workspaces. Connector and delivery issues link to available recovery actions. The brief uses verified data and makes no paid inference on page load.
+
+[Planned priority brief](../tasks/p23-t53.md) adds up to three sourced priorities
+within the existing Today presentation. Synthesis can precompute under current
+budgets or follow an explicit request. The verified deterministic summary
+serves as fallback. The separate cross-workspace unread block keeps its scope
+and read state. Draft correction and snooze use the existing item and decision
+paths. The final payload is reviewed before approval. Memory is private by
+default, with an explicit team scope for users permitted to manage it.
 
 **Attention item projection** (read-time, no copy): provider and kind,
 authoritative reference and route, redacted title, reason, recommended priority
@@ -142,6 +158,11 @@ people, a deadline or automated steps later. The editor asks only for fields rel
 to earlier choices and supports Back. Detail shows Run now for runnable tasks,
 Accept/Reject for eligible reviewers, and a confirmation before deletion.
 
+[Planned plain-language setup](../tasks/p23-t54.md) starts with the requested
+business result and lets the user preview automation when it is useful. Show
+the trigger, source access, expected result and approval before saving. Saving,
+starting a run and approving an external write are distinct actions.
+
 A commitment from correspondence or a document becomes a task with a deadline, source
 citation and reminder after approval. It appears in «Задачи» and the task calendar.
 Authorized `/followups` bookmarks redirect to the filtered task list. [P22-T15](../archive/tasks/p22-t15.md) · [P22-T12](../audit/p22/p22-t12.md)
@@ -157,12 +178,22 @@ does not read tasks from external services. Bitrix24 stays the CRM/messaging
 connector and is planned for client cards, not as a task source. Mentions and
 reminders use the one notification surface (D18).
 
+Team use grows from the same daily flows. An actor explicitly assigns or shares
+an eligible item within workspace permissions. Private drafts, memory and
+source credentials stay private. A configured [specialist role](../tasks/p23-t57.md)
+keeps its identity and source policy when used on a task or in chat. The owning
+decision records the approved draft and its edits.
+
 ## Documents, CRM and 1C
 
 These open as context from a contact, case, thread or task; the agent works on
 them through context chips. Writes use their existing previews and approvals
 ([P13-T04](../audit/p13/p13-t04-p14-t04-business-crm.md), [P17-T04](../audit/p17/p17-t04.md),
 [../audit/p19-t04.md](../audit/p19/p19-t04.md)).
+
+For [new business connectors](../tasks/p23-t56.md), start with the read needed
+for the current job. Show the active service, granted tools and recovery link.
+An authorized configuration and exact-payload approval are required for writes.
 
 ## Surface parity
 

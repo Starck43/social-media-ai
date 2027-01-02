@@ -15,9 +15,9 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P0
 
-- [P23-T52](docs/tasks/p23-t52.md) Clickable inline source citations in agent chat and digests — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C3`
-- [P23-T53](docs/tasks/p23-t53.md) Proactive morning brief on Today dashboard and editable workspace memory — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C4`
-- [P23-T54](docs/tasks/p23-t54.md) Natural-language scenario builder with step preview and role templates — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C4`
+- [P23-T52](docs/tasks/p23-t52.md) Verify answers and digests with source citations — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C3`
+- [P23-T53](docs/tasks/p23-t53.md) Review today's priorities, drafts and personal memory — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C4`
+- [P23-T54](docs/tasks/p23-t54.md) Describe a task and preview its automation — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P0` · `C4`
 
 ### Priority P1
 
@@ -27,8 +27,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
-- [P23-T55](docs/tasks/p23-t55.md) Unified Cmd+K cross-source search across channels, disks, 1C, and local folders — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
-- [P23-T56](docs/tasks/p23-t56.md) MCP servers, webhook connectors with HITL/read-only controls, and Bitrix24 / amoCRM — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
+- [P23-T55](docs/tasks/p23-t55.md) Find business records and choose agent context — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
+- [P23-T56](docs/tasks/p23-t56.md) Connect business systems for scoped reads and approved writes — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
 
 
 
@@ -40,7 +40,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P2
 
 - [P22-T185](docs/tasks/p22-t185.md) Reconcile retained schedules in shared test_schema — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P2` · `C3`
-- [P23-T57](docs/tasks/p23-t57.md) Role-based workspace sub-agents (@mentions with BYOK model binding) and inline HITL editing — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P2` · `C3`
+- [P23-T57](docs/tasks/p23-t57.md) Reuse specialist roles and review draft changes — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 

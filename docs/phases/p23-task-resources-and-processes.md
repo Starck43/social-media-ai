@@ -63,13 +63,23 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T49](../audit/p23/p23-t49.md) — DONE 2027-01-02. Scoped Google Drive task listing, explicit read and confirmed creation (6a4a2ab15c39d2b84bfb9d80c24d0b0fda028cc7).
 - [P23-T50](../audit/p23/p23-t50.md) — DONE 2027-01-02. Google and Yandex calendar task creation, sync and planner projection verified with synthetic providers on PostgreSQL (3b111e024a24d4302fe913f6c7118b9e6de4ae40).
 - [P23-T51](../audit/p23/p23-t51.md) — DONE 2027-01-02. Verified two Yandex roots, provenance, revocation and Drive results (e7e45b3ae769641c37050104a827abab626d2a60).
-- [P23-T52](../tasks/p23-t52.md) — Clickable inline source citations in agent chat and digests.
-- [P23-T53](../tasks/p23-t53.md) — Proactive morning brief on Today dashboard and editable workspace memory.
-- [P23-T54](../tasks/p23-t54.md) — Natural-language scenario builder with step preview and role templates.
-- [P23-T55](../tasks/p23-t55.md) — Unified Cmd+K cross-source search across channels, disks, 1C, and local folders.
-- [P23-T56](../tasks/p23-t56.md) — MCP servers, webhook connectors with HITL/read-only controls, and Bitrix24 / amoCRM.
-- [P23-T57](../tasks/p23-t57.md) — Role-based workspace sub-agents (@mentions with BYOK model binding) and inline HITL editing.
+- [P23-T52](../tasks/p23-t52.md) — Verify answers and digests with source citations.
+- [P23-T53](../tasks/p23-t53.md) — Review today's priorities, drafts and personal memory.
+- [P23-T54](../tasks/p23-t54.md) — Describe a task and preview its automation.
+- [P23-T55](../tasks/p23-t55.md) — Find business records and choose agent context.
+- [P23-T56](../tasks/p23-t56.md) — Connect business systems for scoped reads and approved writes.
+- [P23-T57](../tasks/p23-t57.md) — Reuse specialist roles and review draft changes.
 - [P23-T58](../tasks/p23-t58.md) — Prioritize everyday business tasks for solo users and future teams.
+
+### Everyday business work
+
+P0 (T52–T54) starts with one person's work: verify an answer, choose today's next action, and turn a request into a saved task or automation preview. P1 (T55–T56) makes it easier to find records and connect a specific service when the work needs it. P2 (T57) adds reusable specialist roles and a reviewable diff to the same approval flow. Solo use starts with existing permissions and the default agent. Team access uses explicit assignment or sharing through the same tasks, grants and approval records.
+
+Use one supplier-quote pilot across these cards. Give a business owner the same messages, versions and permissions in the current and proposed flows. Ask them to confirm the latest delivery date, prepare a reply and save a follow-up. Record elapsed time, source switches, wrong-version choices, unverified claims and whether they understand the approval before confirming it. Repeat with one expired source. After one week, check whether the owner returns for another quote and can repeat the flow unaided.
+
+Count the pilot as successful if the owner reaches a verified result faster or in fewer steps, with at least the same accuracy, clear approval and repeat use after a week. Pause expansion if source access or approval safety fails, recovery is unclear or the owner cannot repeat the flow. When synthesis or a connector is unavailable, keep the deterministic Today summary and the manual title-only task path available to an authorized creator without paid inference. Client measurements are pending.
+
+Keep T52 draft PR review and its acceptance separate from the T53 and T54 approved mockups. T55–T57 still require owner approval of their interactive mockups before implementation. See the cards for required evidence and recovery checks.
 
 ## First wave handoff
 

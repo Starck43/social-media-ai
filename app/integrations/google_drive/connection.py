@@ -151,6 +151,14 @@ def _save_selections(row, folders: list[dict]) -> dict:
     return {"selected_folders": folders, "revision": _epoch(row)}
 
 
+def require_access(row, folder_id, required):
+    access = _selected(row, folder_id).get("access", "list")
+    if _ACCESS_LEVEL.get(access, -1) < _ACCESS_LEVEL[required]:
+        raise DriveError("drive_access_denied")
+    if _ACCESS_LEVEL[_grant_access(row)] < _ACCESS_LEVEL[required]:
+        raise DriveError("oauth_scope_required")
+
+
 def task_folders(row) -> dict[str, dict]:
     """Stable IDs, never mutable paths or the whole-drive alias."""
     root = validate_folder_id(row.config.get("root_id"))
@@ -164,7 +172,7 @@ def task_folders(row) -> dict[str, dict]:
         raise DriveError("drive_invalid_folder")
     result = {}
     for item in folders:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
             raise DriveError("drive_invalid_folder")
         key = validate_folder_id(item.get("id"))
         if key == root or key in result or item.get("access", "list") not in _ACCESS_LEVEL:
@@ -176,23 +184,36 @@ def task_folders(row) -> dict[str, dict]:
 async def task_grant(session, tenant_id, actor_id, connection_id):
     """Resolve the Settings slot under its own authority, not the generic credential manager."""
     from app.integrations.task_resource_pins import WorkspaceAccountPin
-    from app.services.tenancy.service_plan_policy import resolve_holder_context
+    from app.services.tenancy.service_plan_policy import ServicePlanPolicyError, resolve_holder_context
 
     if not google_drive_configured():
         raise DriveError("oauth_unconfigured")
     await _authorize_drive(session, tenant_id, actor_id)
     if settings.USER_SERVICE_PLANS_ENABLED:
-        holder = await resolve_holder_context(session, tenant_id, actor_id, lock_holder=True)
+        try:
+            holder = await resolve_holder_context(session, tenant_id, actor_id)
+        except ServicePlanPolicyError:
+            raise DriveError("connection_denied") from None
         plan = (holder.plan_holder_user_id, holder.plan_code, holder.plan_policy_version)
     else:
         tenant = await session.get(Tenant, tenant_id, populate_existing=True)
-        if (not tenant or not tenant.is_active or tenant.plan not in Tenant.PLAN_LIMITS
-            or (tenant.plan_expires_at and tenant.plan_expires_at <= datetime.now(timezone.utc))):
+        if (
+            not tenant
+            or not tenant.is_active
+            or tenant.plan not in Tenant.PLAN_LIMITS
+            or (tenant.plan_expires_at and tenant.plan_expires_at <= datetime.now(timezone.utc))
+        ):
             raise DriveError("connection_denied")
         plan = tenant.plan
     row = await _slot(session, tenant_id, actor_id)
-    if (not row or row.id != connection_id or row.platform != PROVIDER_ID or not row.is_active
-        or row.schema_version != CATALOG_VERSION or not isinstance(row.config, dict)):
+    if (
+        not row
+        or row.id != connection_id
+        or row.platform != PROVIDER_ID
+        or not row.is_active
+        or row.schema_version != CATALOG_VERSION
+        or not isinstance(row.config, dict)
+    ):
         raise DriveError("connection_denied")
     if row.state != "verified":
         raise DriveError("oauth_reauth_required")
@@ -505,35 +526,40 @@ class GoogleDriveConnection:
         folder_id: str | None = None,
         required: str = "list",
     ):
-        client_id, client_secret, _ = _client_config()
         error = None
         async with async_session_maker() as session, session.begin():
             await _authorize_drive(session, tenant_id, actor_id)
             row = await _slot(session, tenant_id, actor_id)
             _check_revision(row, revision)
-            if row is None or not row.is_active or row.state != "verified":
-                raise DriveError("oauth_reauth_required")
-            if folder_id is not None:
-                access = _selected(row, folder_id).get("access", "list")
-                if _ACCESS_LEVEL.get(access, -1) < _ACCESS_LEVEL[required]:
-                    raise DriveError("drive_access_denied")
-                if _ACCESS_LEVEL[_grant_access(row)] < _ACCESS_LEVEL[required]:
-                    raise DriveError("oauth_scope_required")
-            secret_row = await session.get(WorkspaceConnectionSecret, row.id)
-            root_id = row.config.get("root_id")
             try:
-                scope = row.config.get("drive_scope", SCOPE)
-                access_token = await self._access(secret_row, client_id, client_secret, root_id, scope)
-                yield row, DriveMetadata(access_token), root_id
+                async with self.locked_api(session, row, folder_id=folder_id, required=required) as result:
+                    yield result
             except DriveError as exc:
-                if exc.code in {"oauth_reauth_required", "oauth_scope_mismatch", "oauth_account_mismatch"}:
-                    row.state, row.check_code = "reauth", "drive_reauth_required"
-                    row.checked_at = datetime.now(timezone.utc)
-                    if secret_row is not None:
-                        secret_row.secret_encrypted = ""
                 error = exc
         if error is not None:
             raise error
+
+    @asynccontextmanager
+    async def locked_api(self, session, row, *, folder_id, required):
+        """Use only under an authorized slot lock, inside the caller's transaction."""
+        client_id, client_secret, _ = _client_config()
+        if row is None or not row.is_active or row.state != "verified":
+            raise DriveError("oauth_reauth_required")
+        if folder_id is not None:
+            require_access(row, folder_id, required)
+        secret_row = await session.get(WorkspaceConnectionSecret, row.id)
+        root_id = row.config.get("root_id")
+        try:
+            scope = row.config.get("drive_scope", SCOPE)
+            access_token = await self._access(secret_row, client_id, client_secret, root_id, scope)
+            yield row, DriveMetadata(access_token), root_id
+        except DriveError as exc:
+            if exc.code in {"oauth_reauth_required", "oauth_scope_mismatch", "oauth_account_mismatch"}:
+                row.state, row.check_code = "reauth", "drive_reauth_required"
+                row.checked_at = datetime.now(timezone.utc)
+                if secret_row is not None:
+                    secret_row.secret_encrypted = ""
+            raise
 
     async def _access(self, secret_row, client_id: str, client_secret: str, root_id: str, scope: str) -> str:
         try:

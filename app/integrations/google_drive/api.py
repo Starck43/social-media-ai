@@ -224,26 +224,52 @@ class DriveMetadata:
 
     async def files(self, root_id: str, folder_id: str, page_token: str = "") -> dict:
         async with self._session():
-            if folder_id == root_id:
-                raise DriveError("drive_invalid_folder")
-            items, token = await self._children(
-                root_id, folder_id, "mimeType = 'text/plain'", page_token, fields=_FIELDS + ",size"
-            )
-            files = []
-            for item in items:
-                try:
-                    files.append(_text_file(item, folder_id))
-                except DriveError:
-                    continue
-            return {"files": files, "next_page_token": token}
+            return await self._files_page(root_id, folder_id, page_token)
 
-    async def read_text(self, root_id: str, parent_id: str, file_id: str) -> dict:
+    async def _files_page(self, root_id, folder_id, page_token):
+        if folder_id == root_id:
+            raise DriveError("drive_invalid_folder")
+        items, token = await self._children(
+            root_id, folder_id, "mimeType = 'text/plain'", page_token, fields=_FIELDS + ",size"
+        )
+        files = []
+        for item in items:
+            try:
+                files.append(_text_file(item, folder_id))
+            except DriveError:
+                continue
+        return {"files": files, "next_page_token": token}
+
+    async def task_listing(self, root_id, parent_id, maximum, *, budget):
+        """No page tokens in checkpoints. Complete one bounded folder or restart that folder."""
+        files, identifiers, visited = [], set(), set()
+        token = ""
+        async with self._session():
+            while token not in visited and len(visited) < 20:
+                visited.add(token)
+                page = await self._files_page(root_id, parent_id, token)
+                for item in page["files"]:
+                    if item["id"] in identifiers:
+                        raise DriveError("drive_invalid_response")
+                    budget -= len(json.dumps(item, ensure_ascii=False).encode()) + 1
+                    if budget < 0 or len(files) >= maximum:
+                        return files, len(visited), True
+                    files.append(item)
+                    identifiers.add(item["id"])
+                token = page["next_page_token"]
+                if not token or len(files) >= maximum:
+                    return files, len(visited), bool(token)
+            if token in visited:
+                raise DriveError("drive_invalid_page")
+            return files, len(visited), True
+
+    async def read_text(self, root_id: str, parent_id: str, file_id: str, *, expected=None) -> dict:
         file_id = folder_id(file_id)
         async with self._session():
             await self._in_my_drive(root_id, parent_id)
             before = await self._json(file_id, {"fields": _TEXT_FIELDS})
             item = _text_file(before, parent_id)
-            if item["id"] != file_id or not before.get("version"):
+            if item["id"] != file_id or not before.get("version") or (expected is not None and item != expected):
                 raise DriveError("drive_invalid_file")
             data = await self._bytes(f"{_FILES_URL}/{file_id}", {"alt": "media"}, item["size"])
             after = await self._json(file_id, {"fields": _TEXT_FIELDS})
@@ -278,7 +304,7 @@ class DriveMetadata:
                 raise DriveError("drive_invalid_response")
             return folder_id(ids[0])
 
-    async def create_text(self, root_id, parent_id, name, text, generated_id):
+    async def create_text(self, root_id, parent_id, name, text, generated_id, *, before_upload=None):
         validate_create(name, text)
         data = text.encode()
         metadata = {
@@ -300,6 +326,8 @@ class DriveMetadata:
         try:
             async with self._session():
                 await self._check_name(root_id, parent_id, name)
+                if before_upload is not None:
+                    before_upload()
                 sent = True
                 result = await self._json(
                     "",

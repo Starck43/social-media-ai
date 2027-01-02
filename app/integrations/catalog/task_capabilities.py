@@ -225,13 +225,25 @@ def connector_product_capabilities(platform: str) -> tuple[str, ...]:
     return tuple(seen)
 
 
+def _configured(capability: Capability) -> bool:
+    # Keep Drive's personal OAuth adapter out of generic setups and non-Drive deployments.
+    # Its declaration remains available to decode existing plans after configuration loss.
+    if capability.provider == "google_drive":
+        from app.integrations.google_drive.connection import google_drive_configured
+
+        return google_drive_configured()
+    return True
+
+
 def task_source_ports(kind: TaskKind, direction: Direction = Direction.READ):
     """Connector declarations retained for reading existing plans. Use operation_ports for executable choices."""
     return tuple(
         (key, capability, port.operation)
         for key, capability in CAPABILITIES.items()
         for port in capability.task_ports
-        if port.kind == kind and capability.supports(port.operation, capability.kind, direction, task_kind=kind)
+        if port.kind == kind
+        and _configured(capability)
+        and capability.supports(port.operation, capability.kind, direction, task_kind=kind)
     )
 
 
@@ -394,6 +406,10 @@ def operation_ports(
         match_kind = None if port.capability_operation is not None else task_kind
         for key, capability in catalog_entries.items():
             if not capability.supports(target_op, port.resource_kind, direction, task_kind=match_kind):
+                continue
+            if not _configured(capability) or (
+                capability.provider == "google_drive" and operation != "disk.list_folder"
+            ):
                 continue
             if target_op == "crm.read":
                 # Historical plans and direct connector calls may use get/search.

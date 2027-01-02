@@ -91,6 +91,10 @@
                 const input = row.querySelector("input");
                 input.value = source.disk_key;
                 input.dataset.provider = source.provider;
+                if (source.provider === "google_drive" && form.elements.task_type.value !== "documents") {
+                    input.disabled = true;
+                    row.hidden = true;
+                }
                 input.dataset.connection = source.binding.resource_id;
                 if (form.id) input.setAttribute("form", form.id);
                 row.querySelector(".task-editor-source-name").textContent = source.disk_name;

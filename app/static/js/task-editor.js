@@ -335,6 +335,10 @@
             }
             for (const input of form.querySelectorAll('[name="disk_draft"], [name="disk_limit"], [name="disk_key"], [name="remove_unavailable"]')) {
                 input.disabled = !(documents || dealReview());
+                if (input.dataset.provider === "google_drive") {
+                    input.disabled = !documents;
+                    input.parentElement.hidden = !documents;
+                }
             }
             for (const row of form.querySelectorAll("[data-crm-entities]")) {
                 row.hidden = !row.dataset.crmEntities.split(" ").includes(crmEntity());

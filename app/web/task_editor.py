@@ -268,7 +268,11 @@ async def editor_options():
         except PermissionError:
             return empty
         sources = await _sources(session, identity)
+        from app.integrations.google_drive.connection import google_drive_configured
+        from app.services.connections.visibility import provider_allowed
+
         folders, folders_limited = await disk_choices(session, identity)
+        drive_visible = google_drive_configured() and await provider_allowed(session, identity[1], "google_drive")
         scenarios = []
         scenario_descriptions: dict[str, str] = {}
         scenario_task_types: dict[str, str] = {}
@@ -320,6 +324,7 @@ async def editor_options():
         "platforms": PLATFORMS,
         "source_types": PLATFORM_SOURCE_TYPES,
         "connections": connections,
+        "drive_visible": drive_visible,
         "disk_folders": folders,
         "disk_limited": folders_limited,
         **await crm_choices(),

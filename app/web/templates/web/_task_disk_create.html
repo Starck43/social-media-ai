@@ -3,7 +3,7 @@
 {% from "web/_ui_components.html" import section_banner %}
 {% set base = "/web/tasks/" ~ task_id ~ "/runs/" ~ run_id ~ "/disk-create" %}
 {% set results = {
-    'created': 'Файл создан на Яндекс Диске.',
+    'created': 'Файл создан на Google Диске.' if draft and draft.binding else 'Файл создан на Яндекс Диске.',
     'content_verified': 'Файл найден. Размер и содержимое совпадают. Кто создал файл, установить нельзя.',
     'conflict': 'В этой папке уже есть файл с таким именем. Он сохранён без изменений.',
     'pending': 'Яндекс Диск ещё обрабатывает загрузку. Проверьте результат позже.',
@@ -36,18 +36,22 @@
     </form>
     {% endcall %}
 {% elif status == 'edit' %}
-    <p class="ui-card" role="status">Нет доступных папок с правом записи. Проверьте доступ к Яндекс Диску в подключениях.</p>
+    <p class="ui-card" role="status">Нет доступных папок с правом записи. Проверьте доступ в подключениях.</p>
 {% elif status in ('preview', 'pending', 'unknown') %}
     {% call section_banner('Подтвердите создание файла' if preview else 'Проверка загрузки') %}
     <form method="post" action="{{ base }}/{{ 'confirm' if preview else 'reconcile' }}" autocomplete="off" class="mt-4 space-y-4">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <input type="hidden" name="connection_id" value="{{ draft.connection_id }}">
+        <input type="hidden" name="connection_id" value="{{ draft.choice }}">
         <input type="hidden" name="name" value="{{ draft.name }}">
         {% if preview %}
         <input type="hidden" name="confirmation" value="{{ preview.confirmation }}">
         <p>Создать <strong><bdi>{{ preview.target }}</bdi></strong> без замены существующего файла.</p>
+        {% if draft.binding %}
+        <p class="ui-muted text-sm">Папка · {{ preview.folder_revision }} · Версия плана {{ preview.revision }}</p>
+        {% else %}
         <p class="ui-muted text-sm">Подключение №{{ draft.connection_id }} · Версия папки {{ preview.folder_revision }} · Версия плана {{ preview.revision }}</p>
         <p class="ui-muted text-sm">Яндекс разрешает приложению читать и записывать данные на всём Диске. Это подтверждение действует только для указанного файла в выбранной папке.</p>
+        {% endif %}
         {% else %}
         <p role="status">{{ results[status] }}</p>
         <p>Подключение №{{ draft.connection_id }} · <bdi>{{ draft.name }}</bdi></p>

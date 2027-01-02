@@ -284,6 +284,18 @@ async def resolve_task_resource(
             await get_gateway().store.authorize(
                 owner_id=actor_id, device_id=selection.resource_id, roots=(selection.path,)
             )
+        elif capability.provider == "google_drive":
+            from app.integrations.google_drive.connection import DriveError, task_grant
+
+            try:
+                row, current, folders = await task_grant(session, tenant_id, actor_id, selection.resource_id)
+            except DriveError as error:
+                return ResolutionIssue.REAUTH if error.code == "oauth_reauth_required" else ResolutionIssue.UNAVAILABLE
+            if selection.path not in folders or current != pin:
+                return ResolutionIssue.UNAVAILABLE
+            issue = await _account_secret_issue(session, row)
+            if issue is not None:
+                return issue
         elif capability.kind == ResourceKind.CRM:
             if capability.provider not in PROVIDERS:
                 return ResolutionIssue.UNAVAILABLE

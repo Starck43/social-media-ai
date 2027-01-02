@@ -33,6 +33,9 @@
         {% for provider, title in [('yandex_disk','Яндекс.Диск'),('mailru_cloud','Облако Mail.ru')] if provider not in unconfigured_connectors|default([]) %}
         <button type="button" class="ui-button ui-button-quiet" data-dialog-open="source-connect-dialog" data-source-connect="{{ provider }}" data-connect-title="{{ title }}">Подключить {{ title }}</button>
         {% endfor %}
+        {% if 'google_drive' not in unconfigured_connectors|default([]) %}
+        <a class="ui-button ui-button-quiet" href="/web/settings?tab=connections#conn-ws-google_drive" target="_blank" rel="noopener">Папки Google Диска</a>
+        {% endif %}
         <button type="button" class="ui-button ui-button-quiet" data-refresh-disks>Обновить список</button>
     </div>
     {% if task is defined and task and task.get('can_scan_folder') and task.id == picker_id and values.get('task_type') == 'documents' and not values.get('plan_readonly') %}

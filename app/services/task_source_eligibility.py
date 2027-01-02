@@ -212,10 +212,20 @@ async def _connection_choices(session, identity, ports):
         for key, cap, operation in ports:
             if row.provider_id != cap.provider:
                 continue
-            pin = (
-                WorkspaceConnectionPin if cap.pin_kind == PinKind.CONNECTION else WorkspaceAccountPin
-            ).from_connection(row)
-            for path in _paths(row, cap.kind):
+            if cap.provider == "google_drive":
+                from app.integrations.google_drive.connection import DriveError, task_grant
+
+                try:
+                    _, pin, drive = await task_grant(session, identity[0], identity[1], row.id)
+                except (DriveError, PermissionError, ValueError):
+                    continue
+                paths = drive.keys()
+            else:
+                pin = (
+                    WorkspaceConnectionPin if cap.pin_kind == PinKind.CONNECTION else WorkspaceAccountPin
+                ).from_connection(row)
+                paths = _paths(row, cap.kind)
+            for path in paths:
                 selection = ResourceSelection(cap.kind, row.id, path=path, credential_pin=pin)
                 if not isinstance(
                     await resolve_task_resource(
@@ -258,7 +268,13 @@ async def _connection_choices(session, identity, ports):
                     provider = PROVIDERS[cap.provider].label
                     if item["label"] != provider:
                         provider = f"{provider} · {item['label']}"
-                    item["disk_name"] = f"{provider} · {path}"
+                    display = path
+                    if cap.provider == "google_drive":
+                        folder = drive[path]
+                        display = " / ".join(node["name"] for node in folder.get("path", ())) or folder.get("name")
+                        if not display or sum(other.get("name") == folder.get("name") for other in drive.values()) > 1:
+                            display = f"{display or 'Папка'} · {path[-8:]}"
+                    item["disk_name"] = f"{provider} · {display}"
     return items, len(rows) > MAX_CHOICES
 
 

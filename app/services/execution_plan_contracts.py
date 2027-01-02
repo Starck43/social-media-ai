@@ -247,6 +247,11 @@ class ExecutionPlan(Contract):
     @model_validator(mode="after")
     def check_graph(self):
         bindings = {binding.name: binding for binding in self.bindings}
+        # A Drive folder is an input to a standalone document run, never implicit processing consent.
+        if any(b.capability == "google_drive.folders.list" for b in self.bindings) and (
+            len(self.steps) != 1 or self.steps[0].operation != "disk.list_folder" or self.social_plan is not None
+        ):
+            raise ExecutionPlanError("unsupported_execution_operation")
         if len(bindings) != len(self.bindings):
             raise ExecutionPlanError("duplicate_binding")
         if self.effect_preview is not None and (not self.dry_run or self.effect_rehearsal is not None):

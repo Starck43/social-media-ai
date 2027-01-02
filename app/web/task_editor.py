@@ -1085,7 +1085,7 @@ async def editor_plan(session, identity, form, *, task_id=None, browser_session=
             if params["entity_kind"] != "deal" or params["destination"] != "preview" or not params["dry_run"]:
                 raise ExecutionPlanError("invalid_step_parameters")
         folders = await _selected_disks(session, identity, keys)
-        if not folders:
+        if not folders or (crm and any(f["provider"] == "google_drive" for f in folders)):
             raise ValueError("disk_folder_required")
         if task_id is not None:
             from app.web.task_folder_picker import require_confirmed

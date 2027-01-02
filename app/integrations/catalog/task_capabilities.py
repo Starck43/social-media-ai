@@ -131,6 +131,9 @@ CAPABILITIES = MappingProxyType(
         "yandex_disk.folders.list": Capability(
             "yandex_disk", ResourceKind.DISK_FOLDER, "list_owned_folder", "oauth_token", task_ports=_DISK
         ),
+        "google_drive.folders.list": Capability(
+            "google_drive", ResourceKind.DISK_FOLDER, "list_owned_folder", "oauth2", task_ports=_DISK
+        ),
         "mailru_cloud.folders.list": Capability(
             "mailru_cloud", ResourceKind.DISK_FOLDER, "list_owned_folder", "webdav_password", task_ports=_DISK
         ),

@@ -1,4 +1,4 @@
-"""Settings-only Drive authorization and one personal My Drive slot per workspace."""
+"""Drive authorization and one personal My Drive slot per workspace."""
 
 from __future__ import annotations
 
@@ -149,6 +149,56 @@ def _check_revision(row, revision: str) -> None:
 def _save_selections(row, folders: list[dict]) -> dict:
     row.config = {**row.config, "selected_folders": folders, "grant_revision": secrets.token_hex(16)}
     return {"selected_folders": folders, "revision": _epoch(row)}
+
+
+def task_folders(row) -> dict[str, dict]:
+    """Stable IDs, never mutable paths or the whole-drive alias."""
+    root = validate_folder_id(row.config.get("root_id"))
+    folders = row.config.get("selected_folders")
+    if (
+        not _epoch(row)
+        or not isinstance(folders, list)
+        or len(folders) > _MAX_SELECTIONS
+        or row.config.get("drive_scope", SCOPE) not in _SCOPE_ACCESS
+    ):
+        raise DriveError("drive_invalid_folder")
+    result = {}
+    for item in folders:
+        if not isinstance(item, dict):
+            raise DriveError("drive_invalid_folder")
+        key = validate_folder_id(item.get("id"))
+        if key == root or key in result or item.get("access", "list") not in _ACCESS_LEVEL:
+            raise DriveError("drive_invalid_folder")
+        result[key] = item
+    return result
+
+
+async def task_grant(session, tenant_id, actor_id, connection_id):
+    """Resolve the Settings slot under its own authority, not the generic credential manager."""
+    from app.integrations.task_resource_pins import WorkspaceAccountPin
+    from app.services.tenancy.service_plan_policy import resolve_holder_context
+
+    if not google_drive_configured():
+        raise DriveError("oauth_unconfigured")
+    await _authorize_drive(session, tenant_id, actor_id)
+    if settings.USER_SERVICE_PLANS_ENABLED:
+        holder = await resolve_holder_context(session, tenant_id, actor_id, lock_holder=True)
+        plan = (holder.plan_holder_user_id, holder.plan_code, holder.plan_policy_version)
+    else:
+        tenant = await session.get(Tenant, tenant_id, populate_existing=True)
+        if (not tenant or not tenant.is_active or tenant.plan not in Tenant.PLAN_LIMITS
+            or (tenant.plan_expires_at and tenant.plan_expires_at <= datetime.now(timezone.utc))):
+            raise DriveError("connection_denied")
+        plan = tenant.plan
+    row = await _slot(session, tenant_id, actor_id)
+    if (not row or row.id != connection_id or row.platform != PROVIDER_ID or not row.is_active
+        or row.schema_version != CATALOG_VERSION or not isinstance(row.config, dict)):
+        raise DriveError("connection_denied")
+    if row.state != "verified":
+        raise DriveError("oauth_reauth_required")
+    folders = task_folders(row)
+    pin = WorkspaceAccountPin.from_connection(row, grant=(row.config["root_id"], _epoch(row), plan))
+    return row, pin, folders
 
 
 def _create_confirmation(intent: list, *, generated_id: str = "", supplied: str = "") -> str:

@@ -26,7 +26,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P23-T49](docs/tasks/p23-t49.md) Google Drive in document tasks — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C4`
-- [P23-T50](docs/tasks/p23-t50.md) End-to-end calendar checks from connected accounts to task events — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
 - [P23-T51](docs/tasks/p23-t51.md) End-to-end file checks from selected folders to task results — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2c61b-8041-7d41-b335-2575f8217f08) · `P1` · `C3`
 - [P23-T55](docs/tasks/p23-t55.md) Unified Cmd+K cross-source search across channels, disks, 1C, and local folders — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
 - [P23-T56](docs/tasks/p23-t56.md) MCP servers, webhook connectors with HITL/read-only controls, and Bitrix24 / amoCRM — **IN_PROGRESS** · Starck43 / AI Studio · `UI/UX mockup review 2027-01-01` · `P1` · `C4`
@@ -109,6 +108,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — Prove clean first install on authorized staging. [F1](docs/audit/p7/p7-t09-f1.md) is local evidence only; [P7-T02](docs/tasks/p7-t02.md) can record the staging proof if that exercise is chosen.
 
 ### Owner or provider gates
+
+* [P23-T50](docs/audit/p23/p23-t50.md#reservations) — Verify the calendar journey in a local browser and obtain separate consent for live accounts. Update the T31 form expectations and T16 visibility fixture without weakening access checks.
 
 * [P23-T48](docs/audit/p23/p23-t48.md#reservations) — Claim a separate whole-disk security contract before adding root access; distinct account/tenant/actor-bound names-only or explicitly consented read-only authority, root/membership proofs, bounded traversal, runtime checks and revoke/epoch/restore semantics. Complete synthetic and isolated DB acceptance before separately authorized provider rollout. Real Google/Yandex account/folder and physical browser checks are still required before rollout.
 

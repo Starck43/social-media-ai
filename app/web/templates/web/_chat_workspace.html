@@ -180,6 +180,54 @@
     <div id="chat-workspace-tabpanel-materials" x-show="workspaceTab === 'materials' && !panelLoading && !panelError" x-cloak role="tabpanel" aria-labelledby="chat-workspace-tab-materials" data-workspace-tabpanel="materials">
         <section aria-labelledby="chat-materials-title">
             <h3 id="chat-materials-title">Материалы и источники</h3>
+            <template x-if="inspectedSource">
+                <article class="ui-card chat-source-inspector" data-source-inspector aria-label="Инспектор источника">
+                    <div class="chat-source-inspector-head">
+                        <div class="chat-source-inspector-badges">
+                            <span class="chat-citation-pin is-active" x-text="'[' + inspectedSource.index + ']'"></span>
+                            <span class="chat-source-type" x-text="inspectedSource.source_type || 'Источник'"></span>
+                            <span class="chat-source-boundary" :data-boundary="inspectedSource.boundary || 'cloud'" x-text="sourceBoundaryLabel(inspectedSource.boundary)"></span>
+                        </div>
+                        <button type="button" class="ui-button ui-button-quiet chat-source-close" @click="clearInspectedSource()" aria-label="Закрыть источник">×</button>
+                    </div>
+                    <p class="chat-task-name" x-text="inspectedSource.title"></p>
+                    <p class="chat-panel-hint" x-show="inspectedSource.author || inspectedSource.timestamp">
+                        <span x-show="inspectedSource.author" x-text="inspectedSource.author"></span>
+                        <span x-show="inspectedSource.author && inspectedSource.timestamp"> · </span>
+                        <span x-show="inspectedSource.timestamp" x-text="inspectedSource.timestamp"></span>
+                    </p>
+                    <blockquote class="chat-source-excerpt" x-show="inspectedSource.excerpt" x-text="inspectedSource.excerpt"></blockquote>
+                    <div class="chat-panel-actions">
+                        <a class="ui-button ui-button-soft"
+                           x-show="!inspectedSource.revoked && safeCitationUrl(inspectedSource.open_url)"
+                           :href="safeCitationUrl(inspectedSource.open_url)"
+                           target="_blank" rel="noopener noreferrer"
+                           data-source-open-original>Открыть оригинал ↗</a>
+                        <button type="button" class="ui-button"
+                                x-show="!inspectedSource.revoked"
+                                @click="askAboutInspectedSource()"
+                                :disabled="pending || awaitingConfirmation"
+                                data-source-ask-fact>Спросить по этому факту</button>
+                    </div>
+                </article>
+            </template>
+            <template x-if="activeSourceRefs().length">
+                <div class="mb-2" data-materials-source-list>
+                    <h4>Источники последнего ответа</h4>
+                    <ul class="chat-source-ref-list">
+                        <template x-for="ref in activeSourceRefs()" :key="ref.index">
+                            <li>
+                                <button type="button" class="ui-button ui-button-quiet chat-source-ref-item"
+                                        :aria-pressed="inspectedSource && inspectedSource.index === ref.index ? 'true' : 'false'"
+                                        @click="inspectSourceRef(ref, lastAssistantMessageId())">
+                                    <span class="chat-citation-chip-num" x-text="'[' + ref.index + ']'"></span>
+                                    <span class="truncate" x-text="ref.title"></span>
+                                </button>
+                            </li>
+                        </template>
+                    </ul>
+                </div>
+            </template>
             <template x-if="evidenceContext">
                 <div class="rounded-lg border border-slate-200 dark:border-slate-800 p-2 mb-2" data-materials-evidence>
                     <p class="font-semibold" x-text="evidenceContext.title"></p>
@@ -197,7 +245,7 @@
                     </ul>
                 </div>
             </template>
-            <p x-show="!evidenceContext && !attachments.length" class="chat-panel-hint">
+            <p x-show="!inspectedSource && !activeSourceRefs().length && !evidenceContext && !attachments.length" class="chat-panel-hint">
                 Нет прикреплённых материалов или ссылок по текущему ответу.
             </p>
         </section>

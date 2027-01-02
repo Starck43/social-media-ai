@@ -28,6 +28,9 @@ function chatApp() {
             panelRequest: 0,
             panelData: { decisions: [], runs: [], materials: [] },
             evidenceContext: window.__chatEvidenceContext || null,
+            strictGrounded: false,
+            inspectedSource: null,
+            inspectedMessageId: null,
             workspaceCards: [],
             workspaceCardsLoading: false,
             workspaceCardsError: '',
@@ -996,7 +999,7 @@ function chatApp() {
                 for (const el of Array.from(doc.body.querySelectorAll('*')).reverse()) {
                     if (!allowed.has(el.tagName)) { el.replaceWith(doc.createTextNode(el.textContent || '')); continue; }
                     for (const attr of Array.from(el.attributes)) {
-                        const safe = (attr.name === 'href' && el.tagName === 'A' && /^(https?:|mailto:|\/(?!\/)|#)/i.test(attr.value.trim())) || (attr.name === 'data-copy-json' && el.tagName === 'BUTTON') || (attr.name === 'type' && el.tagName === 'BUTTON') || (attr.name === 'class' && /^(json-|whitespace-pre-wrap|break-all|text-xs|text-cyan-200)/.test(attr.value));
+                        const safe = (attr.name === 'href' && el.tagName === 'A' && /^(https?:|mailto:|\/(?!\/)|#)/i.test(attr.value.trim())) || (attr.name === 'data-copy-json' && el.tagName === 'BUTTON') || (attr.name === 'data-citation-index' && el.tagName === 'BUTTON' && /^\d{1,3}$/.test(attr.value.trim())) || (attr.name === 'aria-label' && el.tagName === 'BUTTON') || (attr.name === 'aria-pressed' && el.tagName === 'BUTTON' && /^(true|false)$/.test(attr.value)) || (attr.name === 'type' && el.tagName === 'BUTTON') || (attr.name === 'class' && /^(json-|chat-citation-pin|whitespace-pre-wrap|break-all|text-xs|text-cyan-200)/.test(attr.value));
                         if (!safe) el.removeAttribute(attr.name);
                     }
                     if (el.tagName === 'BUTTON') el.setAttribute('type','button');
@@ -1004,7 +1007,104 @@ function chatApp() {
                 return doc.body.innerHTML;
             },
 
-            renderMarkdown(text) {
+            safeCitationUrl(url) {
+                if (typeof url !== 'string') return '';
+                const raw = url.trim();
+                if (!raw || raw.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(raw)) return '';
+                if (raw.startsWith('/web/') && !raw.startsWith('//')) return raw;
+                if (/^https?:\/\//i.test(raw)) return raw;
+                return '';
+            },
+
+            sourceBoundaryLabel(boundary) {
+                if (boundary === 'local_only') return 'Локальный контур';
+                if (boundary === 'company') return 'Корпоративный контур';
+                return 'Облачный контур';
+            },
+
+            lastAssistantMessageId() {
+                for (let i = this.messages.length - 1; i >= 0; i--) {
+                    if (this.messages[i]?.role === 'assistant') return this.messages[i].id;
+                }
+                return null;
+            },
+
+            activeSourceRefs() {
+                for (let i = this.messages.length - 1; i >= 0; i--) {
+                    const msg = this.messages[i];
+                    if (msg?.role === 'assistant' && Array.isArray(msg.source_refs) && msg.source_refs.length) {
+                        return msg.source_refs;
+                    }
+                }
+                return [];
+            },
+
+            inspectSourceRef(ref, messageId = null) {
+                if (!ref || typeof ref !== 'object') return;
+                this.inspectedSource = ref;
+                this.inspectedMessageId = messageId;
+                this.workspaceTab = 'materials';
+                if (this.compactContext && !this.panelOpen && typeof this.toggleWorkspacePanel === 'function') {
+                    this.toggleWorkspacePanel();
+                } else {
+                    this.panelOpen = true;
+                }
+            },
+
+            clearInspectedSource() {
+                this.inspectedSource = null;
+                this.inspectedMessageId = null;
+            },
+
+            handleCitationClick(event, message) {
+                const pin = event.target?.closest?.('.chat-citation-pin[data-citation-index]');
+                if (!pin) return;
+                event.preventDefault();
+                const idx = Number(pin.getAttribute('data-citation-index'));
+                const refs = Array.isArray(message?.source_refs) ? message.source_refs : [];
+                const found = refs.find((item) => Number(item?.index) === idx);
+                if (found) this.inspectSourceRef(found, message?.id ?? null);
+            },
+
+            askAboutInspectedSource() {
+                if (!this.inspectedSource || this.inspectedSource.revoked) return;
+                const ref = this.inspectedSource;
+                const title = ref.title || ('источник [' + ref.index + ']');
+                const prompt = `Проверь подробнее факт из источника [${ref.index}] («${title}»): какие детали, даты и ограничения там есть?`;
+                if (typeof this.draftAction === 'function') {
+                    this.draftAction(prompt);
+                } else if (this.$refs?.input) {
+                    this.$refs.input.value = prompt;
+                    this.$refs.input.focus();
+                }
+            },
+
+            injectCitationPins(html, sourceRefs) {
+                if (!html || !Array.isArray(sourceRefs) || !sourceRefs.length) return html;
+                const byIndex = new Map();
+                for (const ref of sourceRefs) {
+                    const idx = Number(ref?.index);
+                    if (Number.isInteger(idx) && idx > 0 && idx < 1000) byIndex.set(idx, ref);
+                }
+                if (!byIndex.size) return html;
+                const segments = html.split(/(<(?:code|pre|a)\b[^>]*>[\s\S]*?<\/(?:code|pre|a)>|<[^>]+>)/gi);
+                return segments.map((seg, idx) => {
+                    if (!seg || idx % 2 === 1) return seg;
+                    return seg.replace(/\[(\d{1,3})\]/g, (full, numStr) => {
+                        const num = Number(numStr);
+                        const ref = byIndex.get(num);
+                        if (!ref) return full;
+                        const label = String(ref.title || ('Источник ' + num))
+                            .replace(/&/g, '&amp;')
+                            .replace(/"/g, '&quot;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;');
+                        return `<button type="button" class="chat-citation-pin" data-citation-index="${num}" aria-pressed="false" aria-label="Источник ${num}: ${label}">[${num}]</button>`;
+                    });
+                }).join('');
+            },
+
+            renderMarkdown(text, sourceRefs = []) {
                 if (!text) return ""
 
                 // Extract ```json ... ``` blocks and standalone JSON, replace with placeholders
@@ -1063,7 +1163,7 @@ function chatApp() {
                     )
                 })
 
-                return this.safeMarkdown(html)
+                return this.safeMarkdown(this.injectCitationPins(html, sourceRefs))
             },
 
             conversationParam() {
@@ -1330,6 +1430,7 @@ ${text}`
                             ...(window.__chatPageContext ? {page_context: window.__chatPageContext} : {}),
                             ...(attachmentIds ? {attachment_ids: attachmentIds} : {}),
                             ...(confirmLarge ? {confirm_large: confirmLarge} : {}),
+                            ...(this.strictGrounded ? {strict_grounded: '1'} : {}),
                         }),
                         signal: this.abortController.signal,
                     })

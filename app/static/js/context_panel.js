@@ -130,6 +130,87 @@
         const boundaryInput = dock.querySelector('[data-dock-input-boundary]');
         const conversationInput = dock.querySelector('[data-dock-input-conversation]');
         const draftInput = dock.querySelector('[data-dock-input-draft]');
+        const strictGroundedInput = dock.querySelector('[data-dock-strict-grounded]');
+        const inspectorEl = dock.querySelector('[data-dock-source-inspector]');
+        const inspectorIndexEl = dock.querySelector('[data-dock-inspector-index]');
+        const inspectorTypeEl = dock.querySelector('[data-dock-inspector-type]');
+        const inspectorBoundaryEl = dock.querySelector('[data-dock-inspector-boundary]');
+        const inspectorTitleEl = dock.querySelector('[data-dock-inspector-title]');
+        const inspectorMetaEl = dock.querySelector('[data-dock-inspector-meta]');
+        const inspectorExcerptEl = dock.querySelector('[data-dock-inspector-excerpt]');
+        const inspectorOpenLink = dock.querySelector('[data-dock-inspector-open]');
+        const inspectorAskBtn = dock.querySelector('[data-dock-inspector-ask]');
+        const inspectorCloseBtn = dock.querySelector('[data-dock-inspector-close]');
+        const bubbleSourceRefs = new WeakMap();
+        let activeInspectedRef = null;
+
+        function safeCitationUrl(url) {
+            if (typeof url !== 'string') return '';
+            const raw = url.trim();
+            if (!raw || raw.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(raw)) return '';
+            if (raw.startsWith('/web/') && !raw.startsWith('//')) return raw;
+            if (/^https?:\/\//i.test(raw)) return raw;
+            return '';
+        }
+
+        function sourceBoundaryLabel(boundary) {
+            if (boundary === 'local_only') return 'Локальный контур';
+            if (boundary === 'company') return 'Корпоративный контур';
+            return 'Облачный контур';
+        }
+
+        function closeDockInspector() {
+            activeInspectedRef = null;
+            dock.classList.remove('is-inspector-open');
+            if (inspectorEl) inspectorEl.hidden = true;
+            if (messagesEl && typeof messagesEl.querySelectorAll === 'function') {
+                messagesEl.querySelectorAll('[data-dock-citation-index]').forEach(btn => {
+                    btn.setAttribute('aria-pressed', 'false');
+                });
+            }
+        }
+
+        function openDockInspector(ref, sourceBtn) {
+            if (!ref || typeof ref !== 'object' || !inspectorEl) return;
+            activeInspectedRef = ref;
+            if (messagesEl && typeof messagesEl.querySelectorAll === 'function') {
+                messagesEl.querySelectorAll('[data-dock-citation-index]').forEach(btn => {
+                    btn.setAttribute('aria-pressed', btn === sourceBtn ? 'true' : 'false');
+                });
+            }
+            if (inspectorIndexEl) inspectorIndexEl.textContent = '[' + ref.index + ']';
+            if (inspectorTypeEl) inspectorTypeEl.textContent = ref.source_type || 'Источник';
+            if (inspectorBoundaryEl) {
+                const boundary = ref.boundary || 'cloud';
+                inspectorBoundaryEl.textContent = sourceBoundaryLabel(boundary);
+                inspectorBoundaryEl.setAttribute('data-boundary', boundary);
+            }
+            if (inspectorTitleEl) inspectorTitleEl.textContent = ref.title || ('Источник #' + ref.index);
+            if (inspectorMetaEl) {
+                const metaParts = [ref.author, ref.timestamp].filter(Boolean);
+                inspectorMetaEl.textContent = metaParts.join(' · ');
+                inspectorMetaEl.hidden = !metaParts.length;
+            }
+            if (inspectorExcerptEl) {
+                inspectorExcerptEl.textContent = ref.excerpt || '';
+                inspectorExcerptEl.hidden = !ref.excerpt;
+            }
+            if (inspectorOpenLink) {
+                const safeHref = !ref.revoked ? safeCitationUrl(ref.open_url) : '';
+                if (safeHref) {
+                    inspectorOpenLink.setAttribute('href', safeHref);
+                    inspectorOpenLink.hidden = false;
+                } else {
+                    inspectorOpenLink.setAttribute('href', '#');
+                    inspectorOpenLink.hidden = true;
+                }
+            }
+            if (inspectorAskBtn) {
+                inspectorAskBtn.hidden = Boolean(ref.revoked);
+            }
+            inspectorEl.hidden = false;
+            dock.classList.add('is-inspector-open');
+        }
 
         function readLiveDraftProvider() {
             if (typeof window === 'undefined' || typeof window.__chatDockDraftContextProvider !== 'function') {
@@ -186,7 +267,7 @@
             });
         }
 
-        function appendDockBubble(role, text, options) {
+        function appendDockBubble(role, text, options, meta = {}) {
             if (!messagesEl) return null;
             const placeholder = messagesEl.querySelector('[data-dock-placeholder]');
             if (placeholder) placeholder.remove();
@@ -194,7 +275,68 @@
             bubble.className = role === 'user'
                 ? 'chat-dock-bubble chat-dock-bubble-user'
                 : (role === 'error' ? 'chat-dock-bubble chat-dock-bubble-error' : 'chat-dock-bubble chat-dock-bubble-assistant');
-            bubble.textContent = text;
+            const sourceRefs = Array.isArray(meta?.source_refs) ? meta.source_refs : [];
+            const refMap = new Map();
+            sourceRefs.forEach(ref => {
+                const idx = Number(ref?.index);
+                if (Number.isInteger(idx) && idx > 0 && idx < 1000) refMap.set(idx, ref);
+            });
+            if (role === 'assistant' && refMap.size > 0) {
+                bubbleSourceRefs.set(bubble, refMap);
+                const textWrap = document.createElement('div');
+                textWrap.className = 'chat-dock-bubble-text';
+                const rawText = String(text || '');
+                const parts = rawText.split(/(\[\d{1,3}\])/g);
+                parts.forEach(part => {
+                    const match = /^\[(\d{1,3})\]$/.exec(part);
+                    const idx = match ? Number(match[1]) : null;
+                    if (idx !== null && refMap.has(idx)) {
+                        const ref = refMap.get(idx);
+                        const pin = document.createElement('button');
+                        pin.type = 'button';
+                        pin.className = 'chat-dock-citation-pin';
+                        pin.textContent = part;
+                        pin.setAttribute('data-dock-citation-index', String(idx));
+                        pin.setAttribute('aria-pressed', 'false');
+                        pin.setAttribute('aria-label', 'Источник ' + idx + ': ' + (ref.title || ''));
+                        pin.addEventListener('click', () => openDockInspector(ref, pin));
+                        textWrap.append(pin);
+                    } else if (part) {
+                        textWrap.append(document.createTextNode(part));
+                    }
+                });
+                bubble.append(textWrap);
+                const strip = document.createElement('div');
+                strip.className = 'chat-dock-citation-strip';
+                if (meta?.strict_grounded) {
+                    const badge = document.createElement('span');
+                    badge.className = 'chat-dock-grounded-badge';
+                    badge.textContent = 'Только по источникам';
+                    strip.append(badge);
+                }
+                sourceRefs.forEach(ref => {
+                    const chip = document.createElement('button');
+                    chip.type = 'button';
+                    chip.className = 'chat-dock-suggestion-btn chat-dock-citation-chip';
+                    chip.setAttribute('data-dock-citation-index', String(ref.index));
+                    chip.setAttribute('aria-pressed', 'false');
+                    chip.textContent = '[' + ref.index + '] ' + (ref.title || ('Источник ' + ref.index));
+                    chip.addEventListener('click', () => openDockInspector(ref, chip));
+                    strip.append(chip);
+                });
+                bubble.append(strip);
+            } else {
+                bubble.textContent = text;
+                if (role === 'assistant' && meta?.strict_grounded) {
+                    const strip = document.createElement('div');
+                    strip.className = 'chat-dock-citation-strip';
+                    const badge = document.createElement('span');
+                    badge.className = 'chat-dock-grounded-badge';
+                    badge.textContent = 'Только по источникам';
+                    strip.append(badge);
+                    bubble.append(strip);
+                }
+            }
             messagesEl.append(bubble);
             if (Array.isArray(options) && options.length > 0) {
                 const optWrap = document.createElement('div');
@@ -368,6 +510,8 @@
                 if (!pageContextInput?.value) body.delete('page_context');
                 if (!conversationInput?.value) body.delete('conversation');
                 if (!draftInput?.value) body.delete('draft_context');
+                if (strictGroundedInput?.checked) body.set('strict_grounded', '1');
+                else body.delete('strict_grounded');
                 const response = await fetch(formEl.getAttribute('action') || '/web/chat', {
                     method: 'POST',
                     body: body,
@@ -386,7 +530,13 @@
                     const msgs = Array.isArray(payload?.messages) ? payload.messages : [];
                     const lastAssistant = [...msgs].reverse().find(m => m && m.role === 'assistant');
                     if (lastAssistant) {
-                        appendDockBubble('assistant', lastAssistant.content || 'Готово.', lastAssistant.options || []);
+                        const replyRefs = Array.isArray(lastAssistant.source_refs) && lastAssistant.source_refs.length
+                            ? lastAssistant.source_refs
+                            : (Array.isArray(payload?.source_refs) ? payload.source_refs : []);
+                        appendDockBubble('assistant', lastAssistant.content || 'Готово.', lastAssistant.options || [], {
+                            source_refs: replyRefs,
+                            strict_grounded: Boolean(lastAssistant.strict_grounded || payload?.strict_grounded),
+                        });
                     } else if (payload?.warning) {
                         appendDockBubble('assistant', payload.warning);
                     } else {
@@ -425,6 +575,7 @@
             dock.shellLauncher = activeLauncher;
             if (!dock.open) {
                 dock.classList.remove('is-open', 'is-closing');
+            closeDockInspector();
                 if (typeof dock.showModal === 'function') dock.showModal();
                 else dock.setAttribute('open', '');
                 if (prefersReducedMotion()) {
@@ -537,6 +688,32 @@
 
         removeChipBtn?.addEventListener('click', function() {
             applyDockContext({ cleared: true, boundary: 'cloud' });
+        });
+
+        inspectorCloseBtn?.addEventListener('click', function() {
+            closeDockInspector();
+        });
+
+        inspectorAskBtn?.addEventListener('click', function() {
+            if (!activeInspectedRef || activeInspectedRef.revoked || !inputEl) return;
+            const title = activeInspectedRef.title || ('источник [' + activeInspectedRef.index + ']');
+            inputEl.value = `Проверь подробнее факт из источника [${activeInspectedRef.index}] («${title}»): какие детали, даты и ограничения там есть?`;
+            inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+            inputEl.focus();
+        });
+
+        window.addEventListener('app:ask-agent-fact', function(event) {
+            const detail = event?.detail || {};
+            if (!detail.prompt) return;
+            openDock(toggleBtn);
+            if (detail.sourceRef) {
+                openDockInspector(detail.sourceRef, null);
+            }
+            if (inputEl && !sendBtn?.disabled) {
+                inputEl.value = String(detail.prompt);
+                inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                inputEl.focus();
+            }
         });
 
         formEl?.addEventListener('submit', function(event) {

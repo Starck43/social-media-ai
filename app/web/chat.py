@@ -24,6 +24,12 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.agent.context import strip_task_topic as _strip_task_topic
+from app.services.citations import (
+    apply_strict_grounded_prefix,
+    parse_strict_grounded_flag,
+    source_refs_from_evidence_context,
+    strip_strict_grounded_prefix,
+)
 from app.services.task_chat import (
     ChatScope,
     TaskChatDenied,
@@ -256,7 +262,8 @@ def _enrich_message(msg) -> dict:
     from app.agent.quick_replies import split_quick_replies
 
     if msg.role == "user":
-        content, options = _editor_draft_display(_strip_task_topic(msg.content)), []
+        cleaned_user = strip_strict_grounded_prefix(_strip_task_topic(msg.content))
+        content, options = _editor_draft_display(cleaned_user), []
     else:
         content, options = split_quick_replies(msg.content)
         content = _render_assistant_content(content)
@@ -417,6 +424,24 @@ def _editor_draft_display(content):
         return "\n".join(lines)
     except (ValueError, KeyError, TypeError):
         return "Переданы настройки задачи. Актуальные данные доступны в карточке."
+
+
+def _attach_source_refs(
+    messages: list[dict],
+    source_refs: list[dict[str, Any]],
+    *,
+    strict_grounded: bool = False,
+) -> None:
+    """Attach authorized `source_refs` and grounded flag to the latest assistant message."""
+    if not messages:
+        return
+    last = messages[-1]
+    if last.get("role") != "assistant":
+        return
+    if source_refs:
+        last["source_refs"] = source_refs
+    if strict_grounded:
+        last["strict_grounded"] = True
 
 
 def _display_transcript(messages) -> list[dict]:
@@ -712,6 +737,12 @@ async def chat_page(
     # Enrich messages with formatted fields
     enriched = _display_transcript(messages)
     await _attach_draft_editor(request, scope.session_id, enriched)
+    scoped_source_refs = source_refs_from_evidence_context(
+        scoped_context,
+        tenant_id=tenant_id,
+        allowed_boundaries=("cloud",),
+    )
+    _attach_source_refs(enriched, scoped_source_refs)
     from app.services.chat_attachments import resolve_workspace_attachment_policy
 
     att_policy = await resolve_workspace_attachment_policy(
@@ -1011,6 +1042,7 @@ async def chat_send(
     conversation: Annotated[str, Form()] = "",
     draft_context: str | None = Form(None),
     page_context: str | None = Form(None),
+    strict_grounded: str | None = Form(None),
 ):
     """Run one agent turn and show the answer on the same page.
 
@@ -1090,6 +1122,7 @@ async def chat_send(
         "yes",
         "on",
     }
+    strict_grounded_flag = parse_strict_grounded_flag(strict_grounded)
 
     text = (text if isinstance(text, str) else "").strip()
     if not text and parsed_att_ids:
@@ -1222,6 +1255,12 @@ async def chat_send(
         )
     if clean_page_context == NEW_TASK_PAGE_CONTEXT and not raw_is_slash and not pending_confirmation:
         text = f"{_NEW_TASK_PAGE_PREFIX}{text}"
+    text = apply_strict_grounded_prefix(
+        text,
+        strict_grounded=strict_grounded_flag,
+        is_slash_command=raw_is_slash,
+        pending_confirmation=pending_confirmation,
+    )
 
     from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message, web_session_id
 
@@ -1275,6 +1314,12 @@ async def chat_send(
         raw_messages = await _transcript(transcript_session_id)
         enriched = _display_transcript(raw_messages)
         await _attach_draft_editor(request, transcript_session_id, enriched)
+        turn_source_refs = source_refs_from_evidence_context(
+            selected_context,
+            tenant_id=tenant_id,
+            allowed_boundaries=("cloud",),
+        )
+        _attach_source_refs(enriched, turn_source_refs, strict_grounded=strict_grounded_flag)
 
         if limit_reached:
             add_flash(request, "error", reply)
@@ -1304,6 +1349,8 @@ async def chat_send(
                     ),
                     "awaiting_confirmation": awaiting,
                     "is_owner": _is_owner(request),
+                    "source_refs": turn_source_refs,
+                    "strict_grounded": strict_grounded_flag,
                 }
             )
 

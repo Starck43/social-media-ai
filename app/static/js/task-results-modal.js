@@ -20,6 +20,92 @@
             copyFeedbackTimers.delete(feedback);
         }, 3000));
     });
+    // P23-T52: Clickable inline source citations & Source Inspector inside digests/results.
+    function safeAnswerCitationUrl(url) {
+        if (typeof url !== "string") return "";
+        const raw = url.trim();
+        if (!raw || raw.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(raw)) return "";
+        if (raw.startsWith("/web/") && !raw.startsWith("//")) return raw;
+        if (/^https?:\/\//i.test(raw)) return raw;
+        return "";
+    }
+
+    function boundaryLabel(boundary) {
+        if (boundary === "local_only") return "Локальный контур";
+        if (boundary === "company") return "Корпоративный контур";
+        return "Облачный контур";
+    }
+
+    const activeAnswerRefs = new WeakMap();
+
+    document.addEventListener("click", event => {
+        const closeBtn = event.target.closest("[data-answer-inspector-close]");
+        if (closeBtn) {
+            const container = closeBtn.closest("[data-task-answer]");
+            const inspector = container?.querySelector("[data-answer-source-inspector]");
+            if (inspector) inspector.hidden = true;
+            container?.querySelectorAll("[data-citation-pin]").forEach(el => el.setAttribute("aria-pressed", "false"));
+            return;
+        }
+        const askBtn = event.target.closest("[data-answer-inspector-ask]");
+        if (askBtn) {
+            const container = askBtn.closest("[data-task-answer]");
+            const ref = container ? activeAnswerRefs.get(container) : null;
+            if (!ref || ref.revoked) return;
+            const title = ref.title || ("источник [" + ref.index + "]");
+            window.dispatchEvent(new CustomEvent("app:ask-agent-fact", {
+                detail: {
+                    sourceRef: ref,
+                    prompt: `Проверь подробнее факт из источника [${ref.index}] («${title}»): какие детали, даты и ограничения там есть?`,
+                },
+            }));
+            return;
+        }
+        const pin = event.target.closest("[data-task-answer] [data-citation-pin]");
+        if (!pin) return;
+        const container = pin.closest("[data-task-answer]");
+        const dataScript = container?.querySelector("[data-answer-source-refs]");
+        const inspector = container?.querySelector("[data-answer-source-inspector]");
+        if (!dataScript || !inspector) return;
+        let refs = [];
+        try { refs = JSON.parse(dataScript.textContent || "[]"); } catch { refs = []; }
+        const idx = Number(pin.getAttribute("data-citation-index"));
+        const ref = Array.isArray(refs) ? refs.find(r => Number(r?.index) === idx) : null;
+        if (!ref) return;
+        activeAnswerRefs.set(container, ref);
+        container.querySelectorAll("[data-citation-pin]").forEach(el => {
+            el.setAttribute("aria-pressed", Number(el.getAttribute("data-citation-index")) === idx ? "true" : "false");
+        });
+        const idxEl = inspector.querySelector("[data-answer-inspector-index]");
+        const typeEl = inspector.querySelector("[data-answer-inspector-type]");
+        const boundaryEl = inspector.querySelector("[data-answer-inspector-boundary]");
+        const titleEl = inspector.querySelector("[data-answer-inspector-title]");
+        const metaEl = inspector.querySelector("[data-answer-inspector-meta]");
+        const excerptEl = inspector.querySelector("[data-answer-inspector-excerpt]");
+        const openLink = inspector.querySelector("[data-answer-inspector-open]");
+        const askEl = inspector.querySelector("[data-answer-inspector-ask]");
+        if (idxEl) idxEl.textContent = "[" + ref.index + "]";
+        if (typeEl) typeEl.textContent = ref.source_type || "Источник";
+        if (boundaryEl) boundaryEl.textContent = boundaryLabel(ref.boundary || "cloud");
+        if (titleEl) titleEl.textContent = ref.title || ("Источник #" + ref.index);
+        if (metaEl) {
+            const parts = [ref.author, ref.timestamp].filter(Boolean);
+            metaEl.textContent = parts.join(" · ");
+            metaEl.hidden = !parts.length;
+        }
+        if (excerptEl) {
+            excerptEl.textContent = ref.excerpt || "";
+            excerptEl.hidden = !ref.excerpt;
+        }
+        if (openLink) {
+            const href = !ref.revoked ? safeAnswerCitationUrl(ref.open_url) : "";
+            openLink.setAttribute("href", href || "#");
+            openLink.hidden = !href;
+        }
+        if (askEl) askEl.hidden = Boolean(ref.revoked);
+        inspector.hidden = false;
+    });
+
     const modal = document.querySelector("[data-task-results-modal]");
     const modalBody = modal ? modal.querySelector("[data-task-results-modal-body]") : null;
     const modalTitle = modal ? modal.querySelector("[data-task-results-modal-title]") : null;

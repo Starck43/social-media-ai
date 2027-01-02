@@ -148,11 +148,9 @@
         {% else %}
             <p role="status">Нет доступа к управлению локальными папками.</p>
         {% endif %}
-        <button type="button" class="ui-button ui-button-quiet" data-browser-folder>Поиск в личной папке</button>
     {% else %}
-        <p class="settings-connector-hint">Поиск по тексту работает только в этом браузере, пока открыта страница.</p>
-        <button type="button" class="ui-button ui-button-soft" data-browser-folder>Поиск в личной папке</button>
-        <p class="text-xs ui-muted">Через приложение: вход в настольное приложение для фоновой работы пока недоступен.</p>
+        <p class="settings-connector-hint">Разрешённые папки на этом устройстве настраиваются в подключениях.</p>
+        <a class="ui-button ui-button-soft" href="/web/settings?tab=connections#conn-ws-local_gateway">Настроить папки</a>
     {% endif %}
 {% else %}
     <p class="text-xs ui-muted" role="status">{{ card.title }} пока нельзя подключить в браузере.</p>

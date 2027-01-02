@@ -1,10 +1,18 @@
 {% from "web/_icons.html" import icon %}
 {% from "web/_connector_actions.html" import connector_menu %}
 <section data-device-folders aria-label="Разрешённые папки">
-    <p class="settings-connector-hint">Доступ к папкам для чтения сохраняется в этом браузере.</p>
-    <ul class="drive-tree" data-device-list aria-label="Папки на этом устройстве" hidden></ul>
+    <div class="device-folder-empty" data-device-empty hidden>
+        <span class="device-folder-empty-icon" aria-hidden="true">{{ icon('folder') }}</span>
+        <h3>Папки и доступ</h3>
+        <p class="ui-muted">Выберите папку для чтения. Доступ сохраняется в этом браузере.</p>
+        <button type="button" class="ui-button ui-button-soft" data-device-add>Настроить папки</button>
+    </div>
+    <div data-device-saved hidden>
+        <p class="text-xs ui-muted" data-device-count>Рабочие папки</p>
+        <ul class="drive-tree" data-device-list aria-label="Папки на этом устройстве"></ul>
+        <button type="button" class="ui-button ui-button-soft" data-device-add>{{ icon('plus') }} Добавить папку</button>
+    </div>
     <p class="settings-connector-hint" data-device-status role="status" tabindex="-1">Загрузка папок…</p>
-    <button type="button" class="ui-button ui-button-soft" data-device-add hidden>{{ icon('plus') }} Добавить папку</button>
     <template data-device-row>
         <li class="drive-branch">
             <div class="drive-node connector-compact-row">

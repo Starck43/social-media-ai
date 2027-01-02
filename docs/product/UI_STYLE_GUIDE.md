@@ -241,7 +241,16 @@ accessible permission submenu for changing an existing grant. Keep menu
 actions scoped to the displayed record, place long menus inside the dialog,
 and retain confirmations on write permission and revocation. A healthy
 calendar does not offer reauthentication; its sync action belongs to that
-calendar, not the provider header. Use `web/_cloud_folders.html` for private folder
+calendar, not the provider header. The empty local-device connection uses a
+centered folder glyph, one short explanation and a single accent action
+(`Настроить папки`); populated rows use the same folder tree, visible
+`Только чтение` status and command menu as cloud folders. Do not load or
+launch file search in Settings. The system folder chooser and browser
+permission prompt cannot be replaced by custom dialogs; request read only,
+and restore an app grant without another prompt if read is already granted.
+Use the shared confirmation to revoke or forget an app grant. Grant-selected
+scans must recheck their opaque, generation-specific ref; separate manual
+folder picks are not implicitly revoked by Settings. Use `web/_cloud_folders.html` for private folder
 selection and browsing. These pages reuse the shared style tokens and a
 nonce-bound script without loading shell polling or storing folder choices.
 

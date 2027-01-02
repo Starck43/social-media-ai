@@ -21,6 +21,7 @@ async () => {
     window.makeFolders = async count => {
         for (let i = 0; i < count; i++) dirs[i] = await getDirectory('folder-' + i, {create: true});
     };
+    window.permissionRequests = 0;
     window.verify = async () => window.current !== false;
     window.grants = FolderDeviceGrants.forScope(4, 9, window.verify);
     window.showDirectoryPicker = async options => {
@@ -38,6 +39,7 @@ async () => {
     };
     FileSystemHandle.prototype.requestPermission = async function (options) {
         if (options.mode !== 'read') throw Error('Non-read permission request');
+        window.permissionRequests++;
         if (window.holdPermission) {
             await new Promise(resolve => window.releasePermission = resolve);
         }
@@ -78,6 +80,8 @@ def test_device_grants_read_only_scope_revocation_and_pending_browser_prompts():
         assert a["status"] == b["status"] == "ready"
         assert page.evaluate("grants.choose()") == b
         assert other.evaluate("grants.list()") == [a, b]
+        assert page.evaluate("window.permissionRequests") == 0
+        assert other.evaluate("window.permissionRequests") == 0
         assert page.evaluate("refs => grants.validateMany(refs)", [b["ref"], a["ref"]]) == [b, a]
         for user, tenant in [(4, 10), (5, 9)]:
             assert (
@@ -101,9 +105,11 @@ def test_device_grants_read_only_scope_revocation_and_pending_browser_prompts():
 
         # Revoke and restore from the second tab while the first tab waits on the native prompt.
         page.evaluate(
-            "ref => { window.holdPermission = true; window.pending = outcome(grants.restore(ref)); }", a["ref"]
+            "ref => { window.holdPermission = true; window.blocked = true; window.pending = outcome(grants.restore(ref)); }",
+            a["ref"],
         )
         page.wait_for_function("() => typeof window.releasePermission === 'function'")
+        page.evaluate("window.blocked = false")
         revoked = other.evaluate("ref => grants.revoke(ref)", a["ref"])
         assert revoked["ref"] != a["ref"] and revoked["status"] == "revoked"
         assert page.evaluate("ref => grants.validate(ref)", b["ref"]) == b
@@ -111,7 +117,9 @@ def test_device_grants_read_only_scope_revocation_and_pending_browser_prompts():
         restored = other.evaluate("ref => grants.restore(ref)", revoked["ref"])
         assert restored["ref"] not in {a["ref"], revoked["ref"]}
         assert other.evaluate("ref => grants.validate(ref)", restored["ref"]) == restored
-        assert page.evaluate("window.releasePermission(); window.pending") == "NotFoundError"
+        assert page.evaluate("window.blocked = false; window.releasePermission(); window.pending") == "NotFoundError"
+        assert page.evaluate("window.permissionRequests") == 1
+        assert other.evaluate("window.permissionRequests") == 0
         assert other.evaluate("refs => outcome(grants.validateMany(refs))", [a["ref"], b["ref"]]) == "NotFoundError"
         assert other.evaluate("ref => grants.validate(ref)", b["ref"]) == b
 

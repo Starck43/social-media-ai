@@ -1,18 +1,37 @@
-{% from "web/_icons.html" import icon %}
+{% from 'web/_icons.html' import icon %}
+{% from 'web/_macros.html' import choice_check %}
+{% from 'web/_cloud_picker_controls.html' import folder_access_menu %}
+{% set yandex_picker = picker_is_yandex|default(false) %}
     <div data-drive-picker hidden>
-        <div class="drive-picker-head">
-            <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-drive-up aria-label="На уровень выше" title="На уровень выше">{{ icon('arrow-left') }}</button>
-            <strong tabindex="-1" data-drive-current></strong>
-            <button type="button" class="ui-button ui-button-soft" data-drive-done>Готово</button>
+        <div class="cloud-pick-navigation">
+            <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-drive-up hidden aria-label="Наверх" title="Наверх">{{ icon('arrow-left') }}</button>
+            <div class="cloud-pick-location"><small data-drive-crumb>Папки и доступ</small><strong class="cloud-pick-current" tabindex="-1" data-drive-current></strong></div>
         </div>
         <ul class="drive-tree" data-drive-list aria-label="Доступные папки"></ul>
         <button type="button" class="ui-button ui-button-quiet" data-drive-more hidden>Показать ещё</button>
+        <footer class="cloud-pick-foot">
+            <span class="cloud-pick-count" role="status" data-drive-count></span>
+            <button type="button" class="ui-button ui-button-soft" data-drive-done>Закрыть</button>
+            {% if yandex_picker %}<button type="button" class="ui-button ui-button-primary" data-drive-submit hidden>Подключить</button>{% endif %}
+        </footer>
         <template data-drive-option>
             <li class="drive-branch">
-                <div class="drive-node">
-                    <button type="button" class="drive-node-name ui-button ui-button-quiet" data-drive-open>{{ icon('folder') }}<bdi></bdi></button>
-                    <button type="button" class="ui-button ui-button-soft" data-drive-select>Выбрать</button>
+                <div class="cloud-pick-row">
+                    <label class="cloud-pick-mark"><input type="checkbox" data-drive-select autocomplete="off">{{ choice_check() }}</label>
+                    <button type="button" class="cloud-pick-name ui-button ui-button-quiet" data-drive-open>{{ icon('folder') }}<bdi></bdi></button>
+                    <span class="cloud-pick-meta" data-drive-picker-access></span>
+                    {{ folder_access_menu(allow_write=not yandex_picker, write_label='Чтение и создание .txt', note='Права действуют на выбранную папку и её вложенные папки.' if yandex_picker else 'Действует на файлы этой папки. Подпапки выбираются отдельно.') }}
                 </div>
             </li>
         </template>
+        {% if not yandex_picker %}
+        <form method="post" action="/web/settings/oauth/google_drive/start" data-drive-picker-oauth data-connect-navigate hidden>
+            <input type="hidden" name="_csrf" value="{{ card.drive_csrf }}">
+            <input type="hidden" name="tenant_id" value="{{ card.drive_workspace }}">
+            <input type="hidden" name="actor_id" value="{{ card.drive_user }}">
+            <input type="hidden" name="revision">
+            <input type="hidden" name="folder_id">
+            <input type="hidden" name="access">
+        </form>
+        {% endif %}
     </div>

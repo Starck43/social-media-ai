@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_cloud_picker_controls.html" import folder_empty %}
 {% from "web/_ui_components.html" import disclosure %}
 {% set active_folders = workspace_connection_rows|default([])|selectattr('provider_id', 'equalto', 'yandex_disk')|selectattr('is_active')|list if settings_dialog|default(false) else [] %}
 {% set reauth = active_folders|selectattr('state', 'equalto', 'reauth')|list %}
@@ -18,7 +19,7 @@
     {% if not reauth %}<p class="ui-muted">Запись и удаление отключены.</p>{% endif %}
     {% endif %}
 </div>
-{% else %}
+{% elif not (settings_dialog|default(false) and writable and yandex_oauth_configured|default(false)) %}
 <p class="settings-connector-hint">Выберите папки для задач. {% if writable %}Можно разрешить просмотр названий или чтение файлов.{% else %}Только чтение. Запись и удаление недоступны.{% endif %}</p>
 {% endif %}
 {% if active_folders %}
@@ -35,7 +36,7 @@
     {% macro launch(source) %}
     <button type="button" class="ui-button ui-button-soft" data-drive-browse data-source="{{ source.id }}"
             data-revision="{{ source.revision }}" data-alternatives="{{ source.alternatives|default([])|tojson|forceescape }}"
-            data-roots="{{ source.roots|tojson|forceescape }}">
+            data-roots="{{ source.roots|tojson|forceescape }}" data-mounts="{{ source.mounts|default([])|tojson|forceescape }}">
         {{ icon('plus') }}{% if sources|length == 1 %} Добавить папку{% else %} Диск с папкой <bdi>{{ source.root }}</bdi>{% endif %}
     </button>
     {% endmacro %}
@@ -47,20 +48,21 @@
     {% endcall %}
     {% endif %}
     {% endif %}
-    {% macro sign_in(label) %}
+    {% macro sign_in(label, secondary=false) %}
     <form method="post" action="/web/settings/yandex-connections/oauth/start{% if source_connect|default(false) and not settings_dialog|default(false) %}?from_sources=1{% endif %}"{% if settings_dialog|default(false) %} data-connect-navigate{% elif source_connect|default(false) %} target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}>
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
-        <button{% if active_folders %} data-confirm-title="Подключить аккаунт Яндекса?" data-confirm-label="Продолжить" data-confirm="Яндекс может разрешить чтение всего Диска; в приложении доступ ограничен выбранными папками. Повторный вход создаст новое подключение, старое сохранится; затем выберите новое подключение в задачах."{% endif %}
-                class="ui-button {{ 'ui-button-soft' if active_folders else 'ui-button-primary' }}">{{ label }}</button>
+        <button class="ui-button {{ 'ui-button-quiet' if secondary else 'ui-button-soft' if active_folders else 'ui-button-primary' }}"
+                data-confirm-title="Подключить Яндекс Диск?" data-confirm-label="Продолжить в Яндекс"
+                data-confirm="Яндекс может разрешить чтение всего Диска. Приложение ограничит доступ выбранными папками.{% if reauth %} Повторный вход создаст новое подключение; старое сохранится. Затем выберите новое в задачах и отключите старое.{% elif secondary %} Будет создано новое подключение; текущее сохранится.{% endif %}">{{ label }}</button>
     </form>
     {% endmacro %}
-    {% if sources and not reauth %}
-    {% call disclosure("Другой аккаунт", extra_class="drive-scope") %}
-        <p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. Приложение ограничит доступ выбранными папками.</p>
-        {{ sign_in('Войти с другим Яндекс ID') }}
-    {% endcall %}
+    {% if sources %}
+    <div class="cloud-pick-service-actions">
+        {{ sign_in('Войти заново' if reauth else 'Подключить другой аккаунт', true) }}
+    {% elif settings_dialog|default(false) and not active_folders %}
+        {% call folder_empty("Подключите Яндекс Диск и выберите рабочие папки.") %}{{ sign_in('Подключить через Яндекс ID') }}{% endcall %}
     {% else %}
-    {{ sign_in('Войти заново' if reauth else 'Настроить папки и доступ' if active_folders else 'Подключить через Яндекс ID') }}
+        {{ sign_in('Войти заново' if reauth else 'Настроить папки и доступ' if active_folders else 'Подключить через Яндекс ID') }}
     {% endif %}
     {% else %}
     <p class="text-xs ui-muted" role="status">Подключение Яндекс Диска временно недоступно. Обратитесь к администратору.</p>
@@ -74,11 +76,13 @@
         <button class="ui-button ui-button-danger-quiet">Отключить</button>
     </form>
     {% endif %}
+    {% if sources %}</div>{% endif %}
 {% else %}
 <p class="text-xs ui-muted" role="status">Создавать и отключать свои подключения могут владелец, соадминистратор и менеджер активного пространства.</p>
 {% endif %}
 {% if sources %}
     </div>
+    {% set picker_is_yandex = true %}
     {% include 'web/_drive_folder_picker.html' %}
     <p class="ui-muted" role="status" data-drive-notice></p>
 </section>

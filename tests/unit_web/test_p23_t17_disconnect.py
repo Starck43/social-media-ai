@@ -1,5 +1,6 @@
 """Check the Settings dialog with synthetic responses only. No DB or provider traffic."""
 
+import json
 import os
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -115,12 +116,16 @@ def test_disk_settings_can_add_folder_or_start_reauthorization():
     assert "Какие права получит приложение" not in doc.get_text()
 
 
-@pytest.mark.parametrize("width", [390, 1280])
+@pytest.mark.parametrize("width", [320, 390, 1280])
 def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
     env, ctx = environment(), disk_context()
     submissions = []
     ctx["request"].state = SimpleNamespace(tenant_id=7, web_user=SimpleNamespace(id=101))
     source = dict(id=17, revision="current", root="/Projects/<Annual>", roots=["/Projects/<Annual>", "/Other"])
+    source["mounts"] = [
+        {"path": "/Projects/<Annual>", "id": 17, "access": "read", "state": "verified"},
+        {"path": "/Other", "id": 28, "access": "list", "state": "verified"},
+    ]
     source["alternatives"] = [{"id": 28, "revision": "other"}] if width == 390 else []
     ctx["yandex_picker_sources"] = [source]
     expired = False
@@ -177,8 +182,10 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
                             "next_page_token": "",
                         }
                     )
-                assert fields == {"folder_id": ["/New"]}
+                assert url.path.endswith("/save")
+                assert json.loads(fields["choices"][0]) == [{"path": "/New", "access": "read"}]
                 source["roots"].append("/New")
+                source["mounts"].append({"path": "/New", "id": 31, "access": "read", "state": "verified"})
                 ctx["workspace_connection_rows"].append(
                     dict(
                         id=31,
@@ -187,7 +194,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
                         is_active=True,
                         state="verified",
                         working_folder="/New",
-                        root_access="list",
+                        root_access="read",
                         policy_revision="v1",
                     )
                 )
@@ -207,7 +214,7 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
-        page = browser.new_page(viewport={"width": width, "height": 844})
+        page = browser.new_page(viewport={"width": width, "height": 844}, device_scale_factor=2)
         page.set_default_timeout(4000)
         page.route("**/*", respond)
         page.goto("http://fixture.test/web/settings?tab=connections")
@@ -232,18 +239,41 @@ def test_disk_disconnect_requires_confirmation_and_refreshes_settings(width):
         disconnect = dialog.get_by_role("button", name="Отключить", exact=True)
         manage = dialog.get_by_role("button", name="Добавить папку")
         assert second.bounding_box()["y"] < manage.bounding_box()["y"] < disconnect.bounding_box()["y"]
-        expect(dialog.get_by_role("button", name="Войти с другим Яндекс ID")).to_be_hidden()
+        other_account = dialog.get_by_role("button", name="Подключить другой аккаунт")
+        expect(other_account).to_be_visible()
+        if width == 390 and os.environ.get("T48_SCREENSHOTS"):
+            page.screenshot(path=os.path.join(os.environ["T48_SCREENSHOTS"], "t48-yandex-home.png"))
+        other_account.click()
+        expect(page.locator("#ui-confirm")).to_contain_text("Яндекс может разрешить чтение всего Диска")
+        page.locator("[data-confirm-cancel]").click()
         assert not submissions
         manage.click()
         expect(dialog.locator("[data-drive-select]").first).to_be_disabled()
-        dialog.get_by_role("button", name="Выбрать папку «New»").click()
-        expect(dialog.locator("[data-drive-select]").last).to_be_disabled()
-        dialog.get_by_role("button", name="Готово").click()
+        expect(dialog.locator("[data-drive-select]").first).to_be_checked()
+        expect(dialog.locator("[data-picker-id='/Other'] [data-drive-picker-access]")).to_have_text("Названия")
+        expect(dialog.locator("[data-drive-up]")).to_be_hidden()
+        new_row = dialog.locator("[data-picker-id='/New']")
+        new_row.locator("[data-drive-select]").check()
+        expect(new_row.locator("[data-drive-picker-access]")).to_have_text("Названия")
+        new_row.locator("[data-popover-trigger]").click()
+        new_row.get_by_role("menuitem", name="Чтение файлов").click()
+        expect(new_row.locator("[data-drive-picker-access]")).to_have_text("Чтение")
+        if width == 390 and os.environ.get("T48_SCREENSHOTS"):
+            page.screenshot(path=os.path.join(os.environ["T48_SCREENSHOTS"], "t48-yandex-picker.png"))
+        dialog.get_by_role("button", name="Подключить", exact=True).click()
         expect(dialog.locator('[data-yandex-connection="31"]')).to_be_visible()
         opened = [17, 28] if width == 390 else [17]
         expected = [f"/web/settings/yandex-connections/{key}/picker/browse" for key in opened]
-        expected.append(f"/web/settings/yandex-connections/{opened[-1]}/picker/select")
+        expected.append(f"/web/settings/yandex-connections/{opened[-1]}/picker/save")
         assert [url for url, _ in submissions] == expected
+        manage.click()
+        expect(new_row.locator("[data-drive-select]")).to_be_checked()
+        expect(new_row.locator("[data-drive-select]")).to_be_disabled()
+        expect(new_row.locator("[data-drive-picker-access]")).to_have_text("Чтение")
+        new_row.locator("[data-popover-trigger]").click()
+        new_row.get_by_role("menuitem", name="Настройки папки").click()
+        expect(dialog.locator("[data-drive-home]")).to_be_visible()
+        expect(dialog.locator('[data-yandex-connection="31"]')).to_be_visible()
         expired = True
         manage.click()
         expect(dialog.get_by_role("button", name="Войти заново")).to_be_visible()

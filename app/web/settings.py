@@ -2171,7 +2171,7 @@ async def _cloud_form(request: Request, *, max_fields: int) -> dict[str, str]:
 
 @router.post("/yandex-connections/{connection_id}/picker/{action}")
 async def yandex_existing_picker(request: Request, connection_id: int, action: str):
-    """Browse directories or add one list-only mount using a verified personal OAuth grant."""
+    """Browse or explicitly save list/read mounts using a verified personal OAuth grant."""
     from app.core.permissions import set_current_user
     from app.core.tenant_context import tenant_scope
     from app.integrations.file_workspace.yandex_disk import MetadataError
@@ -2210,6 +2210,12 @@ async def yandex_existing_picker(request: Request, connection_id: int, action: s
         with tenant_scope(tenant_id):
             if action == "select" and set(form) == {"folder_id"}:
                 await save_yandex_picker(**identity, folders=[(form["folder_id"], "list")])
+                return JSONResponse({"ok": True}, headers=headers)
+            if action == "save" and set(form) == {"choices"}:
+                folders = _folder_choices(form["choices"])
+                if not folders or any(access not in {"list", "read"} for _, access in folders):
+                    raise ValueError
+                await save_yandex_picker(**identity, folders=folders)
                 return JSONResponse({"ok": True}, headers=headers)
             if action != "browse" or set(form) - {"parent_id", "page_token"}:
                 raise ValueError

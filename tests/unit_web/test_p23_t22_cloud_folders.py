@@ -1,6 +1,7 @@
 """Chromium with real standalone templates, synthetic listings and intercepted HTTP."""
 
 import json
+import os
 from types import SimpleNamespace as NS
 from urllib.parse import parse_qsl, urlsplit
 
@@ -102,7 +103,7 @@ def test_selection_navigation_and_root_scope(width, theme):
             html = picker()
         return route.fulfill(content_type="text/html", body=html, headers={"Content-Security-Policy": CSP})
 
-    with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+    with sync_playwright() as runtime, runtime.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN")) as browser:
         page = browser.new_page(viewport={"width": width, "height": 780}, color_scheme=theme)
         page.set_default_timeout(4000)
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -120,26 +121,26 @@ def test_selection_navigation_and_root_scope(width, theme):
             expect(mark.locator(".sc-choice-circle")).to_have_css("width", "16px" if width == 360 else "20px")
             assert mark.bounding_box()["height"] >= (44 if width == 360 else 38)
         expect(page.locator('[value="confirm"]:visible')).to_have_count(0)
-        trigger = page.get_by_role("button", name="Доступ к папке /" + NAME)
+        trigger = page.get_by_role("button", name="Права папки " + NAME)
         trigger.click()
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         trigger.click()
         page.keyboard.press("ArrowDown")
         page.keyboard.press("Enter")
-        expect(trigger).to_have_text("Чтение")
+        expect(page.locator("[data-folder-access]").first).to_have_text("Чтение")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.get_by_role("button", name="Архив", exact=True).click()
-        expect(page.locator(".cloud-location strong")).to_have_text("/Архив")
+        page.get_by_role("button", name="Открыть папку Архив", exact=True).click()
+        expect(page.locator(".cloud-pick-location strong")).to_have_text("Архив")
         first = {"path": "/" + NAME, "access": "read"}
         assert posts[-1][0] == PICK and json.loads(posts[-1][1]["choices"]) == [first]
-        expect(trigger).to_have_text("Чтение")
-        page.locator(".cloud-location .cloud-mark").click()
+        expect(page.get_by_role("button", name="Доступ к папке /" + NAME)).to_have_text("Чтение")
+        page.locator("[data-cloud-picker-row] .cloud-mark").first.click()
         expect(page.locator('[data-folder="/Архив/Внутри"]')).to_be_disabled()
         page.get_by_role("button", name="На уровень выше").click()
         expect(page.locator("[data-folder]:checked")).to_have_count(2)
         assert page.locator("img, script[src]").count() == 0
-        page.get_by_role("button", name="Убрать папку /Архив").click()
+        page.locator('[data-folder="/Архив"]').uncheck()
         expect(page.locator("[data-folder]:checked")).to_have_count(1)
         page.locator(".cloud-mark").last.click()
         page.get_by_role("button", name="Подключить", exact=True).click()

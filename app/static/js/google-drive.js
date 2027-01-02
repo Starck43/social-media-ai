@@ -33,7 +33,9 @@
             dialog.dataset.connectorUser === user && dialog.dataset.connectorWorkspace === workspace;
         const el = key => panel.querySelector('[data-drive-' + key + ']');
         const notice = el('notice');
-        const selected = new Set([...panel.querySelectorAll('[data-drive-id]')].map(row => row.dataset.driveId));
+        const selected = new Map([...panel.querySelectorAll('[data-drive-id]')].map(row => [row.dataset.driveId, row.dataset.access]));
+        const existingYandex = new Map();
+        const yandexDrafts = new Map();
         let path = [], next = '', changed = false, busy = false, launcher;
         const refresh = (message = '') => panel.dispatchEvent(
             new CustomEvent('drive:refresh', {bubbles: true, detail: {notice: message}})
@@ -102,33 +104,141 @@
             }
         }
 
+        const pickerModes = {none: '', list: 'Названия', read: 'Чтение', read_write: 'Чтение + .txt'};
+
+        function updatePicker() {
+            const count = el('count');
+            count.textContent = selected.size ? 'Выбрано папок: ' + selected.size : 'Папки не выбраны';
+            count.dataset.selected = String(selected.size > 0);
+            if (yandex) {
+                el('submit').hidden = !yandexDrafts.size;
+                el('done').hidden = !!yandexDrafts.size;
+            }
+            for (const row of el('list').querySelectorAll('[data-picker-id]')) {
+                const id = row.dataset.pickerId;
+                const existing = existingYandex.get(id);
+                const mode = selected.get(id) || 'none';
+                const mark = row.querySelector('[data-drive-select]');
+                const overlaps = yandex && [...selected.keys()].some(root => root !== id &&
+                    (id.startsWith(root + '/') || root.startsWith(id + '/')));
+                mark.checked = selected.has(id);
+                mark.disabled = !!existing || overlaps || (mode === 'none' && (yandex ? yandexDrafts.size >= 10 : selected.size >= 50));
+                mark.title = existing ? 'Подключённая папка' : overlaps ? 'Уже выбрана родительская или вложенная папка' : '';
+                const status = row.querySelector('[data-drive-picker-access]');
+                status.textContent = existing
+                    ? existing.state !== 'verified' ? 'Нужна проверка' : mode === 'none' ? 'Нет доступа' : mode === 'read_write' ? 'Чтение и запись' : pickerModes[mode] || 'Подключена'
+                    : overlaps ? 'Вложение' : pickerModes[mode] || '';
+                const manage = row.querySelector('[data-drive-manage-existing]');
+                if (manage) manage.hidden = !existing?.id;
+                for (const choice of row.querySelectorAll('[data-folder-mode]')) {
+                    const value = choice.dataset.folderMode;
+                    choice.setAttribute('aria-current', String(value === mode));
+                    choice.disabled = mark.disabled || (!yandex && mode === 'none' && (value === 'read' || value === 'read_write'));
+                }
+            }
+        }
+
+        function applyPicker(data) {
+            // Read the canonical selection/revision returned by the server; never infer a grant.
+            if (!Array.isArray(data.selected_folders)) throw new Error('Invalid folder selection');
+            selected.clear();
+            for (const folder of data.selected_folders) selected.set(folder.id, folder.access || 'list');
+            changed = true;
+            updatePicker();
+        }
+
+        async function changePickerMode(folder, mode) {
+            const previous = selected.get(folder.id) || 'none';
+            updatePicker(); // A native checkbox toggles before this handler; wait for the server.
+            if (yandex) {
+                if (busy || !live() || existingYandex.has(folder.id) || !['none', 'list', 'read'].includes(mode)) return;
+                if (mode === 'none') {
+                    selected.delete(folder.id);
+                    yandexDrafts.delete(folder.id);
+                } else {
+                    if (!selected.has(folder.id) && (yandexDrafts.size >= 10 ||
+                        [...selected.keys()].some(root => folder.id.startsWith(root + '/') || root.startsWith(folder.id + '/')))) return;
+                    selected.set(folder.id, mode);
+                    yandexDrafts.set(folder.id, mode);
+                }
+                updatePicker();
+                return;
+            }
+            if (busy || !live() || previous === mode || !Object.hasOwn(pickerModes, mode)) return;
+            if (mode === 'none') {
+                const accepted = await window.uiConfirm?.({
+                    title: 'Отключить папку?',
+                    message: 'Доступ к папке «' + folder.name + '» будет отозван. Файлы останутся на Диске.',
+                    label: 'Отключить',
+                });
+                if (!accepted || !live()) return;
+                await run('remove', {folder_id: folder.id}, applyPicker);
+                return;
+            }
+            if (previous === 'none') {
+                // Selection authorizes only names. Reading (or writing) is a separate operation.
+                if (mode !== 'list') return;
+                await run('select', {folder_id: folder.id}, applyPicker);
+                return;
+            }
+            if (levels.indexOf(mode) > levels.indexOf(panel.dataset.grantAccess)) {
+                const accepted = await window.uiConfirm?.({
+                    title: 'Обновить разрешения Google Диска?',
+                    message: 'Google может запросить доступ ко всему Диску. Приложение ограничит выбранный режим этой папкой.',
+                    label: 'Продолжить в Google',
+                });
+                if (!accepted || !live() || selected.get(folder.id) !== previous) return;
+                const form = el('picker-oauth');
+                form.elements.revision.value = revision;
+                form.elements.folder_id.value = folder.id;
+                form.elements.access.value = mode;
+                form.requestSubmit();
+                return;
+            }
+            await run('access', {folder_id: folder.id, access: mode}, applyPicker);
+        }
+
         function option(folder) {
             const row = el('option').content.firstElementChild.cloneNode(true);
+            row.dataset.pickerId = folder.id;
             row.querySelector('bdi').textContent = folder.name;
             const open = row.querySelector('[data-drive-open]');
             const choose = row.querySelector('[data-drive-select]');
-            open.title = 'Открыть папку';
+            open.title = folder.name;
+            open.setAttribute('aria-label', 'Открыть папку «' + folder.name + '»');
             open.onclick = () => browse([...path, folder]);
-            choose.setAttribute('aria-label', 'Выбрать папку «' + folder.name + '»');
-            const mark = () => {
-                choose.textContent = 'Выбрана';
-                choose.setAttribute('aria-label', 'Выбрана папка «' + folder.name + '»');
-                choose.disabled = true;
-            };
-            if (selected.has(folder.id)) mark();
-            else if (yandex && [...selected].some(root => folder.id.startsWith(root + '/') || root.startsWith(folder.id + '/'))) {
-                choose.disabled = true;
-                choose.textContent = 'Пересечение';
-                choose.title = 'Эта папка содержит подключённую папку или входит в неё.';
-                choose.setAttribute('aria-label', choose.title);
+            choose.setAttribute('aria-label', 'Доступ к папке «' + folder.name + '»');
+            choose.onchange = () => changePickerMode(folder, choose.checked ? 'list' : 'none');
+            const menu = row.querySelector('[data-folder-menu]');
+            const name = menu.querySelector('[data-folder-menu-name]');
+            name.textContent = name.title = folder.name;
+            menu.querySelector('[data-popover-trigger]').setAttribute('aria-label', 'Права папки ' + folder.name);
+            menu.querySelector('[role=menu]').setAttribute('aria-label', 'Права папки ' + folder.name);
+            if (yandex) {
+                const manage = document.createElement('button');
+                manage.type = 'button';
+                manage.className = 'ui-button ui-button-quiet';
+                manage.setAttribute('role', 'menuitem');
+                manage.dataset.driveManageExisting = '';
+                manage.textContent = 'Настройки папки';
+                manage.hidden = true;
+                manage.onclick = () => {
+                    const mount = existingYandex.get(folder.id);
+                    if (!mount?.id || !live()) return;
+                    if (yandexDrafts.size) {
+                        notice.textContent = 'Сначала подключите новые папки или отмените их выбор.';
+                        return;
+                    }
+                    el('picker').hidden = true;
+                    el('home').hidden = false;
+                    const saved = [...panel.querySelectorAll('[data-yandex-connection]')].find(row => row.dataset.yandexConnection === String(mount.id));
+                    (saved?.querySelector('[data-popover-trigger]') || saved?.querySelector('button, a') || launcher)?.focus();
+                };
+                menu.querySelector('[role=menu]').append(manage);
             }
-            choose.onclick = () => run('select', {folder_id: folder.id}, () => {
-                changed = true;
-                selected.add(folder.id);
-                mark();
-                open.focus({preventScroll: true});
-                notice.textContent = 'Папка добавлена.';
-            });
+            for (const choice of menu.querySelectorAll('[data-folder-mode]')) {
+                choice.onclick = () => changePickerMode(folder, choice.dataset.folderMode);
+            }
             return row;
         }
 
@@ -141,15 +251,18 @@
                 next = data.next_page_token;
                 el('home').hidden = true;
                 el('picker').hidden = false;
-                el('current').textContent = path.at(-1)?.name || (yandex ? 'Яндекс Диск' : 'Мой диск');
-                el('up').disabled = !path.length;
+                el('current').title = el('current').textContent = path.at(-1)?.name || 'Мой диск';
+                el('crumb').textContent = path.length ? ['Мой диск', ...path.slice(0, -1).map(folder => folder.name)].join(' / ') : 'Папки и доступ';
+                el('up').hidden = !path.length;
                 el('more').hidden = !next;
                 const list = el('list');
                 if (!token) list.replaceChildren();
                 const rows = data.folders.map(option);
                 list.append(...rows);
+                list.dispatchEvent(new CustomEvent('shell:popover-mount', {bubbles: true}));
+                updatePicker();
                 if (!list.children.length) notice.textContent = next ? 'Есть следующая страница.' : 'Вложенных папок нет.';
-                const focus = token && rows.length ? rows[0].querySelector('button') : el('current');
+                const focus = token && rows.length ? rows[0].querySelector('[data-drive-open]') : el('current');
                 focus.focus();
             });
         }
@@ -310,12 +423,30 @@
                     useYandexGrant(button.dataset.source, button.dataset.revision);
                     alternatives = JSON.parse(button.dataset.alternatives);
                     selected.clear();
-                    for (const root of JSON.parse(button.dataset.roots)) selected.add(root);
+                    existingYandex.clear();
+                    yandexDrafts.clear();
+                    const mounts = new Map();
+                    for (const mount of JSON.parse(button.dataset.mounts || '[]')) {
+                        // Do not attribute controls or access to an ambiguous duplicated path.
+                        mounts.set(mount.path, mounts.has(mount.path) ? {path: mount.path} : mount);
+                    }
+                    for (const root of JSON.parse(button.dataset.roots)) {
+                        const mount = mounts.get(root) || {path: root};
+                        existingYandex.set(root, mount);
+                        selected.set(root, mount.access || 'unknown');
+                    }
                 }
                 browse(JSON.parse(button.dataset.path || '[]'));
             } else if (button.matches('[data-drive-up]')) browse(path.slice(0, -1));
             else if (button.matches('[data-drive-more]') && next) browse(path, next);
-            else if (button.matches('[data-drive-done]')) {
+            else if (button.matches('[data-drive-submit]') && yandex && yandexDrafts.size) {
+                const choices = [...yandexDrafts].map(([path, access]) => ({path, access}));
+                await run('save', {choices: JSON.stringify(choices)}, data => {
+                    if (data.ok !== true) throw new Error('Invalid folder selection');
+                    yandexDrafts.clear();
+                    refresh();
+                });
+            } else if (button.matches('[data-drive-done]')) {
                 if (changed) return refresh();
                 el('picker').hidden = true;
                 el('home').hidden = false;

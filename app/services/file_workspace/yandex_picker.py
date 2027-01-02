@@ -88,6 +88,7 @@ async def yandex_picker_sources(*, tenant_id: int, actor_id: int) -> list[dict]:
         ).all()
         roots = {}
         sources = {}
+        mounts = {}
         seen_grants = set()
         for row, secret in rows:
             key = grant_group_key(row.account_key)
@@ -100,7 +101,14 @@ async def yandex_picker_sources(*, tenant_id: int, actor_id: int) -> list[dict]:
                 continue
             root = "/" + "/".join(_components(stored_root))
             roots.setdefault(key, []).append(root)
-            if row.state != "verified" or not policy.permits(stored_root, FileOperation.LIST):
+            list_allowed = policy.permits(stored_root, FileOperation.LIST)
+            access = "none"
+            if list_allowed:
+                access = "list"
+                if policy.permits(stored_root, FileOperation.READ):
+                    access = "read_write" if row.config["file_policy"].get("write_consent") else "read"
+            mounts.setdefault(key, []).append({"path": root, "id": row.id, "access": access, "state": row.state})
+            if row.state != "verified" or not list_allowed:
                 continue
             try:
                 view = policy_view(row)
@@ -118,7 +126,7 @@ async def yandex_picker_sources(*, tenant_id: int, actor_id: int) -> list[dict]:
                 sources[key]["alternatives"].append(action)
             else:
                 sources[key] = {**action, "root": root, "alternatives": []}
-        return [{**source, "roots": roots[key]} for key, source in sources.items()]
+        return [{**source, "roots": roots[key], "mounts": mounts[key]} for key, source in sources.items()]
 
 
 def _group_policy(rows, key):

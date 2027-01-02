@@ -1,5 +1,6 @@
 """Synthetic Settings HTTP boundary. No provider calls, stored credentials or database."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -73,6 +74,17 @@ async def test_existing_disk_picker_actor_binding_directories_and_list_only_save
         save.assert_not_called()
         assert (await client.post(path + "select", data=choice)).json() == {"ok": True}
         save.assert_awaited_once_with(**identity, folders=[("/Notes", "list")])
+        save.reset_mock()
+        for invalid in (
+            [{"path": "/", "access": "read"}],
+            [{"path": "/Notes", "access": "read_write"}],
+            [{"path": "/Notes", "access": "list"}, {"path": "/Notes/Nested", "access": "read"}],
+        ):
+            assert (await client.post(path + "save", data={**form, "choices": json.dumps(invalid)})).status_code == 400
+        save.assert_not_called()
+        choices = [{"path": "/Notes", "access": "list"}, {"path": "/Work", "access": "read"}]
+        assert (await client.post(path + "save", data={**form, "choices": json.dumps(choices)})).json() == {"ok": True}
+        save.assert_awaited_once_with(**identity, folders=[("/Notes", "list"), ("/Work", "read")])
         save.side_effect = FolderPolicyConflict("policy_changed")
         assert (await client.post(path + "select", data=choice)).status_code == 409
         browse.side_effect = MetadataError("reauthorization_required")

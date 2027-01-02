@@ -1,0 +1,147 @@
+/* Cloud folder picker rows shared by the in-dialog Drive and standalone Yandex views.
+   Saved connector inventories and Mail.ru use their existing layouts. */
+.cloud-pick-row {
+    display: grid;
+    grid-template-columns: var(--ui-control-height, 38px) minmax(0, 1fr) auto var(--ui-control-height, 38px);
+    align-items: center;
+    gap: .125rem;
+    border-radius: var(--ui-radius-control);
+    min-width: 0;
+}
+.cloud-pick-row:is(:hover, :focus-within, :has(input:checked)) { background: var(--color-surface-secondary); }
+.cloud-pick-mark {
+    position: relative;
+    width: var(--ui-control-height, 38px);
+    height: var(--ui-control-height, 38px);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+}
+.cloud-pick-mark input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.cloud-pick-mark input:disabled { cursor: default; }
+.cloud-pick-mark input:focus-visible + .sc-choice-circle { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+.cloud-pick-name, .cloud-pick-name > button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 0;
+    text-align: start;
+    gap: .375rem;
+}
+.cloud-pick-name > button { width: 100%; }
+.cloud-pick-name .ui-icon { flex: none; color: var(--ui-accent); }
+.cloud-pick-name bdi, .cloud-pick-current, .cloud-pick-menu-name {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block;
+}
+.cloud-pick-name bdi { flex: 1 1 0; }
+.cloud-pick-meta { color: var(--color-text-secondary); font-size: .75rem; white-space: nowrap; }
+.cloud-pick-menu { position: relative; min-width: 0; }
+.cloud-pick-menu [data-popover-trigger] { width: 100%; }
+.cloud-pick-menu .shell-popover-panel {
+    width: max-content; min-width: 12.5rem; max-width: min(16rem, calc(100vw - 2rem)); right: 0; left: auto;
+}
+.cloud-pick-menu .shell-popover-panel button {
+    display: flex; gap: .5rem; align-items: center; width: 100%; white-space: nowrap;
+}
+.cloud-pick-menu [data-folder-mode][aria-current="true"] { color: var(--ui-accent); background: var(--color-surface-secondary); }
+.cloud-pick-menu [data-folder-mode] .cloud-pick-radio {
+    width: .875rem; height: .875rem; flex: none; border: 1px solid var(--color-border-strong);
+    border-radius: 50%; display: grid; place-items: center;
+}
+.cloud-pick-menu [aria-current="true"] .cloud-pick-radio { border-color: var(--ui-accent); }
+.cloud-pick-menu [aria-current="true"] .cloud-pick-radio::after {
+    content: ""; width: .375rem; height: .375rem; border-radius: 50%; background: var(--ui-accent);
+}
+.cloud-pick-menu p { margin: .25rem .5rem; font-size: .75rem; }
+.cloud-pick-menu .cloud-pick-menu-note { color: var(--color-text-secondary); white-space: normal; }
+.cloud-pick-navigation { display: flex; align-items: center; gap: .375rem; margin-bottom: .375rem; }
+.cloud-pick-location { flex: 1; min-width: 0; }
+.cloud-pick-location small, .cloud-pick-location strong { display: block; }
+.cloud-pick-location small { font-size: .75rem; color: var(--color-text-secondary); }
+.cloud-pick-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+    border-top: 1px solid var(--color-border); padding-top: .75rem; margin-top: .75rem;
+}
+.cloud-pick-foot button { flex: none; }
+.cloud-pick-count { display: flex; align-items: center; gap: .375rem; font-size: .8rem; font-weight: 600; }
+.cloud-pick-count[data-selected="true"]::before { content: ""; width: .375rem; height: .375rem; border-radius: 50%; background: var(--color-success); }
+.cloud-pick-empty {
+    display: grid; justify-items: center; text-align: center; gap: .625rem; padding: 1.5rem 1rem;
+}
+.cloud-pick-empty .cloud-pick-empty-icon {
+    display: grid; place-items: center; width: 2.75rem; height: 2.75rem;
+    color: var(--ui-accent); background: var(--color-surface-secondary); border-radius: var(--ui-radius-control);
+}
+.cloud-pick-empty p { margin: 0; max-width: 27rem; color: var(--color-text-secondary); }
+@media (max-width: 767px), (pointer: coarse) {
+    .cloud-pick-row { grid-template-columns: var(--ui-control-height-touch, 44px) minmax(0, 1fr) auto var(--ui-control-height-touch, 44px); gap: 0; }
+    .cloud-pick-mark { width: var(--ui-control-height-touch, 44px); height: var(--ui-control-height-touch, 44px); }
+    .cloud-pick-meta { font-size: .6875rem; }
+}
+@media (max-width: 360px) {
+    .cloud-pick-meta { max-width: 4.125rem; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* The authorized Yandex OAuth handoff is a private standalone page, not a shell dialog.
+   Keep its existing forms and nonce script while using the same compact picker surface. */
+.cloud-pick-page {
+    width: min(calc(100% - 1rem), 34rem);
+    margin: 1rem auto;
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-card);
+    background: var(--color-surface);
+}
+.cloud-pick-page > header {
+    padding: .75rem 1rem;
+    border-bottom: 1px solid var(--color-border);
+}
+.cloud-pick-page .cloud-brand { color: var(--color-text); font-size: 1.25rem; }
+.cloud-pick-page > h1 {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0;
+}
+.cloud-pick-page > .cloud-card {
+    border: 0; margin: 0; padding: .75rem 1rem; box-shadow: none;
+}
+.cloud-pick-page .cloud-pick-up bdi, .cloud-pick-page .cloud-pick-header-close bdi {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.cloud-pick-page .cloud-pick-header-close { color: var(--color-text-secondary); }
+.cloud-pick-page .cloud-pick-row { min-height: var(--ui-control-height, 38px); }
+.cloud-pick-page .cloud-pick-row:has([data-single]:not([hidden])) {
+    display: flex;
+}
+.cloud-pick-page .cloud-pick-row:has([data-single]:not([hidden])) .cloud-pick-name { flex: 1; }
+.cloud-pick-page .cloud-pick-row .cloud-mark { cursor: pointer; }
+.cloud-pick-page .cloud-pick-name bdi, .cloud-pick-page .cloud-pick-menu-name {
+    overflow-wrap: normal;
+}
+.cloud-pick-page .cloud-pick-list { margin-inline-start: .5rem; padding-inline-start: .5rem; border-inline-start: 1px solid var(--color-border); }
+.cloud-pick-page .cloud-pick-menu { min-width: 0; }
+.cloud-pick-page .cloud-pick-menu .shell-popover-panel { left: auto; right: 0; }
+.cloud-pick-page .cloud-paging { padding-inline: 1rem; margin-block: 0; }
+.cloud-pick-page .cloud-save {
+    margin: 0; padding: .75rem 1rem; border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
+    background: var(--color-surface);
+}
+.cloud-pick-page .cloud-pick-count { margin-inline-start: 0; }
+.cloud-pick-service-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .5rem; border-top: 1px solid var(--color-border); padding-top: .5rem; margin-top: .75rem; }
+
+/* Keep the dialog's existing comfortable width and intrinsic height. When a
+   folder page grows past the shell's viewport cap, its body stays the only
+   scroller and the picker navigation/footer remain available. */
+.source-connect-dialog:has([data-drive-picker]:not([hidden])) .sources-dialog-body {
+    scroll-padding-block: 3rem 4rem;
+}
+[data-drive-picker] .cloud-pick-navigation {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--color-surface);
+}
+[data-drive-picker] .cloud-pick-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    background: var(--color-surface);
+}

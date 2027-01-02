@@ -21,7 +21,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P23-T58](docs/tasks/p23-t58.md) Prioritize everyday business tasks for solo users and future teams — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2d3d3-2023-7851-920b-39a4a332acb7) · `P1` · `C2`
 
 
 

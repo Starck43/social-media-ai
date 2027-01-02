@@ -69,7 +69,7 @@ Help a person choose one task or a set of reusable tasks in chat. Let them conne
 - [P23-T55](../tasks/p23-t55.md) — Find business records and choose agent context.
 - [P23-T56](../tasks/p23-t56.md) — Connect business systems for scoped reads and approved writes.
 - [P23-T57](../tasks/p23-t57.md) — Reuse specialist roles and review draft changes.
-- [P23-T58](../tasks/p23-t58.md) — Prioritize everyday business tasks for solo users and future teams.
+- [P23-T58](../audit/p23/p23-t58.md) — DONE 2027-01-02. Reviewed the competitor comparison and refined the solo workflow, pilot and explicit team handoff across T52–T57 (b014ee4f22c06739f31085d059da6fa6d2cce238).
 
 ### Everyday business work
 
